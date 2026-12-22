@@ -1,6 +1,6 @@
 # Spec: ledger
 
-Module `ledger` of `docs/spec-roadmap.md`, release R1. Status: **draft**. L1 to L5 are decided; the other answers in section
+Module `ledger` of `docs/spec-roadmap.md`, release R1. Status: **draft**. L1 to L6 are decided; the other answers in section
 10 are proposed, and the sections above are written as if they are accepted.
 
 ## 1. Scope
@@ -193,5 +193,5 @@ Shape check against the roadmap's examples (invented amounts):
 | L3 | Undo right after the last payment closed a debt | **Decided 2026-12-22:** removes that payment, not only the close |
 | L4 | Bills that repeat | **Decided 2026-12-22:** no balance; each payment closes one occurrence, also when it is only part of the usual amount |
 | L5 | Done or drop while money is still owed | **Decided 2026-12-22:** ask what happens to the money, or do not close. Never close silently |
-| L6 | Currency when none is said | Soles (PEN), shown in the reply with one tap to change it |
+| L6 | Currency when none is said | **Decided 2026-12-22:** soles (PEN), shown in the reply with one tap to change it |
 | L7 | A named account to pay from | Kept as text in the note; no accounts or their balances |

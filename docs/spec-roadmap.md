@@ -42,7 +42,7 @@ Ready: the spec can be written now.
 |---|---|---|---|
 | `accounts` | Users, linked chat identities, isolation | - | Written: `spec-accounts.md`; P3 to P5 deferred |
 | `items` | The things kept: states, people, categories, groups, links | accounts | Written: `spec-items.md` |
-| `ledger` | Money owed, owing, held for someone, advances | items; follow-up for repeating bills | Drafted: `spec-ledger.md`; L6 and L7 open |
+| `ledger` | Money owed, owing, held for someone, advances | items; follow-up for repeating bills | Drafted: `spec-ledger.md`; L7 open |
 | `availability` | Sleep, work, free hours, holidays, leave | accounts | Ready, proposed defaults to confirm |
 | `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Ready |
 | `delivery` | Outbox, retries, channel adapters | follow-up | Ready |
