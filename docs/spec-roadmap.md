@@ -23,6 +23,7 @@ Taken by the owner on 2026-12-22. Where they differ from `research/`, these win.
 | Sleep, work and free hours are easy to set; holiday and leave modes; national holidays of Peru preloaded | - |
 | The user sends messages to contacts with one tap | ADR-14 (already recorded) |
 | Everything the bot or app says to its users is in Spanish; code is in English | - |
+| WhatsApp costs nothing: only free service messages inside the 24-hour window (1,000 a month per business number), no paid templates; when the window is closed, reminders go to Telegram. A separate number is still to be arranged, needed by R2 (Q5) | Paid templates in `09-roadmap.md` phase 9 |
 | Privacy is decided before any AI call: a lock mark always works, local rules keep plainly private messages away from AI, and when a message is not understood locally the app asks before using AI (Q4) | - |
 | Proof (photo, file or note) is asked for, not forced, when an item has money or is marked as needing proof; one tap skips it. A per-item switch makes it required. Its authenticity is not checked (Q3) | - |
 | Ignored reminders back off by default: the item's pace on day one, then daily, and on day 8 it asks keep, reschedule or drop. Each item can instead never give up, or escalate. Silent during sleep; only done or cancel closes (Q2) | - |
@@ -44,7 +45,7 @@ Ready: the spec can be written now. Blocked: it needs the answer named (section 
 | `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Ready |
 | `delivery` | Outbox, retries, channel adapters | follow-up | Ready |
 | `telegram` | Commands, buttons, settings | delivery, items, ledger | After the modules above |
-| `whatsapp` | Official Cloud API, templates, cost control | telegram | Blocked: Q5 |
+| `whatsapp` | Official Cloud API, free window only, fallback to Telegram | telegram | Ready |
 | `proof` | Photos and files that show something was done | items | Ready |
 | `search` | Find from a vague word | items | Ready |
 | `capture` | Free text to items: rules first, then AI | items, search | Ready |
@@ -88,18 +89,17 @@ The owner's 17 example messages, anonymised. Every one must be handled.
 
 ## 6. Open questions, in the order to answer them
 
-Q1 to Q4 are answered (section 2).
+Q1 to Q5 are answered (section 2).
 
 | Q | Question | Blocks |
 |---|---|---|
-| Q5 | Which phone number and business account will WhatsApp use, and what monthly cost is acceptable? | whatsapp |
 | Q6 | Is chat enough, or are screens needed (PWA or native)? | screens |
 | Q7 | Where does it run, and who else uses it at the start? | operations |
 
 ## 7. Challenges
 
-1. **Nagging on WhatsApp costs money.** Outside the 24-hour window after your last message, each reminder needs an
-   approved template and is charged. An hourly nag suits Telegram (free); WhatsApp needs a slower cadence or a digest.
+1. **WhatsApp cannot start after a silent day.** Free messages need your message or tap in the last 24 hours, so
+   Telegram must be set up too. The free allowance is shared by everyone using the number.
 2. **Meta bans general AI assistants** on the Business Platform. A second brain you talk to is close to that line, so AI
    must stay incidental there, and Meta decides.
 3. **R1 without AI means typing commands.** Your examples are plain sentences. If commands feel like work, you will stop
