@@ -28,7 +28,7 @@ Taken by the owner on 2026-12-22. Where they differ from `research/`, these win.
 | WhatsApp costs nothing: only free service messages inside the 24-hour window (1,000 a month per business number), no paid templates; when the window is closed, reminders go to Telegram. A separate number is still to be arranged, needed by R2 (Q5) | Paid templates in `09-roadmap.md` phase 9 |
 | Privacy is decided before any AI call: a lock mark always works, local rules keep plainly private messages away from AI, and when a message is not understood locally the app asks before using AI (Q4) | - |
 | Proof (photo, file or note) is asked for, not forced, when an item has money or is marked as needing proof; one tap skips it. A per-item switch makes it required. Its authenticity is not checked (Q3) | - |
-| Ignored reminders back off by default: the item's pace on day one, then daily, and on day 8 it asks keep, reschedule or drop. Each item can instead never give up, or escalate. Silent during sleep; only done or cancel closes (Q2) | - |
+| Ignored reminders back off by default: the item's pace on day one, then daily, and on day 8 it asks keep, reschedule or drop. Each item can instead never give up, or escalate. After 3 snoozes (adjustable, not asked for never-give-up items) it asks keep, choose another date, or drop; drop can be undone. Silent during sleep; only done or cancel closes (Q2) | - |
 | One kind of item, with optional money, person, repeat and proof, addable at any time; money still goes to its own append-only ledger (Q1) | The separate `kind` choice at entry in `05-domain-model.md` |
 
 Still valid from the research: Python, PostgreSQL, per-user row-level security, append-only ledger, database ticker

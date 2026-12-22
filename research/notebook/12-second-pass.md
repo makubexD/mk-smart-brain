@@ -92,13 +92,14 @@ supports undo. Claims from docs were not rechecked.
 | Fixed reminder cap, snooze moving the due date | Against Q2, or loses the real deadline |
 | Points and game mechanics | Not asked for |
 
-## Waiting for the owner
+## Owner decisions after the pass
 
 Accepted on 2026-12-22: a morning "what did you finish yesterday?" message (from Habitica), sent only when something
 from yesterday is still open.
 
-- Challenge to Q2: after several snoozes (3 is our guess) ask keep, reschedule or drop. Q2 asks only when reminders are
-  ignored, so endless snoozing never triggers it. Kindred only counts snoozes.
+Accepted on 2026-12-22: after 3 snoozes (our guess, adjustable) ask keep, choose another date or drop. Not for items
+marked never give up. This extends Q2.
+
 - Note on Q2 "or escalate": no project read escalates an ignored item, so there is no model to copy.
 
 ## Release order: accepted by the owner on 2026-12-22
