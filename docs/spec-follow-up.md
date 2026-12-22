@@ -1,7 +1,7 @@
 # Spec: follow-up
 
-Module `follow-up` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 10 lists the decisions still open;
-the text follows each proposed answer.
+Module `follow-up` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 10 records the decisions taken on
+2026-12-22; one point of F7 is still open.
 
 ## 1. Scope
 
@@ -24,11 +24,12 @@ Every table has `id` and `user_id`, left out below. References between them are 
 |---|---|---|
 | `follow_up` | `item_id` | one per item, written when the item is created |
 | | `next_fire_at` | `timestamptz`; empty means nothing to send |
-| | `pace_every`, `pace_unit` | `hour` or `day`; empty means daily |
+| | `pace_every`, `pace_unit` | `hour` or `day`; empty means daily, or every `undated_every_days` for a non-urgent item with no date |
 | | `on_ignore` | `ask` (default), `never` (never give up) or `escalate` |
 | | `paused_until` | set by snooze; never moves a date |
 | | `snooze_count`, `last_response_at` | |
 | | `repeat_every`, `repeat_unit` | `day`, `week`, `month`, `year`; empty means one-off |
+| | `repeat_up_to` | `done` repeats with slack («cada 2 o 3 días»): the second number; else empty |
 | | `repeat_from` | `date` or `done` |
 | | `repeat_anchor` | `date`, the first occurrence; the n-th is counted from it |
 | | `turn_days`, `turn_anchor` | alternating turn: length, and a day one of the user's turns began |
@@ -38,7 +39,8 @@ Every table has `id` and `user_id`, left out below. References between them are 
 | | `fired_at`, `skipped` | `skipped`: firings merged into this one |
 | `daily_check` | `day` | unique per user: the morning check of that day |
 
-The current occurrence is the item's own date (`item_date`), which follow-up moves forward.
+The item's own date (`item_date`) holds the next occurrence and follow-up moves it forward; which occurrence a done
+closes is in section 6.
 
 `app` can read, insert and update these tables under RLS, and cannot delete. The ticker and every operation lock the
 `follow_up` row (`FOR UPDATE`) before they compute and write, so neither overwrites the other with an old value.
@@ -71,15 +73,15 @@ count. Days with no message (weekend for work items, trips, off-turn) do not cou
 |---|---|---|---|
 | `ask` | item's pace | daily, or the item's pace if slower | asks keep, another date or drop; unanswered, asks every `ask_again_days`, except near a `due` (below) |
 | `never` | item's pace | item's pace | item's pace; never asks |
-| `escalate` (F2) | item's pace | from day `escalate_after_days`: every `escalate_every_hours`, treated as `urgent` | same; never asks |
+| `escalate` (F2) | item's pace | from day `escalate_after_days`: every `escalate_every_hours`, treated as `urgent` | asks like `ask`; from then on no longer treated as urgent |
 
 An unanswered ask never hides a deadline: from `due_lead_days` before a `due`, through that day, the item reminds
 daily again; after it, back to the weekly ask.
 
-«Mantener» is a response: the item returns to its pace. «Otra fecha» moves the item's date (`due`, else `on`, else
+«Mantener» is a response: the item returns to its pace and the count of ignored days starts again. «Otra fecha» moves the item's date (`due`, else `on`, else
 `start`), showing the old one. «Dejar» is `drop_item`, with undo.
 
-The words «hasta que lo haga» set `never` (F10); «cada hora» sets the pace. «Todos los días» sets a daily repeat (F11).
+The word «insísteme» sets `escalate`. The words «hasta que lo haga» set `never` (F10); «cada hora» sets the pace. «Todos los días» sets a daily repeat (F11).
 
 ## 5. Snooze
 
@@ -97,21 +99,25 @@ The words «hasta que lo haga» set `never` (F10); «cada hora» sets the pace. 
 
 ## 6. Repeats, turns and waiting
 
-**Repeats.** Done closes the current occurrence: `complete_item` is called with its date as `occurrence_on`, and in the
-same transaction follow-up moves the item's date to the next one. A repeated tap moves nothing.
+**Repeats.** Done closes one occurrence: `complete_item` is called with it as `occurrence_on`, and in the same
+transaction follow-up moves the item's date to the next one. A repeated tap moves nothing.
+
+For a `date` repeat, done closes the latest date of the series not after `done_on`; if that one is already closed, or
+none has arrived, the next one. The item's date never moves back, except by undo. So a daily item missed on Monday and
+done on Tuesday closes Tuesday, and a morning-check tick closes Monday and leaves Tuesday open.
 
 | `repeat_from` | Next occurrence | Example |
 |---|---|---|
-| `date` | the first of the series after today | flowers every 15 days; review goals daily |
+| `date` | the date of the series after the one closed | flowers every 15 days; review goals daily |
 | `done` | `done_on` plus the interval | write to a parent 2 days after the last time |
 
 - Missed occurrences do not pile up, **except money** (F5): each unpaid month of a bill stays owed, a payment closes the
-  oldest, and the message names them all.
+  oldest, and the message names them all. The `due` of each new month counts as a `due` for section 4.
 - Undo moves the date back to the occurrence that completion closed.
 - «Saltar esta vez» moves to the next occurrence with no completion. Drop ends the whole series.
 - An interval of months or years keeps the anchor's day, or the month's last day if shorter.
-- «Cada 2 o 3 días» is a `done` repeat of 2 days that sets `start` to `done_on` plus 2 and `due` to `done_on` plus 3
-  (F6): it reminds from day 2 and is overdue after day 3.
+- «Cada 2 o 3 días» is a `done` repeat of 2 days that sets `start` to `done_on` plus `repeat_every` and `due` to
+  `done_on` plus `repeat_up_to` (F6): it reminds from day 2 and is overdue after day 3.
 - «Otra fecha» on a repeating item moves this occurrence only, not past the next one. The series changes only by editing
   the repeat.
 - Setting a repeat on an item with a live `principal` is refused (`spec-ledger.md`), checked under a lock on its `money`
@@ -121,8 +127,8 @@ same transaction follow-up moves the item's date to the next one. A repeated tap
 reminds only in the user's turns, with one `turn` message on the first day of each (F7). «Cambiar turno» swaps them.
 
 **Waiting.** With `waits_for_item_id`, the item is silent until that item has a completion, not undone, newer than both
-`waits_since` and this item's own last completion (F8). So a repeating item waits again each time. A `due` that arrives
-reminds anyway. If the awaited item is dropped, the wait is removed and the user is told.
+`waits_since` and this item's own last completion (F8). So a repeating item waits again each time. From `due_lead_days`
+before a `due` it reminds anyway. If the awaited item is dropped, the wait is removed and the user is told.
 
 "When I get paid" is a monthly repeating item «Cobrar sueldo»; other items wait for it.
 
@@ -133,7 +139,7 @@ advances `next_fire_at`, in one transaction. Before writing, it checks in that t
 
 - the item is `open`;
 - it is still due, read after locking the row;
-- the instant is allowed and, with a turn, inside the user's turn. If not, it moves `next_fire_at` and writes nothing. A
+- the instant is allowed (an escalating item counts as urgent) and, with a turn, inside the user's turn. If not, it moves `next_fire_at` and writes nothing. A
   clock time the user gave skips this check.
 
 Many missed firings (sleep, an outage) become **one**, with `skipped` set. A change to the week, a day off, a trip, the
@@ -199,7 +205,7 @@ Toca lo que sí hiciste.
 |---|---|
 | `items` | `complete_item` takes `occurrence_on`. Follow-up moves `item_date` of repeating items; dates are otherwise the user's |
 | `ledger` | An `occurrence_payment` closes the oldest unpaid occurrence |
-| `availability` | Unchanged |
+| `availability` | `is_allowed` and `next_allowed` take urgency as an argument: true for `item.urgent` or an item now escalating |
 | `delivery` | Gets attempt, item, kind, `scheduled_for`, `skipped`. Builds the text as `app`. Voids queued messages on done, snooze or drop, and marks delivered ones on the outbox row |
 | `capture` | Fills pace, `on_ignore`, repeat, turn and wait from words |
 | `operations` | Export leaves a locked item's follow-up out unless asked |
@@ -232,6 +238,8 @@ tables also pass `accounts` A1 to A6. The kill tests of `spikes/ticker/` carry o
 | N17 | something open from yesterday, and nothing open | one morning check, then none |
 | N18 | `ticker`, a due row | writes the attempt and the outbox row and moves `next_fire_at` |
 | N19 | an `ask` item with an unanswered question and a later `due` | daily from 3 days before it, weekly after it |
+| N20 | an `escalate` item, ignored | every 3 hours from day 3, also at lunch; asks on day 8 and is not urgent after; «Mantener» starts over |
+| N21 | a daily repeat missed one day, then done; or ticked in the morning check | done closes that day; the tick closes yesterday and today stays open |
 
 The roadmap's examples: 1 `due`; 4 waiting; 8 `date` repeat; 11 hourly `never`; 13 daily repeat on `work`; 14 `done`
 repeat with slack; 15 turn; 16 `urgent`.
@@ -242,17 +250,17 @@ repeat with slack; 15 turn; 16 `urgent`.
 
 ## 10. Decisions
 
-Open.
+Taken by the owner on 2026-12-22.
 
-| # | Question | Proposed |
+| # | Question | Decision |
 |---|---|---|
-| F1 | The day-8 question is ignored too. Then what? | **Decided:** ask weekly; daily again from 3 days before a `due` |
-| F2 | What does "escalate" do? | After 3 ignored days, every 3 hours and treated as urgent |
+| F1 | The day-8 question is ignored too. Then what? | Ask weekly; daily again from 3 days before a `due` |
+| F2 | What does "escalate" do? | After 2 ignored days, so from day 3: every 3 hours, treated as urgent, until the day-8 question. Set with «insísteme» |
 | F3 | No date, not urgent: does it remind? | Weekly |
 | F4 | Only a deadline: how early does it start? | 3 days before |
 | F5 | A monthly bill missed twice | Both stay owed; other repeats do not pile up |
 | F6 | «Cada 2 o 3 días» | Remind from day 2, overdue after day 3 |
-| F7 | On the other person's week | Silent; one message when your turn starts |
+| F7 | On the other person's week | Silent on the other week; one message when your turn starts. **Open:** reminders during your own turn |
 | F8 | «Cuando me paguen» | The item waits for another item («Cobrar sueldo») to be done |
 | F9 | May `ticker` read these tables? | Yes, the grants of section 7; `delivery` reads titles as `app` |
 | F10 | «Cada hora hasta que lo haga» | Hourly and never give up: no back-off, no question |

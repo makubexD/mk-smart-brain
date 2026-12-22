@@ -140,13 +140,13 @@ Toca uno para cambiarlo.
 
 ## 6. What other modules build on
 
-`follow-up` asks these and decides what to do with the answer. All read the user's zone. They are application code over the
+`follow-up` asks these and decides what to do with the answer; it says whether the item counts as urgent. All read the user's zone. They are application code over the
 stored data and the holiday file, which the process that runs the ticker loads; none is SQL.
 
 | Query | Answers |
 |---|---|
-| `is_allowed(item, instant)` | may this item be reminded now: moment and trip pause |
-| `next_allowed(item, instant)` | the first instant at or after it that is allowed; empty if none in 366 days |
+| `is_allowed(item, instant, urgent)` | may this item be reminded now: moment and trip pause |
+| `next_allowed(item, instant, urgent)` | the first instant at or after it that is allowed; empty if none in 366 days |
 | `next_free(instant)` | the start of the next free time: «en mi rato libre»; lunch counts only with `lunch_is_personal` |
 | `next_wake(instant)` | the end of the next sleep: where held messages go, and «mañana» |
 | `is_asleep(instant)` | |
