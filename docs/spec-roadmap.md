@@ -1,6 +1,6 @@
 # Spec roadmap (capability map)
 
-Status: **module map approved** by the owner on 2026-12-22. Release order (section 4) still undecided.
+Status: **module map approved** by the owner on 2026-12-22. Release order (section 4) decided the same day.
 Each module gets its own spec, `docs/spec-<id>.md`, then its own plan.
 
 ## 1. Product
@@ -50,7 +50,7 @@ Ready: the spec can be written now.
 | `whatsapp` | Official Cloud API, free window only, fallback to Telegram | telegram | Ready |
 | `proof` | Photos and files that show something was done | items | Ready |
 | `search` | Find from a vague word | items | Ready |
-| `capture` | Free text to items: rules first, then AI | items, search | Ready |
+| `capture` | Free text to items: rules first (R1), then AI (R3) | items; search for the AI part | Ready |
 | `screens` | Web app (PWA) | items, ledger, search | Ready |
 | `operations` | Hosting, backups, export | accounts | Ready |
 
@@ -58,9 +58,9 @@ Ready: the spec can be written now.
 
 | Release | Modules | You can then |
 |---|---|---|
-| R1 | accounts, items, ledger, availability, follow-up, delivery, telegram | Enter things with commands and buttons and be reminded until done; no AI |
+| R1 | accounts, items, ledger, availability, follow-up, delivery, telegram, capture (rules) | Enter things in plain Spanish (dates, repeats, money) or with buttons, and be reminded until done; no AI |
 | R2 | whatsapp | Get and answer reminders on WhatsApp |
-| R3 | search, capture, proof | Write in plain Spanish, find by a vague word, attach proof |
+| R3 | search, capture (AI fallback), proof | Have harder messages understood, find by a vague word, attach proof |
 | R4 | screens | See and edit everything on a screen |
 
 `operations` starts with R1: backups are needed as soon as real data goes in.
@@ -103,8 +103,8 @@ Q1 to Q7 are answered (section 2). Still open, none blocks a spec:
    Telegram must be set up too. The free allowance is shared by everyone using the number.
 2. **Meta bans general AI assistants** on the Business Platform. A second brain you talk to is close to that line, so AI
    must stay incidental there, and Meta decides.
-3. **R1 without AI means typing commands.** Your examples are plain sentences. If commands feel like work, you will stop
-   entering things. Moving `capture` before `whatsapp` is the alternative.
+3. **R1 without AI reads only what our rules cover.** Settled by putting rule-based `capture` in R1. Title, start versus
+   deadline and urgency are not built or measured yet.
 4. **Private and searchable conflict.** Private items can only be searched locally (word and fuzzy match, or a local
    model: 7 of 10 probes against 4, measured in `research/notebook/12-second-pass.md`; your decision is pending). DeepSeek is not zero-retention.
 5. **Public multi-user can wait.** Keep the isolation (already tested); leave public signup out until you and a few

@@ -99,9 +99,8 @@ supports undo. Claims from docs were not rechecked.
 - Challenge to Q2: after several snoozes (3 is our guess) ask keep, reschedule or drop. Q2 asks only when reminders are
   ignored, so endless snoozing never triggers it. Kindred only counts snoozes.
 - Note on Q2 "or escalate": no project read escalates an ignored item, so there is no model to copy.
-- Release order (recommendation below).
 
-## Release order: recommendation
+## Release order: accepted by the owner on 2026-12-22
 
 Split `capture` in two. The rules part (dates, repeats and money in plain Spanish, the reply that shows what was
 understood, one-tap fix) joins R1. It needs no AI and no `search`: linking a known contact is an exact lookup. The AI
