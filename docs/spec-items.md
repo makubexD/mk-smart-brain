@@ -33,7 +33,7 @@ Every table has `id` and `user_id`, left out below.
 | | `source_key` | unique per user; section 5 |
 | | `created_at`, `updated_at` | |
 | `item_date` | `item_id`, `role` | one date per role: `start`, `due`, `on`; section 3 |
-| | `first_day`, `last_day` | `date`; equal for an exact day |
+| | `first_day`, `last_day` | `date`; equal for an exact day; empty when `at` is set |
 | | `at` | `timestamptz`, only when a clock time was given |
 | `person` | `name`, `also_called` | names may repeat |
 | | `phone`, `telegram_username` | optional, typed by the user |
@@ -45,7 +45,8 @@ Every table has `id` and `user_id`, left out below.
 | `completion` | `item_id` | one row each time something was done |
 | | `done_on` | `date`, may be in the past (morning check) |
 | | `occurrence_on` | which repeat it closes; set by `follow-up`, else empty |
-| | `note`, `recorded_at`, `undone_at` | |
+| | `request_key` | unique per user: the Telegram update or tap, or the API idempotency key |
+| | `note`, `recorded_at`, `undone_at` | the note can be added or corrected later |
 
 Person roles:
 
@@ -56,7 +57,7 @@ Person roles:
 | `for` | it is done for them, or sent to them | flowers, writing to a parent |
 | `with` | we do it together, or take turns | the insurer visit, pet care |
 
-The user is not a `person` row.
+The user is not a `person` row. A money item has at most one `counterparty`.
 
 - **Category** says what an item is about (salud, casa). **Project** ties items to one effort (a renovation).
 - There is no consent table: the app sends nothing to contacts. The user taps send on a prefilled link (ADR-14).
@@ -71,7 +72,7 @@ The user is not a `person` row.
 
 - A day is stored as a `date`, so changing time zone (trip mode) does not move it. A loose date is a range: "early
   January" or "February" is `first_day` to `last_day`. `capture` decides which days a phrase means.
-- With a clock time, `at` holds the instant and both days hold the local date when it was entered.
+- With a clock time, only `at` is stored. Its day is read in the user's current zone.
 - An item may have no date.
 - "5 days before the trip" is `start` five days before and `on` the trip day.
 - Derived, never stored: **overdue** is an open item whose `due` has passed (`last_day`, or `at`) in the user's zone.
@@ -83,11 +84,13 @@ The user is not a `person` row.
 | `open` | done | `done` | writes a `completion` |
 | `open` | done, on a repeating item | `open` | writes a `completion`; `follow-up` sets the next date |
 | `open` | drop | `dropped` | kept, not reminded |
-| `done` | undo | `open` | the last completion gets `undone_at` |
+| `done` | undo | `open` | the named completion gets `undone_at` |
+| `open`, repeating | undo | `open` | the named completion gets `undone_at` |
 | `dropped` | undo | `open` | |
 
 - "Cancel" and Q2's "drop" are the same action.
-- Undo has no time limit. On a repeating item it takes back the last completion.
+- `complete_item` takes a `request_key`. A repeat returns the completion already written, so a second tap does nothing.
+- Undo has no time limit. It names a completion, or the item if dropped. Undoing twice changes nothing.
 - Only done or drop closes an item (Q2). Nothing closes it because time passed or a send failed.
 - Items are never deleted in R1.
 
@@ -95,7 +98,7 @@ State changes go through functions `complete_item`, `drop_item` and `reopen_item
 
 - On `item`, `app` can insert and update the content columns only: not `state`, `closed_at`, `source_text` or
   `source_key` (`source_*` can be set on insert), and it cannot delete.
-- `app` can read `completion` but not write it.
+- `app` can read `completion` and update only its `note`.
 - The functions are `SECURITY DEFINER`, owned by `owner`, so forced RLS still applies to the current user (unlike the
   pre-login functions of `accounts`). Fixed `search_path` with `pg_temp` last; `TEMP` revoked from `PUBLIC`.
 
@@ -108,6 +111,7 @@ Each is reachable by command, button, API and tool.
 | create | saves `source_text` even when nothing is understood: it becomes the title |
 | edit | any content field, dates, people, category, project, lock, proof |
 | done, drop, undo | section 4 |
+| note on a completion | add or correct, at any time |
 | list | open items, filtered by category, project, person or date; done and dropped on request |
 | link, unlink | two items |
 | people, categories, projects | add, rename, edit words, archive or remove |
@@ -148,8 +152,8 @@ Automated, against a real PostgreSQL. All new tables also pass `accounts` A1 to 
 | B3 | user B | the three state functions do nothing to user A's item |
 | B4 | an open item, done | `done`, one completion |
 | B5 | that item, undo | `open`, the completion kept and marked undone |
-| B6 | done twice, by a second tap | one completion |
-| B7 | a repeating item, done | still `open`, one completion per occurrence |
+| B6 | a one-off or repeating item, the same done tap twice | one completion |
+| B7 | a repeating item, done on two occurrences | still `open`, two completions |
 | B8 | the same source message twice | one item |
 | B9 | the same text in two messages | two items |
 | B10 | a date-only item, then the zone changes | the same days |
@@ -159,12 +163,15 @@ Automated, against a real PostgreSQL. All new tables also pass `accounts` A1 to 
 | B14 | a removed category | its items remain, uncategorised |
 | B15 | an edit | `source_text` unchanged |
 | B16 | two people matching one word | no automatic link |
+| B17 | undo tapped twice on a repeating item | one completion undone |
+| B18 | `app` | can update a completion's `note`, nothing else on it |
 
 Shape check against the roadmap's examples:
 
 | # | Stored as |
 |---|---|
 | 1 | `due` late January; the February appointment in the title or note |
+| 3 | `start` on payday, `due` the deadline, person `counterparty`, the money in `ledger` |
 | 5 | `start` five days before, `on` the trip day, person `from` |
 | 7 | `due` range in early January, person `with` |
 | 9 | project "remodelación", person `for` |
