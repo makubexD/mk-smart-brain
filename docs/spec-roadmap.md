@@ -23,6 +23,8 @@ Taken by the owner on 2026-12-22. Where they differ from `research/`, these win.
 | Sleep, work and free hours are easy to set; holiday and leave modes; national holidays of Peru preloaded | - |
 | The user sends messages to contacts with one tap | ADR-14 (already recorded) |
 | Everything the bot or app says to its users is in Spanish; code is in English | - |
+| Screens are a web app (no native app), built in the last release (Q6) | - |
+| Runs on an always-on machine at home, built to move to any cloud or VPS; to be re-evaluated with real use (Q7) | - |
 | WhatsApp costs nothing: only free service messages inside the 24-hour window (1,000 a month per business number), no paid templates; when the window is closed, reminders go to Telegram. A separate number is still to be arranged, needed by R2 (Q5) | Paid templates in `09-roadmap.md` phase 9 |
 | Privacy is decided before any AI call: a lock mark always works, local rules keep plainly private messages away from AI, and when a message is not understood locally the app asks before using AI (Q4) | - |
 | Proof (photo, file or note) is asked for, not forced, when an item has money or is marked as needing proof; one tap skips it. A per-item switch makes it required. Its authenticity is not checked (Q3) | - |
@@ -34,7 +36,7 @@ with an outbox, no unofficial WhatsApp library.
 
 ## 3. Modules
 
-Ready: the spec can be written now. Blocked: it needs the answer named (section 6).
+Ready: the spec can be written now.
 
 | Module id | Responsibility | Depends on | Spec status |
 |---|---|---|---|
@@ -49,8 +51,8 @@ Ready: the spec can be written now. Blocked: it needs the answer named (section 
 | `proof` | Photos and files that show something was done | items | Ready |
 | `search` | Find from a vague word | items | Ready |
 | `capture` | Free text to items: rules first, then AI | items, search | Ready |
-| `screens` | PWA or native app | items, ledger, search | Blocked: Q6 |
-| `operations` | Hosting, backups, export | accounts | Blocked: Q7 |
+| `screens` | Web app (PWA) | items, ledger, search | Ready |
+| `operations` | Hosting, backups, export | accounts | Ready |
 
 ## 4. Build order
 
@@ -87,14 +89,13 @@ The owner's 17 example messages, anonymised. Every one must be handled.
 | 16 | Buy pet supplies as soon as possible | Urgent, no date | items, follow-up |
 | 17 | Ask a contact for the result of a study | Waiting for an answer | items, delivery |
 
-## 6. Open questions, in the order to answer them
+## 6. Open questions
 
-Q1 to Q5 are answered (section 2).
+Q1 to Q7 are answered (section 2). Still open, none blocks a spec:
 
-| Q | Question | Blocks |
-|---|---|---|
-| Q6 | Is chat enough, or are screens needed (PWA or native)? | screens |
-| Q7 | Where does it run, and who else uses it at the start? | operations |
+- Who uses it at the start. Assumed: the owner first, a few friends later.
+- A separate WhatsApp number, needed by R2.
+- A public address for the home machine (tunnel and possibly a domain), needed by R2 for WhatsApp.
 
 ## 7. Challenges
 
