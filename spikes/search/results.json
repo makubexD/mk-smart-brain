@@ -1,0 +1,164 @@
+{
+ "postgres": {
+  "maleta": {
+   "top3": [
+    "C10"
+   ],
+   "ms": 7.4,
+   "ok": true
+  },
+  "dermatólogo": {
+   "top3": [],
+   "ms": 1.0,
+   "ok": false
+  },
+  "gastro": {
+   "top3": [],
+   "ms": 0.9,
+   "ok": false
+  },
+  "ahorros de mi familia": {
+   "top3": [
+    "N11"
+   ],
+   "ms": 0.9,
+   "ok": true
+  },
+  "lámpara": {
+   "top3": [
+    "C1",
+    "N13",
+    "C8"
+   ],
+   "ms": 0.9,
+   "ok": false
+  },
+  "plata que me deben": {
+   "top3": [
+    "C9"
+   ],
+   "ms": 1.2,
+   "ok": true
+  },
+  "la obra del depa": {
+   "top3": [
+    "N13",
+    "C1"
+   ],
+   "ms": 0.8,
+   "ok": true
+  },
+  "mascota": {
+   "top3": [
+    "C9"
+   ],
+   "ms": 0.8,
+   "ok": false
+  },
+  "calor en la casa": {
+   "top3": [
+    "N12"
+   ],
+   "ms": 0.9,
+   "ok": false
+  },
+  "regalo": {
+   "top3": [],
+   "ms": 0.8,
+   "ok": false
+  }
+ },
+ "model": {
+  "maleta": {
+   "top3": [
+    "C10",
+    "N13",
+    "N12"
+   ],
+   "ms": 5.3,
+   "ok": true
+  },
+  "dermatólogo": {
+   "top3": [
+    "N13",
+    "C1",
+    "N15"
+   ],
+   "ms": 5.3,
+   "ok": false
+  },
+  "gastro": {
+   "top3": [
+    "N12",
+    "N15",
+    "C10"
+   ],
+   "ms": 4.7,
+   "ok": true
+  },
+  "ahorros de mi familia": {
+   "top3": [
+    "N11",
+    "N12",
+    "C2"
+   ],
+   "ms": 5.4,
+   "ok": true
+  },
+  "lámpara": {
+   "top3": [
+    "N13",
+    "N15",
+    "C1"
+   ],
+   "ms": 5.2,
+   "ok": false
+  },
+  "plata que me deben": {
+   "top3": [
+    "C9",
+    "C2",
+    "C8"
+   ],
+   "ms": 5.4,
+   "ok": true
+  },
+  "la obra del depa": {
+   "top3": [
+    "N13",
+    "C5",
+    "N15"
+   ],
+   "ms": 5.3,
+   "ok": true
+  },
+  "mascota": {
+   "top3": [
+    "C8",
+    "C10",
+    "N12"
+   ],
+   "ms": 4.8,
+   "ok": true
+  },
+  "calor en la casa": {
+   "top3": [
+    "N15",
+    "N12",
+    "N13"
+   ],
+   "ms": 5.3,
+   "ok": true
+  },
+  "regalo": {
+   "top3": [
+    "C10",
+    "C2",
+    "N13"
+   ],
+   "ms": 4.8,
+   "ok": false
+  }
+ },
+ "model_peak_rss_mib": 949
+}
