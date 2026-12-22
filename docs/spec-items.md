@@ -1,7 +1,7 @@
 # Spec: items
 
-Module `items` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 10 lists the decisions still open; the
-rest of the text assumes the proposals there.
+Module `items` of `docs/spec-roadmap.md`, release R1. Status: **written**. Section 10 records the decisions taken on
+2026-12-22.
 
 ## 1. Scope
 
@@ -185,13 +185,15 @@ Shape check against the roadmap's examples:
 - **Never:** close an item on a timer or a failure; edit `source_text`; create a contact without a tap; send a message
   to a contact.
 
-## 10. Open decisions
+## 10. Decisions
 
-| # | Question | Proposed |
+Taken by the owner on 2026-12-22.
+
+| # | Question | Decision |
 |---|---|---|
-| I1 | When the whole amount is paid, does the item close by itself? | Yes, with a notice and an undo button. Recording the last payment is the "done" |
+| I1 | When the whole amount is paid, does the item close by itself? | Yes, with a notice and an undo button. Recording the last payment is the "done" of Q2 |
 | I2 | How are categories inferred with no AI in R1? | A few starting categories as editable rows, each with its words. No match: no category, one tap to choose |
-| I3 | One category per item, or several tags? | One category and one project. Fewer choices on a phone |
+| I3 | One category per item, or several tags? | One category and one project |
 | I4 | Can something typed by mistake be erased for good? | Not in R1: drop only. Comes with account purge (`accounts` P4) |
 
 Left to `availability`: whether an item needs a "needs being in Peru" mark for trip mode.

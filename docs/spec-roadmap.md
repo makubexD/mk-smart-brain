@@ -41,7 +41,7 @@ Ready: the spec can be written now.
 | Module id | Responsibility | Depends on | Spec status |
 |---|---|---|---|
 | `accounts` | Users, linked chat identities, isolation | - | Written: `spec-accounts.md`; P3 to P5 deferred |
-| `items` | The things kept: states, people, categories, groups, links | accounts | Draft: `spec-items.md`; I1 to I4 open |
+| `items` | The things kept: states, people, categories, groups, links | accounts | Written: `spec-items.md` |
 | `ledger` | Money owed, owing, held for someone, advances | items | Ready; held money and advances to be designed in its spec |
 | `availability` | Sleep, work, free hours, holidays, leave | accounts | Ready, proposed defaults to confirm |
 | `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Ready |
