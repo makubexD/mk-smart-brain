@@ -1,0 +1,63 @@
+# Second research pass: method
+
+Written before any run, so that results are judged against fixed rules. Scope: the four areas the first pass did not
+compare as features in use (capture, vague search, nagging, proof), plus links and export. All data is invented.
+
+## Verdicts
+
+Each idea ends as **take** or **skip** with a reason and the module it affects. Take it when it is easier for the user
+or does more than the roadmap design, and costs no paid service and no AI call that the design does not already allow.
+Evidence level is recorded for every claim: **run**, **code** or **docs**. Every project considered gets a run or a
+skip line with its reason.
+
+## Probes
+
+**Capture** (C): type each line; record what was understood (title, date, repeat, amount, person) and the steps to save.
+Today is 2026-12-22, a Tuesday, time zone America/Lima.
+
+| # | Line | Expected |
+|---|---|---|
+| C1 | llamar a la clínica a fines de enero para la cita de febrero | date about 2027-01-25..31 |
+| C2 | pagarle 1400 dólares a un amigo antes del 7 de enero | 2027-01-07 deadline, 1400 USD |
+| C3 | recuérdame desde el 5 de enero enviar 200 dólares | start 2027-01-05, 200 USD |
+| C4 | comprar flores cada 15 días | repeat 15 days |
+| C5 | revisar los objetivos del trabajo todos los días | repeat daily |
+| C6 | arreglar el foco, recuérdame cada hora | repeat hourly |
+| C7 | escribir a mamá cada 2 o 3 días | interval 2-3 days |
+| C8 | comprar arena para el gato lo antes posible | urgent, no date |
+| C9 | un conocido me debe 250 soles a más tardar a fin de mes | 2026-12-31, 250 PEN |
+| C10 | el 31 viajo, recuérdame 5 días antes buscar una maleta | 2026-12-26 |
+
+**Vague search** (S): store these 15 notes: the ten lines above plus N11 "guardo 3000 soles de un familiar", N12 "ir al
+seguro de salud en enero por la piel y el estómago", N13 "colores para la remodelación del departamento", N14 "esta
+semana me toca limpiar el arenero", N15 "preguntar por el estudio del aire acondicionado".
+
+| Query | Expected | Query | Expected |
+|---|---|---|---|
+| maleta | C10 | plata que me deben | C9 |
+| dermatólogo | N12 | la obra del depa | N13 |
+| gastro | C1 or N12 | mascota | C8 or N14 |
+| ahorros de mi familia | N11 | calor en la casa | N15 |
+| lámpara | C6 | regalo | C4 |
+
+A hit counts when the expected record is in the first three results.
+
+**Nagging** (G): make an overdue item, ignore it, restart the service, snooze it. Record the cadence, whether it is set
+per item, what stops it, and what survives the restart.
+
+**Proof** (P): close an item with a photo or note. Record whether it stays attached to that completion in the history.
+
+**Links and export** (L): link two items and export. Record what the export holds and whether chosen items can be left
+out.
+
+## Decision rules for the two measurements
+
+- **Spanish dates:** `dateparser` (with our own rules on top) is the default. A separate parser service is taken only if
+  it solves at least 3 more of C1-C10 and idles under 200 MiB.
+- **Private search:** PostgreSQL full-text (`spanish`) plus `pg_trgm` is the default. A local embedding model is taken
+  only if it finds at least 3 more of the 10 queries in the top 3, runs on CPU under 1 GiB, and answers under 1 second.
+
+## Safety
+
+One stack at a time, ports on 127.0.0.1 only, no API keys, no personal data, no accounts on outside services, no Docker
+socket or privileged containers, removed afterwards with its volumes.
