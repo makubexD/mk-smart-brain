@@ -80,5 +80,9 @@ Next, in order:
    `docs/spec-roadmap.md`. A finding against Q1-Q7 goes to the owner as a challenge, not a silent edit.
 5. Then recommend the release order (`capture` before `whatsapp`, or not) using the parser result. Still undecided.
 
+Shallow clones of the 21 first-pass repositories are in `../mk-smart-brain-refs` (cloned 2026-12-22, outside this
+repository). Read them there; never run or build them. New candidates are cloned there too. Letta's main branch has no
+source (use its archive branch if needed). Shallow clones have no history.
+
 Docker 29 is available here; about 9 GiB of memory free, so one stack at a time. Downloads go in the scratchpad, never
 in the repo.
