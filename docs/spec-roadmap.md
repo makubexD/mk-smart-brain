@@ -22,6 +22,7 @@ Taken by the owner on 2026-12-22. Where they differ from `research/`, these win.
 | The same data is visible from WhatsApp and Telegram | - |
 | Sleep, work and free hours are easy to set; holiday and leave modes; national holidays of Peru preloaded | - |
 | The user sends messages to contacts with one tap | ADR-14 (already recorded) |
+| Everything the bot or app says to its users is in Spanish; code is in English | - |
 | One kind of item, with optional money, person, repeat and proof, addable at any time; money still goes to its own append-only ledger (Q1) | The separate `kind` choice at entry in `05-domain-model.md` |
 
 Still valid from the research: Python, PostgreSQL, per-user row-level security, append-only ledger, database ticker
