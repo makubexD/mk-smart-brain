@@ -109,3 +109,28 @@ fallback stays in R3 with `search`. `whatsapp` stays R2.
 Why: parsing with `dateparser` and our rules needs no extra service, and it answers roadmap challenge 3 (R1 would mean
 typing commands). The limit: 9 of 10 covers dates and repeats only. Title, date role and urgency were not built or
 measured, so R1 grows by that work.
+
+## Search follow-up (run; `spikes/search/followup.py`, raw results in `followup.json`)
+
+Hits are out of 10; "not found" is out of 5 queries that match nothing. Held out = queries not used to set the cut-off.
+
+| Arm | Held-out hits, combined | Held-out "not found" | Resident MiB | Peak MiB | Load s |
+|---|---|---|---|---|---|
+| words only | 1 | 5 | - | - | - |
+| e5 | 5 | 3 | 826 | 903 | 2.4 |
+| e5, low memory | 5 | 3 | 821 | 903 | 2.3 |
+| e5 int8 | 5 | 4 | 517 | 527 | (download) |
+| e5 int8, low memory | 4 | 5 | 486 | 500 | 1.5 |
+| MiniLM int8 | 7 | 3 | 532 | 532 | (download) |
+| **MiniLM int8, low memory** | **7** | **4** | **486** | **499** | **1.5** |
+
+**By the fixed rule: MiniLM int8, low memory.**
+
+- Of the 486 MiB, 77 is Python with its libraries and about 400 is the loaded model. Notes add little: 384 numbers each
+  (about 1.5 KB), so 10,000 notes are about 15 MB. Processing notes in chunks limits the peak, not the loaded model.
+- Loading only when needed frees the memory between searches and costs about 1.5 s on the first one (files already on
+  disk). Not built or tested as a service.
+- The cut-off costs hits: MiniLM without it finds 9 held-out queries, with it 8, combined with words 7. It was set on
+  15 notes; with more notes it needs setting again.
+- int8 models gave slightly different scores when notes were processed in batches, so process one text at a time.
+- One person wrote the notes and the held-out queries, so the hit counts are optimistic.

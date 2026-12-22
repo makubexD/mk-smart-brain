@@ -28,6 +28,16 @@ SETS = {
                                 "cambiar las llantas"], []),
 }
 QUERIES = [q for s in SETS.values() for q in s]
+# Copied from run.py, which runs on import.
+SQL = """
+SELECT id FROM (
+  SELECT id, ts_rank(to_tsvector('spanish', unaccent(body)), q) AS rank,
+         to_tsvector('spanish', unaccent(body)) @@ q AS fts,
+         word_similarity(unaccent(%(q)s), unaccent(body)) AS sim
+  FROM note, websearch_to_tsquery('spanish', unaccent(%(q)s)) AS q
+) s WHERE fts OR sim >= 0.3
+ORDER BY fts DESC, CASE WHEN fts THEN rank ELSE sim END DESC, id LIMIT 3
+"""
 # name: (repository, file, pooled prefixes)
 MODELS = {
     "e5": ("intfloat/multilingual-e5-small", "onnx/model.onnx", True),
@@ -75,8 +85,6 @@ def child(name, low):
 
 def words():
     import psycopg
-
-    from run import SQL
 
     with psycopg.connect(os.environ["SPIKE_DSN"]) as db:
         db.execute("CREATE EXTENSION unaccent; CREATE EXTENSION pg_trgm; CREATE TABLE note (id text, body text)")

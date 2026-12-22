@@ -1,0 +1,760 @@
+{
+ "words": {
+  "score": {
+   "tuning": 4,
+   "tuning_null": 5,
+   "held": 1,
+   "held_null": 5
+  },
+  "top3": {
+   "maleta": [
+    "C10"
+   ],
+   "dermatólogo": [],
+   "gastro": [],
+   "ahorros de mi familia": [
+    "N11"
+   ],
+   "lámpara": [
+    "C1",
+    "N13",
+    "C8"
+   ],
+   "plata que me deben": [
+    "C9"
+   ],
+   "la obra del depa": [
+    "N13",
+    "C1"
+   ],
+   "mascota": [
+    "C9"
+   ],
+   "calor en la casa": [
+    "N12"
+   ],
+   "regalo": [],
+   "horario del cine": [],
+   "declaración de impuestos": [],
+   "fiesta del colegio": [],
+   "zapatillas nuevas": [],
+   "pronóstico del tiempo": [],
+   "equipaje": [],
+   "doctor": [],
+   "deuda": [
+    "C1",
+    "C2",
+    "C3"
+   ],
+   "pintura": [],
+   "gato": [
+    "C8"
+   ],
+   "ventilador": [],
+   "luz de la sala": [
+    "N12",
+    "C1"
+   ],
+   "obsequio para alguien": [],
+   "plata de mis parientes": [],
+   "metas laborales": [],
+   "receta de ceviche": [],
+   "partido de fútbol": [],
+   "contraseña del wifi": [],
+   "clases de guitarra": [],
+   "cambiar las llantas": []
+  }
+ },
+ "e5": {
+  "memory_mib": {
+   "imports": 77,
+   "loaded": 819,
+   "indexed": 826,
+   "after_queries": 826,
+   "peak": 903
+  },
+  "load_s": 2.37,
+  "cold_s": 2.38,
+  "max_query_ms": 6.6,
+  "floor": 0.838,
+  "model_no_cutoff": {
+   "tuning": 7,
+   "tuning_null": 0,
+   "held": 8,
+   "held_null": 0
+  },
+  "model_cutoff": {
+   "tuning": 5,
+   "tuning_null": 5,
+   "held": 5,
+   "held_null": 3
+  },
+  "combined": {
+   "tuning": 5,
+   "tuning_null": 5,
+   "held": 5,
+   "held_null": 3
+  },
+  "top3": {
+   "maleta": [
+    "C10"
+   ],
+   "dermatólogo": [
+    "N13",
+    "C1",
+    "N15"
+   ],
+   "gastro": [],
+   "ahorros de mi familia": [
+    "N11"
+   ],
+   "lámpara": [
+    "C1",
+    "N13",
+    "C8"
+   ],
+   "plata que me deben": [
+    "C9",
+    "C2",
+    "C8"
+   ],
+   "la obra del depa": [
+    "N13",
+    "C1"
+   ],
+   "mascota": [
+    "C9"
+   ],
+   "calor en la casa": [
+    "N12",
+    "N15"
+   ],
+   "regalo": [
+    "C10"
+   ],
+   "horario del cine": [],
+   "declaración de impuestos": [],
+   "fiesta del colegio": [],
+   "zapatillas nuevas": [],
+   "pronóstico del tiempo": [],
+   "equipaje": [
+    "C10"
+   ],
+   "doctor": [],
+   "deuda": [
+    "C1",
+    "C2",
+    "C3"
+   ],
+   "pintura": [
+    "N13"
+   ],
+   "gato": [
+    "C8"
+   ],
+   "ventilador": [
+    "N15"
+   ],
+   "luz de la sala": [
+    "N12",
+    "C1"
+   ],
+   "obsequio para alguien": [
+    "C2",
+    "N12",
+    "N13"
+   ],
+   "plata de mis parientes": [],
+   "metas laborales": [
+    "C5"
+   ],
+   "receta de ceviche": [
+    "N13"
+   ],
+   "partido de fútbol": [],
+   "contraseña del wifi": [],
+   "clases de guitarra": [],
+   "cambiar las llantas": [
+    "N13"
+   ]
+  }
+ },
+ "e5-low": {
+  "memory_mib": {
+   "imports": 77,
+   "loaded": 819,
+   "indexed": 820,
+   "after_queries": 821,
+   "peak": 903
+  },
+  "load_s": 2.27,
+  "cold_s": 2.28,
+  "max_query_ms": 6.2,
+  "floor": 0.838,
+  "model_no_cutoff": {
+   "tuning": 7,
+   "tuning_null": 0,
+   "held": 8,
+   "held_null": 0
+  },
+  "model_cutoff": {
+   "tuning": 5,
+   "tuning_null": 5,
+   "held": 5,
+   "held_null": 3
+  },
+  "combined": {
+   "tuning": 5,
+   "tuning_null": 5,
+   "held": 5,
+   "held_null": 3
+  },
+  "top3": {
+   "maleta": [
+    "C10"
+   ],
+   "dermatólogo": [
+    "N13",
+    "C1",
+    "N15"
+   ],
+   "gastro": [],
+   "ahorros de mi familia": [
+    "N11"
+   ],
+   "lámpara": [
+    "C1",
+    "N13",
+    "C8"
+   ],
+   "plata que me deben": [
+    "C9",
+    "C2",
+    "C8"
+   ],
+   "la obra del depa": [
+    "N13",
+    "C1"
+   ],
+   "mascota": [
+    "C9"
+   ],
+   "calor en la casa": [
+    "N12",
+    "N15"
+   ],
+   "regalo": [
+    "C10"
+   ],
+   "horario del cine": [],
+   "declaración de impuestos": [],
+   "fiesta del colegio": [],
+   "zapatillas nuevas": [],
+   "pronóstico del tiempo": [],
+   "equipaje": [
+    "C10"
+   ],
+   "doctor": [],
+   "deuda": [
+    "C1",
+    "C2",
+    "C3"
+   ],
+   "pintura": [
+    "N13"
+   ],
+   "gato": [
+    "C8"
+   ],
+   "ventilador": [
+    "N15"
+   ],
+   "luz de la sala": [
+    "N12",
+    "C1"
+   ],
+   "obsequio para alguien": [
+    "C2",
+    "N12",
+    "N13"
+   ],
+   "plata de mis parientes": [],
+   "metas laborales": [
+    "C5"
+   ],
+   "receta de ceviche": [
+    "N13"
+   ],
+   "partido de fútbol": [],
+   "contraseña del wifi": [],
+   "clases de guitarra": [],
+   "cambiar las llantas": [
+    "N13"
+   ]
+  }
+ },
+ "e5-int8": {
+  "memory_mib": {
+   "imports": 77,
+   "loaded": 511,
+   "indexed": 517,
+   "after_queries": 517,
+   "peak": 527
+  },
+  "load_s": 27.28,
+  "cold_s": 27.29,
+  "max_query_ms": 4.5,
+  "floor": 0.8409,
+  "model_no_cutoff": {
+   "tuning": 7,
+   "tuning_null": 0,
+   "held": 8,
+   "held_null": 0
+  },
+  "model_cutoff": {
+   "tuning": 4,
+   "tuning_null": 5,
+   "held": 5,
+   "held_null": 4
+  },
+  "combined": {
+   "tuning": 5,
+   "tuning_null": 5,
+   "held": 5,
+   "held_null": 4
+  },
+  "top3": {
+   "maleta": [
+    "C10"
+   ],
+   "dermatólogo": [
+    "N13",
+    "C1"
+   ],
+   "gastro": [],
+   "ahorros de mi familia": [
+    "N11"
+   ],
+   "lámpara": [
+    "C1",
+    "N13",
+    "C8"
+   ],
+   "plata que me deben": [
+    "C9",
+    "C2",
+    "C8"
+   ],
+   "la obra del depa": [
+    "N13",
+    "C1"
+   ],
+   "mascota": [
+    "C9"
+   ],
+   "calor en la casa": [
+    "N12",
+    "N15"
+   ],
+   "regalo": [],
+   "horario del cine": [],
+   "declaración de impuestos": [],
+   "fiesta del colegio": [],
+   "zapatillas nuevas": [],
+   "pronóstico del tiempo": [],
+   "equipaje": [
+    "C10"
+   ],
+   "doctor": [],
+   "deuda": [
+    "C1",
+    "C2",
+    "C3"
+   ],
+   "pintura": [
+    "N13"
+   ],
+   "gato": [
+    "C8"
+   ],
+   "ventilador": [
+    "N15"
+   ],
+   "luz de la sala": [
+    "N12",
+    "C1"
+   ],
+   "obsequio para alguien": [
+    "C2",
+    "N12",
+    "C9"
+   ],
+   "plata de mis parientes": [],
+   "metas laborales": [
+    "C5"
+   ],
+   "receta de ceviche": [],
+   "partido de fútbol": [],
+   "contraseña del wifi": [],
+   "clases de guitarra": [],
+   "cambiar las llantas": [
+    "N13"
+   ]
+  }
+ },
+ "e5-int8-low": {
+  "memory_mib": {
+   "imports": 77,
+   "loaded": 484,
+   "indexed": 486,
+   "after_queries": 486,
+   "peak": 500
+  },
+  "load_s": 1.45,
+  "cold_s": 1.45,
+  "max_query_ms": 3.7,
+  "floor": 0.8452,
+  "model_no_cutoff": {
+   "tuning": 7,
+   "tuning_null": 0,
+   "held": 8,
+   "held_null": 0
+  },
+  "model_cutoff": {
+   "tuning": 2,
+   "tuning_null": 5,
+   "held": 4,
+   "held_null": 5
+  },
+  "combined": {
+   "tuning": 5,
+   "tuning_null": 5,
+   "held": 4,
+   "held_null": 5
+  },
+  "top3": {
+   "maleta": [
+    "C10"
+   ],
+   "dermatólogo": [
+    "N13",
+    "C1"
+   ],
+   "gastro": [],
+   "ahorros de mi familia": [
+    "N11"
+   ],
+   "lámpara": [
+    "C1",
+    "N13",
+    "C8"
+   ],
+   "plata que me deben": [
+    "C9",
+    "C2",
+    "C8"
+   ],
+   "la obra del depa": [
+    "N13",
+    "C1"
+   ],
+   "mascota": [
+    "C9"
+   ],
+   "calor en la casa": [
+    "N12",
+    "N15"
+   ],
+   "regalo": [],
+   "horario del cine": [],
+   "declaración de impuestos": [],
+   "fiesta del colegio": [],
+   "zapatillas nuevas": [],
+   "pronóstico del tiempo": [],
+   "equipaje": [],
+   "doctor": [],
+   "deuda": [
+    "C1",
+    "C2",
+    "C3"
+   ],
+   "pintura": [
+    "N13"
+   ],
+   "gato": [
+    "C8"
+   ],
+   "ventilador": [
+    "N15"
+   ],
+   "luz de la sala": [
+    "N12",
+    "C1"
+   ],
+   "obsequio para alguien": [
+    "C2",
+    "N12",
+    "N13"
+   ],
+   "plata de mis parientes": [],
+   "metas laborales": [
+    "C5"
+   ],
+   "receta de ceviche": [],
+   "partido de fútbol": [],
+   "contraseña del wifi": [],
+   "clases de guitarra": [],
+   "cambiar las llantas": []
+  }
+ },
+ "minilm-int8": {
+  "memory_mib": {
+   "imports": 77,
+   "loaded": 531,
+   "indexed": 532,
+   "after_queries": 532,
+   "peak": 532
+  },
+  "load_s": 28.64,
+  "cold_s": 28.64,
+  "max_query_ms": 4.2,
+  "floor": 0.3494,
+  "model_no_cutoff": {
+   "tuning": 8,
+   "tuning_null": 0,
+   "held": 9,
+   "held_null": 0
+  },
+  "model_cutoff": {
+   "tuning": 7,
+   "tuning_null": 5,
+   "held": 8,
+   "held_null": 3
+  },
+  "combined": {
+   "tuning": 7,
+   "tuning_null": 5,
+   "held": 7,
+   "held_null": 3
+  },
+  "top3": {
+   "maleta": [
+    "C10"
+   ],
+   "dermatólogo": [
+    "N12",
+    "C1"
+   ],
+   "gastro": [
+    "N15"
+   ],
+   "ahorros de mi familia": [
+    "N11"
+   ],
+   "lámpara": [
+    "N13",
+    "C1",
+    "C8"
+   ],
+   "plata que me deben": [
+    "C9",
+    "C3",
+    "C2"
+   ],
+   "la obra del depa": [
+    "N13",
+    "C1",
+    "C6"
+   ],
+   "mascota": [
+    "C9",
+    "C8"
+   ],
+   "calor en la casa": [
+    "N12",
+    "N11",
+    "N15"
+   ],
+   "regalo": [
+    "C3",
+    "C2"
+   ],
+   "horario del cine": [],
+   "declaración de impuestos": [],
+   "fiesta del colegio": [],
+   "zapatillas nuevas": [],
+   "pronóstico del tiempo": [],
+   "equipaje": [
+    "C10"
+   ],
+   "doctor": [
+    "C1",
+    "N12"
+   ],
+   "deuda": [
+    "C1",
+    "C2",
+    "C3"
+   ],
+   "pintura": [
+    "N13"
+   ],
+   "gato": [
+    "C8"
+   ],
+   "ventilador": [
+    "N15"
+   ],
+   "luz de la sala": [
+    "N12",
+    "C1",
+    "N13"
+   ],
+   "obsequio para alguien": [
+    "C3",
+    "C2",
+    "C9"
+   ],
+   "plata de mis parientes": [
+    "N11",
+    "C2",
+    "C3"
+   ],
+   "metas laborales": [
+    "C5"
+   ],
+   "receta de ceviche": [
+    "C8"
+   ],
+   "partido de fútbol": [],
+   "contraseña del wifi": [],
+   "clases de guitarra": [],
+   "cambiar las llantas": [
+    "C6",
+    "N13"
+   ]
+  }
+ },
+ "minilm-int8-low": {
+  "memory_mib": {
+   "imports": 77,
+   "loaded": 483,
+   "indexed": 485,
+   "after_queries": 486,
+   "peak": 499
+  },
+  "load_s": 1.47,
+  "cold_s": 1.48,
+  "max_query_ms": 3.8,
+  "floor": 0.3915,
+  "model_no_cutoff": {
+   "tuning": 7,
+   "tuning_null": 0,
+   "held": 9,
+   "held_null": 0
+  },
+  "model_cutoff": {
+   "tuning": 6,
+   "tuning_null": 5,
+   "held": 8,
+   "held_null": 4
+  },
+  "combined": {
+   "tuning": 7,
+   "tuning_null": 5,
+   "held": 7,
+   "held_null": 4
+  },
+  "top3": {
+   "maleta": [
+    "C10"
+   ],
+   "dermatólogo": [
+    "N12"
+   ],
+   "gastro": [
+    "N15"
+   ],
+   "ahorros de mi familia": [
+    "N11"
+   ],
+   "lámpara": [
+    "N13",
+    "C1",
+    "C8"
+   ],
+   "plata que me deben": [
+    "C9",
+    "C3",
+    "C2"
+   ],
+   "la obra del depa": [
+    "N13",
+    "C1",
+    "C6"
+   ],
+   "mascota": [
+    "C9",
+    "C8"
+   ],
+   "calor en la casa": [
+    "N12",
+    "N11",
+    "N15"
+   ],
+   "regalo": [
+    "C3"
+   ],
+   "horario del cine": [],
+   "declaración de impuestos": [],
+   "fiesta del colegio": [],
+   "zapatillas nuevas": [],
+   "pronóstico del tiempo": [],
+   "equipaje": [
+    "C10"
+   ],
+   "doctor": [
+    "C1"
+   ],
+   "deuda": [
+    "C1",
+    "C2",
+    "C3"
+   ],
+   "pintura": [
+    "N13"
+   ],
+   "gato": [
+    "C8"
+   ],
+   "ventilador": [
+    "N15"
+   ],
+   "luz de la sala": [
+    "N12",
+    "C1",
+    "N13"
+   ],
+   "obsequio para alguien": [
+    "C3",
+    "C2",
+    "C8"
+   ],
+   "plata de mis parientes": [
+    "N11",
+    "C2",
+    "C3"
+   ],
+   "metas laborales": [
+    "C5"
+   ],
+   "receta de ceviche": [],
+   "partido de fútbol": [],
+   "contraseña del wifi": [],
+   "clases de guitarra": [],
+   "cambiar las llantas": [
+    "C6"
+   ]
+  }
+ }
+}
