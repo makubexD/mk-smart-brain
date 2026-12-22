@@ -23,6 +23,7 @@ Taken by the owner on 2026-12-22. Where they differ from `research/`, these win.
 | Sleep, work and free hours are easy to set; holiday and leave modes; national holidays of Peru preloaded | - |
 | The user sends messages to contacts with one tap | ADR-14 (already recorded) |
 | Everything the bot or app says to its users is in Spanish; code is in English | - |
+| Ignored reminders back off by default: the item's pace on day one, then daily, and on day 8 it asks keep, reschedule or drop. Each item can instead never give up, or escalate. Silent during sleep; only done or cancel closes (Q2) | - |
 | One kind of item, with optional money, person, repeat and proof, addable at any time; money still goes to its own append-only ledger (Q1) | The separate `kind` choice at entry in `05-domain-model.md` |
 
 Still valid from the research: Python, PostgreSQL, per-user row-level security, append-only ledger, database ticker
@@ -38,7 +39,7 @@ Ready: the spec can be written now. Blocked: it needs the answer named (section 
 | `items` | The things kept: states, people, categories, groups, links | accounts | Ready |
 | `ledger` | Money owed, owing, held for someone, advances | items | Ready; held money and advances to be designed in its spec |
 | `availability` | Sleep, work, free hours, holidays, leave | accounts | Ready, proposed defaults to confirm |
-| `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Engine ready; nag rules blocked: Q2 |
+| `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Ready |
 | `delivery` | Outbox, retries, channel adapters | follow-up | Ready |
 | `telegram` | Commands, buttons, settings | delivery, items, ledger | After the modules above |
 | `whatsapp` | Official Cloud API, templates, cost control | telegram | Blocked: Q5 |
@@ -85,11 +86,10 @@ The owner's 17 example messages, anonymised. Every one must be handled.
 
 ## 6. Open questions, in the order to answer them
 
-Q1 is answered (section 2).
+Q1 and Q2 are answered (section 2).
 
 | Q | Question | Blocks |
 |---|---|---|
-| Q2 | When a nag is ignored: how often, for how long, and what stops it? | follow-up |
 | Q3 | What counts as proof, and is it ever required to close something? | proof |
 | Q4 | How is something marked private before any AI reads it? | capture, search |
 | Q5 | Which phone number and business account will WhatsApp use, and what monthly cost is acceptable? | whatsapp |
