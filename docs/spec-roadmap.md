@@ -1,0 +1,107 @@
+# Spec roadmap (capability map)
+
+Status: **proposed, waiting for the owner's approval**. No module spec is written until the map is approved.
+Each module gets its own spec, `docs/spec-<id>.md`, then its own plan.
+
+## 1. Product
+
+A second brain used mainly from a phone. Anything can be dropped in: dates, birthdays, bills, tasks with or without a
+deadline, money owed either way. It keeps reminding until the thing is done, accepts proof, finds things from a vague
+word, and infers categories that the user can edit.
+
+## 2. Decisions this map builds on
+
+Taken by the owner on 2026-12-22. Where they differ from `research/`, these win.
+
+| Decision | Replaces |
+|---|---|
+| The product is a general second brain; money is one capability | Debt and obligation framing in the research |
+| Telegram first, WhatsApp right after; ask Meta about the lending rule meanwhile | `09-roadmap.md` (WhatsApp last), the open decision in `HANDOFF.md` |
+| Mixed approach: AI only where needed, private items never sent to AI, everything also works by command, button, API and tool | ADR-03 (open) |
+| DeepSeek is the application's main AI provider | ADR-03 (open) |
+| The same data is visible from WhatsApp and Telegram | - |
+| Sleep, work and free hours are easy to set; holiday and leave modes; national holidays of Peru preloaded | - |
+| The user sends messages to contacts with one tap | ADR-14 (already recorded) |
+
+Still valid from the research: Python, PostgreSQL, per-user row-level security, append-only ledger, database ticker
+with an outbox, no unofficial WhatsApp library.
+
+## 3. Modules
+
+Ready: the spec can be written now. Blocked: it needs the answer named (section 6).
+
+| Module id | Responsibility | Depends on | Spec status |
+|---|---|---|---|
+| `accounts` | Users, linked chat identities, isolation | - | Ready |
+| `items` | The things kept: states, people, categories, groups, links | accounts | Blocked: Q1 |
+| `ledger` | Money owed, owing, held for someone, advances | items | Loans ready; held money and advances after Q1 |
+| `availability` | Sleep, work, free hours, holidays, leave | accounts | Ready, proposed defaults to confirm |
+| `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Engine ready; nag rules blocked: Q2 |
+| `delivery` | Outbox, retries, channel adapters | follow-up | Ready |
+| `telegram` | Commands, buttons, settings | delivery, items, ledger | After the modules above |
+| `whatsapp` | Official Cloud API, templates, cost control | telegram | Blocked: Q5 |
+| `proof` | Photos and files that show something was done | items | Blocked: Q3 |
+| `search` | Find from a vague word | items | Blocked: Q4 |
+| `capture` | Free text to items: rules first, then AI | items, search | Blocked: Q4 |
+| `screens` | PWA or native app | items, ledger, search | Blocked: Q6 |
+| `operations` | Hosting, backups, export | accounts | Blocked: Q7 |
+
+## 4. Build order
+
+| Release | Modules | You can then |
+|---|---|---|
+| R1 | accounts, items, ledger, availability, follow-up, delivery, telegram | Enter things with commands and buttons and be reminded until done; no AI |
+| R2 | whatsapp | Get and answer reminders on WhatsApp |
+| R3 | search, capture, proof | Write in plain Spanish, find by a vague word, attach proof |
+| R4 | screens | See and edit everything on a screen |
+
+`operations` starts with R1: backups are needed as soon as real data goes in.
+
+## 5. Acceptance set
+
+The owner's 17 example messages, anonymised. Every one must be handled.
+
+| # | Example | Needs | Module |
+|---|---|---|---|
+| 1 | Call a clinic in late January for a February specialist appointment | Reminder date before the event date | items, follow-up |
+| 2 | Finish company invoices before year end; remind in free time | Free-time timing | availability |
+| 3 | Pay a friend a sum in dollars before a date; remind from payday | Start reminding on a date | ledger, follow-up |
+| 4 | After being paid, send money to a relative from a named account | Trigger on an event | follow-up |
+| 5 | Remind 5 days before a trip to get a suitcase that someone owes | Non-money thing owed | items |
+| 6 | Money kept for a relative; answer how much on request | Money held for someone | ledger |
+| 7 | Go with a partner to the insurer in early January | Loose date window | items |
+| 8 | Buy flowers every 15 days | Recurrence | follow-up |
+| 9 | Remind a contact to review colours for a renovation | Project grouping; user taps send | items, delivery |
+| 10 | Record an advance paid on the renovation | Advance on a project | ledger |
+| 11 | Fix a lamp; remind hourly, never during sleep | Hourly cadence, quiet hours | follow-up, availability |
+| 12 | Someone owes money, due by month end | Receivable | ledger |
+| 13 | Review work objectives, remind daily | Daily cadence | follow-up |
+| 14 | Write to a parent at least every 2-3 days | Interval counted from last done | follow-up |
+| 15 | Pet care this week is mine, next week the partner's | Alternating turn | follow-up |
+| 16 | Buy pet supplies as soon as possible | Urgent, no date | items, follow-up |
+| 17 | Ask a contact for the result of a study | Waiting for an answer | items, delivery |
+
+## 6. Open questions, in the order to answer them
+
+| Q | Question | Blocks |
+|---|---|---|
+| Q1 | Is everything one item with optional money, person, repeat and proof, or are money records a separate kind? | items, ledger |
+| Q2 | When a nag is ignored: how often, for how long, and what stops it? | follow-up |
+| Q3 | What counts as proof, and is it ever required to close something? | proof |
+| Q4 | How is something marked private before any AI reads it? | capture, search |
+| Q5 | Which phone number and business account will WhatsApp use, and what monthly cost is acceptable? | whatsapp |
+| Q6 | Is chat enough, or are screens needed (PWA or native)? | screens |
+| Q7 | Where does it run, and who else uses it at the start? | operations |
+
+## 7. Challenges
+
+1. **Nagging on WhatsApp costs money.** Outside the 24-hour window after your last message, each reminder needs an
+   approved template and is charged. An hourly nag suits Telegram (free); WhatsApp needs a slower cadence or a digest.
+2. **Meta bans general AI assistants** on the Business Platform. A second brain you talk to is close to that line, so AI
+   must stay incidental there, and Meta decides.
+3. **R1 without AI means typing commands.** Your examples are plain sentences. If commands feel like work, you will stop
+   entering things. Moving `capture` before `whatsapp` is the alternative.
+4. **Private and searchable conflict.** Private items can only be searched locally (word and fuzzy match, or a local
+   model not yet measured). DeepSeek is not zero-retention.
+5. **Public multi-user can wait.** Keep the isolation (already tested); leave public signup out until you and a few
+   friends use it daily.
