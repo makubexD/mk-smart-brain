@@ -40,7 +40,7 @@ Ready: the spec can be written now.
 
 | Module id | Responsibility | Depends on | Spec status |
 |---|---|---|---|
-| `accounts` | Users, linked chat identities, isolation | - | Draft: `spec-accounts.md`, P1 to P6 open |
+| `accounts` | Users, linked chat identities, isolation | - | Draft: `spec-accounts.md`, P2 to P6 open |
 | `items` | The things kept: states, people, categories, groups, links | accounts | Ready |
 | `ledger` | Money owed, owing, held for someone, advances | items | Ready; held money and advances to be designed in its spec |
 | `availability` | Sleep, work, free hours, holidays, leave | accounts | Ready, proposed defaults to confirm |
@@ -93,7 +93,7 @@ The owner's 17 example messages, anonymised. Every one must be handled.
 
 Q1 to Q7 are answered (section 2). Still open, none blocks a spec:
 
-- Who uses it at the start. Assumed: the owner first, a few friends later.
+- When friends are added. R1 is the owner only (2026-12-22); invites come later.
 - A separate WhatsApp number, needed by R2.
 - A public address for the home machine (tunnel and possibly a domain), needed by R2 for WhatsApp.
 
