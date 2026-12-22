@@ -56,17 +56,25 @@ From ADR-13, tested in `spikes/tenancy/`.
 | `resolver` | no login; `BYPASSRLS`; owns the functions in point 5 and has only the grants they need |
 | `backup` | read everything, write nothing; `BYPASSRLS` |
 
-5. Before a user is known, three narrow `SECURITY DEFINER` functions with a fixed `search_path` are the only way in:
+5. Before a user is known, and for changes `app` must not make directly, narrow `SECURITY DEFINER` functions with a
+   fixed `search_path` are the only way:
 
 | Function | Returns |
 |---|---|
 | `resolve_identity(channel, external_id)` | `user_id` of an active user, or nothing |
 | `redeem_invite(code, channel, external_id, name)` | new `user_id`, or nothing |
 | `redeem_link(code, channel, external_id)` | `user_id`, or nothing |
+| `create_code(kind)` | a new code for the current user; `invite` only if `is_admin` |
+| `unlink_identity(channel)` | removes the current user's identity, unless it is the last one |
 
-   They belong to `resolver`, not `owner` as ADR-13 says: with RLS forced, a function owned by `owner` sees no rows.
+   They belong to `resolver`, not `owner`: with RLS forced, a function owned by `owner` sees no rows.
    Only `app` may execute them.
 6. Views use `security_invoker`. Trigger functions have a fixed `search_path`.
+7. RLS lets a user write their own row, so grants limit what `app` can change: on `app_user` only
+   `UPDATE (display_name, timezone)`; on `user_identity` and `link_code` no insert, update or delete. Setting
+   `blocked_at` is the one exception: `UPDATE (blocked_at)` on `user_identity`.
+8. A migration that changes data lifts forced RLS (`NO FORCE`) inside its own transaction and restores it,
+   or it would silently update no rows.
 
 Still open from Phase 0, for their modules to close: the spike's follow-up tables have no `user_id`, `ticker` writes
 are untested (`follow-up`, `delivery`), and `app` can edit `status`, `currency` and `kind` of an item (`items`,
@@ -154,6 +162,8 @@ Each is an automated test against a real PostgreSQL. The first five extend `spik
 | A13 | a user with one channel | unlinking it is refused |
 | A14 | the same Telegram update twice | one effect |
 | A15 | `ticker` | reads identities and time zones; cannot write them |
+| A16 | `app`, as any user | setting `is_admin` or `status` fails |
+| A17 | `app`, as any user | a direct insert or delete on `user_identity` or `link_code` fails |
 
 The rate limit for A10 keeps sender ids in memory only.
 
