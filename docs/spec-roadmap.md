@@ -22,6 +22,7 @@ Taken by the owner on 2026-12-22. Where they differ from `research/`, these win.
 | The same data is visible from WhatsApp and Telegram | - |
 | Sleep, work and free hours are easy to set; holiday and leave modes; national holidays of Peru preloaded | - |
 | The user sends messages to contacts with one tap | ADR-14 (already recorded) |
+| One kind of item, with optional money, person, repeat and proof, addable at any time; money still goes to its own append-only ledger (Q1) | The separate `kind` choice at entry in `05-domain-model.md` |
 
 Still valid from the research: Python, PostgreSQL, per-user row-level security, append-only ledger, database ticker
 with an outbox, no unofficial WhatsApp library.
@@ -33,8 +34,8 @@ Ready: the spec can be written now. Blocked: it needs the answer named (section 
 | Module id | Responsibility | Depends on | Spec status |
 |---|---|---|---|
 | `accounts` | Users, linked chat identities, isolation | - | Ready |
-| `items` | The things kept: states, people, categories, groups, links | accounts | Blocked: Q1 |
-| `ledger` | Money owed, owing, held for someone, advances | items | Loans ready; held money and advances after Q1 |
+| `items` | The things kept: states, people, categories, groups, links | accounts | Ready |
+| `ledger` | Money owed, owing, held for someone, advances | items | Ready; held money and advances to be designed in its spec |
 | `availability` | Sleep, work, free hours, holidays, leave | accounts | Ready, proposed defaults to confirm |
 | `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Engine ready; nag rules blocked: Q2 |
 | `delivery` | Outbox, retries, channel adapters | follow-up | Ready |
@@ -83,9 +84,10 @@ The owner's 17 example messages, anonymised. Every one must be handled.
 
 ## 6. Open questions, in the order to answer them
 
+Q1 is answered (section 2).
+
 | Q | Question | Blocks |
 |---|---|---|
-| Q1 | Is everything one item with optional money, person, repeat and proof, or are money records a separate kind? | items, ledger |
 | Q2 | When a nag is ignored: how often, for how long, and what stops it? | follow-up |
 | Q3 | What counts as proof, and is it ever required to close something? | proof |
 | Q4 | How is something marked private before any AI reads it? | capture, search |
