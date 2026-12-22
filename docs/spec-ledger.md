@@ -1,7 +1,7 @@
 # Spec: ledger
 
-Module `ledger` of `docs/spec-roadmap.md`, release R1. Status: **draft**. L1 is decided; the other answers in section 10
-are proposed, and the sections above are written as if they are accepted.
+Module `ledger` of `docs/spec-roadmap.md`, release R1. Status: **draft**. L1 and L2 are decided; the other answers in section
+10 are proposed, and the sections above are written as if they are accepted.
 
 ## 1. Scope
 
@@ -60,7 +60,7 @@ the balance, shown only when a total was given.
 
 ## 4. Closing and reopening
 
-For `owe`, `owed` and `held` items that do not repeat:
+For `owe`, `owed` and `held` items that do not repeat. The first two rows are for `owe` and `owed` only:
 
 | When | Effect |
 |---|---|
@@ -76,6 +76,9 @@ For `owe`, `owed` and `held` items that do not repeat:
 - An item closed by hand is not reopened or completed again by an entry.
 - A dropped item takes no entries until it is reopened.
 - `advance` never closes by itself. The user taps done when the work or thing is delivered.
+- `held` never closes by itself: at zero it stays `open` as a running account, and the user closes it with «Cerrar»
+  (done). There is one open `held` item per `counterparty` and currency, and a later deposit is a new `principal` on
+  it.
 - The completion's `request_key` is `ledger:` plus the entry's. This links the two, without a column on the
   append-only entry, and keeps a retried entry to one completion.
 
@@ -126,6 +129,7 @@ This closes, for money, the open point in `spec-accounts.md` section 3 about `ap
 | Module | Contract |
 |---|---|
 | `items` | Done, or undo, on a money item goes through `ledger` when section 4 says so |
+| `telegram` | `held` items are listed under «Guardado», apart from pending things |
 | `follow-up` | Says whether an item repeats and which occurrence a payment closes. Refuses to make an item with a live `principal` repeat. A `held` or `advance` item with no date is not reminded |
 | `capture` | Calls set money and record entry. AI never records an entry without the user's tap |
 | `proof` | A file belongs to one `ledger_entry` and can be added later |
@@ -162,6 +166,7 @@ Automated, against a real PostgreSQL. The new tables also pass `accounts` A1 to 
 | M19 | two open debts to one person, same currency | a payment by person asks which |
 | M20 | `complete_item` called on a debt with a balance | refused |
 | M21 | `reopen_item` called on the completion of a live settling payment | refused |
+| M22 | held money returned in full, then a new deposit | the same item, `open` throughout |
 
 Shape check against the roadmap's examples (invented amounts):
 
@@ -184,7 +189,7 @@ Shape check against the roadmap's examples (invented amounts):
 | # | Question | Proposed |
 |---|---|---|
 | L1 | What must an advance answer: how much was given, how much is left, was it delivered? | **Decided 2026-12-22:** all three: the sum, an optional agreed total, and done when delivered |
-| L2 | Money held: more deposits later, and what at zero? | Deposits add up; returning all of it closes the item with undo; no reminders without a date |
+| L2 | Money held: more deposits later, and what at zero? | **Decided 2026-12-22:** deposits add up on one item; at zero it stays open until the user closes it; no reminders without a date |
 | L3 | Undo right after the last payment closed a debt | Removes that payment, not only the close |
 | L4 | Bills that repeat | No balance; each payment closes one occurrence |
 | L5 | Done or drop while money is still owed | Ask what happens to the money, or do not close. Never close silently |
