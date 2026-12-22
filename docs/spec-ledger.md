@@ -30,7 +30,6 @@ replaced by `item`.
 | | `occurred_on` | `date`, may be in the past |
 | | `recorded_at` | |
 | | `reverses_entry_id` | set on a `reversal`, only there; an entry is reversed at most once |
-| | `completion_id` | the completion this entry caused, if any |
 | | `request_key` | unique per user |
 
 - **An item has money** exactly when it has a `money` record. The amount is **missing** when there is no live entry.
@@ -65,18 +64,20 @@ For `owe`, `owed` and `held` items that do not repeat:
 
 | When | Effect |
 |---|---|
-| an entry leaves the balance at zero, with a live `principal` | `complete_item`; the entry keeps the `completion_id`; a notice with undo (I1) |
+| an entry leaves the balance at zero, with a live `principal` | the entry is written, then `complete_item`; a notice with undo (I1) |
 | an entry leaves the balance above zero on an item closed that way | that completion is undone with `reopen_item` |
 | reversals leave no live entry | the item stays `open` with the amount missing; never shown as paid |
 | the user taps undo on a completion that an entry caused | the entry is reversed, which reopens the item |
-| the user taps done while there is a balance | ask: record the rest as paid, forgive it (`write_off`, not `held`), or cancel |
+| the user taps done while there is a balance | ask: record the rest as paid, forgive it (`write_off`, not `held`), or «no cerrar» |
 | done while the amount is missing | closes as any item, no entry |
+| the user taps drop while there is a balance | ask: forgive it (not `held`), drop it anyway, or «no cerrar» |
 | drop | the entries stay; the item leaves the totals; undo brings both back |
 
 - An item closed by hand is not reopened or completed again by an entry.
 - A dropped item takes no entries until it is reopened.
 - `advance` never closes by itself. The user taps done when the work or thing is delivered.
-- The completion's `request_key` is `ledger:` plus the entry's, so a retried entry stays one completion.
+- The completion's `request_key` is `ledger:` plus the entry's. This links the two, without a column on the
+  append-only entry, and keeps a retried entry to one completion.
 
 **Repeating items** (a monthly bill) have no running balance. Each payment is one `repayment` that completes that
 occurrence, and reversing it undoes that completion. `usual_amount` prefills it; it is not summed in totals. No
@@ -97,9 +98,9 @@ Each is reachable by command, button, API and tool.
 | totals | open items by direction and currency; items with a missing amount are listed, not summed |
 | closed without proof | entries with no file, once `proof` exists |
 
-- **Direction and currency** can change only while there is no live entry. A wrong currency is fixed in one step: the
-  entry is reversed, the currency set and the entry written again, in one transaction. This does not close or reopen
-  the item.
+- **Direction and currency** can change only while there is no live entry. When the only live entry is one
+  `principal`, a wrong currency is fixed in one step: it is reversed, the currency set and it is written again, in one
+  transaction. Otherwise the user reverses the entries first.
 - **Payment by person** («le pagué 200 a Juan»). The verb gives the direction. Exactly one open money item with that
   `counterparty`, direction and currency (if said) gets the entry. Several: ask which. None: say so and offer to create
   one. An entry understood from free text is recorded only after the user confirms.
@@ -113,6 +114,10 @@ Each is reachable by command, button, API and tool.
   `owner`, so forced RLS still applies; fixed `search_path` with `pg_temp` last; `TEMP` revoked from `PUBLIC`.
 - A trigger refuses `UPDATE` and `DELETE` on `ledger_entry` for every role.
 - The functions require `read committed` and refuse other isolation levels.
+- Section 4 also holds against direct calls to the `items` functions:
+  - `complete_item` refuses a non-repeating `owe`, `owed` or `held` item with a balance above zero.
+  - `reopen_item` refuses a `ledger:` completion while its entry is live, unless the item has a balance above zero.
+    Such an undo goes through `reverse_entry`.
 
 This closes, for money, the open point in `spec-accounts.md` section 3 about `app` editing `currency` and `kind`.
 
@@ -121,7 +126,7 @@ This closes, for money, the open point in `spec-accounts.md` section 3 about `ap
 | Module | Contract |
 |---|---|
 | `items` | Done, or undo, on a money item goes through `ledger` when section 4 says so |
-| `follow-up` | A `held` or `advance` item with no date is not reminded |
+| `follow-up` | Says whether an item repeats and which occurrence a payment closes. Refuses to make an item with a live `principal` repeat. A `held` or `advance` item with no date is not reminded |
 | `capture` | Calls set money and record entry. AI never records an entry without the user's tap |
 | `proof` | A file belongs to one `ledger_entry` and can be added later |
 | `operations` | Export leaves a locked item's money and entries out unless asked |
@@ -155,6 +160,8 @@ Automated, against a real PostgreSQL. The new tables also pass `accounts` A1 to 
 | M17 | an advance with a total, paid in full | the rest is zero, still `open` |
 | M18 | a dropped item | not in totals, refuses entries |
 | M19 | two open debts to one person, same currency | a payment by person asks which |
+| M20 | `complete_item` called on a debt with a balance | refused |
+| M21 | `reopen_item` called on the completion of a live settling payment | refused |
 
 Shape check against the roadmap's examples (invented amounts):
 
@@ -180,6 +187,6 @@ Shape check against the roadmap's examples (invented amounts):
 | L2 | Money held: more deposits later, and what at zero? | Deposits add up; returning all of it closes the item with undo; no reminders without a date |
 | L3 | Undo right after the last payment closed a debt | Removes that payment, not only the close |
 | L4 | Bills that repeat | No balance; each payment closes one occurrence |
-| L5 | Done while money is still owed | Ask: paid, forgiven or cancel. Never close silently |
+| L5 | Done or drop while money is still owed | Ask what happens to the money, or do not close. Never close silently |
 | L6 | Currency when none is said | Soles (PEN), shown in the reply with one tap to change it |
 | L7 | A named account to pay from | Kept as text in the note; no accounts or their balances |
