@@ -71,9 +71,10 @@ Next, in order:
 
 1. Measure the two decisions above: `dateparser` against Duckling on C1-C10; PostgreSQL search against a small
    multilingual embedding model in pgvector on S.
-2. Run, one stack at a time, every first-pass project that touches an area, plus one or two new candidates per area
-   found by a short search. Re-run Vikunja, Donetick and tududi for the new probes only. Give each a run or skip line.
-   AI-dependent projects get no API key (`spikes/ai/fake_backend.py` or a small local model).
+2. **Do not start the projects** (owner, 2026-12-22, replaces the earlier "run each one"). Read docs and source code
+   for every first-pass project that touches an area, plus one or two new candidates per area. Answer the probes from
+   the code, mark the evidence level, and give each project a verdict line. If a likely "take" cannot be settled from
+   code, ask the owner before starting that one app.
 3. Read public docs for closed apps (Todoist, Due, Habitica, Obsidian core). Doc reading may go to subagents.
 4. Write `notebook/12-*.md` with the raw results and a take/skip table; put only the takes into
    `docs/spec-roadmap.md`. A finding against Q1-Q7 goes to the owner as a challenge, not a silent edit.
