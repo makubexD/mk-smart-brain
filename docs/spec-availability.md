@@ -1,7 +1,7 @@
 # Spec: availability
 
-Module `availability` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 9 lists the decisions (D1 to
-D7); D7 is still to confirm, and the text below assumes the proposed answer to each.
+Module `availability` of `docs/spec-roadmap.md`, release R1. Status: **written**. Section 9 records the decisions taken on
+2026-12-22.
 
 ## 1. Scope
 
@@ -160,6 +160,9 @@ stored data and the holiday file, which the process that runs the ticker loads; 
 
 - Schedules and trips are never sent to AI. Logs carry `user_id` and ids, never trip names or notes.
 
+- `ticker` has `SELECT`, and nothing else, on `week_block`, `day_change`, `trip`, `item_availability` and
+  `user_setting` (D7).
+
 ## 7. Acceptance
 
 Automated, against a real PostgreSQL. The new tables also pass `accounts` A1 to A6. Preset week, zone `America/Lima`,
@@ -185,6 +188,7 @@ invented holiday rows.
 | V16 | user B's item | user A cannot set its moment |
 | V17 | a `free` item on a working day at 13:00, urgent and not | allowed, not allowed |
 | V18 | `lunch_is_personal` on, `urgent_at_lunch` off | both allowed at 13:00 |
+| V19 | `ticker` | reads these tables for every user; cannot write them |
 
 Shape check against the roadmap's examples:
 
@@ -205,15 +209,15 @@ Shape check against the roadmap's examples:
 
 ## 9. Decisions
 
-Already decided by the owner on 2026-12-22: easy setup, leave and holiday modes, national holidays preloaded, trip
+Taken by the owner on 2026-12-22. Before this spec: easy setup, leave and holiday modes, national holidays preloaded, trip
 review, silence during sleep, weekday lunch for calls that need office hours.
 
-| # | Question | Proposed, or decided |
+| # | Question | Decision |
 |---|---|---|
-| D1 | Which items speak during work? | **Decided 2026-12-22:** `work` items, `office` ones at lunch, and urgent ones at lunch. Both lunch rules are settings |
-| D2 | A clock time you gave falls in sleep | **Decided 2026-12-22:** send it then, once. An exception to Q2's "silent during sleep" |
-| D3 | What is stored? | **Decided 2026-12-22:** sleep, work and lunch only; free time is the rest |
-| D4 | What does leave or a holiday change? | **Decided 2026-12-22:** the day behaves like a weekend; nothing else pauses |
-| D5 | Trip: an item you never marked | **Decided 2026-12-22:** carries on; your correction is remembered per item |
-| D6 | Days the government declares non-working | **Decided 2026-12-22:** not preloaded; mark them as days off |
-| D7 | May `ticker` read these tables for all users? | Yes, read only |
+| D1 | Which items speak during work? | `work` items, `office` ones at lunch, and urgent ones at lunch. Both lunch rules are settings |
+| D2 | A clock time you gave falls in sleep | send it then, once. An exception to Q2's "silent during sleep" |
+| D3 | What is stored? | sleep, work and lunch only; free time is the rest |
+| D4 | What does leave or a holiday change? | the day behaves like a weekend; nothing else pauses |
+| D5 | Trip: an item you never marked | carries on; your correction is remembered per item |
+| D6 | Days the government declares non-working | not preloaded; mark them as days off |
+| D7 | May `ticker` read these tables for all users? | yes, read only, including the settings in `user_setting` |
