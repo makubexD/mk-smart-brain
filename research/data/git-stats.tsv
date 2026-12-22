@@ -1,0 +1,21 @@
+repo	head	first_commit	last_commit	commits_total	commits_6m	commits_12m	authors_total	authors_12m	authors_12m_ge10	tags	latest_tag	latest_tag_date	tags_12m	license_files	ci_workflows	dependabot_or_renovate	docker_files
+AFFiNE	168c75c38	2022-07-22	2026-12-20	11687	354	813	348	119	5	836	v0.27.5-beta.7	2026-12-20	161	LICENSE LICENSE-MIT 	11	.github/renovate.json 	.devcontainer/docker-compose.yml .docker/selfhost/compose.yml .github/deployment/node/Dockerfile .render/Dockerfile 
+AppFlowy-Cloud	c5bcfd33	2021-06-16	2026-09-11	2644	5	15	42	3	0	414	0.9.64	2025-07-04	0	LICENSE 	10		Dockerfile admin_frontend/Dockerfile docker-compose-ci.yml docker-compose-dev.yml 
+AppFlowy	8fcee27d9	2021-06-16	2026-10-28	7211	2	3	400	2	0	161	0.15.0	2026-10-28	30	LICENSE 	12		frontend/scripts/docker-buildfiles/Dockerfile frontend/scripts/docker-buildfiles/docker-compose.yml 
+OpenJarvis	7a012dd	2026-03-12	2026-12-22	1476	631	1476	172	172	17	438	v1.0.5.dev1474	2026-12-20	438	LICENSE 	14	.github/dependabot.yml 	deploy/docker/Dockerfile deploy/docker/Dockerfile.gpu deploy/docker/Dockerfile.gpu.rocm deploy/docker/Dockerfile.sandbox 
+OpenUltron	6edf1e4	2026-11-28	2026-12-22	121	121	121	18	18	4	3	android-v1.0.2-test	2026-12-22	3	LICENSE 	14		deploy/docker/Dockerfile deploy/docker/Dockerfile.gpu deploy/docker/Dockerfile.gpu.rocm deploy/docker/Dockerfile.sandbox 
+donetick	e466459	2024-06-30	2026-12-21	804	241	395	60	44	3	164	v0.1.92-beta.2	2026-12-17	107	LICENSE.md 	3		Dockerfile Dockerfile.dev docker-compose.yaml 
+dotstell	780dfcf	2026-07-10	2026-12-01	714	714	714	3	3	3	18	v0.9.2	2026-10-19	18	LICENSE 	4		
+khoj	df727c99	2021-04-04	2026-12-19	5267	99	149	103	41	1	176	2.0.0	2026-12-19	7	LICENSE 	14		.devcontainer/Dockerfile Dockerfile docker-compose.yml src/telemetry/Dockerfile 
+letta	8816d3a85	2023-10-11	2026-10-18	7476	12	744	164	18	11	179	0.16.8	2026-05-14	6	LICENSE 	1		
+logseq	329f10fc32	2019-12-11	2026-12-21	26258	1350	3842	414	87	9	203	nightly	2026-12-19	7	LICENSE.md 	24		Dockerfile 
+memos	fa8a258e	2021-12-08	2026-12-22	5149	590	1097	496	162	9	108	26.12.0-rc.2	2026-12-22	25	LICENSE 	8		scripts/Dockerfile scripts/compose.yaml 
+monica	969e426d9	2026-08-06	2026-12-21	787	787	787	21	21	3	98	v6.0.0-preview.3	2026-12-20	3	LICENSE.md LICENSES 	7		compose.yaml docker-compose.yml resources/docker/apache/Dockerfile resources/docker/fpm-alpine/Dockerfile 
+n8n	e01626969a	2019-06-23	2026-12-22	30239	9235	13219	955	460	110	2339	n8n@2.50.17	2026-12-21	521	LICENSE.md LICENSE_EE.md 	123		.agents/skills/testmax-n8n-ai/sandbox/Dockerfile .devcontainer/Dockerfile .devcontainer/codespaces/Dockerfile .devcontainer/codespaces/docker-compose.yml 
+nod	c4cbf5e1	2026-09-24	2026-12-22	2258	2258	2258	70	70	19	93	nod-v0.11.2	2026-12-21	93	LICENSE 	12	.github/dependabot.yml 	Dockerfile.browser Dockerfile.workspace compose.yaml deployment/self-host/Dockerfile 
+offPIM	6074b2d	2019-11-29	2026-07-30	294	4	4	4	1	0	5	v0.5.0	2020-08-23	0	LICENSE 	2		
+personal-management-system	f8a9e40	2019-07-07	2026-12-21	1429	76	135	12	2	1	91	v3.0.0	2026-11-28	5	LICENSE 	0		docker-compose-pi.yml docker-compose.yml docker/mailcrab/Dockerfile docker/mailpit/Dockerfile 
+siyuan	b490d0233	2020-08-30	2026-12-10	32676	9091	12034	154	68	7	1141	v3.9.1-rc.1	2026-12-22	292	LICENSE 	11	.github/dependabot.yml 	Dockerfile 
+super-productivity	21b03479a	2016-12-30	2026-12-22	23567	2391	6394	640	314	27	689	v20.4.0	2026-12-18	122	LICENSE 	43	.github/dependabot.yml 	Dockerfile Dockerfile.e2e.dev Dockerfile.e2e.dev.fast docker-compose.e2e.fast.yaml 
+tududi	78b3c40a	2023-11-13	2026-12-22	1683	705	968	63	50	4	260	v2.1.8	2026-12-20	151	LICENSE 	3		Dockerfile docker-compose.dev.yml docker-compose.yml docs/examples/docker-compose.hosted.yml 
+vikunja	2fc3bd29e	2018-06-10	2026-12-22	17530	3180	4955	221	98	10	67	v2.9.1	2026-12-18	17	LICENSE 	17	renovate.json 	Dockerfile 

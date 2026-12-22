@@ -1,0 +1,172 @@
+# Deliverable 10 — Architecture Decision Records
+
+All records have status **Proposed**. They become Accepted, or are revised, at the end of Phase 0.
+
+Evidence references point to the notebooks in `research/notebook/`.
+
+---
+
+## ADR-01 — Modular monolith, not microservices
+
+**Context.** One user, one home server, one database. The ledger, commitment state and follow-up policy must change together in one transaction.
+
+**Decision.** One deployable backend process with internal modules: identity, people, memory, commitments, ledger, follow-up, notifications, integrations, AI orchestration, search. Modules call each other through defined interfaces and do not reach into each other's tables.
+
+**Alternatives rejected.** Microservices: no component has separate scaling, release or team needs, and a service boundary would turn single transactions into distributed ones. Composition of existing apps (Architecture B): three sources of truth.
+
+**Consequences.** Two containers. A module can be extracted later if a real reason appears; none is foreseen.
+
+---
+
+## ADR-02 — PostgreSQL as the only data store
+
+**Context.** Financial records need transactions and exact decimals. Search, flexible fields and job claiming are also needed.
+
+**Decision.** PostgreSQL for everything: relational tables, `NUMERIC` money, JSONB for flexible fields, built-in full-text search, `FOR UPDATE SKIP LOCKED` for the ticker and outbox.
+
+**Alternatives rejected.** SQLite: simpler, but weaker for concurrent workers and without the same full-text and locking features. A document store: no cross-record constraints. A graph database: relationships here are one or two hops. A separate vector database: pgvector covers it if needed. Redis: not required when the queue is in PostgreSQL.
+
+**Consequences.** One backup target (`pg_dump` plus the attachment volume). tududi's move from SQLite to PostgreSQL-only in 2026 (notebook 04) is a data point in the same direction.
+
+---
+
+## ADR-03 — AI layer: thin, optional, and without authority
+
+**Context.** The brief suggests OpenJarvis. The investigation found it alpha, dependent on a Rust extension, guarded by one shared key, with capped memory and schedulers that require an LLM (notebook 01). Nod and Khoj have the same LLM-in-the-loop scheduling (notebooks 02, 06). Letta is retired (notebook 06).
+
+**Decision.**
+1. The backend exposes its operations as an MCP server and a REST API. Any agent can attach.
+2. The default AI layer is a small module of our own: deterministic parsing first (dates, amounts, known people), then one tool-calling request to an OpenAI-compatible endpoint, local or hosted.
+3. The model proposes; the backend validates, asks for approval where policy requires, and executes.
+4. No agent framework's memory or scheduler is used for our records.
+
+**Alternatives rejected.** OpenJarvis as the foundation: see context. OpenJarvis as the default agent: heavy for the task; kept as an optional attachment. Nod: cannot be driven through an API.
+
+**To validate in Phase 0.** Run the same five tool-calling tasks through our thin module, OpenJarvis as an MCP client, and one other lightweight MCP-capable agent; compare accuracy, memory use and setup effort.
+
+**Consequences.** Scenario J holds by construction. Changing the AI layer later does not touch stored data.
+
+---
+
+## ADR-04 — Memory is typed relational records, with search as a derived index
+
+**Context.** Agent memory systems examined are capped, evicting, or LLM-written free text without provenance (notebooks 01, 02, 06). Note apps have good capture and no link to commitments.
+
+**Decision.** A `memory` table with kind, structured fields, source reference and full revision history. Full-text search through a generated column. Optional embeddings in pgvector as a rebuildable index. Retrieval returns record IDs so that answers can cite stored facts.
+
+**Alternatives rejected.** Letta, mem0 or similar as the store: suited to conversation continuity, not to authoritative records. A note app as the memory backend (Memos, SiYuan): a second system to sync, without revision history (Memos) or with single-user and paid-sync limits (SiYuan).
+
+**Consequences.** A memory never creates a reminder. Converting a memory into a commitment is an explicit action that links the two.
+
+---
+
+## ADR-05 — No external task backend; one commitment model
+
+**Context.** Vikunja was run: it is a capable task service, but it has no custom fields, overwrites completion history on repeating tasks, fires reminders once, and lost reminders during a short outage. Its v1 update call wipes unspecified fields (notebook 03). tududi was run: a good backend, with a hard-coded re-notification cadence and a deferral limit (notebook 04). Neither can represent a counterparty, an amount or a completion condition.
+
+**Decision.** Tasks are one `kind` of commitment in our own schema. No external task application is part of the core.
+
+**Alternatives rejected.** Vikunja or tududi as the task source of truth: two owners of "is this done", and a join across systems for every overview. Forking tududi (Architecture A): the reused parts are the easy ones.
+
+**Consequences.** We build list and detail screens ourselves. A one-way projection into Vikunja (API v2 only) or tududi remains possible for anyone who wants that interface.
+
+---
+
+## ADR-06 — Obligations use an append-only ledger with a computed balance
+
+**Context.** Every existing money-owed model found is a flat row with a mutable amount or a boolean: PMS, Monica 4.x, Monica 5.x. Kindred has a payment table that nothing writes to, and uses floats (notebooks 05, 08).
+
+**Decision.** `ledger_entry` rows that are never updated or deleted. Outstanding balance is a view. Corrections are reversals. Settlement is a deterministic rule evaluated in the same transaction as the entry. One currency per commitment; amounts are `NUMERIC(18,4)`.
+
+**Alternatives rejected.** A stored `remaining` column: drifts from the truth. Double-entry accounting or an external ledger (Firefly III, Formance, TigerBeetle): solves multi-account bookkeeping that is not required (notebook 09).
+
+**Consequences.** A partially repaid loan cannot appear as complete. Each write carries an idempotency key.
+
+---
+
+## ADR-07 — Scheduler: policy state in rows, a ticker, and an outbox
+
+**Context.** Reusable schedulers examined either need an LLM to act (Nod, OpenJarvis, Khoj), keep state in memory (Vikunja), skip missed runs by default (n8n), or cap reminders per occurrence (Donetick). Queue libraries handle delivery well, but their periodic-job catch-up is weak (notebook 09).
+
+**Decision.** `follow_up_policy.next_fire_at` is the schedule. A ticker claims due policies with `SKIP LOCKED`, inserts an attempt under a unique `(policy_id, scheduled_for)` key, writes outbox rows and advances `next_fire_at`, all in one transaction. A delivery worker sends outbox rows with retry. Missed occurrences are coalesced into one firing and recorded.
+
+**Alternatives rejected.** n8n as the scheduler: business rules would live outside the backend, and per-item state would still have to be ours (notebook 02). Temporal: disproportionate for one user. Cron or an in-memory scheduler: fails the restart scenario.
+
+**Consequences.** No queue library is required at first. If background job variety grows, Procrastinate (Python, MIT) or River (Go) can take over delivery without changing the policy model.
+
+---
+
+## ADR-08 — Notifications through an outbox and channel adapters
+
+**Context.** Donetick's persisted notification rows delivered a missed reminder once after restart, though it marks failed sends as sent. Memos drops webhooks when its in-memory queue is full (notebooks 03, 06).
+
+**Decision.** Every outgoing message is first a `notification` row. Adapters implement one interface: send, report status, and validate inbound webhooks. Delivery is at-least-once, with the provider's message ID stored. A failure on one channel is reported to the owner on another.
+
+**Alternatives rejected.** Sending directly from the ticker: a crash between send and record loses or duplicates messages with no trace. A notification gateway such as Apprise: convenient for breadth, but delivery status and inbound replies are needed per channel.
+
+**Consequences.** "Why was this sent" and "was it delivered" are answerable from rows.
+
+---
+
+## ADR-09 — Search: PostgreSQL full-text first, vectors optional
+
+**Context.** Memos and tududi search by substring. Khoj's semantic search requires a mandatory machine-learning stack (notebooks 04, 06).
+
+**Decision.** Full-text search with Spanish and simple configurations, trigram matching for names, and structured filters. pgvector only if recall on real data proves insufficient.
+
+**Alternatives rejected.** Meilisearch or Elasticsearch: another service for a single-user data volume. Vector search by default: adds a model dependency to a core function.
+
+**Consequences.** Retrieval works with no model available.
+
+---
+
+## ADR-10 — API-first; PWA and bots are clients
+
+**Context.** Several candidates have web interfaces without a usable API (AFFiNE, Nod, PMS without a published description), or documented APIs that cover a fraction of their routes (tududi, Donetick).
+
+**Decision.** A versioned REST API with a complete OpenAPI description, generated from the code and checked in CI. API keys with scopes and rotation. Idempotency keys on writes. Merge-patch updates, never full-replace. The PWA and the Telegram and WhatsApp adapters use only this API.
+
+**Alternatives rejected.** Server-rendered pages: ties the backend to one interface. GraphQL: no need for it with a small number of first-party clients.
+
+**Consequences.** Native mobile apps can be added later without backend changes.
+
+---
+
+## ADR-11 — Integrations: Telegram first, official WhatsApp only, n8n optional
+
+**Context.** Telegram is free and needs no inbound port. The WhatsApp Cloud API needs a business account, templates outside a 24-hour window, recipient opt-in and per-message fees; general-purpose AI assistants were reported barred in 2026 (notebook 09, secondary sources). OpenJarvis and Nod both ship unofficial Baileys paths (notebooks 01, 02).
+
+**Decision.**
+1. Telegram with long polling is the first channel.
+2. WhatsApp only through the Cloud API, after confirming terms from Meta's own pages.
+3. Messages to third parties require stored opt-in and owner approval. The default for "nudge my provider" is a reminder to the owner with a pre-filled `wa.me` link.
+4. n8n is an optional adapter over signed webhooks and the REST API. It holds no business rules.
+
+**Alternatives rejected.** Unofficial WhatsApp libraries: breach of terms and ban risk. n8n for all integrations: a required extra service for something two adapters cover.
+
+**Consequences.** Scenario E is delivered in its permitted form, which may be narrower than the brief's wording.
+
+---
+
+## ADR-12 — Licence strategy: no copied code; copyleft projects only as separate services
+
+**Context.** Vikunja, Donetick, Monica, SiYuan, Logseq and Khoj are AGPL. n8n is under the Sustainable Use License with separately licensed enterprise parts. Kindred is under Elastic License 2.0. AFFiNE's server and AppFlowy's official server builds are not open source (notebooks 02, 03, 05, 06, 07).
+
+**Decision.**
+1. No source code is copied from any examined project. Ideas and patterns are reimplemented.
+2. If a copyleft application is ever used, it runs unmodified as a separate service and is reached over its network API.
+3. Dependencies are limited to permissive licences (MIT, BSD, Apache-2.0) or weak copyleft used as an unmodified library (MPL-2.0).
+4. The licence of our own code is left open until the intended distribution is decided.
+
+**Risk summary, not legal advice.**
+
+| Mode of use | Risk as understood | Note |
+|---|---|---|
+| Reimplementing ideas | Low | Ideas are not protected by copyright licences |
+| Calling an AGPL app over its API as a separate, unmodified service | Low for personal use | The common reading is that separate programs communicating over a network are not one work. This should be confirmed with counsel before any distribution |
+| Forking or embedding AGPL code | High for a closed product | The whole derived work falls under AGPL, including the network-use clause |
+| Personal self-hosting of n8n | Low | Permitted by its licence |
+| Offering n8n to others as part of a product | High | Restricted by its licence |
+| Using Kindred, AFFiNE server or AppFlowy official builds | High | Source-available or closed terms |
+
+**Consequences.** The project keeps full freedom over its own licence.
