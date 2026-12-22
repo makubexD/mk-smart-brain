@@ -43,7 +43,7 @@ Ready: the spec can be written now.
 | `accounts` | Users, linked chat identities, isolation | - | Written: `spec-accounts.md`; P3 to P5 deferred |
 | `items` | The things kept: states, people, categories, groups, links | accounts | Written: `spec-items.md` |
 | `ledger` | Money owed, owing, held for someone, advances | items; follow-up for repeating bills | Written: `spec-ledger.md` |
-| `availability` | Sleep, work, free hours, holidays, leave | accounts | Ready, proposed defaults to confirm |
+| `availability` | Sleep, work, free hours, holidays, leave | accounts | Draft: `spec-availability.md`; V1 to V7 to confirm |
 | `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Ready |
 | `delivery` | Outbox, retries, channel adapters | follow-up | Ready |
 | `telegram` | Commands, buttons, settings | delivery, items, ledger | After the modules above |
