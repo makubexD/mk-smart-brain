@@ -1,7 +1,7 @@
 # Spec: availability
 
 Module `availability` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 9 lists the decisions to
-confirm; the text below assumes the proposed answer to each.
+confirm (D1 to D7); the text below assumes the proposed answer to each.
 
 ## 1. Scope
 
@@ -53,8 +53,8 @@ hours of the nearest earlier day that has one.
 
 - **National holidays of Peru** are a data file in the repo, `data/holidays/PE.csv` (`date`, `name`), not a table: the
   same for everyone and public. The user overrides one with a `day_change` of `work`.
-- Each year's rows are added before the year starts and checked against the official gazette, El Peruano. 2027 must be
-  in before 2027-01-01. A year with no rows is reported to the owner, not silently treated as having no holidays.
+- Each year's rows are added before the year starts and checked against the official gazette, El Peruano. R1 does not
+  ship without the current and the next year. A year with no rows is reported to the owner, not silently treated as having no holidays.
 - Days the government declares non-working are not in the file; the user marks them as a day off.
 - **Leave, PTO and holiday modes** are one thing: a `day_change` of `off` over one day or a range. Such a day behaves
   like a weekend. It pauses nothing but work.
@@ -132,8 +132,8 @@ Toca uno para cambiarlo.
 
 ## 6. What other modules build on
 
-`follow-up` asks these and decides what to do with the answer. All read the user's zone and are pure functions of the
-stored data.
+`follow-up` asks these and decides what to do with the answer. All read the user's zone. They are application code over the
+stored data and the holiday file, which the process that runs the ticker loads; none is SQL.
 
 | Query | Answers |
 |---|---|
@@ -145,7 +145,7 @@ stored data.
 
 | Module | Contract |
 |---|---|
-| `follow-up` | Holds what falls in sleep until `next_wake`, never drops it. Owns snooze and the morning check. Decides the read-only `ticker` grant on these tables (V7) |
+| `follow-up` | Holds what falls in sleep until `next_wake`, never drops it. Owns snooze and the morning check. |
 | `capture` | Sets `moment` from words: work words to `work`, calls to a business to `office`. Fills day changes and trips |
 | `items` | Unchanged: `item_availability` is this module's table. Closes the "needs being in Peru" point of its section 10 |
 | `operations` | Export leaves a locked item's record out unless asked |
@@ -200,10 +200,10 @@ review, silence during sleep, weekday lunch for calls that need office hours.
 
 | # | Question | Proposed |
 |---|---|---|
-| V1 | Which items speak during work? | Only `work` items, and `office` ones at lunch. Personal things wait |
-| V2 | A clock time you gave falls in sleep | Send it then. This is an exception to Q2's "silent during sleep" |
-| V3 | What is stored? | Sleep, work and lunch only; free time is the rest |
-| V4 | What does leave or a holiday change? | The day behaves like a weekend; nothing else pauses |
-| V5 | Trip: an item you never marked | Carries on; your correction is remembered per item |
-| V6 | Days the government declares non-working | Not preloaded; mark them as days off |
-| V7 | May `ticker` read these tables for all users? | Yes, read only |
+| D1 | Which items speak during work? | Only `work` items, and `office` ones at lunch. Personal things wait |
+| D2 | A clock time you gave falls in sleep | Send it then. This is an exception to Q2's "silent during sleep" |
+| D3 | What is stored? | Sleep, work and lunch only; free time is the rest |
+| D4 | What does leave or a holiday change? | The day behaves like a weekend; nothing else pauses |
+| D5 | Trip: an item you never marked | Carries on; your correction is remembered per item |
+| D6 | Days the government declares non-working | Not preloaded; mark them as days off |
+| D7 | May `ticker` read these tables for all users? | Yes, read only |
