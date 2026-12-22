@@ -1,7 +1,7 @@
 # Spec: ledger
 
-Module `ledger` of `docs/spec-roadmap.md`, release R1. Status: **draft**. L1 to L6 are decided; the other answers in section
-10 are proposed, and the sections above are written as if they are accepted.
+Module `ledger` of `docs/spec-roadmap.md`, release R1. Status: **written**. Section 10 records the decisions taken on
+2026-12-22.
 
 ## 1. Scope
 
@@ -184,14 +184,16 @@ Shape check against the roadmap's examples (invented amounts):
 - **Ask first:** a new direction or entry type; conversion between currencies.
 - **Never:** edit or delete an entry; record an entry from AI without a tap; close an advance on an amount.
 
-## 10. Decisions to take
+## 10. Decisions
 
-| # | Question | Proposed |
+Taken by the owner on 2026-12-22.
+
+| # | Question | Decision |
 |---|---|---|
-| L1 | What must an advance answer: how much was given, how much is left, was it delivered? | **Decided 2026-12-22:** all three: the sum, an optional agreed total, and done when delivered |
-| L2 | Money held: more deposits later, and what at zero? | **Decided 2026-12-22:** deposits add up on one item; at zero it stays open until the user closes it; no reminders without a date |
-| L3 | Undo right after the last payment closed a debt | **Decided 2026-12-22:** removes that payment, not only the close |
-| L4 | Bills that repeat | **Decided 2026-12-22:** no balance; each payment closes one occurrence, also when it is only part of the usual amount |
-| L5 | Done or drop while money is still owed | **Decided 2026-12-22:** ask what happens to the money, or do not close. Never close silently |
-| L6 | Currency when none is said | **Decided 2026-12-22:** soles (PEN), shown in the reply with one tap to change it |
+| L1 | What must an advance answer: how much was given, how much is left, was it delivered? | All three: the sum, an optional agreed total, and done when delivered |
+| L2 | Money held: more deposits later, and what at zero? | Deposits add up on one item; at zero it stays open until the user closes it; no reminders without a date |
+| L3 | Undo right after the last payment closed a debt | Removes that payment, not only the close |
+| L4 | Bills that repeat | No balance; each payment closes one occurrence, also when it is only part of the usual amount |
+| L5 | Done or drop while money is still owed | Ask what happens to the money, or do not close. Never close silently |
+| L6 | Currency when none is said | Soles (PEN), shown in the reply with one tap to change it |
 | L7 | A named account to pay from | Kept as text in the note; no accounts or their balances |
