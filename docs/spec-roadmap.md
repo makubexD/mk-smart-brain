@@ -29,7 +29,7 @@ Taken by the owner on 2026-12-22. Where they differ from `research/`, these win.
 | WhatsApp costs nothing: only free service messages inside the 24-hour window (1,000 a month per business number), no paid templates; when the window is closed, reminders go to Telegram. A separate number is still to be arranged, needed by R2 (Q5) | Paid templates in `09-roadmap.md` phase 9 |
 | Privacy is decided before any AI call: a lock mark always works, local rules keep plainly private messages away from AI, and when a message is not understood locally the app asks before using AI (Q4) | - |
 | Proof (photo, file or note) is asked for, not forced, when an item has money or is marked as needing proof; one tap skips it. A per-item switch makes it required. Its authenticity is not checked (Q3) | - |
-| Ignored reminders back off by default: the item's pace on day one, then daily, and on day 8 it asks keep, reschedule or drop. Each item can instead never give up, or escalate. After 3 snoozes (adjustable, not asked for never-give-up items) it asks keep, choose another date, or drop; drop can be undone. Silent during sleep; only done or cancel closes (Q2) | - |
+| Ignored reminders back off by default: the item's pace on day one, then daily, and on day 8 it asks keep, reschedule or drop. Each item can instead never give up, or escalate. After 3 snoozes (adjustable, not asked for never-give-up items) it asks keep, choose another date, or drop; drop can be undone. Silent during sleep, except a clock time the user gave (`spec-availability.md` D2); only done or cancel closes (Q2) | - |
 | One kind of item, with optional money, person, repeat and proof, addable at any time; money still goes to its own append-only ledger (Q1) | The separate `kind` choice at entry in `05-domain-model.md` |
 
 Still valid from the research: Python, PostgreSQL, per-user row-level security, append-only ledger, database ticker
@@ -44,7 +44,7 @@ Ready: the spec can be written now.
 | `accounts` | Users, linked chat identities, isolation | - | Written: `spec-accounts.md`; P3 to P5 deferred |
 | `items` | The things kept: states, people, categories, groups, links | accounts | Written: `spec-items.md` |
 | `ledger` | Money owed, owing, held for someone, advances | items; follow-up for repeating bills | Written: `spec-ledger.md` |
-| `availability` | Sleep, work, free hours, holidays, leave | accounts | Draft: `spec-availability.md`; D2 to D7 to confirm |
+| `availability` | Sleep, work, free hours, holidays, leave | accounts | Draft: `spec-availability.md`; D3 to D7 to confirm |
 | `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Ready |
 | `delivery` | Outbox, retries, channel adapters | follow-up | Ready |
 | `telegram` | Commands, buttons, settings | delivery, items, ledger | After the modules above |
