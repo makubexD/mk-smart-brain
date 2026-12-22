@@ -1,7 +1,7 @@
 # Spec: follow-up
 
-Module `follow-up` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 10 records the decisions taken on
-2026-12-22; one point of F7 is still open.
+Module `follow-up` of `docs/spec-roadmap.md`, release R1. Status: **written**. Section 10 records the decisions taken on
+2026-12-22.
 
 ## 1. Scope
 
@@ -24,7 +24,7 @@ Every table has `id` and `user_id`, left out below. References between them are 
 |---|---|---|
 | `follow_up` | `item_id` | one per item, written when the item is created |
 | | `next_fire_at` | `timestamptz`; empty means nothing to send |
-| | `pace_every`, `pace_unit` | `hour` or `day`; empty means daily, or every `undated_every_days` for a non-urgent item with no date |
+| | `pace_every`, `pace_unit` | `hour` or `day`; empty means daily, or every `undated_every_days` for a non-urgent item with no date. A turn item with no pace has none: only its `turn` message |
 | | `on_ignore` | `ask` (default), `never` (never give up) or `escalate` |
 | | `paused_until` | set by snooze; never moves a date |
 | | `snooze_count`, `last_response_at` | |
@@ -124,7 +124,9 @@ done on Tuesday closes Tuesday, and a morning-check tick closes Monday and leave
   row.
 
 **Turns.** Turns alternate between the user and the item's `with` person, `turn_days` each, from `turn_anchor`. The item
-reminds only in the user's turns, with one `turn` message on the first day of each (F7). «Cambiar turno» swaps them.
+reminds only in the user's turns, with one `turn` message at the first allowed instant of each (F7). Nothing more follows unless a pace or repeat is set
+(«todos los días» is a daily repeat). A `turn` message asks for no answer: it adds no ignored day and is left out of the
+morning check. «Cambiar turno» swaps them.
 
 **Waiting.** With `waits_for_item_id`, the item is silent until that item has a completion, not undone, newer than both
 `waits_since` and this item's own last completion (F8). So a repeating item waits again each time. From `due_lead_days`
@@ -260,7 +262,7 @@ Taken by the owner on 2026-12-22.
 | F4 | Only a deadline: how early does it start? | 3 days before |
 | F5 | A monthly bill missed twice | Both stay owed; other repeats do not pile up |
 | F6 | «Cada 2 o 3 días» | Remind from day 2, overdue after day 3 |
-| F7 | On the other person's week | Silent on the other week; one message when your turn starts. **Open:** reminders during your own turn |
+| F7 | On the other person's week | Silent on the other week; one message when your turn starts. On your turn, nothing more unless a pace or repeat is set |
 | F8 | «Cuando me paguen» | The item waits for another item («Cobrar sueldo») to be done |
 | F9 | May `ticker` read these tables? | Yes, the grants of section 7; `delivery` reads titles as `app` |
 | F10 | «Cada hora hasta que lo haga» | Hourly and never give up: no back-off, no question |
