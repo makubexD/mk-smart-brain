@@ -69,9 +69,12 @@ count. Days with no message (weekend for work items, trips, off-turn) do not cou
 
 | `on_ignore` | Day 1 | Days 2 to 7 | From day 8 (`ask_after_days`) |
 |---|---|---|---|
-| `ask` | item's pace | daily, or the item's pace if slower | asks keep, another date or drop; unanswered, asks weekly (F1) |
+| `ask` | item's pace | daily, or the item's pace if slower | asks keep, another date or drop; unanswered, asks every `ask_again_days`, except near a `due` (below) |
 | `never` | item's pace | item's pace | item's pace; never asks |
 | `escalate` (F2) | item's pace | from day `escalate_after_days`: every `escalate_every_hours`, treated as `urgent` | same; never asks |
+
+An unanswered ask never hides a deadline: from `due_lead_days` before a `due`, through that day, the item reminds
+daily again; after it, back to the weekly ask.
 
 «Mantener» is a response: the item returns to its pace. «Otra fecha» moves the item's date (`due`, else `on`, else
 `start`), showing the old one. «Dejar» is `drop_item`, with undo.
@@ -228,6 +231,7 @@ tables also pass `accounts` A1 to A6. The kill tests of `spikes/ticker/` carry o
 | N16 | `ticker` | cannot read a title, write an item or cross users |
 | N17 | something open from yesterday, and nothing open | one morning check, then none |
 | N18 | `ticker`, a due row | writes the attempt and the outbox row and moves `next_fire_at` |
+| N19 | an `ask` item with an unanswered question and a later `due` | daily from 3 days before it, weekly after it |
 
 The roadmap's examples: 1 `due`; 4 waiting; 8 `date` repeat; 11 hourly `never`; 13 daily repeat on `work`; 14 `done`
 repeat with slack; 15 turn; 16 `urgent`.
@@ -242,7 +246,7 @@ Open.
 
 | # | Question | Proposed |
 |---|---|---|
-| F1 | The day-8 question is ignored too. Then what? | Ask again weekly, nothing in between |
+| F1 | The day-8 question is ignored too. Then what? | **Decided:** ask weekly; daily again from 3 days before a `due` |
 | F2 | What does "escalate" do? | After 3 ignored days, every 3 hours and treated as urgent |
 | F3 | No date, not urgent: does it remind? | Weekly |
 | F4 | Only a deadline: how early does it start? | 3 days before |
