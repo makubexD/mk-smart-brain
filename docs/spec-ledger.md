@@ -48,6 +48,7 @@ replaced by `item`.
 | `adjustment_up` | + | «subió la deuda» | «subió la deuda» | - | - |
 | `adjustment_down` | − | «bajó la deuda» | «bajó la deuda» | - | - |
 | `write_off` | − | «me perdonaron» | «perdoné» | - | - |
+| `occurrence_payment` | none | «pagué» | «me pagaron» | - | - |
 | `reversal` | undoes one entry | «anular» | «anular» | «anular» | «anular» |
 
 A `-` is refused. For `advance` the balance is the money given so far; what is still to pay is `agreed_total` minus
@@ -78,11 +79,11 @@ For `owe`, `owed` and `held` items that do not repeat. The first two rows are fo
 - `advance` never closes by itself. The user taps done when the work or thing is delivered.
 - `held` never closes by itself: at zero it stays `open` as a running account, and the user closes it with «Cerrar»
   (done). There is one open `held` item per `counterparty` and currency, and a later deposit is a new `principal` on
-  it.
+  it. `set_money` checks this under a lock on that pair, because no single table holds it.
 - The completion's `request_key` is `ledger:` plus the entry's. This links the two, without a column on the
   append-only entry, and keeps a retried entry to one completion.
 
-**Repeating items** (a monthly bill) have no running balance. Each payment is one `repayment` that completes that
+**Repeating items** (a monthly bill) have no running balance. Each payment is one `occurrence_payment`, allowed only on a repeating item, that completes that
 occurrence, and reversing it undoes that completion. `usual_amount` prefills it; it is not summed in totals. No
 `principal`, no overpayment check. An item with a live `principal` cannot be made repeating.
 
@@ -121,6 +122,10 @@ Each is reachable by command, button, API and tool.
   - `complete_item` refuses a non-repeating `owe`, `owed` or `held` item with a balance above zero.
   - `reopen_item` refuses a `ledger:` completion while its entry is live, unless the item has a balance above zero.
     Such an undo goes through `reverse_entry`.
+  - `reopen_item` refuses to undo «Cerrar» on a `held` item when another is open for the same person and currency, and
+    says why.
+- The ask before a drop is made by the operation that command, button, API and tool all call. `drop_item` does not
+  refuse, since a drop keeps the entries and can be undone.
 
 This closes, for money, the open point in `spec-accounts.md` section 3 about `app` editing `currency` and `kind`.
 
@@ -167,6 +172,7 @@ Automated, against a real PostgreSQL. The new tables also pass `accounts` A1 to 
 | M20 | `complete_item` called on a debt with a balance | refused |
 | M21 | `reopen_item` called on the completion of a live settling payment | refused |
 | M22 | held money returned in full, then a new deposit | the same item, `open` throughout |
+| M23 | a repeating bill paid twice | the `owe` totals are unchanged |
 
 Shape check against the roadmap's examples (invented amounts):
 
