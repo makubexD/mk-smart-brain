@@ -94,7 +94,9 @@ supports undo. Claims from docs were not rechecked.
 
 ## Waiting for the owner
 
-- A morning "what did you finish yesterday?" message (Habitica): a new daily message, not in Q2.
+Accepted on 2026-12-22: a morning "what did you finish yesterday?" message (from Habitica), sent only when something
+from yesterday is still open.
+
 - Challenge to Q2: after several snoozes (3 is our guess) ask keep, reschedule or drop. Q2 asks only when reminders are
   ignored, so endless snoozing never triggers it. Kindred only counts snoozes.
 - Note on Q2 "or escalate": no project read escalates an ignored item, so there is no model to copy.
