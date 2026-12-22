@@ -128,7 +128,7 @@ Each is reachable by command, button, API and tool.
 | Module | Contract |
 |---|---|
 | `ledger` | No `kind` column. An item has money exactly when `ledger` has a record for it; that record holds the direction (owe, owed, held, advance) and currency, and the amount may still be missing. The other side is the `counterparty`. `ledger` closes an item only through `complete_item`, and makes `complete_item` and `reopen_item` refuse some calls on money items (`spec-ledger.md` section 6) |
-| `follow-up` | Reads `state`, `item_date`, `urgent` and the people. Owns cadence, snooze, repeats and turns. Says whether an item repeats. Any `ticker` grant is decided there |
+| `follow-up` | Reads `state`, `item_date`, `urgent` and the people. Owns cadence, snooze, repeats and turns. Says whether an item repeats, moves `item_date` of a repeating one to the next occurrence and passes `occurrence_on` to `complete_item`. Any `ticker` grant is decided there |
 | `capture` | Fills fields through create and edit |
 | `proof` | A file belongs to one `completion` (or ledger entry). Money makes `none` behave as `ask` |
 | `search` | Reads title, note, names and every `also_called` |

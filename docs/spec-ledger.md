@@ -137,7 +137,7 @@ This closes, for money, the open point in `spec-accounts.md` section 3 about `ap
 |---|---|
 | `items` | Done, or undo, on a money item goes through `ledger` when section 4 says so |
 | `telegram` | `held` items are listed under «Guardado», apart from pending things |
-| `follow-up` | Says whether an item repeats and which occurrence a payment closes. Refuses to make an item with a live `principal` repeat. A `held` or `advance` item with no date is not reminded |
+| `follow-up` | Says whether an item repeats and which occurrence a payment closes: the oldest unpaid. Refuses to make an item with a live `principal` repeat. A `held` or `advance` item with no date is not reminded |
 | `capture` | Calls set money and record entry. AI never records an entry without the user's tap |
 | `proof` | A file belongs to one `ledger_entry` and can be added later |
 | `operations` | Export leaves a locked item's money and entries out unless asked |

@@ -27,11 +27,10 @@ Every table has `id` and `user_id`, left out below. References between them are 
 | | `pace_every`, `pace_unit` | `hour` or `day`; empty means daily |
 | | `on_ignore` | `ask` (default), `never` (never give up) or `escalate` |
 | | `paused_until` | set by snooze; never moves a date |
-| | `snooze_count`, `last_response_at`, `revision` | |
+| | `snooze_count`, `last_response_at` | |
 | | `repeat_every`, `repeat_unit` | `day`, `week`, `month`, `year`; empty means one-off |
 | | `repeat_from` | `date` or `done` |
 | | `repeat_anchor` | `date`, the first occurrence; the n-th is counted from it |
-| | `slack_days` | extra days before an occurrence is overdue; default 0 |
 | | `turn_days`, `turn_anchor` | alternating turn: length, and a day one of the user's turns began |
 | | `waits_for_item_id`, `waits_since` | do not remind until that item is done |
 | `follow_up_attempt` | `follow_up_id`, `scheduled_for` | unique together: one firing per instant |
@@ -40,6 +39,9 @@ Every table has `id` and `user_id`, left out below. References between them are 
 | `daily_check` | `day` | unique per user: the morning check of that day |
 
 The current occurrence is the item's own date (`item_date`), which follow-up moves forward.
+
+`app` can read, insert and update these tables under RLS, and cannot delete. The ticker and every operation lock the
+`follow_up` row (`FOR UPDATE`) before they compute and write, so neither overwrites the other with an old value.
 
 ## 3. When reminding starts and stops
 
@@ -74,7 +76,7 @@ count. Days with no message (weekend for work items, trips, off-turn) do not cou
 «Mantener» is a response: the item returns to its pace. «Otra fecha» moves the item's date (`due`, else `on`, else
 `start`), showing the old one. «Dejar» is `drop_item`, with undo.
 
-The words «hasta que lo haga» set `never`; «cada hora» sets the pace. «Todos los días» sets a daily repeat.
+The words «hasta que lo haga» set `never` (F10); «cada hora» sets the pace. «Todos los días» sets a daily repeat (F11).
 
 ## 5. Snooze
 
@@ -87,7 +89,7 @@ The words «hasta que lo haga» set `never`; «cada hora» sets the pace. «Todo
 
 - `next_fire_at` becomes `next_allowed(item, paused_until)`. Due dates do not change.
 - After `snooze_limit` snoozes of one item it asks keep, another date or drop. «Mantener» or done resets the count.
-  Items with `never` or `escalate` are not asked.
+  Items with `never` are not asked.
 - Every snooze has an undo button.
 
 ## 6. Repeats, turns and waiting
@@ -105,7 +107,10 @@ same transaction follow-up moves the item's date to the next one. A repeated tap
 - Undo moves the date back to the occurrence that completion closed.
 - «Saltar esta vez» moves to the next occurrence with no completion. Drop ends the whole series.
 - An interval of months or years keeps the anchor's day, or the month's last day if shorter.
-- «Cada 2 o 3 días» is an interval of 2 with 1 `slack_days` (F6): it reminds from day 2 and is overdue after day 3.
+- «Cada 2 o 3 días» is a `done` repeat of 2 days that sets `start` to `done_on` plus 2 and `due` to `done_on` plus 3
+  (F6): it reminds from day 2 and is overdue after day 3.
+- «Otra fecha» on a repeating item moves this occurrence only, not past the next one. The series changes only by editing
+  the repeat.
 - Setting a repeat on an item with a live `principal` is refused (`spec-ledger.md`), checked under a lock on its `money`
   row.
 
@@ -124,6 +129,7 @@ The ticker follows ADR-07: it claims due rows with `SKIP LOCKED`, writes the att
 advances `next_fire_at`, in one transaction. Before writing, it checks in that transaction:
 
 - the item is `open`;
+- it is still due, read after locking the row;
 - the instant is allowed and, with a turn, inside the user's turn. If not, it moves `next_fire_at` and writes nothing. A
   clock time the user gave skips this check.
 
@@ -138,13 +144,14 @@ not a response and adds no ignored day.
 
 | Table | Grant |
 |---|---|
-| `follow_up` | read; update `next_fire_at` and `revision` |
+| `follow_up` | read; update `next_fire_at` |
 | `follow_up_attempt`, `daily_check` | read and insert |
 | `item` | read `id`, `user_id`, `state`, `urgent` only |
 | `item_date`, `completion`, `money` | read |
-| outbox | set by `delivery` |
+| outbox | insert, and read what was delivered |
 
-Every ticker query filters by `user_id`. It cannot read titles or names, or change an item.
+Every ticker query filters by `user_id`. It cannot read titles or names, or change an item. Message text is built by
+`delivery`, which reads each user's items as `app`, with `app.user_id` set.
 
 ## 8. Operations and settings
 
@@ -190,7 +197,7 @@ Toca lo que sí hiciste.
 | `items` | `complete_item` takes `occurrence_on`. Follow-up moves `item_date` of repeating items; dates are otherwise the user's |
 | `ledger` | An `occurrence_payment` closes the oldest unpaid occurrence |
 | `availability` | Unchanged |
-| `delivery` | Gets attempt, item, kind, `scheduled_for`, `skipped`. Voids queued messages on done, snooze or drop, and records what was delivered |
+| `delivery` | Gets attempt, item, kind, `scheduled_for`, `skipped`. Builds the text as `app`. Voids queued messages on done, snooze or drop, and marks delivered ones on the outbox row |
 | `capture` | Fills pace, `on_ignore`, repeat, turn and wait from words |
 | `operations` | Export leaves a locked item's follow-up out unless asked |
 
@@ -203,23 +210,24 @@ tables also pass `accounts` A1 to A6. The kill tests of `spikes/ticker/` carry o
 
 | # | Given | Then |
 |---|---|---|
-| F-1 | a `free` item starting on a working day | fires at 18:00, once |
-| F-2 | an hourly `never` item, overnight | nothing in sleep; one message at the next allowed instant |
-| F-3 | a clock time of 07:00 | fires at 07:00 |
-| F-4 | an `ask` item, no response | the 8th day with a message carries the question; still `open` |
-| F-5 | every send failing for 10 days | no question, no closing, still scheduled |
-| F-6 | a third snooze | asks; dates unchanged throughout |
-| F-7 | a 15-day repeat done late | the next date is on the series, after today |
-| F-8 | a `done` repeat of 2 days, slack 1 | next is 2 days after `done_on`, overdue after 3 |
-| F-9 | a bill unpaid two months, then one payment | the oldest closes, one month still owed |
-| F-10 | the same done tap twice | the date moves once |
-| F-11 | a weekly turn | silent on the other week, one `turn` message on return |
-| F-12 | a waiting item; the other done, then undone | reminds, then silent again |
-| F-13 | done, then undo | the date and `next_fire_at` return |
-| F-14 | sleep, a trip or the zone changes | `next_fire_at` follows |
-| F-15 | two tickers, or a kill mid-batch | each firing once |
-| F-16 | `ticker` | cannot read a title, write an item or cross users |
-| F-17 | something open from yesterday, and nothing open | one morning check, then none |
+| N1 | a `free` item starting on a working day | fires at 18:00, once |
+| N2 | an hourly `never` item, overnight | nothing in sleep; one message at the next allowed instant |
+| N3 | a clock time of 07:00 | fires at 07:00 |
+| N4 | an `ask` item, no response | the 8th day with a message carries the question; still `open` |
+| N5 | every send failing for 10 days | no question, no closing, still scheduled |
+| N6 | a third snooze | asks; dates unchanged throughout |
+| N7 | a 15-day repeat done late | the next date is on the series, after today |
+| N8 | a `done` repeat of «2 o 3 días» | starts 2 days after `done_on`, overdue after 3 |
+| N9 | a bill unpaid two months, then one payment | the oldest closes, one month still owed |
+| N10 | the same done tap twice | the date moves once |
+| N11 | a weekly turn | silent on the other week, one `turn` message on return |
+| N12 | a waiting item; the other done, then undone | reminds, then silent again |
+| N13 | done, then undo | the date and `next_fire_at` return |
+| N14 | sleep, a trip or the zone changes | `next_fire_at` follows |
+| N15 | two tickers, or a kill mid-batch | each firing once |
+| N16 | `ticker` | cannot read a title, write an item or cross users |
+| N17 | something open from yesterday, and nothing open | one morning check, then none |
+| N18 | `ticker`, a due row | writes the attempt and the outbox row and moves `next_fire_at` |
 
 The roadmap's examples: 1 `due`; 4 waiting; 8 `date` repeat; 11 hourly `never`; 13 daily repeat on `work`; 14 `done`
 repeat with slack; 15 turn; 16 `urgent`.
@@ -242,4 +250,6 @@ Open.
 | F6 | «Cada 2 o 3 días» | Remind from day 2, overdue after day 3 |
 | F7 | On the other person's week | Silent; one message when your turn starts |
 | F8 | «Cuando me paguen» | The item waits for another item («Cobrar sueldo») to be done |
-| F9 | May `ticker` read these tables? | Yes, the grants of section 7 |
+| F9 | May `ticker` read these tables? | Yes, the grants of section 7; `delivery` reads titles as `app` |
+| F10 | «Cada hora hasta que lo haga» | Hourly and never give up: no back-off, no question |
+| F11 | «Revisar objetivos todos los días» | A daily repeat: each day is done on its own, a missed day does not pile up |
