@@ -159,4 +159,7 @@ Each is an automated test against a real PostgreSQL. The first five extend `spik
 | P3 | API keys in R1? | No, until an outside client exists |
 | P4 | Deleting an account, when the ledger forbids deletes | R1: disable only. Before a second user: an owner-run purge of everything of one user |
 | P5 | Can the admin see a friend's data? | Later, with invites: not through the app; whoever runs the server can, and friends are told so |
-| P6 | Time zone of a traveller | One setting per user, changed by hand |
+
+Decided 2026-12-22: the time zone is one setting per user. A traveller writes where they are («estoy en Madrid»), the bot
+asks to confirm, and reminder hours follow that zone until changed back. Calming reminders during a trip belongs to
+`availability` and `follow-up` (roadmap section 8).
