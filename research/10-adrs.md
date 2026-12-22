@@ -222,7 +222,7 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 ## ADR-14 — Channels and consent for messages to contacts
 
-**Status.** Accepted (Phase 0). What replaces automatic debt reminders, and whether to build on WhatsApp, are open owner decisions (`HANDOFF.md`).
+**Status.** Accepted (Phase 0). Whether to build on WhatsApp is an open owner decision (`HANDOFF.md`).
 
 **Context.** The owner wants reminders and follow-ups to reach a user's contacts. A Telegram bot cannot message someone who never started it. WhatsApp allows a business to contact only people who gave their number and opted in, prohibits debt collection and peer-to-peer lending as categories, and requires approved templates outside a 24-hour window (notebook 10).
 
@@ -231,7 +231,8 @@ Evidence references point to the notebooks in `research/notebook/`.
 2. No automated message goes to a contact without the contact's own opt-in, stored per channel and revocable, and the user's approval. A phone number typed by the user is not consent.
 3. Until the owner decides otherwise, no debt or repayment reminder is sent to a contact over WhatsApp. Meta prohibits the debt-collection category; that a friend's reminder falls under it is our inference, unconfirmed.
 4. Nothing is designed to get around the platforms' terms.
+5. The default, decided by the owner (2026-12-22): the app prefills a `wa.me` or Telegram link and the user taps send. Contacts are not asked to install or join anything. Points 2 and 3 cover automated sending only, which is not planned.
 
 **Alternatives rejected.** Treating the user's configuration as the contact's consent: not permitted. Unofficial libraries to send from personal accounts: breach of terms.
 
-**Consequences.** "Ask my friend for the money" cannot be automatic for someone who has not opted in. A prefilled link that the user sends themselves is possible on both platforms and is not yet decided. Whether a loan tracker is acceptable on WhatsApp at all is unconfirmed.
+**Consequences.** "Ask my friend for the money" cannot be automatic for someone who has not opted in. The user sends a prefilled link instead; the app cannot know whether it was sent. Whether a loan tracker is acceptable on WhatsApp at all is unconfirmed.
