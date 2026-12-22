@@ -45,7 +45,7 @@ Ready: the spec can be written now.
 | `items` | The things kept: states, people, categories, groups, links | accounts | Written: `spec-items.md` |
 | `ledger` | Money owed, owing, held for someone, advances | items; follow-up for repeating bills | Written: `spec-ledger.md` |
 | `availability` | Sleep, work, free hours, holidays, leave | accounts | Written: `spec-availability.md` |
-| `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Ready |
+| `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Draft: `spec-follow-up.md` |
 | `delivery` | Outbox, retries, channel adapters | follow-up | Ready |
 | `telegram` | Commands, buttons, settings | delivery, items, ledger | After the modules above |
 | `whatsapp` | Official Cloud API, free window only, fallback to Telegram | telegram | Ready |
