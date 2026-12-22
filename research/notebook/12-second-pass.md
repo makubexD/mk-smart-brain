@@ -67,7 +67,7 @@ supports undo. Claims from docs were not rechecked.
 | AI fallback quotes the message, leaves unknowns empty; may return several items to review | Kindred | capture |
 | A second tap or a redelivered message creates nothing new | Kindred | capture, telegram |
 | Forward any message or photo to the bot as an item or as proof | own inference | capture, proof |
-| Word and meaning ranks combined; a floor so it can say "not found"; words still work without a model | Logseq, AFFiNE, basic-memory, Memos | search |
+| If the local model is accepted: word and meaning ranks combined, a floor so it can say "not found", words alone when it is down | Logseq, AFFiNE, basic-memory, Memos | search |
 | Search text includes person, category, project; user-editable "also called" words | Monica, SiYuan, Logseq, Obsidian | items, search |
 | Open items first; done ones found too, shown apart | Super Productivity, Todoist | search |
 | Related items shown on both sides, plus name mentions not yet linked | Vikunja, Obsidian | items |
@@ -76,7 +76,6 @@ supports undo. Claims from docs were not rechecked.
 | Undo done, cancel or snooze | Due, Todoist, Monica (weak) | items, telegram |
 | Done, snooze or cancel voids queued messages | Monica | delivery |
 | A message due during sleep waits until wake-up, never dropped | Monica, Nod, Tasks | follow-up |
-| After several snoozes ask keep, reschedule or drop (3 is our guess) | Kindred counts only | follow-up |
 | A late message says when it was due and how many were skipped | Nod | delivery |
 | Per item: repeat from the date or from done; one occurrence or the series; missed repeats never pile up | Todoist | follow-up |
 | Proof belongs to one completion or ledger entry; can be added later | LubeLogger, donetick, tududi | proof |
@@ -97,4 +96,17 @@ supports undo. Claims from docs were not rechecked.
 
 - Local search model (changes ADR-09).
 - A morning "what did you finish yesterday?" message (Habitica): a new daily message, not in Q2.
-- Release order.
+- Challenge to Q2: after several snoozes (3 is our guess) ask keep, reschedule or drop. Q2 asks only when reminders are
+  ignored, so endless snoozing never triggers it. Kindred only counts snoozes.
+- Note on Q2 "or escalate": no project read escalates an ignored item, so there is no model to copy.
+- Release order (recommendation below).
+
+## Release order: recommendation
+
+Split `capture` in two. The rules part (dates, repeats and money in plain Spanish, the reply that shows what was
+understood, one-tap fix) joins R1. It needs no AI and no `search`: linking a known contact is an exact lookup. The AI
+fallback stays in R3 with `search`. `whatsapp` stays R2.
+
+Why: parsing with `dateparser` and our rules needs no extra service, and it answers roadmap challenge 3 (R1 would mean
+typing commands). The limit: 9 of 10 covers dates and repeats only. Title, date role and urgency were not built or
+measured, so R1 grows by that work.
