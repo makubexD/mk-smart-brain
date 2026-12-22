@@ -39,6 +39,8 @@ replaced by `item`.
   is missing. **No balance is stored.**
 - Entries are never updated or deleted. A correction is a `reversal`.
 
+**Setting** (roadmap section 2): `default_currency`, used when none is said; default `PEN` (L6).
+
 ## 3. Entries
 
 | `entry_type` | Balance | `owe` | `owed` | `held` | `advance` |

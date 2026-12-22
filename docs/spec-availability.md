@@ -215,9 +215,9 @@ review, silence during sleep, weekday lunch for calls that need office hours.
 | # | Question | Decision |
 |---|---|---|
 | D1 | Which items speak during work? | `work` items, `office` ones at lunch, and urgent ones at lunch. Both lunch rules are settings |
-| D2 | A clock time you gave falls in sleep | send it then, once. An exception to Q2's "silent during sleep" |
-| D3 | What is stored? | sleep, work and lunch only; free time is the rest |
-| D4 | What does leave or a holiday change? | the day behaves like a weekend; nothing else pauses |
-| D5 | Trip: an item you never marked | carries on; your correction is remembered per item |
-| D6 | Days the government declares non-working | not preloaded; mark them as days off |
-| D7 | May `ticker` read these tables for all users? | yes, read only, including the settings in `user_setting` |
+| D2 | A clock time you gave falls in sleep | Send it then, once. An exception to Q2's "silent during sleep" |
+| D3 | What is stored? | Sleep, work and lunch only; free time is the rest |
+| D4 | What does leave or a holiday change? | The day behaves like a weekend; nothing else pauses |
+| D5 | Trip: an item you never marked | Carries on; your correction is remembered per item |
+| D6 | Days the government declares non-working | Not preloaded; mark them as days off |
+| D7 | May `ticker` read these tables for all users? | Yes, read only, including the settings in `user_setting` |

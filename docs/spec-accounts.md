@@ -53,7 +53,7 @@ From ADR-13, tested in `spikes/tenancy/`.
 |---|---|
 | `owner` | own the schema and run migrations; subject to RLS |
 | `app` | the application's reads and writes; subject to RLS |
-| `ticker` | read due work across users, write follow-up and delivery tables only; `BYPASSRLS` |
+| `ticker` | read due work and `user_setting` across users, write follow-up and delivery tables only; `BYPASSRLS` |
 | `resolver` | no login; `BYPASSRLS`; owns the functions in point 5 and has only the grants they need |
 | `backup` | read everything, write nothing; `BYPASSRLS` |
 
@@ -143,7 +143,7 @@ Each is an automated test against a real PostgreSQL. The first five extend `spik
 | A12 | a user already exists | `create-owner` is refused |
 | A13 | a user with one channel | unlinking it is refused |
 | A14 | the same Telegram update twice | one effect |
-| A15 | `ticker` | reads identities and time zones; cannot write them |
+| A15 | `ticker` | reads identities, time zones and settings; cannot write them |
 | A16 | `app`, as any user | setting `status` fails |
 | A17 | `app`, as any user | a direct insert or delete on `user_identity` or `link_code` fails |
 
