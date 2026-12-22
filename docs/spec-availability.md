@@ -1,7 +1,7 @@
 # Spec: availability
 
 Module `availability` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 9 lists the decisions (D1 to
-D7); D6 and D7 are still to confirm, and the text below assumes the proposed answer to each.
+D7); D7 is still to confirm, and the text below assumes the proposed answer to each.
 
 ## 1. Scope
 
@@ -215,5 +215,5 @@ review, silence during sleep, weekday lunch for calls that need office hours.
 | D3 | What is stored? | **Decided 2026-12-22:** sleep, work and lunch only; free time is the rest |
 | D4 | What does leave or a holiday change? | **Decided 2026-12-22:** the day behaves like a weekend; nothing else pauses |
 | D5 | Trip: an item you never marked | **Decided 2026-12-22:** carries on; your correction is remembered per item |
-| D6 | Days the government declares non-working | Not preloaded; mark them as days off |
+| D6 | Days the government declares non-working | **Decided 2026-12-22:** not preloaded; mark them as days off |
 | D7 | May `ticker` read these tables for all users? | Yes, read only |
