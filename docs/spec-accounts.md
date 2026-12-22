@@ -27,6 +27,7 @@ export (`operations`), sleep, work and holidays (`availability`).
 | | `external_id` | text. Telegram: the sender's `from.id`, not the chat id |
 | | `linked_at` | |
 | | `blocked_at` | set when a send fails because the user blocked the bot; cleared by their next message |
+| `user_setting` | `key`, `value` | one row per changed value, unique per user and key; no row means the default in code. Each module's spec names its keys. `app` reads and writes them |
 | `link_code` (R2) | `code_hash` | the code itself is never stored |
 | | `user_id` | the account the new channel is added to |
 | | `expires_at`, `used_at` | single use |

@@ -1,7 +1,7 @@
 # Spec: availability
 
-Module `availability` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 9 lists the decisions to
-confirm (D1 to D7); the text below assumes the proposed answer to each.
+Module `availability` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 9 lists the decisions (D1 to
+D7); D2 to D7 are still to confirm, and the text below assumes the proposed answer to each.
 
 ## 1. Scope
 
@@ -31,7 +31,7 @@ Every table has `id` and `user_id`, left out below.
 | | `needs_home` | whether it pauses on a trip; empty until the user says |
 
 - **Free time is never stored.** It is what is left after sleep and work. Sleep wins where the two overlap.
-- Lunch is part of work. It only matters for `office`.
+- Lunch is part of work. It matters for `office`, and for `free` items as the two settings below say.
 - A block belongs to the day it starts: Friday 22:00 to Saturday 09:00 is Friday's sleep. A `day_change` on Saturday
   does not move it.
 - At least one minute of every day must be left awake.
@@ -44,6 +44,13 @@ Every table has `id` and `user_id`, left out below.
 | sleep | every day | 22:00-09:00 |
 | work | Monday to Friday | 09:00-18:00 |
 | lunch | Monday to Friday | 13:00-14:00 |
+
+**Settings** (roadmap section 2), changeable at any time:
+
+| Key | Default | Effect |
+|---|---|---|
+| `lunch_is_personal` | off | `free` items may be reminded in the lunch block |
+| `urgent_at_lunch` | on | `free` items marked `urgent` may be reminded in the lunch block |
 
 ## 3. Days and trips
 
@@ -78,7 +85,7 @@ The trip does not change the time zone. When the user says where they are, `acco
 
 | `moment` | Working day | Other day | Example |
 |---|---|---|---|
-| `free` (default) | awake, outside work | any time awake | fix a lamp; company invoices |
+| `free` (default) | awake, outside work; also lunch, as the settings say | any time awake | fix a lamp; company invoices |
 | `work` | inside work | never | review work objectives |
 | `office` | the lunch block; on a day off that is not a weekend or holiday, the usual work hours | never | call a clinic |
 | `any` | any time awake | any time awake | |
@@ -95,6 +102,7 @@ Each is reachable by command, button, API and tool.
 |---|---|
 | show week | the blocks, coming days off, holidays and trips |
 | set sleep, work or lunch | a change typed as free text is shown and confirmed before saving |
+| change a setting | section 2 |
 | add or remove a day off or a work day | «hoy no trabajo» is one tap |
 | add, edit or remove a trip | opens the review |
 | set an item's moment or `needs_home` | |
@@ -139,7 +147,7 @@ stored data and the holiday file, which the process that runs the ticker loads; 
 |---|---|
 | `is_allowed(item, instant)` | may this item be reminded now: moment and trip pause |
 | `next_allowed(item, instant)` | the first instant at or after it that is allowed; empty if none in 366 days |
-| `next_free(instant)` | the start of the next free time: «en mi rato libre» |
+| `next_free(instant)` | the start of the next free time: «en mi rato libre»; lunch counts only with `lunch_is_personal` |
 | `next_wake(instant)` | the end of the next sleep: where held messages go, and «mañana» |
 | `is_asleep(instant)` | |
 
@@ -175,6 +183,8 @@ invented holiday rows.
 | V14 | an item paused on one trip | proposed as paused on the next |
 | V15 | a year missing from the holiday file | reported |
 | V16 | user B's item | user A cannot set its moment |
+| V17 | a `free` item on a working day at 13:00, urgent and not | allowed, not allowed |
+| V18 | `lunch_is_personal` on, `urgent_at_lunch` off | both allowed at 13:00 |
 
 Shape check against the roadmap's examples:
 
@@ -193,14 +203,14 @@ Shape check against the roadmap's examples:
 - **Ask first:** a new moment or block kind; another country's holidays; any `ticker` grant.
 - **Never:** pause an item with a deadline without a tap; change a date or close an item because of a schedule or trip.
 
-## 9. Decisions to confirm
+## 9. Decisions
 
 Already decided by the owner on 2026-12-22: easy setup, leave and holiday modes, national holidays preloaded, trip
 review, silence during sleep, weekday lunch for calls that need office hours.
 
-| # | Question | Proposed |
+| # | Question | Proposed, or decided |
 |---|---|---|
-| D1 | Which items speak during work? | Only `work` items, and `office` ones at lunch. Personal things wait |
+| D1 | Which items speak during work? | **Decided 2026-12-22:** `work` items, `office` ones at lunch, and urgent ones at lunch. Both lunch rules are settings |
 | D2 | A clock time you gave falls in sleep | Send it then. This is an exception to Q2's "silent during sleep" |
 | D3 | What is stored? | Sleep, work and lunch only; free time is the rest |
 | D4 | What does leave or a holiday change? | The day behaves like a weekend; nothing else pauses |

@@ -16,6 +16,7 @@ Taken by the owner on 2026-12-22. Where they differ from `research/`, these win.
 | Decision | Replaces |
 |---|---|
 | The product is a general second brain; money is one capability | Debt and obligation framing in the research |
+| Easy to change, in every module: each tunable value (hours, counts, delays, switches, default currency) is a named per-user setting with a default, changeable from the bot without code; everything the bot says is in one Spanish text file, never inside the code | Fixed numbers in the module specs, which are now defaults |
 | Telegram first, WhatsApp right after; ask Meta about the lending rule meanwhile | `09-roadmap.md` (WhatsApp last), the open decision in `HANDOFF.md` |
 | Mixed approach: AI only where needed, private items never sent to AI, everything also works by command, button, API and tool | ADR-03 (open) |
 | DeepSeek is the application's main AI provider | ADR-03 (open) |
@@ -43,7 +44,7 @@ Ready: the spec can be written now.
 | `accounts` | Users, linked chat identities, isolation | - | Written: `spec-accounts.md`; P3 to P5 deferred |
 | `items` | The things kept: states, people, categories, groups, links | accounts | Written: `spec-items.md` |
 | `ledger` | Money owed, owing, held for someone, advances | items; follow-up for repeating bills | Written: `spec-ledger.md` |
-| `availability` | Sleep, work, free hours, holidays, leave | accounts | Draft: `spec-availability.md`; D1 to D7 to confirm |
+| `availability` | Sleep, work, free hours, holidays, leave | accounts | Draft: `spec-availability.md`; D2 to D7 to confirm |
 | `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Ready |
 | `delivery` | Outbox, retries, channel adapters | follow-up | Ready |
 | `telegram` | Commands, buttons, settings | delivery, items, ledger | After the modules above |
