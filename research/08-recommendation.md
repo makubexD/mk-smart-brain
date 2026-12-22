@@ -1,6 +1,6 @@
 # Deliverable 8 — Scoring, decision questions and recommended architecture
 
-**After Phase 0.** Option C stands, in Python. Two things changed from the text below: the application is public and multi-user (ADR-13), so user accounts and per-user isolation are part of the core; and automatic debt reminders to contacts do not work as first described: a Telegram bot cannot message a contact who has not started it, and on WhatsApp it is high risk (our inference; ADR-14). Scores were computed for the single-user brief and were not redone.
+**After Phase 0.** Option C stands, in Python; the ticker runs as a separate process from the API (ADR-13), which the "one backend process" wording below predates. Two things changed from the text below: the application is public and multi-user (ADR-13), so user accounts and per-user isolation are part of the core; and automatic debt reminders to contacts do not work as first described: a Telegram bot cannot message a contact who has not started it, and on WhatsApp it is high risk (our inference; ADR-14). Scores were computed for the single-user brief and were not redone.
 
 ## 1. Weighted scoring of existing projects
 

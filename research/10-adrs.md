@@ -12,11 +12,11 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 **Context.** Many users, one server, one database. The ledger, commitment state and follow-up policy must change together in one transaction.
 
-**Decision.** One deployable backend process with internal modules: identity, people, memory, commitments, ledger, follow-up, notifications, integrations, AI orchestration, search. Modules call each other through defined interfaces and do not reach into each other's tables.
+**Decision.** One deployable backend with internal modules, run as an API process and a ticker process (ADR-13). The modules are identity, people, memory, commitments, ledger, follow-up, notifications, integrations, AI orchestration, search. Modules call each other through defined interfaces and do not reach into each other's tables.
 
 **Alternatives rejected.** Microservices: no component has separate scaling, release or team needs, and a service boundary would turn single transactions into distributed ones. Composition of existing apps (Architecture B): three sources of truth.
 
-**Consequences.** Two containers. Every module works on one user's records (ADR-13). A module can be extracted later if a real reason appears; none is foreseen.
+**Consequences.** One image and one database; the ticker may run as its own container. Every module works on one user's records (ADR-13). A module can be extracted later if a real reason appears; none is foreseen.
 
 ---
 
@@ -42,7 +42,7 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 **Decision.**
 1. The backend exposes its operations as an MCP server and a REST API. Any agent can attach.
-2. The default AI layer is a small module of our own: deterministic parsing first (dates, amounts, known people), then one tool-calling request to an OpenAI-compatible endpoint, local or hosted.
+2. The default AI layer is a small module of our own: deterministic parsing first (dates, amounts, known people), then tool calling against an OpenAI-compatible endpoint, local or hosted, in a short loop when a lookup is needed (see below).
 3. The model proposes; the backend validates, asks for approval where policy requires, and executes.
 4. No agent framework's memory or scheduler is used for our records.
 
@@ -96,7 +96,7 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 **Consequences.** A partially repaid loan cannot appear as complete. Each write carries an idempotency key.
 
-**From Phase 0.** The commitment row is locked and the balance validated in a trigger, which is only safe under `read committed`; the trigger rejects any other isolation level. A retried entry that no longer fits the balance fails as overpayment before the unique key is checked. The API looks the key up after taking the commitment lock, or again on that error; a lookup before inserting alone loses the race between two concurrent retries.
+**From Phase 0.** The commitment row is locked and the balance validated in a trigger, which is only safe under `read committed`; the trigger rejects any other isolation level. A retried entry that no longer fits the balance fails as overpayment before the unique key is checked. The API looks the key up after taking the commitment lock, or again on that error in a new transaction or after a savepoint; a lookup before inserting alone loses the race between two concurrent retries.
 
 ---
 
@@ -216,7 +216,7 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 **Alternatives rejected.** Filtering only in application code: one mistake leaks data. A schema or database per user: migrations and the ticker grow with the number of users.
 
-**Consequences.** Every request runs in a transaction that sets the user. `ticker` is a privileged role and its code stays small: `BYPASSRLS` also skips the write check, so composite keys are what stop it from crossing users. Row-level security covers a forgotten filter, not SQL injection or a wrongly set user: `app` can set `app.user_id` itself, so it is set in one place, per transaction, from the authenticated session. Spike 3 covered only `commitment` and `ledger_entry`; the follow-up tables in spike 2 have no `user_id`, and `ticker` writes are untested. Spike 3 found that `app` can still edit `status`, `currency` and `kind` of its own commitments; Phase 1 closes that.
+**Consequences.** Every request runs in a transaction that sets the user. `ticker` is a privileged role and its code stays small: `BYPASSRLS` also skips the write check, so composite keys only block references across users: it can still update any user's follow-up rows, its queries must filter by `user_id`, and its table grants limit the damage. Row-level security covers a forgotten filter, not SQL injection or a wrongly set user: `app` can set `app.user_id` itself, so it is set in one place, per transaction, from the authenticated session. Spike 3 covered only `commitment` and `ledger_entry`; the follow-up tables in spike 2 have no `user_id`, and `ticker` writes are untested. Spike 3 found that `app` can still edit `status`, `currency` and `kind` of its own commitments; Phase 1 closes that.
 
 ---
 

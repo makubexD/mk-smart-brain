@@ -17,8 +17,8 @@
 ## Open decisions before Phase 1
 
 1. **What replaces automatic reminders to contacts** (ADR-14). Options: the user sends a prefilled `wa.me` or Telegram
-   link; or the bot messages only contacts who started it and agreed (Telegram). The platforms do not allow the feature
-   as first described.
+   link; or the bot messages only contacts who started it and agreed (Telegram). The feature does not work as first described: a Telegram bot cannot
+   message a contact first, and on WhatsApp it is high risk (our inference).
 2. **Whether to build on WhatsApp at all before asking Meta**, given that it prohibits debt collection and peer-to-peer
    lending and a loan tracker may be read as either (`notebook/10-channel-terms.md`).
 

@@ -74,7 +74,7 @@ The smallest useful release needs no AI: data model, commitments, ledger, follow
 
 ## Decisions needed before Phase 1
 
-**Superseded by Phase 0** (`11-phase0-results.md`): Python, several users, and the open decisions are now in `HANDOFF.md`. The limits above and the list below describe the research stage.
+**Superseded by Phase 0** (`11-phase0-results.md`): Python, several users, a separate ticker process, and the open decisions are now in `HANDOFF.md`. The limits above and the list below describe the research stage.
 
 1. Python or Go. The recommendation is Python, mainly for Spanish date parsing and AI libraries; Go would use less memory.
 2. One user per installation, or several.

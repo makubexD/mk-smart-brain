@@ -41,7 +41,7 @@ figures with an empty database, not load figures.
 1. **A retried repayment that settled a debt reports overpayment.** The validating trigger runs before the unique
    constraint on `(user_id, idempotency_key)`. Looking the key up before inserting is not enough: two concurrent requests
    both find nothing and the second still gets the overpayment error. The lookup has to happen after the commitment lock,
-   or again when that error is returned.
+   or again when that error is returned, in a new transaction or after a savepoint.
 2. **The application role can edit its own commitments directly.** The ledger triggers run as the caller, so `app` needs
    `UPDATE` on `commitment`, which also allows changing `status`, `currency` or `kind`. Candidate fixes, not tried: a
    column-level grant on `status` only, or triggers that run as the table owner. The second is safe only if the functions

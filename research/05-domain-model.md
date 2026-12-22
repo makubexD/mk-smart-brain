@@ -194,9 +194,9 @@ GROUP BY c.id, c.currency;
 
 Worked example from the brief: principal 500, repayment 200, repayment 100 gives `outstanding = 200`, and the commitment stays `open`.
 
-- **Settlement is a rule, not a judgement.** When an entry is inserted and the resulting balance is zero, the same database transaction sets `status = 'settled'`, stops the policy and writes an `event` with `rule_ref = 'ledger_balance_zero'`.
+- **Settlement is a rule, not a judgement.** When an entry is inserted and the resulting balance is zero, the same database transaction sets `status = 'settled'`, stops the policy and writes an `event` with `rule_ref = 'ledger_balance_zero'`. When no live principal remains (it was reversed), the status is `cancelled`, not `settled`.
 - **Overpayment** (balance below zero) is rejected by default and requires an explicit adjustment.
-- **Idempotency.** Every write carries an `idempotency_key`, so a retried Telegram message or API call cannot record the same repayment twice. It is unique per user. The balance check runs before the unique constraint, so the API looks the key up after taking the commitment lock, or again on an overpayment error.
+- **Idempotency.** Every write carries an `idempotency_key`, so a retried Telegram message or API call cannot record the same repayment twice. It is unique per user. The balance check runs before the unique constraint, so the API looks the key up after taking the commitment lock, or again on an overpayment error, in a new transaction or after a savepoint.
 - **Concurrency.** The commitment row is locked and the balance validated in a trigger. This requires `read committed`.
 
 ## 5. Commitment state machine
