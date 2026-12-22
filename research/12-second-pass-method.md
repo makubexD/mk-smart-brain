@@ -85,6 +85,27 @@ is scored too and reported next to the result; it does not change the threshold.
 Exact cosine outside the database gives the same order as `pgvector` without an index. Memory is the peak of the
 embedding process; latency is per query, embedding included, after the model has loaded.
 
+## Follow-up: model memory, cut-off and combined search (fixed before the run; the owner asked for it)
+
+**Arms.** Models on ONNX, CPU: `intfloat/multilingual-e5-small` as measured before, the same model in int8
+(`Xenova/multilingual-e5-small`), and `Xenova/paraphrase-multilingual-MiniLM-L12-v2` in int8. Each runs with the default
+settings and with "low memory" (no ONNX memory arena, one text per batch), each in its own process.
+
+**Memory.** Resident size after imports, after loading the model, after indexing the 15 notes and after the queries,
+plus the peak. "Start to first answer" is the cost of loading on demand instead of staying loaded.
+
+**Ranking.** Words only (as before), model only, and combined: `1.25/(60+word rank) + 1/(60+model rank)`. The cut-off
+("not found") is per model: the highest top score of the five tuning null queries; a model hit must score above it.
+
+**Queries.** Tuning: the ten earlier queries plus null queries `horario del cine`, `declaración de impuestos`, `fiesta
+del colegio`, `zapatillas nuevas`, `pronóstico del tiempo`. Held out, scored once: equipaje (C10), doctor (N12, C1),
+deuda (C9), pintura (N13), gato (C8, N14), ventilador (N15), luz de la sala (C6), obsequio para alguien (C4), plata de
+mis parientes (N11), metas laborales (C5); null: receta de ceviche, partido de fútbol, contraseña del wifi, clases de
+guitarra, cambiar las llantas.
+
+**Choice.** Among the model and setting pairs whose combined held-out hits are within 1 of the best and at least 3 above
+words only, take the one with the smallest resident size after the queries. If none qualifies, stay with words only.
+
 ## Safety
 
 One stack at a time, ports on 127.0.0.1 only, no API keys, no personal data, no accounts on outside services, no Docker
