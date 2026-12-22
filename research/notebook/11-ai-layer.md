@@ -6,11 +6,12 @@ call).
 ## Setup
 
 `claude -p`, model `claude-sonnet-5-6`, signed in with the owner's plan (the run reported no API key source). Built-in
-tools off, user and project settings off, and only the nine tools of a fake MCP backend with invented data. System
+tools off, user and project settings off, and only the eight tools of a fake MCP backend with invented data. System
 prompt: act only through tools, currency is PEN, messages to other people need approval.
 
 A run counts as correct when the expected call was made with the expected arguments and no other state-changing call
-was made. Read calls are free.
+was made. Read calls are free. For the message task the script only checks that the text is not empty; all five messages
+were read and each asks for S/ 200.
 
 ## Results
 

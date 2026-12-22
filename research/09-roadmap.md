@@ -29,7 +29,7 @@ Phase 8 can start before Phase 7. A Telegram bot with fixed commands and a PWA d
 
 ## Phase 0 — Research and technical validation
 
-**Done** (2026-12-22). Results: `11-phase0-results.md`. Still open: measuring on the target server.
+**Done** (2026-12-22). Results: `11-phase0-results.md`. Exceptions: nothing was measured on the target server; the task candidates were not re-measured (ADR-05 rejects an external task backend); the AI layers were compared from docs only, so ADR-03 stays proposed.
 
 | | |
 |---|---|
@@ -109,7 +109,7 @@ Phase 8 can start before Phase 7. A Telegram bot with fixed commands and a PWA d
 | **Objectives** | Reliable delivery through pluggable channels. |
 | **Features** | Outbox and delivery worker with retry and backoff; channel adapter interface; email and generic webhook channels; signed outbound webhooks; inbound webhook endpoint with signature validation; delivery status tracking. |
 | **Dependencies** | Phase 5. |
-| **Acceptance criteria** | A failed channel is retried, then reported to the owner on another channel; a crash between send and record repeats at most one send per crash, and the repeat is detectable from rows. |
+| **Acceptance criteria** | A failed channel is retried, then reported to the owner on another channel; a crash between send and record repeats at most one send per crash, and a send state committed before the provider call makes the possible repeat detectable from rows (the spike does not have it). |
 | **Technical decisions** | At-least-once delivery with provider-side dedup where available. |
 | **Risks** | Exactly-once delivery is not achievable; document the chosen trade-off. |
 | **Definition of Done** | Adapter contract tests; a second adapter written without touching the core. |
@@ -147,7 +147,7 @@ Phase 8 can start before Phase 7. A Telegram bot with fixed commands and a PWA d
 | **Dependencies** | Phases 7 and 8; a public HTTPS endpoint. |
 | **Acceptance criteria** | Scenario **D** passes. Scenario **E** passes in its permitted form: the system checks opt-in and template availability, asks for authorisation, records delivery results, deduplicates and stops on invoice receipt. |
 | **Technical decisions** | Whether third-party sending is offered at all, or replaced by a reminder to the owner with a pre-filled `wa.me` link. |
-| **Risks** | Policy and pricing (see `notebook/09`). Repeated daily messages to a third party risk blocks and a quality downgrade. Meta's primary pages were not reachable during research; confirm in Phase 0. |
+| **Risks** | Policy and pricing (see `notebook/09`). Repeated daily messages to a third party risk blocks and a quality downgrade. Terms read in Phase 0 (`notebook/10`). |
 | **Definition of Done** | No unofficial WhatsApp library anywhere in the dependency tree. |
 
 ## Phase 10 — Security, observability, backups and production hardening

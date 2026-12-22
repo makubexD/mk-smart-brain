@@ -1,6 +1,6 @@
 # Deliverable 5 — Domain model proposal
 
-Status: validated in Phase 0 for the ledger, ticker and isolation; nothing is implemented as product code.
+Status: Phase 0 validated the ledger rules, the ticker's claim-and-fire transaction and isolation of the ledger tables; nothing is implemented as product code.
 
 The application is multi-user. **Every entity below except `user` carries `user_id`**, references between records include it, and row-level security enforces it (ADR-13). "Owner" in this document means the user who owns the records.
 
@@ -196,7 +196,7 @@ Worked example from the brief: principal 500, repayment 200, repayment 100 gives
 
 - **Settlement is a rule, not a judgement.** When an entry is inserted and the resulting balance is zero, the same database transaction sets `status = 'settled'`, stops the policy and writes an `event` with `rule_ref = 'ledger_balance_zero'`.
 - **Overpayment** (balance below zero) is rejected by default and requires an explicit adjustment.
-- **Idempotency.** Every write carries an `idempotency_key`, so a retried Telegram message or API call cannot record the same repayment twice. It is unique per user, and the API looks it up before inserting: the balance check runs first and would otherwise report a settling retry as overpayment.
+- **Idempotency.** Every write carries an `idempotency_key`, so a retried Telegram message or API call cannot record the same repayment twice. It is unique per user. The balance check runs before the unique constraint, so the API looks the key up after taking the commitment lock, or again on an overpayment error.
 - **Concurrency.** The commitment row is locked and the balance validated in a trigger. This requires `read committed`.
 
 ## 5. Commitment state machine
@@ -268,7 +268,7 @@ stateDiagram-v2
 
 ### Firing algorithm
 
-A single ticker runs every 30 to 60 seconds inside the backend process:
+A single ticker runs every 30 to 60 seconds, as its own process with its own database credential (ADR-13):
 
 1. Select policies where `status = 'active'`, `next_fire_at <= now()` and `paused_until` is null or past, using `FOR UPDATE SKIP LOCKED`.
 2. In the same transaction, for each policy:
@@ -318,7 +318,7 @@ Each carries `actor` (`user`, `rule`, `ai`, `system`, `integration`) and, for ru
 | Graph database | Rejected. Relationships are shallow; the `link` table covers them. |
 | Vector database | Rejected as a separate service. pgvector inside PostgreSQL is enough if semantic search is added. |
 
-## 11. Open questions for Phase 0
+## 11. Open questions
 
 - Should `task`-kind commitments with true recurrence (a chore that repeats forever) generate occurrences in this model, or is that out of scope for the first version?
 - How long are `notification.payload` and attachments retained?

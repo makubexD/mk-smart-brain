@@ -7,15 +7,16 @@ Run on 2026-12-22 on the owner's Ubuntu PC, **not on the target server**. All da
 
 - The core design holds: ledger, ticker and per-user isolation behaved as intended in PostgreSQL 17.
 - **Language: Python.** The measured memory is far below the estimate.
-- **One planned feature is blocked by platform terms:** automatic debt reminders to contacts. See spike 6. The owner has
-  to decide what replaces it.
+- **One planned feature cannot work as described:** automatic debt reminders to contacts. A Telegram bot cannot message
+  a contact who has not started it; on WhatsApp opt-in is required and a debt reminder is high risk (our inference). See
+  spike 6. The owner has to decide what replaces it.
 
 ## Spikes
 
 | # | Spike | Result |
 |---|---|---|
 | 1 | Ledger and balance | 19 tests pass, including 500 → 200 → 100 → reversal, overpayment, and two concurrent repayments under `read committed` |
-| 2 | Ticker under forced kill | 7 tests, 3 runs, all pass. 500 policies, 20 external kills, 18 to 20 landing mid-run: exactly 500 attempts and notifications. A kill between send and mark-sent sends that notification twice |
+| 2 | Ticker under forced kill | 7 tests, 3 runs, all pass. 500 policies, 20 external kills; in 18 to 20 of them the total was partial afterwards (a cumulative count, so not proof that each kill hit an open transaction), and only a few batches were done before the final clean run. Exactly 500 attempts and notifications. A kill between send and mark-sent sends that notification twice |
 | 3 | Per-user isolation | 11 tests pass with forced row-level security and three non-superuser roles |
 | 4–5 | Idle memory and language | Table below |
 | 6 | Channel terms | A bot cannot message first; WhatsApp needs the recipient's opt-in and prohibits debt collection and peer-to-peer lending ([notebook 10](notebook/10-channel-terms.md)) |
@@ -38,16 +39,21 @@ figures with an empty database, not load figures.
 ## Findings Phase 1 and later must handle
 
 1. **A retried repayment that settled a debt reports overpayment.** The validating trigger runs before the unique
-   constraint on `(user_id, idempotency_key)`. The API must look the key up before inserting and return the earlier
-   result.
+   constraint on `(user_id, idempotency_key)`. Looking the key up before inserting is not enough: two concurrent requests
+   both find nothing and the second still gets the overpayment error. The lookup has to happen after the commitment lock,
+   or again when that error is returned.
 2. **The application role can edit its own commitments directly.** The ledger triggers run as the caller, so `app` needs
    `UPDATE` on `commitment`, which also allows changing `status`, `currency` or `kind`. Candidate fixes, not tried: a
-   column-level grant on `status` only, or triggers that run as the table owner.
+   column-level grant on `status` only, or triggers that run as the table owner. The second is safe only if the functions
+   are owned by `owner` (not a superuser), set a fixed `search_path` with `pg_temp` last, and `TEMP` is revoked from
+   `PUBLIC`: the audit showed a temporary table can shadow the balance view today.
 3. **Delivery is at-least-once.** One duplicate per crash between send and record. Exactly-once would need the
    provider's help.
 4. **Skipped occurrences are not counted yet.** The spike fires once for an overdue policy and records no count.
 5. **A repayment names a person, the ledger needs a commitment.** The model looked it up first, so one tool-calling
    request is not enough as ADR-03 describes it.
+6. **Reversing a mistaken principal marks the debt `settled`.** The plan's status rule gives this. A commitment with no
+   live principal left should become `cancelled` instead.
 
 ## Not covered
 

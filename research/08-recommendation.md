@@ -1,6 +1,6 @@
 # Deliverable 8 — Scoring, decision questions and recommended architecture
 
-**After Phase 0.** Option C stands, in Python. Two things changed from the text below: the application is public and multi-user (ADR-13), so user accounts and per-user isolation are part of the core; and automatic debt reminders to contacts are not allowed by Telegram or WhatsApp (ADR-14). Scores were computed for the single-user brief and were not redone.
+**After Phase 0.** Option C stands, in Python. Two things changed from the text below: the application is public and multi-user (ADR-13), so user accounts and per-user isolation are part of the core; and automatic debt reminders to contacts do not work as first described: a Telegram bot cannot message a contact who has not started it, and on WhatsApp it is high risk (our inference; ADR-14). Scores were computed for the single-user brief and were not redone.
 
 ## 1. Weighted scoring of existing projects
 
@@ -269,7 +269,7 @@ What this choice costs:
 | Time-zone and recurrence edge cases in the ticker | Controllable clock in tests; a 90-day simulated run as an acceptance test |
 | Duplicate or lost notifications around crashes | Unique attempt keys; outbox; at-least-once delivery with a documented trade-off |
 | The model recording or closing something wrongly | The model has no write authority; approvals for ledger entries, cancellation and outbound messages |
-| WhatsApp policy and cost | Confirm from Meta's own pages in Phase 0; default to reminding the owner with a pre-filled link |
+| WhatsApp policy and cost | Terms read in Phase 0 (`notebook/10`); default to reminding the owner with a pre-filled link |
 | Python memory footprint on a small server | Measured idle in Phase 0; measure again on the target server |
 | One user seeing another's data | Forced row-level security and separate database roles (ADR-13) |
 | Platform terms against reminding contacts | Opt-in only; no debt reminders to contacts over WhatsApp (ADR-14) |

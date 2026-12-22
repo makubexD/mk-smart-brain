@@ -21,10 +21,10 @@
    as first described.
 2. **Whether to build on WhatsApp at all before asking Meta**, given that it prohibits debt collection and peer-to-peer
    lending and a loan tracker may be read as either (`notebook/10-channel-terms.md`).
-3. Which AI the application uses (ADR-03, open until Phase 7).
 
 ## Still open, not blocking
 
+- Which AI the application uses (ADR-03, open until Phase 7).
 - Measure memory on the target server.
 
 ## Next

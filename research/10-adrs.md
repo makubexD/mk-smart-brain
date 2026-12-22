@@ -48,7 +48,9 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 **Alternatives rejected.** OpenJarvis as the foundation: see context. OpenJarvis as the default agent: heavy for the task; kept as an optional attachment. Nod: cannot be driven through an API.
 
-**To validate in Phase 0.** Run the same five tool-calling tasks through our thin module, OpenJarvis as an MCP client, and one other lightweight MCP-capable agent; compare accuracy, memory use and setup effort.
+**From Phase 0.** A repayment names a person and the ledger needs a commitment, so one tool-calling request is not enough: either parsing resolves the person first, or the repayment tool accepts a contact name, or the module runs a short tool loop. The model gets no tool that sends a message or grants an approval; approval comes from the user's own session, bound to the exact payload, single-use and expiring.
+
+**To validate in Phase 7.** Run the same five tool-calling tasks through our thin module, OpenJarvis as an MCP client, and one other lightweight MCP-capable agent; compare accuracy, memory use and setup effort.
 
 **Consequences.** Scenario J holds by construction. Changing the AI layer later does not touch stored data.
 
@@ -94,7 +96,7 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 **Consequences.** A partially repaid loan cannot appear as complete. Each write carries an idempotency key.
 
-**From Phase 0.** The commitment row is locked and the balance validated in a trigger, which is only safe under `read committed`; the trigger rejects any other isolation level. A retried entry that no longer fits the balance fails as overpayment before the unique key is checked, so the API looks the key up first.
+**From Phase 0.** The commitment row is locked and the balance validated in a trigger, which is only safe under `read committed`; the trigger rejects any other isolation level. A retried entry that no longer fits the balance fails as overpayment before the unique key is checked. The API looks the key up after taking the commitment lock, or again on that error; a lookup before inserting alone loses the race between two concurrent retries.
 
 ---
 
@@ -208,12 +210,13 @@ Evidence references point to the notebooks in `research/notebook/`.
 **Decision.**
 1. Every table carries `user_id`. References between a user's records use composite keys that include it.
 2. Row-level security is enabled and forced, on `app.user_id` set per transaction. No value means no rows.
-3. Separate login roles: an owner for the schema, `app` with no bypass, and `ticker` with `BYPASSRLS` to read due work across users, with writes on follow-up tables only. None is a superuser.
-4. Views use `security_invoker`.
+3. Separate login roles: an owner for the schema, `app` with no bypass, and `ticker` with `BYPASSRLS` to read due work across users, with writes on follow-up tables only. None is a superuser. `ticker` runs as its own process with its own credential.
+4. Views use `security_invoker`. Trigger functions are owned by `owner` with a fixed `search_path`.
+5. Finding the user for a login, API key or chat identity uses a narrow function that returns only the user ID; backups use a separate read-only role.
 
 **Alternatives rejected.** Filtering only in application code: one mistake leaks data. A schema or database per user: migrations and the ticker grow with the number of users.
 
-**Consequences.** Every request runs in a transaction that sets the user. `ticker` is a privileged role and its code stays small. Spike 3 found that `app` can still edit `status`, `currency` and `kind` of its own commitments; Phase 1 closes that.
+**Consequences.** Every request runs in a transaction that sets the user. `ticker` is a privileged role and its code stays small: `BYPASSRLS` also skips the write check, so composite keys are what stop it from crossing users. Row-level security covers a forgotten filter, not SQL injection or a wrongly set user: `app` can set `app.user_id` itself, so it is set in one place, per transaction, from the authenticated session. Spike 3 covered only `commitment` and `ledger_entry`; the follow-up tables in spike 2 have no `user_id`, and `ticker` writes are untested. Spike 3 found that `app` can still edit `status`, `currency` and `kind` of its own commitments; Phase 1 closes that.
 
 ---
 

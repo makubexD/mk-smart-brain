@@ -25,9 +25,11 @@ CREATE TABLE ledger_entry (
         ('principal', 'repayment', 'adjustment_up', 'adjustment_down', 'write_off', 'reversal')),
     amount            numeric(18,4) NOT NULL CHECK (amount > 0),
     currency          char(3) NOT NULL,
-    reverses_entry_id uuid REFERENCES ledger_entry (id),
+    reverses_entry_id uuid,
     idempotency_key   text NOT NULL,
     UNIQUE (user_id, idempotency_key),
+    UNIQUE (id, user_id),
+    FOREIGN KEY (reverses_entry_id, user_id) REFERENCES ledger_entry (id, user_id),
     -- an entry cannot be written on another user's commitment
     FOREIGN KEY (commitment_id, user_id) REFERENCES commitment (id, user_id)
 );
