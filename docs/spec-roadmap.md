@@ -105,8 +105,8 @@ Q1 to Q7 are answered (section 2). Still open, none blocks a spec:
    must stay incidental there, and Meta decides.
 3. **R1 without AI reads only what our rules cover.** Settled by putting rule-based `capture` in R1. Title, start versus
    deadline and urgency are not built or measured yet.
-4. **Private and searchable conflict.** Private items can only be searched locally (word and fuzzy match, or a local
-   model: 7 of 10 probes against 4, measured in `research/notebook/12-second-pass.md`; your decision is pending). DeepSeek is not zero-retention.
+4. **Private and searchable conflict.** Private items can only be searched locally (word and fuzzy match plus a small
+   local model, accepted; ADR-09). DeepSeek is not zero-retention.
 5. **Public multi-user can wait.** Keep the isolation (already tested); leave public signup out until you and a few
    friends use it daily.
 
@@ -118,7 +118,7 @@ Sources and evidence: `research/notebook/12-second-pass.md`. Read from code and 
 |---|---|
 | `capture` | Save the raw text first. Reply with what was understood, one tap to remove a wrong part. Title is what was not parsed; quoted text is never parsed. Keep whether a date is start, deadline or reminder. Link only known contacts. AI fallback quotes the message and leaves unknowns empty; several items are reviewed. No duplicates from a second tap. Forwarded messages and photos are accepted (our inference; check the Telegram docs) |
 | `items` | "Also called" words the user can edit. Links visible on both sides, with unlinked name mentions. Undo done or cancel |
-| `search` | Search text includes person, category and project. Open items first, done ones apart. Able to say "not found" (a model needs a score floor, not yet measured) |
+| `search` | Search text includes person, category and project. Open items first, done ones apart. Words combined with the local MiniLM model (ADR-09), unloaded when idle. A cut-off so it can say "not found", set again as data grows |
 | `follow-up` | Snooze 1 hour, this evening or free time, tomorrow. Hold messages during sleep, never drop them. Repeat from date or from done; one occurrence or the series; missed repeats do not pile up |
 | `delivery` | One message for things due together, with "postpone all". Done, snooze or cancel voids queued messages. A late message says so |
 | `proof`, `ledger` | Proof belongs to one completion or ledger entry and can be added later. List payments closed without proof |

@@ -128,17 +128,17 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 ---
 
-## ADR-09 — Search: PostgreSQL full-text first, vectors optional
+## ADR-09 — Search: PostgreSQL text search plus a small local model
 
-**Status.** Accepted (Phase 0). Data volume is now per user, many users.
+**Status.** Revised and accepted by the owner on 2026-12-22 (was: full-text first, vectors optional).
 
-**Context.** Memos and tududi search by substring. Khoj's semantic search requires a mandatory machine-learning stack (notebooks 04, 06).
+**Context.** Memos and tududi search by substring. Khoj's semantic search requires a mandatory machine-learning stack (notebooks 04, 06). On invented held-out queries, text search found 1 of 10; combined with a small local model it found 7 (notebook 12).
 
-**Decision.** Full-text search with Spanish and simple configurations, trigram matching for names, and structured filters. pgvector only if recall on real data proves insufficient.
+**Decision.** Full-text search with Spanish and simple configurations, trigram matching for names, structured filters and user-editable "also called" words, combined by rank with `paraphrase-multilingual-MiniLM-L12-v2` in int8 on ONNX (CPU, no memory arena, one text at a time). A score cut-off lets it answer "not found". The model is unloaded after a few idle minutes.
 
-**Alternatives rejected.** Meilisearch or Elasticsearch: another service for a small data volume per user. Vector search by default: adds a model dependency to a core function.
+**Alternatives rejected.** Meilisearch or Elasticsearch: another service for a small data volume per user. `multilingual-e5-small`: found less and, uncompressed, used 826 MiB. Text search only: missed most related-word queries.
 
-**Consequences.** Retrieval works with no model available.
+**Consequences.** About 486 MiB while loaded; about 1.5 s more on the first search after unloading (measured as a process start, not yet as a service). Words still answer when the model is unavailable. The cut-off was set on 15 notes and must be set again as data grows.
 
 ---
 

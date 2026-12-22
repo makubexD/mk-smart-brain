@@ -67,7 +67,7 @@ supports undo. Claims from docs were not rechecked.
 | AI fallback quotes the message, leaves unknowns empty; may return several items to review | Kindred | capture |
 | A second tap or a redelivered message creates nothing new | Kindred | capture, telegram |
 | Forward any message or photo to the bot as an item or as proof | own inference | capture, proof |
-| If the local model is accepted: word and meaning ranks combined, a floor so it can say "not found", words alone when it is down | Logseq, AFFiNE, basic-memory, Memos | search |
+| Word and meaning ranks combined, a floor so it can say "not found", words alone when it is down | Logseq, AFFiNE, basic-memory, Memos | search |
 | Search text includes person, category, project; user-editable "also called" words | Monica, SiYuan, Logseq, Obsidian | items, search |
 | Open items first; done ones found too, shown apart | Super Productivity, Todoist | search |
 | Related items shown on both sides, plus name mentions not yet linked | Vikunja, Obsidian | items |
@@ -94,7 +94,6 @@ supports undo. Claims from docs were not rechecked.
 
 ## Waiting for the owner
 
-- Local search model (changes ADR-09).
 - A morning "what did you finish yesterday?" message (Habitica): a new daily message, not in Q2.
 - Challenge to Q2: after several snoozes (3 is our guess) ask keep, reschedule or drop. Q2 asks only when reminders are
   ignored, so endless snoozing never triggers it. Kindred only counts snoozes.
@@ -124,7 +123,7 @@ Hits are out of 10; "not found" is out of 5 queries that match nothing. Held out
 | MiniLM int8 | 7 | 3 | 532 | 532 | (download) |
 | **MiniLM int8, low memory** | **7** | **4** | **486** | **499** | **1.5** |
 
-**By the fixed rule: MiniLM int8, low memory.**
+**By the fixed rule: MiniLM int8, low memory. Accepted by the owner on 2026-12-22 (ADR-09).**
 
 - Of the 486 MiB, 77 is Python with its libraries and about 400 is the loaded model. Notes add little: 384 numbers each
   (about 1.5 KB), so 10,000 notes are about 15 MB. Processing notes in chunks limits the peak, not the loaded model.
