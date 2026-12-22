@@ -1,5 +1,7 @@
 # Deliverable 8 — Scoring, decision questions and recommended architecture
 
+**After Phase 0.** Option C stands, in Python. Two things changed from the text below: the application is public and multi-user (ADR-13), so user accounts and per-user isolation are part of the core; and automatic debt reminders to contacts are not allowed by Telegram or WhatsApp (ADR-14). Scores were computed for the single-user brief and were not redone.
+
 ## 1. Weighted scoring of existing projects
 
 Weights are those given in section 13 of the brief. Scores are 0 to 5. Dimension scores come from the notebooks, where each has a one-line justification; the maturity score is derived in `02-repository-inventory.md`.
@@ -118,10 +120,10 @@ Details are in `07-architecture-alternatives.md` and `06-acceptance-matrix.md`.
     The commitment model with completion conditions, the ledger, the follow-up policy engine with outbox, versioned memory with provenance, approvals, the person-centric overview, and the channel adapters tied to commitments.
 
 15. **What is the smallest reliable architecture that supports every acceptance scenario?**
-    One backend process and one PostgreSQL instance, with Telegram as the first channel. Scenario E additionally needs a public HTTPS endpoint and a WhatsApp Business account.
+    One backend process and one PostgreSQL instance, with Telegram as the first channel and user accounts. Scenario E additionally needs a public HTTPS endpoint and a WhatsApp Business account.
 
 16. **What are the expected operational and resource requirements on a Linux home server?**
-    Two containers. An estimate, to be measured in Phase 0: under 1 GB of memory and one CPU core for the backend and PostgreSQL together. For reference, Vikunja measured about 111 MB idle and tududi about 150 MB for its Node process. A local language model is a separate and much larger cost, and was not estimated.
+    Two containers. Measured idle in Phase 0 on the owner's PC: about 119 MiB for a minimal Python service and PostgreSQL (`11-phase0-results.md`). The estimate, not yet checked under load or on the target server: under 1 GB of memory and one CPU core for the backend and PostgreSQL together. For reference, Vikunja measured about 111 MB idle and tududi about 150 MB for its Node process. A local language model is a separate and much larger cost, and was not estimated.
 
 17. **What is the recommended implementation roadmap?**
     See `09-roadmap.md`. The smallest useful release is the data model, commitments, ledger, follow-up engine, notifications and a Telegram bot, with no AI.
@@ -268,5 +270,6 @@ What this choice costs:
 | Duplicate or lost notifications around crashes | Unique attempt keys; outbox; at-least-once delivery with a documented trade-off |
 | The model recording or closing something wrongly | The model has no write authority; approvals for ledger entries, cancellation and outbound messages |
 | WhatsApp policy and cost | Confirm from Meta's own pages in Phase 0; default to reminding the owner with a pre-filled link |
-| Python memory footprint on a small server | Measure in Phase 0; the design does not depend on the language, so Go remains open |
-| Single-user assumption turning out wrong | Decide in Phase 0, before the schema is created |
+| Python memory footprint on a small server | Measured idle in Phase 0; measure again on the target server |
+| One user seeing another's data | Forced row-level security and separate database roles (ADR-13) |
+| Platform terms against reminding contacts | Opt-in only; no debt reminders to contacts over WhatsApp (ADR-14) |

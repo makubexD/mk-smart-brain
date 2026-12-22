@@ -1,6 +1,8 @@
 # Deliverable 5 — Domain model proposal
 
-Status: proposal for Phase 0 validation. Nothing here is implemented.
+Status: validated in Phase 0 for the ledger, ticker and isolation; nothing is implemented as product code.
+
+The application is multi-user. **Every entity below except `user` carries `user_id`**, references between records include it, and row-level security enforces it (ADR-13). "Owner" in this document means the user who owns the records.
 
 Each design choice below is tied to something observed in the investigated repositories. The references point to the notebooks in `research/notebook/`.
 
@@ -24,6 +26,9 @@ The brief lists fourteen candidate entities. The proposal keeps all of the conce
 
 | Entity | Purpose | Key fields |
 |---|---|---|
+| `user` | An account. Owns every other record. | `display_name`, `timezone`, `created_at` |
+| `user_identity` | A linked channel account of a user. | `channel` (telegram, whatsapp), `external_id` (unique per channel), `linked_at` |
+| `contact_consent` | A contact's own opt-in to be messaged (ADR-14). | `person_id`, `channel`, `granted_at`, `revoked_at`, `evidence` |
 | `person` | A person or organisation. | `display_name`, `kind` (person, organisation), `is_me`, `aliases[]`, `contact_points` (JSONB), `external_ref`, `notes` |
 | `person_relationship` | Directed link between two people. | `from_person_id`, `to_person_id`, `role` (brother, mother, provider…) |
 | `memory` | Permanent information. Never fires reminders by itself. | `title`, `body`, `kind` (fact, decision, reference, conversation, configuration), `structured` (JSONB), `source` (channel + message reference), `status` (active, archived) |
@@ -51,6 +56,11 @@ Notes on specific fields:
 
 ```mermaid
 erDiagram
+    USER ||--o{ USER_IDENTITY : "links"
+    USER ||--o{ PERSON : "owns"
+    USER ||--o{ COMMITMENT : "owns"
+    USER ||--o{ MEMORY : "owns"
+    PERSON ||--o{ CONTACT_CONSENT : "grants"
     PERSON ||--o{ PERSON_RELATIONSHIP : "from"
     PERSON ||--o{ COMMITMENT : "counterparty"
     COMMITMENT ||--o{ LEDGER_ENTRY : "has"
@@ -101,7 +111,7 @@ erDiagram
         char3 currency
         timestamptz occurred_at
         uuid reverses_entry_id FK
-        text idempotency_key UK
+        text idempotency_key "unique per user"
     }
     FOLLOW_UP_POLICY {
         uuid id PK
@@ -186,7 +196,8 @@ Worked example from the brief: principal 500, repayment 200, repayment 100 gives
 
 - **Settlement is a rule, not a judgement.** When an entry is inserted and the resulting balance is zero, the same database transaction sets `status = 'settled'`, stops the policy and writes an `event` with `rule_ref = 'ledger_balance_zero'`.
 - **Overpayment** (balance below zero) is rejected by default and requires an explicit adjustment.
-- **Idempotency.** Every write carries an `idempotency_key`, so a retried Telegram message or API call cannot record the same repayment twice.
+- **Idempotency.** Every write carries an `idempotency_key`, so a retried Telegram message or API call cannot record the same repayment twice. It is unique per user, and the API looks it up before inserting: the balance check runs first and would otherwise report a settling retry as overpayment.
+- **Concurrency.** The commitment row is locked and the balance validated in a trigger. This requires `read committed`.
 
 ## 5. Commitment state machine
 
@@ -203,6 +214,7 @@ stateDiagram-v2
     cancelled --> open: reopened (confirmed)
     settled --> [*]
     cancelled --> [*]
+    written_off --> open: reopened by reversal (confirmed)
     written_off --> [*]
 ```
 
@@ -309,6 +321,5 @@ Each carries `actor` (`user`, `rule`, `ai`, `system`, `integration`) and, for ru
 ## 11. Open questions for Phase 0
 
 - Should `task`-kind commitments with true recurrence (a chore that repeats forever) generate occurrences in this model, or is that out of scope for the first version?
-- Is one user per installation enough? The schema above has no `owner_id`; adding one later means touching every table.
 - How long are `notification.payload` and attachments retained?
 - Should inbound messages from third parties ever close a commitment without owner confirmation?

@@ -1,6 +1,6 @@
 # Deliverable 10 — Architecture Decision Records
 
-All records have status **Proposed**. They become Accepted, or are revised, at the end of Phase 0.
+Each record states its status. Phase 0 results are in `11-phase0-results.md`.
 
 Evidence references point to the notebooks in `research/notebook/`.
 
@@ -8,17 +8,21 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 ## ADR-01 — Modular monolith, not microservices
 
-**Context.** One user, one home server, one database. The ledger, commitment state and follow-up policy must change together in one transaction.
+**Status.** Revised and accepted (Phase 0): several users, not one.
+
+**Context.** Many users, one server, one database. The ledger, commitment state and follow-up policy must change together in one transaction.
 
 **Decision.** One deployable backend process with internal modules: identity, people, memory, commitments, ledger, follow-up, notifications, integrations, AI orchestration, search. Modules call each other through defined interfaces and do not reach into each other's tables.
 
 **Alternatives rejected.** Microservices: no component has separate scaling, release or team needs, and a service boundary would turn single transactions into distributed ones. Composition of existing apps (Architecture B): three sources of truth.
 
-**Consequences.** Two containers. A module can be extracted later if a real reason appears; none is foreseen.
+**Consequences.** Two containers. Every module works on one user's records (ADR-13). A module can be extracted later if a real reason appears; none is foreseen.
 
 ---
 
 ## ADR-02 — PostgreSQL as the only data store
+
+**Status.** Accepted (Phase 0).
 
 **Context.** Financial records need transactions and exact decimals. Search, flexible fields and job claiming are also needed.
 
@@ -31,6 +35,8 @@ Evidence references point to the notebooks in `research/notebook/`.
 ---
 
 ## ADR-03 — AI layer: thin, optional, and without authority
+
+**Status.** Proposed. The layers are not measured until Phase 7.
 
 **Context.** The brief suggests OpenJarvis. The investigation found it alpha, dependent on a Rust extension, guarded by one shared key, with capped memory and schedulers that require an LLM (notebook 01). Nod and Khoj have the same LLM-in-the-loop scheduling (notebooks 02, 06). Letta is retired (notebook 06).
 
@@ -50,6 +56,8 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 ## ADR-04 — Memory is typed relational records, with search as a derived index
 
+**Status.** Accepted (Phase 0). Every record also carries `user_id` (ADR-13).
+
 **Context.** Agent memory systems examined are capped, evicting, or LLM-written free text without provenance (notebooks 01, 02, 06). Note apps have good capture and no link to commitments.
 
 **Decision.** A `memory` table with kind, structured fields, source reference and full revision history. Full-text search through a generated column. Optional embeddings in pgvector as a rebuildable index. Retrieval returns record IDs so that answers can cite stored facts.
@@ -61,6 +69,8 @@ Evidence references point to the notebooks in `research/notebook/`.
 ---
 
 ## ADR-05 — No external task backend; one commitment model
+
+**Status.** Accepted (Phase 0).
 
 **Context.** Vikunja was run: it is a capable task service, but it has no custom fields, overwrites completion history on repeating tasks, fires reminders once, and lost reminders during a short outage. Its v1 update call wipes unspecified fields (notebook 03). tududi was run: a good backend, with a hard-coded re-notification cadence and a deferral limit (notebook 04). Neither can represent a counterparty, an amount or a completion condition.
 
@@ -74,6 +84,8 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 ## ADR-06 — Obligations use an append-only ledger with a computed balance
 
+**Status.** Revised and accepted (Phase 0): isolation level and retries.
+
 **Context.** Every existing money-owed model found is a flat row with a mutable amount or a boolean: PMS, Monica 4.x, Monica 5.x. Kindred has a payment table that nothing writes to, and uses floats (notebooks 05, 08).
 
 **Decision.** `ledger_entry` rows that are never updated or deleted. Outstanding balance is a view. Corrections are reversals. Settlement is a deterministic rule evaluated in the same transaction as the entry. One currency per commitment; amounts are `NUMERIC(18,4)`.
@@ -82,25 +94,31 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 **Consequences.** A partially repaid loan cannot appear as complete. Each write carries an idempotency key.
 
+**From Phase 0.** The commitment row is locked and the balance validated in a trigger, which is only safe under `read committed`; the trigger rejects any other isolation level. A retried entry that no longer fits the balance fails as overpayment before the unique key is checked, so the API looks the key up first.
+
 ---
 
 ## ADR-07 — Scheduler: policy state in rows, a ticker, and an outbox
 
+**Status.** Revised and accepted (Phase 0): no queue library at first.
+
 **Context.** Reusable schedulers examined either need an LLM to act (Nod, OpenJarvis, Khoj), keep state in memory (Vikunja), skip missed runs by default (n8n), or cap reminders per occurrence (Donetick). Queue libraries handle delivery well, but their periodic-job catch-up is weak (notebook 09).
 
-**Decision.** `follow_up_policy.next_fire_at` is the schedule. A ticker claims due policies with `SKIP LOCKED`, inserts an attempt under a unique `(policy_id, scheduled_for)` key, writes outbox rows and advances `next_fire_at`, all in one transaction. A delivery worker sends outbox rows with retry. Missed occurrences are coalesced into one firing and recorded.
+**Decision.** `follow_up_policy.next_fire_at` is the schedule. A ticker claims due policies with `SKIP LOCKED`, inserts an attempt under a unique `(policy_id, scheduled_for)` key, writes outbox rows and advances `next_fire_at`, all in one transaction. A delivery worker sends outbox rows with retry. Missed occurrences are coalesced into one firing and recorded; counting the skipped ones is built in Phase 5.
 
-**Alternatives rejected.** n8n as the scheduler: business rules would live outside the backend, and per-item state would still have to be ours (notebook 02). Temporal: disproportionate for one user. Cron or an in-memory scheduler: fails the restart scenario.
+**Alternatives rejected.** n8n as the scheduler: business rules would live outside the backend, and per-item state would still have to be ours (notebook 02). Temporal: disproportionate at this size. Cron or an in-memory scheduler: fails the restart scenario.
 
-**Consequences.** No queue library is required at first. If background job variety grows, Procrastinate (Python, MIT) or River (Go) can take over delivery without changing the policy model.
+**Consequences.** No queue library is required at first, confirmed by spike 2 (`SKIP LOCKED` and unique keys survived 20 forced kills). If background job variety grows, Procrastinate (Python, MIT) or River (Go) can take over delivery without changing the policy model.
 
 ---
 
 ## ADR-08 — Notifications through an outbox and channel adapters
 
+**Status.** Accepted (Phase 0): spike 2 showed the at-least-once duplicate.
+
 **Context.** Donetick's persisted notification rows delivered a missed reminder once after restart, though it marks failed sends as sent. Memos drops webhooks when its in-memory queue is full (notebooks 03, 06).
 
-**Decision.** Every outgoing message is first a `notification` row. Adapters implement one interface: send, report status, and validate inbound webhooks. Delivery is at-least-once, with the provider's message ID stored. A failure on one channel is reported to the owner on another.
+**Decision.** Every outgoing message is first a `notification` row. Adapters implement one interface: send, report status, and validate inbound webhooks. Delivery is at-least-once, with the provider's message ID stored. A failure on one channel is reported to the user on another. A crash between send and record repeats that one send.
 
 **Alternatives rejected.** Sending directly from the ticker: a crash between send and record loses or duplicates messages with no trace. A notification gateway such as Apprise: convenient for breadth, but delivery status and inbound replies are needed per channel.
 
@@ -110,11 +128,13 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 ## ADR-09 — Search: PostgreSQL full-text first, vectors optional
 
+**Status.** Accepted (Phase 0). Data volume is now per user, many users.
+
 **Context.** Memos and tududi search by substring. Khoj's semantic search requires a mandatory machine-learning stack (notebooks 04, 06).
 
 **Decision.** Full-text search with Spanish and simple configurations, trigram matching for names, and structured filters. pgvector only if recall on real data proves insufficient.
 
-**Alternatives rejected.** Meilisearch or Elasticsearch: another service for a single-user data volume. Vector search by default: adds a model dependency to a core function.
+**Alternatives rejected.** Meilisearch or Elasticsearch: another service for a small data volume per user. Vector search by default: adds a model dependency to a core function.
 
 **Consequences.** Retrieval works with no model available.
 
@@ -122,9 +142,11 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 ## ADR-10 — API-first; PWA and bots are clients
 
+**Status.** Revised and accepted (Phase 0): user accounts, not only API keys.
+
 **Context.** Several candidates have web interfaces without a usable API (AFFiNE, Nod, PMS without a published description), or documented APIs that cover a fraction of their routes (tududi, Donetick).
 
-**Decision.** A versioned REST API with a complete OpenAPI description, generated from the code and checked in CI. API keys with scopes and rotation. Idempotency keys on writes. Merge-patch updates, never full-replace. The PWA and the Telegram and WhatsApp adapters use only this API.
+**Decision.** A versioned REST API with a complete OpenAPI description, generated from the code and checked in CI. User accounts, with API keys scoped to one user and rotated. Idempotency keys on writes. Merge-patch updates, never full-replace. The PWA and the Telegram and WhatsApp adapters use only this API.
 
 **Alternatives rejected.** Server-rendered pages: ties the backend to one interface. GraphQL: no need for it with a small number of first-party clients.
 
@@ -132,14 +154,16 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 ---
 
-## ADR-11 — Integrations: Telegram first, official WhatsApp only, n8n optional
+## ADR-11 — Integrations: Telegram first, official WhatsApp second, n8n optional
 
-**Context.** Telegram is free and needs no inbound port. The WhatsApp Cloud API needs a business account, templates outside a 24-hour window, recipient opt-in and per-message fees; general-purpose AI assistants were reported barred in 2026 (notebook 09, secondary sources). OpenJarvis and Nod both ship unofficial Baileys paths (notebooks 01, 02).
+**Status.** Revised and accepted (Phase 0): both channels, terms confirmed.
+
+**Context.** Telegram is free and needs no inbound port. The WhatsApp Cloud API needs a business account, templates outside a 24-hour window, recipient opt-in and per-message fees; general-purpose AI assistants are barred on the Business Platform except where law requires it (notebook 10). OpenJarvis and Nod both ship unofficial Baileys paths (notebooks 01, 02).
 
 **Decision.**
 1. Telegram with long polling is the first channel.
-2. WhatsApp only through the Cloud API, after confirming terms from Meta's own pages.
-3. Messages to third parties require stored opt-in and owner approval. The default for "nudge my provider" is a reminder to the owner with a pre-filled `wa.me` link.
+2. WhatsApp second, only through the Cloud API. AI stays an incidental feature there (ADR-03).
+3. Messages to contacts follow ADR-14.
 4. n8n is an optional adapter over signed webhooks and the REST API. It holds no business rules.
 
 **Alternatives rejected.** Unofficial WhatsApp libraries: breach of terms and ban risk. n8n for all integrations: a required extra service for something two adapters cover.
@@ -149,6 +173,8 @@ Evidence references point to the notebooks in `research/notebook/`.
 ---
 
 ## ADR-12 — Licence strategy: no copied code; copyleft projects only as separate services
+
+**Status.** Revised and accepted (Phase 0): the application is public.
 
 **Context.** Vikunja, Donetick, Monica, SiYuan, Logseq and Khoj are AGPL. n8n is under the Sustainable Use License with separately licensed enterprise parts. Kindred is under Elastic License 2.0. AFFiNE's server and AppFlowy's official server builds are not open source (notebooks 02, 03, 05, 06, 07).
 
@@ -163,10 +189,46 @@ Evidence references point to the notebooks in `research/notebook/`.
 | Mode of use | Risk as understood | Note |
 |---|---|---|
 | Reimplementing ideas | Low | Ideas are not protected by copyright licences |
-| Calling an AGPL app over its API as a separate, unmodified service | Low for personal use | The common reading is that separate programs communicating over a network are not one work. This should be confirmed with counsel before any distribution |
+| Calling an AGPL app over its API as a separate, unmodified service | Not assessed for a public service | The common reading is that separate programs communicating over a network are not one work. This should be confirmed with counsel before any distribution |
 | Forking or embedding AGPL code | High for a closed product | The whole derived work falls under AGPL, including the network-use clause |
 | Personal self-hosting of n8n | Low | Permitted by its licence |
 | Offering n8n to others as part of a product | High | Restricted by its licence |
 | Using Kindred, AFFiNE server or AppFlowy official builds | High | Source-available or closed terms |
 
 **Consequences.** The project keeps full freedom over its own licence.
+
+---
+
+## ADR-13 — Per-user isolation in the database
+
+**Status.** Accepted (Phase 0).
+
+**Context.** The application is public and multi-user (owner, 2026-12-22). A missed filter in one query must not show another user's debts.
+
+**Decision.**
+1. Every table carries `user_id`. References between a user's records use composite keys that include it.
+2. Row-level security is enabled and forced, on `app.user_id` set per transaction. No value means no rows.
+3. Separate login roles: an owner for the schema, `app` with no bypass, and `ticker` with `BYPASSRLS` to read due work across users, with writes on follow-up tables only. None is a superuser.
+4. Views use `security_invoker`.
+
+**Alternatives rejected.** Filtering only in application code: one mistake leaks data. A schema or database per user: migrations and the ticker grow with the number of users.
+
+**Consequences.** Every request runs in a transaction that sets the user. `ticker` is a privileged role and its code stays small. Spike 3 found that `app` can still edit `status`, `currency` and `kind` of its own commitments; Phase 1 closes that.
+
+---
+
+## ADR-14 — Channels and consent for messages to contacts
+
+**Status.** Accepted (Phase 0). What replaces automatic debt reminders is an open owner decision (`HANDOFF.md`).
+
+**Context.** The owner wants reminders and follow-ups to reach a user's contacts. A Telegram bot cannot message someone who never started it. WhatsApp allows a business to contact only people who gave their number and opted in, prohibits debt collection and peer-to-peer lending as categories, and requires approved templates outside a 24-hour window (notebook 10).
+
+**Decision.**
+1. A user links a Telegram or WhatsApp identity to their account before the service messages them there.
+2. No automated message goes to a contact without the contact's own opt-in, stored per channel and revocable, and the user's approval. A phone number typed by the user is not consent.
+3. No debt or repayment reminder is sent to a contact over WhatsApp.
+4. Nothing is designed to get around the platforms' terms.
+
+**Alternatives rejected.** Treating the user's configuration as the contact's consent: not permitted. Unofficial libraries to send from personal accounts: breach of terms.
+
+**Consequences.** "Ask my friend for the money" cannot be automatic for someone who has not opted in. A prefilled link that the user sends themselves is possible on both platforms and is not yet decided. Whether a loan tracker is acceptable on WhatsApp at all is unconfirmed.

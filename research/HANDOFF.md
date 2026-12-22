@@ -2,19 +2,33 @@
 
 ## State
 
-- Research is complete and pushed on branch `claude/zealous-mccarthy-sztkp2`. No product code exists and no pull request was opened.
-- Start with `01-executive-summary.md`; `README.md` lists all files.
-- Recommendation: build our own backend on PostgreSQL, keeping REST, MCP and webhook attachment points (`08-recommendation.md`).
-- The session moved to the owner's Ubuntu PC, where Docker is available.
+- Research and Phase 0 are done on branch `claude/zealous-mccarthy-sztkp2`. No product code exists.
+- Start with `11-phase0-results.md`, then `10-adrs.md`; `README.md` lists all files.
+- Recommendation: build our own backend in Python on PostgreSQL, keeping REST, MCP and webhook attachment points
+  (`08-recommendation.md`).
+- `spikes/` is throwaway code.
+
+## Decided
+
+- Public and multi-user, each user's data separated (owner, 2026-12-22; ADR-13).
+- Telegram and WhatsApp, both (owner, 2026-12-22; limits in ADR-14).
+- Python (measured, `11-phase0-results.md`).
 
 ## Open decisions before Phase 1
 
-1. Python or Go (recommended: Python).
-2. One user per installation, or several (the schema in `05-domain-model.md` assumes one).
-3. Whether WhatsApp messages to third parties are in scope.
+1. **What replaces automatic reminders to contacts** (ADR-14). Options: the user sends a prefilled `wa.me` or Telegram
+   link; or the bot messages only contacts who started it and agreed (Telegram). The platforms do not allow the feature
+   as first described.
+2. **Whether to build on WhatsApp at all before asking Meta**, given that it prohibits debt collection and peer-to-peer
+   lending and a loan tracker may be read as either (`notebook/10-channel-terms.md`).
+3. Which AI the application uses (ADR-03, open until Phase 7).
+
+## Still open, not blocking
+
+- Measure memory on the target server.
 
 ## Next
 
-Phase 0 in `09-roadmap.md`: spikes for idle memory, the follow-up ticker under a forced kill, the ledger view, the AI layer comparison and WhatsApp terms.
+Phase 1 in `09-roadmap.md`, once decisions 1 and 2 are taken (1 does not block the schema).
 
-The owner's last message was the single word "brainer"; its meaning was not yet clarified.
+The owner's last message of the research session was the single word "brainer"; its meaning was not clarified.

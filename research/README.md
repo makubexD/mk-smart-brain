@@ -1,6 +1,6 @@
 # Project discovery: personal memory, obligations and assistant platform
 
-Research completed 2026-12-22. This directory holds the investigation only; no product code has been written.
+Research completed 2026-12-22. This directory holds the investigation and the Phase 0 results; no product code has been written. Throwaway spike code is in `../spikes/`.
 
 **Result:** no existing project covers the requirement or is worth forking. The recommendation is an owned backend on PostgreSQL with open attachment points. Start with `01-executive-summary.md`.
 
@@ -17,7 +17,8 @@ Research completed 2026-12-22. This directory holds the investigation only; no p
 | 7 | [07-architecture-alternatives.md](07-architecture-alternatives.md) | Extend, compose, build, hybrid |
 | 8 | [08-recommendation.md](08-recommendation.md) | Weighted scores, the seventeen questions, Options A, B and C, the winner |
 | 9 | [09-roadmap.md](09-roadmap.md) | Phases 0 to 10 |
-| 10 | [10-adrs.md](10-adrs.md) | Twelve architecture decision records |
+| 10 | [10-adrs.md](10-adrs.md) | Fourteen architecture decision records |
+| 11 | [11-phase0-results.md](11-phase0-results.md) | Phase 0 spikes, measured numbers, language choice |
 
 ## Research notebook
 
@@ -34,6 +35,8 @@ Per-repository findings with file paths, line numbers, diagrams, capability tabl
 | [notebook/07-knowledge-apps.md](notebook/07-knowledge-apps.md) | AFFiNE, AppFlowy, SiYuan, Logseq |
 | [notebook/08-pms-dotstell-offpim.md](notebook/08-pms-dotstell-offpim.md) | Personal Management System, Dotstell, offPIM |
 | [notebook/09-stats-whatsapp-building-blocks.md](notebook/09-stats-whatsapp-building-blocks.md) | GitHub statistics, WhatsApp and Telegram, schedulers, ledgers, search |
+| [notebook/10-channel-terms.md](notebook/10-channel-terms.md) | WhatsApp and Telegram terms, from their own pages |
+| [notebook/11-ai-layer.md](notebook/11-ai-layer.md) | Tool calling run, AI layer comparison |
 
 ## Data
 
@@ -48,7 +51,7 @@ Per-repository findings with file paths, line numbers, diagrams, capability tabl
 - Vikunja, Donetick and tududi were run as plain processes and exercised through their APIs. The OpenJarvis task scheduler was run in isolation.
 - No Docker daemon was available, so no Docker deployment was tested and the other projects were not run.
 - The GitHub API was only partly reachable; contributor counts and some release years are unknown.
-- Meta's WhatsApp documentation was unreachable; those findings rest on secondary sources.
+- Meta's WhatsApp documentation was unreachable during the research; Phase 0 read it (notebook 10), and it replaces the secondary sources.
 - Every capability is labelled as verified by running, read in code, partial, custom or unsupported.
 
 ## Rejected alternatives

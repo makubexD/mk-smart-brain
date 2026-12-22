@@ -29,6 +29,8 @@ Phase 8 can start before Phase 7. A Telegram bot with fixed commands and a PWA d
 
 ## Phase 0 — Research and technical validation
 
+**Done** (2026-12-22). Results: `11-phase0-results.md`. Still open: measuring on the target server.
+
 | | |
 |---|---|
 | **Objectives** | Close the open questions this investigation could not settle by reading code. |
@@ -45,9 +47,9 @@ Phase 8 can start before Phase 7. A Telegram bot with fixed commands and a PWA d
 | | |
 |---|---|
 | **Objectives** | A running service with the schema, migrations and audit trail. |
-| **Features** | PostgreSQL schema from `05-domain-model.md`; migrations; `event` log; API skeleton with OpenAPI; API-key authentication; health check; Docker Compose with a persistent volume. |
+| **Features** | PostgreSQL schema from `05-domain-model.md`; migrations; `event` log; API skeleton with OpenAPI; user accounts; per-user row-level security and database roles (ADR-13); API keys scoped to a user; linking a Telegram or WhatsApp identity to a user; health check; Docker Compose with a persistent volume. |
 | **Dependencies** | Phase 0. |
-| **Acceptance criteria** | `docker compose up` on a clean host gives a healthy API; migrations run forward and back; every write produces an event. |
+| **Acceptance criteria** | `docker compose up` on a clean host gives a healthy API; migrations run forward and back; every write produces an event; one user cannot read or change another's records; a retried write with the same idempotency key returns the first result; `app` cannot set a commitment's status, currency or kind by hand. |
 | **Technical decisions** | Migration tool; UUID versus integer keys; idempotency-key handling at the API edge. |
 | **Risks** | Over-modelling before real use. Keep `structured` JSONB fields as the escape hatch. |
 | **Definition of Done** | CI runs migrations and API tests against a real PostgreSQL. |
@@ -93,7 +95,7 @@ Phase 8 can start before Phase 7. A Telegram bot with fixed commands and a PWA d
 | | |
 |---|---|
 | **Objectives** | Deterministic, restart-safe follow-ups. |
-| **Features** | `follow_up_policy` with phases; ticker with `SKIP LOCKED`; attempts with unique keys; snooze and pause; escalation; misfire coalescing; "why did this fire" endpoint. |
+| **Features** | `follow_up_policy` with phases; ticker with `SKIP LOCKED`; attempts with unique keys; snooze and pause; escalation; misfire coalescing with a count of skipped occurrences; "why did this fire" endpoint. |
 | **Dependencies** | Phases 3 and 4. |
 | **Acceptance criteria** | Scenarios **A**, **I**, **J** and **K** pass with a fake notification channel. The restart test kills the process during a fire and asserts exactly one attempt. |
 | **Technical decisions** | Ticker interval; queue library for delivery only. |
@@ -107,7 +109,7 @@ Phase 8 can start before Phase 7. A Telegram bot with fixed commands and a PWA d
 | **Objectives** | Reliable delivery through pluggable channels. |
 | **Features** | Outbox and delivery worker with retry and backoff; channel adapter interface; email and generic webhook channels; signed outbound webhooks; inbound webhook endpoint with signature validation; delivery status tracking. |
 | **Dependencies** | Phase 5. |
-| **Acceptance criteria** | A failed channel is retried, then reported to the owner on another channel; no notification is sent twice after a crash between send and record. |
+| **Acceptance criteria** | A failed channel is retried, then reported to the owner on another channel; a crash between send and record repeats at most one send per crash, and the repeat is detectable from rows. |
 | **Technical decisions** | At-least-once delivery with provider-side dedup where available. |
 | **Risks** | Exactly-once delivery is not achievable; document the chosen trade-off. |
 | **Definition of Done** | Adapter contract tests; a second adapter written without touching the core. |
@@ -133,7 +135,7 @@ Phase 8 can start before Phase 7. A Telegram bot with fixed commands and a PWA d
 | **Dependencies** | Phase 6; Phase 7 for free-text capture. |
 | **Acceptance criteria** | Scenarios **A**, **C**, **F**, **G**, **H** and **K** pass end to end from Telegram. |
 | **Technical decisions** | PWA framework; whether the PWA is served by the backend container. |
-| **Risks** | Telegram bots cannot start a chat; the owner must message the bot first. |
+| **Risks** | Telegram bots cannot start a chat; each user must message the bot first. |
 | **Definition of Done** | Both interfaces use only the public REST API. |
 
 ## Phase 9 — WhatsApp and external automation
@@ -141,7 +143,7 @@ Phase 8 can start before Phase 7. A Telegram bot with fixed commands and a PWA d
 | | |
 |---|---|
 | **Objectives** | Official WhatsApp channel, within Meta's rules. |
-| **Features** | Cloud API adapter; webhook signature validation; template management; per-recipient opt-in records; rate limiting; owner-directed reminders first, third-party messages only with approval; optional n8n hook for other integrations. |
+| **Features** | Cloud API adapter; webhook signature validation; template management; per-recipient opt-in records; rate limiting; owner-directed reminders first, messages to contacts only under ADR-14 (the contact's opt-in and the user's approval, no debt reminders); optional n8n hook for other integrations. |
 | **Dependencies** | Phases 7 and 8; a public HTTPS endpoint. |
 | **Acceptance criteria** | Scenario **D** passes. Scenario **E** passes in its permitted form: the system checks opt-in and template availability, asks for authorisation, records delivery results, deduplicates and stops on invoice receipt. |
 | **Technical decisions** | Whether third-party sending is offered at all, or replaced by a reminder to the owner with a pre-filled `wa.me` link. |
