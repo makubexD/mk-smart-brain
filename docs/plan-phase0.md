@@ -1,7 +1,7 @@
 # Plan: Phase 0 spikes
 
 Source: `research/09-roadmap.md` (Phase 0) and `research/HANDOFF.md`. All code under `spikes/` is thrown away after
-Phase 0. Each spike is time-boxed to one worker run plus one retry; a spike that does not fit is reported, not grown.
+Phase 0. Each spike is time-boxed to one implementation attempt plus one retry; a spike that does not fit is reported, not grown.
 
 ## Owner decisions (2026-12-22)
 
@@ -15,12 +15,14 @@ Phase 0. Each spike is time-boxed to one worker run plus one retry; a spike that
 
 ## Rules for every step
 
+- Claude models only (owner, 2026-12-22): nothing goes to the DeepSeek worker (`mk-exec`). Commit trailer:
+  `Route: inline:worker unavailable`.
 - Python runs with `uv run --with pytest --with 'psycopg[binary]'`; do not install anything on the host.
 - PostgreSQL is a disposable `postgres:17-alpine` container started by `spikes/pg.sh`, bound to `127.0.0.1` on a
   random port, and removed on exit. Never stop or remove a container the script did not start.
 - Data is invented. No secrets or personal data in any file.
 
-## Step 1: Ledger and balance spike `[worker]`
+## Step 1: Ledger and balance spike `[inline: owner wants Claude models only]`
 
 Files: `spikes/pg.sh`, `spikes/ledger/schema.sql`, `spikes/ledger/test_ledger.py`.
 
@@ -69,7 +71,7 @@ Test cases:
 
 Test: `bash spikes/pg.sh uv run --with pytest --with 'psycopg[binary]' pytest -q spikes/ledger`
 
-## Step 2: Follow-up ticker under forced kill `[worker]`
+## Step 2: Follow-up ticker under forced kill `[inline: owner wants Claude models only]`
 
 Files: `spikes/ticker/schema.sql`, `spikes/ticker/ticker.py`, `spikes/ticker/test_ticker.py`.
 
@@ -106,7 +108,7 @@ Test cases:
 
 Test: `bash spikes/pg.sh uv run --with pytest --with 'psycopg[binary]' pytest -q spikes/ticker`
 
-## Step 3: Per-user data isolation `[worker]`
+## Step 3: Per-user data isolation `[inline: owner wants Claude models only]`
 
 Files: `spikes/tenancy/schema.sql`, `spikes/tenancy/test_tenancy.py`. Read-only input: `spikes/ledger/schema.sql`,
 loaded first; the tenancy schema applies its changes on top (tables, triggers and view come from there).
@@ -134,7 +136,7 @@ Test cases, as role `app` unless stated:
 
 Test: `bash spikes/pg.sh uv run --with pytest --with 'psycopg[binary]' pytest -q spikes/tenancy`
 
-## Step 4: Minimal Python service for the memory measurement `[worker]`
+## Step 4: Minimal Python service for the memory measurement `[inline: owner wants Claude models only]`
 
 Files: `spikes/idle/python/app.py`, `spikes/idle/python/requirements.txt`, `spikes/idle/python/Dockerfile`.
 
@@ -146,7 +148,7 @@ against `DATABASE_URL` and returns `{"ok": true}`. Port 8000.
 Test: build the image, then under `bash spikes/pg.sh` run it with `--network host` and
 `DATABASE_URL=$SPIKE_DSN`, curl `/health` until it returns 200, and remove that container.
 
-## Step 5: Minimal Go service and the measurement `[worker]`
+## Step 5: Minimal Go service and the measurement `[inline: owner wants Claude models only]`
 
 Files: `spikes/idle/go/main.go`, `spikes/idle/go/go.mod`, `spikes/idle/go/Dockerfile`, `spikes/idle/measure.sh`.
 
