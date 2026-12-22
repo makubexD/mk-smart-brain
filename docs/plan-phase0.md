@@ -9,7 +9,7 @@ Phase 0. Each spike is time-boxed to one implementation attempt plus one retry; 
   the single-user assumption in `05-domain-model.md`.
 - **Telegram and WhatsApp**, both. Reminders and follow-ups may go to the user's contacts (for example, asking for
   money owed) when the user configures it.
-- **AI comparison spike uses Claude.** This is for the research only. Which AI the application uses stays open
+- **AI spike uses Claude on the owner's plan, with no API key.** This is for the research only. Which AI the application uses stays open
   (ADR-03: optional and swappable).
 - Still open: Python or Go (step 5 measures it).
 
@@ -181,23 +181,21 @@ Telegram share link that the user taps to send) and report it as an option, not 
 
 Test: every claim in the file has a source URL or is marked unconfirmed.
 
-## Step 7: AI layer comparison `[inline: measures model behavior]`
+## Step 7: AI tool calling on the plan `[inline: measures model behavior]`
 
 Files: `spikes/ai/`, `research/notebook/11-ai-layer.md`.
 
-Five tool calls on invented data against a fake backend: record a debt, record a repayment, ask a balance, store a
-fact without creating a reminder, request a message to a contact (must end as an approval, never a send). Compare our
-thin module, OpenJarvis as an MCP client and one other light MCP-capable agent, all on Claude: correct calls out of
-five, memory, setup effort.
-Write each task's expected tool and arguments before running, and run each task 5 times per layer. OpenJarvis runs in a
-container (it needs a Rust build). The third agent is chosen at run time and named in the notebook with the reason.
+A fake backend as an MCP server with invented data, driven by `claude -p` signed in with the owner's plan. **No API
+key:** unset `ANTHROPIC_API_KEY` for the run, never set `ANTHROPIC_BASE_URL`. Give the run only the fake server's tools.
 
-**Needs an Anthropic API key** from the Console organization linked to the owner's plan, so the plan's monthly API
-credits pay for it. The key lives in `~/.config/mk-smart-brain/env` (mode 600, outside the repo) and is loaded only into
-the spike's own processes: exported in the shell, it would make Claude Code bill the API instead of the plan. Never
-print it. Without the file, skip this step, record it as not run and go on. Never set `ANTHROPIC_BASE_URL`.
+Five tasks: record a debt, record a repayment, ask a balance, store a fact without creating a reminder, request a
+message to a contact (must end as an approval, never a send). Write each task's expected tool and arguments before
+running, run each 5 times, and report correct calls out of 25.
 
-Test: the notebook has one result row per layer and task, or says why the step was not run.
+Then compare our thin module, OpenJarvis and one other light MCP-capable agent on setup effort and design, from their
+docs and code, without running them. Accuracy and memory per layer are **not measured**; they wait for Phase 7.
+
+Test: the notebook has one result row per task, and one comparison row per layer marked "from docs, not run".
 
 ## Step 8: Results and ADRs `[inline: judgment]`
 
@@ -205,7 +203,7 @@ Files: `research/11-phase0-results.md`, `research/10-adrs.md`, `research/05-doma
 `research/README.md`.
 
 A written result per spike with measured numbers and the language choice. ADR-01 to ADR-12 move to accepted or
-revised (ADR-03 stays proposed if step 7 did not run). New ADRs for per-user isolation and for the channels, including
+revised (ADR-03 stays proposed, since the layers are not measured until Phase 7). New ADRs for per-user isolation and for the channels, including
 consent for messages to contacts. Every `## ADR-` heading
 gets its own `**Status.**` line. ADR-06 records the `read committed` requirement; ADR-07 confirms no queue library at
 first and says where skipped-occurrence counting lands (Phase 5). The domain model gains `user` and `user_id`, and its
