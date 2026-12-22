@@ -47,3 +47,54 @@ thin:
 - Not tried: a quantized model (less memory), a cut-off, or both arms combined.
 - This changes ADR-09 ("vectors only if recall on real data proves insufficient"), so it goes to the owner before the
   roadmap changes.
+
+## Reading code and docs (nothing run)
+
+Per-project lines, probe answers and file:line evidence are in `12-capture.md`, `12-search.md`, `12-nag.md`,
+`12-proof-links.md` and `12-closed.md`. Subagents wrote them; a sample of about 15 code citations was opened again and
+held. One is weaker than reported: Monica's restore action undoes a move on a board, not a "done", so it only loosely
+supports undo. Claims from docs were not rechecked.
+
+## Take / skip
+
+| Take | From | Module |
+|---|---|---|
+| Save the original text first, parse after | tududi, Kindred | capture |
+| Reply with what was understood; one tap removes a wrong date, repeat or person | tududi, Super Productivity, Todoist | capture, telegram |
+| Title is the line minus what was parsed; quoted text is never parsed | tududi, Vikunja | capture |
+| Keep what a date means: start reminding, deadline or reminder day | Super Productivity, tududi | capture, items, follow-up |
+| A person is linked only when the name matches a known contact or alias | tududi | capture, items |
+| AI fallback quotes the message, leaves unknowns empty; may return several items to review | Kindred | capture |
+| A second tap or a redelivered message creates nothing new | Kindred | capture, telegram |
+| Forward any message or photo to the bot as an item or as proof | own inference | capture, proof |
+| Word and meaning ranks combined; a floor so it can say "not found"; words still work without a model | Logseq, AFFiNE, basic-memory, Memos | search |
+| Search text includes person, category, project; user-editable "also called" words | Monica, SiYuan, Logseq, Obsidian | items, search |
+| Open items first; done ones found too, shown apart | Super Productivity, Todoist | search |
+| Related items shown on both sides, plus name mentions not yet linked | Vikunja, Obsidian | items |
+| One message for things due together, with "postpone all" | tududi, Vikunja, Monica, Due | delivery, telegram |
+| One-tap snooze: 1 hour, this evening or free time, tomorrow; editable | Tasks, Super Productivity, Due | follow-up, telegram |
+| Undo done, cancel or snooze | Due, Todoist, Monica (weak) | items, telegram |
+| Done, snooze or cancel voids queued messages | Monica | delivery |
+| A message due during sleep waits until wake-up, never dropped | Monica, Nod, Tasks | follow-up |
+| After several snoozes ask keep, reschedule or drop (3 is our guess) | Kindred counts only | follow-up |
+| A late message says when it was due and how many were skipped | Nod | delivery |
+| Per item: repeat from the date or from done; one occurrence or the series; missed repeats never pile up | Todoist | follow-up |
+| Proof belongs to one completion or ledger entry; can be added later | LubeLogger, donetick, tududi | proof |
+| List what was closed without proof, payments first | Firefly III | proof, ledger |
+| Readable export leaves private items out unless asked, with their history, files and links; backup stays complete | Trilium, Monica, Logseq, Joplin | operations |
+| Export says what it left out; holds done items; proof files named by date and item with a CSV index | Joplin, LubeLogger, Dotstell | operations |
+
+| Skip | Reason |
+|---|---|
+| chrono, Recognizers-Text, Duckling | No gain over `dateparser` with our rules |
+| Reranker, query expansion by AI, another search service | More memory, an extra AI call or another service |
+| Prefix syntax (`@ # +`), search operators, many link types | More to learn on a phone |
+| Voice transcription, full-screen alarm, widgets, deep links | Extra AI call or needs a native app |
+| Fixed reminder cap, snooze moving the due date | Against Q2, or loses the real deadline |
+| Points and game mechanics | Not asked for |
+
+## Waiting for the owner
+
+- Local search model (changes ADR-09).
+- A morning "what did you finish yesterday?" message (Habitica): a new daily message, not in Q2.
+- Release order.

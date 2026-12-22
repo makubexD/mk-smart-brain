@@ -1,6 +1,6 @@
 # Spec roadmap (capability map)
 
-Status: **proposed, waiting for the owner's approval**. No module spec is written until the map is approved.
+Status: **module map approved** by the owner on 2026-12-22. Release order (section 4) still undecided.
 Each module gets its own spec, `docs/spec-<id>.md`, then its own plan.
 
 ## 1. Product
@@ -109,3 +109,18 @@ Q1 to Q7 are answered (section 2). Still open, none blocks a spec:
    model not yet measured). DeepSeek is not zero-retention.
 5. **Public multi-user can wait.** Keep the isolation (already tested); leave public signup out until you and a few
    friends use it daily.
+
+## 8. Ideas for the module specs (second research pass)
+
+Sources and evidence: `research/notebook/12-second-pass.md`. Read from code and docs; none tried in our app.
+
+| Module | The spec should include |
+|---|---|
+| `capture` | Save the raw text first. Reply with what was understood, one tap to remove a wrong part. Title is what was not parsed; quoted text is never parsed. Keep whether a date is start, deadline or reminder. Link only known contacts. AI fallback quotes the message and leaves unknowns empty; several items are reviewed. No duplicates from a second tap. Forwarded messages and photos are accepted |
+| `items` | "Also called" words the user can edit. Links visible on both sides, with unlinked name mentions. Undo done or cancel |
+| `search` | Search text includes person, category and project. Open items first, done ones apart. Able to say "not found" |
+| `follow-up` | Snooze 1 hour, this evening or free time, tomorrow. After several snoozes (3, a guess) ask keep, reschedule or drop. Hold messages during sleep, never drop them. Repeat from date or from done; one occurrence or the series; missed repeats do not pile up |
+| `delivery` | One message for things due together, with "postpone all". Done, snooze or cancel voids queued messages. A late message says so |
+| `proof`, `ledger` | Proof belongs to one completion or ledger entry and can be added later. List payments closed without proof |
+| `operations` | Readable export leaves private items out unless asked, with everything attached to them, and says what it left out. Backups stay complete |
+
