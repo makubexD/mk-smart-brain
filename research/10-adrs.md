@@ -162,7 +162,7 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 **Decision.**
 1. Telegram with long polling is the first channel.
-2. WhatsApp second, only through the Cloud API. AI stays an incidental feature there (ADR-03).
+2. WhatsApp second, only through the Cloud API, with AI an incidental feature there (ADR-03). Whether to build on it before asking Meta about lending is an open owner decision (`HANDOFF.md`).
 3. Messages to contacts follow ADR-14.
 4. n8n is an optional adapter over signed webhooks and the REST API. It holds no business rules.
 
@@ -219,14 +219,14 @@ Evidence references point to the notebooks in `research/notebook/`.
 
 ## ADR-14 — Channels and consent for messages to contacts
 
-**Status.** Accepted (Phase 0). What replaces automatic debt reminders is an open owner decision (`HANDOFF.md`).
+**Status.** Accepted (Phase 0). What replaces automatic debt reminders, and whether to build on WhatsApp, are open owner decisions (`HANDOFF.md`).
 
 **Context.** The owner wants reminders and follow-ups to reach a user's contacts. A Telegram bot cannot message someone who never started it. WhatsApp allows a business to contact only people who gave their number and opted in, prohibits debt collection and peer-to-peer lending as categories, and requires approved templates outside a 24-hour window (notebook 10).
 
 **Decision.**
 1. A user links a Telegram or WhatsApp identity to their account before the service messages them there.
 2. No automated message goes to a contact without the contact's own opt-in, stored per channel and revocable, and the user's approval. A phone number typed by the user is not consent.
-3. No debt or repayment reminder is sent to a contact over WhatsApp.
+3. Until the owner decides otherwise, no debt or repayment reminder is sent to a contact over WhatsApp. Meta prohibits the debt-collection category; that a friend's reminder falls under it is our inference, unconfirmed.
 4. Nothing is designed to get around the platforms' terms.
 
 **Alternatives rejected.** Treating the user's configuration as the contact's consent: not permitted. Unofficial libraries to send from personal accounts: breach of terms.
