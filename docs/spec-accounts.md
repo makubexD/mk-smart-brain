@@ -1,7 +1,7 @@
 # Spec: accounts
 
-Module `accounts` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Points marked (P2) to (P6) are proposals
-the owner has not decided (section 9).
+Module `accounts` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 9 lists what is deferred or
+still open.
 
 ## 1. Scope
 
@@ -86,25 +86,23 @@ Bot text is Spanish. Only private chats are answered; groups are ignored.
 **The user.** A command on the server, `create-owner --telegram-id <id> --name <name>`. It refuses if a user exists.
 There is no signup in the bot.
 
-**Stranger (P2).** No account, and nothing they wrote is stored:
+**Stranger.** No answer, no account, nothing stored.
 
-> Este bot es privado.
-
-At most one such reply per sender per day.
+When invitations are added, someone opening an invite link that no longer works gets «Este bot es privado.»
 
 **Link WhatsApp (R2).** In Telegram, `/vincular` gives a `wa.me` link with a code prefilled, valid 10 minutes. The
 user sends it from WhatsApp, which also opens the free 24-hour window.
 
 > WhatsApp vinculado. Verás las mismas cosas en los dos.
 
-An unknown WhatsApp number without a valid code gets the stranger reply. If the number already belongs to another
+An unknown WhatsApp number without a valid code gets no answer. If the number already belongs to another
 user, linking fails. Accounts are never merged.
 
 **Unlink.** `/desvincular` removes one channel and asks for confirmation. The last channel cannot be removed.
 
 **Lost chat account.** A server command, `relink --user <id> --telegram-id <id>`, run by the owner.
 
-**Disable.** A server command. A disabled user's messages get the stranger reply and they receive no reminders. Their
+**Disable.** A server command. A disabled user's messages get no answer and they receive no reminders. Their
 data stays.
 
 ## 5. How the bots and the API reach data (P3)
@@ -139,7 +137,7 @@ Each is an automated test against a real PostgreSQL. The first five extend `spik
 | A7 | an identity already linked | linking it to another user fails |
 | A8 | a used or expired link code (R2) | no identity |
 | A9 | two redemptions of one code at once (R2) | exactly one succeeds |
-| A10 | an unknown sender | nothing stored beyond the rate limit, one reply per day |
+| A10 | an unknown sender | no reply, nothing stored |
 | A11 | a disabled user | not resolved |
 | A12 | a user already exists | `create-owner` is refused |
 | A13 | a user with one channel | unlinking it is refused |
@@ -148,19 +146,16 @@ Each is an automated test against a real PostgreSQL. The first five extend `spik
 | A16 | `app`, as any user | setting `status` fails |
 | A17 | `app`, as any user | a direct insert or delete on `user_identity` or `link_code` fails |
 
-The rate limit for A10 keeps sender ids in memory only.
-
 ## 8. Boundaries
 
 - **Always:** set the user through the one function; add the RLS test with each new table.
 - **Ask first:** a new role, a new pre-login function, any new grant to `ticker`.
 - **Never:** create an account from a chat message; merge accounts; log message text.
 
-## 9. Open decisions
+## 9. Deferred and open
 
 | # | Question | Proposed |
 |---|---|---|
-| P2 | What does a stranger see? | One short refusal a day, nothing stored |
 | P3 | API keys in R1? | No, until an outside client exists |
 | P4 | Deleting an account, when the ledger forbids deletes | R1: disable only. Before a second user: an owner-run purge of everything of one user |
 | P5 | Can the admin see a friend's data? | Later, with invites: not through the app; whoever runs the server can, and friends are told so |
