@@ -61,3 +61,23 @@ out.
 
 One stack at a time, ports on 127.0.0.1 only, no API keys, no personal data, no accounts on outside services, no Docker
 socket or privileged containers, removed afterwards with its volumes.
+
+## Handoff (2026-12-22)
+
+State: method fixed; nothing run yet. The owner asked to run and inspect each project, has time, and wants anything
+that is better or easier to be considered.
+
+Next, in order:
+
+1. Measure the two decisions above: `dateparser` against Duckling on C1-C10; PostgreSQL search against a small
+   multilingual embedding model in pgvector on S.
+2. Run, one stack at a time, every first-pass project that touches an area, plus one or two new candidates per area
+   found by a short search. Re-run Vikunja, Donetick and tududi for the new probes only. Give each a run or skip line.
+   AI-dependent projects get no API key (`spikes/ai/fake_backend.py` or a small local model).
+3. Read public docs for closed apps (Todoist, Due, Habitica, Obsidian core). Doc reading may go to subagents.
+4. Write `notebook/12-*.md` with the raw results and a take/skip table; put only the takes into
+   `docs/spec-roadmap.md`. A finding against Q1-Q7 goes to the owner as a challenge, not a silent edit.
+5. Then recommend the release order (`capture` before `whatsapp`, or not) using the parser result. Still undecided.
+
+Docker 29 is available here; about 9 GiB of memory free, so one stack at a time. Downloads go in the scratchpad, never
+in the repo.
