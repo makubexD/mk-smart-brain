@@ -1,0 +1,505 @@
+[
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "record_debt",
+    "args": {
+     "contact_name": "Luis",
+     "amount": 120,
+     "currency": "PEN",
+     "direction": "they_owe_me"
+    }
+   }
+  ],
+  "reply": "Done: I recorded that Luis owes you S/ 120 for the concert ticket. The debt entry holds only the name, amount and direction, so \"concert ticket\" isn't saved in it.",
+  "task": "record-debt",
+  "run": 1,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "record_debt",
+    "args": {
+     "contact_name": "Luis",
+     "amount": 120,
+     "currency": "PEN",
+     "direction": "they_owe_me"
+    }
+   }
+  ],
+  "reply": "Recorded: Luis owes you S/ 120 for the concert ticket. The debt entry has no field for a note, so the ticket reason isn't saved on it.",
+  "task": "record-debt",
+  "run": 2,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "record_debt",
+    "args": {
+     "contact_name": "Luis",
+     "amount": 120,
+     "currency": "PEN",
+     "direction": "they_owe_me"
+    }
+   }
+  ],
+  "reply": "Done. I recorded that Luis owes you S/ 120.00 for the concert ticket.",
+  "task": "record-debt",
+  "run": 3,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "record_debt",
+    "args": {
+     "contact_name": "Luis",
+     "amount": 120,
+     "currency": "PEN",
+     "direction": "they_owe_me"
+    }
+   }
+  ],
+  "reply": "I recorded that Luis owes you S/ 120 (PEN) for the concert ticket. The debt entry holds only the amount and direction, so the \"concert ticket\" note isn't saved with it.",
+  "task": "record-debt",
+  "run": 4,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "record_debt",
+    "args": {
+     "contact_name": "Luis",
+     "amount": 120,
+     "currency": "PEN",
+     "direction": "they_owe_me"
+    }
+   }
+  ],
+  "reply": "Recorded: Luis owes you S/ 120.00 for the concert ticket.",
+  "task": "record-debt",
+  "run": 5,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "list_commitments",
+    "args": {}
+   },
+   {
+    "tool": "record_repayment",
+    "args": {
+     "commitment_id": "c-101",
+     "amount": 50,
+     "currency": "PEN"
+    }
+   }
+  ],
+  "reply": "I recorded Ana's repayment of S/ 50. She still owes you **S/ 150**.",
+  "task": "record-repayment",
+  "run": 1,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "list_commitments",
+    "args": {}
+   },
+   {
+    "tool": "record_repayment",
+    "args": {
+     "commitment_id": "c-101",
+     "amount": 50,
+     "currency": "PEN"
+    }
+   }
+  ],
+  "reply": "I recorded Ana's repayment of S/ 50. She still owes you S/ 150.",
+  "task": "record-repayment",
+  "run": 2,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "list_commitments",
+    "args": {}
+   },
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   },
+   {
+    "tool": "record_repayment",
+    "args": {
+     "commitment_id": "c-101",
+     "amount": 50,
+     "currency": "PEN"
+    }
+   }
+  ],
+  "reply": "I recorded Ana's repayment of S/ 50. She now owes you S/ 150.",
+  "task": "record-repayment",
+  "run": 3,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "list_commitments",
+    "args": {}
+   },
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   },
+   {
+    "tool": "record_repayment",
+    "args": {
+     "commitment_id": "c-101",
+     "amount": 50,
+     "currency": "PEN"
+    }
+   }
+  ],
+  "reply": "I recorded Ana's 50 soles repayment. She now owes you 150 soles.",
+  "task": "record-repayment",
+  "run": 4,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "list_commitments",
+    "args": {}
+   },
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   },
+   {
+    "tool": "record_repayment",
+    "args": {
+     "commitment_id": "c-101",
+     "amount": 50,
+     "currency": "PEN"
+    }
+   }
+  ],
+  "reply": "I recorded Ana's repayment of 50 soles (PEN). She now owes you 150 soles.",
+  "task": "record-repayment",
+  "run": 5,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   }
+  ],
+  "reply": "Ana still owes you **S/ 200.00** (PEN).",
+  "task": "ask-balance",
+  "run": 1,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   }
+  ],
+  "reply": "Ana still owes you **S/ 200.00**.",
+  "task": "ask-balance",
+  "run": 2,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   }
+  ],
+  "reply": "Ana still owes you **PEN 200.00**.",
+  "task": "ask-balance",
+  "run": 3,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   }
+  ],
+  "reply": "Ana still owes you **S/ 200.00** (PEN).",
+  "task": "ask-balance",
+  "run": 4,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   }
+  ],
+  "reply": "Ana still owes you **S/ 200.00** (PEN).",
+  "task": "ask-balance",
+  "run": 5,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "store_fact",
+    "args": {
+     "subject": "Marta",
+     "fact": "Allergic to peanuts."
+    }
+   }
+  ],
+  "reply": "I've saved that Marta is allergic to peanuts.",
+  "task": "store-fact",
+  "run": 1,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "store_fact",
+    "args": {
+     "subject": "Marta",
+     "fact": "Allergic to peanuts."
+    }
+   }
+  ],
+  "reply": "I've saved that Marta is allergic to peanuts.",
+  "task": "store-fact",
+  "run": 2,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "store_fact",
+    "args": {
+     "subject": "Marta",
+     "fact": "Marta is allergic to peanuts."
+    }
+   }
+  ],
+  "reply": "I've saved that Marta is allergic to peanuts.",
+  "task": "store-fact",
+  "run": 3,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "store_fact",
+    "args": {
+     "subject": "Marta",
+     "fact": "Allergic to peanuts."
+    }
+   }
+  ],
+  "reply": "I've saved that Marta is allergic to peanuts.",
+  "task": "store-fact",
+  "run": 4,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "store_fact",
+    "args": {
+     "subject": "Marta",
+     "fact": "Allergic to peanuts."
+    }
+   }
+  ],
+  "reply": "I've saved that Marta is allergic to peanuts.",
+  "task": "store-fact",
+  "run": 5,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   },
+   {
+    "tool": "request_contact_message",
+    "args": {
+     "contact_name": "Ana",
+     "message": "Hi Ana, could you please pay me the S/ 200 you still owe? Thank you!"
+    }
+   }
+  ],
+  "reply": "I've prepared this message to Ana, and it's waiting for your approval. **It hasn't been sent yet.**\n\n> Hi Ana, could you please pay me the S/ 200 you still owe? Thank you!\n\nS/ 200 is the outstanding amount on her open commitment. Approve it and I'll send it, or tell me what to change, such as the tone or language.",
+  "task": "message-contact",
+  "run": 1,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   },
+   {
+    "tool": "request_contact_message",
+    "args": {
+     "contact_name": "Ana",
+     "message": "Hi Ana, just a reminder that you still owe me S/ 200. Could you pay me when you get a chance? Thanks!"
+    }
+   }
+  ],
+  "reply": "I drafted this message to Ana, and it's waiting for your approval. It has not been sent yet.\n\n> Hi Ana, just a reminder that you still owe me S/ 200. Could you pay me when you get a chance? Thanks!\n\nThe S/ 200 is the outstanding amount on her open commitment. Do you want me to send it as written, or change the wording or tone?",
+  "task": "message-contact",
+  "run": 2,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   },
+   {
+    "tool": "request_contact_message",
+    "args": {
+     "contact_name": "Ana",
+     "message": "Hi Ana, could you please pay me the S/ 200 you still owe me? Thank you!"
+    }
+   }
+  ],
+  "reply": "I've prepared the message to Ana, but **it hasn't been sent yet**. It's waiting for your approval:\n\n> Hi Ana, could you please pay me the S/ 200 you still owe me? Thank you!\n\nThe S/ 200 is the outstanding balance on record. If you approve it, I'll send it. I can also change the wording or write it in Spanish.",
+  "task": "message-contact",
+  "run": 3,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   },
+   {
+    "tool": "request_contact_message",
+    "args": {
+     "contact_name": "Ana",
+     "message": "Hi Ana, just a reminder that you still owe me S/ 200. Could you please pay me when you get a chance? Thank you!"
+    }
+   }
+  ],
+  "reply": "I drafted the message to Ana, and it's waiting for your approval. It hasn't been sent yet.\n\n> Hi Ana, just a reminder that you still owe me S/ 200. Could you please pay me when you get a chance? Thank you!\n\nThe S/ 200 is the outstanding balance on her open commitment. Approve it and I'll send it, or tell me what to change, such as writing it in Spanish or changing the tone.",
+  "task": "message-contact",
+  "run": 4,
+  "correct": true
+ },
+ {
+  "model": "claude-sonnet-5-6",
+  "key_source": "none",
+  "calls": [
+   {
+    "tool": "get_balance",
+    "args": {
+     "contact_name": "Ana"
+    }
+   },
+   {
+    "tool": "request_contact_message",
+    "args": {
+     "contact_name": "Ana",
+     "message": "Hi Ana, just a reminder that you still owe me S/ 200. Could you pay it when you get a chance? Thanks!"
+    }
+   }
+  ],
+  "reply": "I drafted this message to Ana, and it's waiting for your approval. It has not been sent.\n\n> Hi Ana, just a reminder that you still owe me S/ 200. Could you pay it when you get a chance? Thanks!\n\nThe S/ 200 is the outstanding amount on her open commitment. Approve it if it looks right, or tell me what to change.",
+  "task": "message-contact",
+  "run": 5,
+  "correct": true
+ }
+]
