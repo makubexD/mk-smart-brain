@@ -40,7 +40,7 @@ Ready: the spec can be written now.
 
 | Module id | Responsibility | Depends on | Spec status |
 |---|---|---|---|
-| `accounts` | Users, linked chat identities, isolation | - | Draft: `spec-accounts.md`, P3 to P5 deferred |
+| `accounts` | Users, linked chat identities, isolation | - | Written: `spec-accounts.md`; P3 to P5 deferred |
 | `items` | The things kept: states, people, categories, groups, links | accounts | Ready |
 | `ledger` | Money owed, owing, held for someone, advances | items | Ready; held money and advances to be designed in its spec |
 | `availability` | Sleep, work, free hours, holidays, leave | accounts | Ready, proposed defaults to confirm |
@@ -117,7 +117,7 @@ Sources and evidence: `research/notebook/12-second-pass.md`. Read from code and 
 | Module | The spec should include |
 |---|---|
 | `capture` | Save the raw text first. Reply with what was understood, one tap to remove a wrong part. Title is what was not parsed; quoted text is never parsed. Keep whether a date is start, deadline or reminder. Link only known contacts. AI fallback quotes the message and leaves unknowns empty; several items are reviewed. No duplicates from a second tap. Forwarded messages and photos are accepted (our inference; check the Telegram docs) |
-| `availability`, `follow-up` | Trip mode (owner asked 2026-12-22; design open): while outside Peru, hold what can only be done there, keep the rest, and show before leaving what falls due during the trip |
+| `availability`, `follow-up` | Trip mode (agreed 2026-12-22): before a trip, a review proposes what pauses (needs being in Peru) and what carries on; the owner corrects it and the correction is remembered. Deadlines inside the trip are never paused silently |
 | `items` | "Also called" words the user can edit. Links visible on both sides, with unlinked name mentions. Undo done or cancel |
 | `search` | Search text includes person, category and project. Open items first, done ones apart. Words combined with the local MiniLM model (ADR-09), unloaded when idle. A cut-off so it can say "not found", set again as data grows |
 | `follow-up` | Snooze 1 hour, this evening or free time, tomorrow. Hold messages during sleep, never drop them. Repeat from date or from done; one occurrence or the series; missed repeats do not pile up. A morning check, only when something from yesterday is still open: tick what was done, dated to yesterday; can be turned off |

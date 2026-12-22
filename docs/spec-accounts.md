@@ -1,6 +1,6 @@
 # Spec: accounts
 
-Module `accounts` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 9 lists what is deferred or
+Module `accounts` of `docs/spec-roadmap.md`, release R1. Status: **written**. Section 9 lists what is deferred or
 still open.
 
 ## 1. Scope
