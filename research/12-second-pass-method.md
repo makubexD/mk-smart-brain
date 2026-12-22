@@ -57,6 +57,34 @@ out.
 - **Private search:** PostgreSQL full-text (`spanish`) plus `pg_trgm` is the default. A local embedding model is taken
   only if it finds at least 3 more of the 10 queries in the top 3, runs on CPU under 1 GiB, and answers under 1 second.
 
+## Scoring rules for the two measurements (fixed before any run)
+
+**Dates.** A row is solved when its time cell is right: the date, any date inside the stated range, the start date, or
+the repeat interval. "Urgent, no date" is solved when no date comes out. Money is not scored: the same small rule of
+ours would read it in either case. Three arms: bare `dateparser` (`search_dates`), `dateparser` with our rules, and
+Duckling as it comes (locale `es`, repeat only if it returns one). The decision compares the last two. Our rules are
+written once, before the first run, and not edited afterwards. Because they are written knowing C1-C10, a held-out set
+is scored too and reported next to the result; it does not change the threshold.
+
+| # | Held-out line | Expected |
+|---|---|---|
+| H1 | renovar el DNI a mediados de marzo | 2027-03-11..20 |
+| H2 | pagar la luz el 15 | 2027-01-15 |
+| H3 | llamar al banco pasado mañana | 2026-12-24 |
+| H4 | regar las plantas cada 3 días | repeat 3 days |
+| H5 | pagar el alquiler todos los meses | repeat monthly |
+| H6 | ir al dentista el próximo viernes | 2026-12-25 or 2027-01-01 |
+| H7 | en dos semanas revisar el seguro | 2027-01-05 |
+| H8 | sacar la basura los lunes | repeat weekly, Monday |
+| H9 | antes de fin de año cerrar la cuenta | 2026-12-31 |
+| H10 | 3 días antes del 20 de enero comprar el regalo | 2027-01-17 |
+
+**Search.** Default arm: `unaccent` on note and query; rows matching `websearch_to_tsquery('spanish', q)` come first by
+`ts_rank`, then the rest with `word_similarity(q, note) >= 0.3`, highest first. Model arm:
+`intfloat/multilingual-e5-small` (ONNX, CPU) with `query:` and `passage:` prefixes, ranked by exact cosine, no cut-off.
+Exact cosine outside the database gives the same order as `pgvector` without an index. Memory is the peak of the
+embedding process; latency is per query, embedding included, after the model has loaded.
+
 ## Safety
 
 One stack at a time, ports on 127.0.0.1 only, no API keys, no personal data, no accounts on outside services, no Docker
