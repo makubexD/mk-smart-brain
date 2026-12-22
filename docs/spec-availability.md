@@ -1,7 +1,7 @@
 # Spec: availability
 
 Module `availability` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 9 lists the decisions (D1 to
-D7); D3 to D7 are still to confirm, and the text below assumes the proposed answer to each.
+D7); D4 to D7 are still to confirm, and the text below assumes the proposed answer to each.
 
 ## 1. Scope
 
@@ -212,7 +212,7 @@ review, silence during sleep, weekday lunch for calls that need office hours.
 |---|---|---|
 | D1 | Which items speak during work? | **Decided 2026-12-22:** `work` items, `office` ones at lunch, and urgent ones at lunch. Both lunch rules are settings |
 | D2 | A clock time you gave falls in sleep | **Decided 2026-12-22:** send it then, once. An exception to Q2's "silent during sleep" |
-| D3 | What is stored? | Sleep, work and lunch only; free time is the rest |
+| D3 | What is stored? | **Decided 2026-12-22:** sleep, work and lunch only; free time is the rest |
 | D4 | What does leave or a holiday change? | The day behaves like a weekend; nothing else pauses |
 | D5 | Trip: an item you never marked | Carries on; your correction is remembered per item |
 | D6 | Days the government declares non-working | Not preloaded; mark them as days off |
