@@ -1,4 +1,4 @@
-"""When an open item reminds next (spec-follow-up.md sections 3 and 6). No database, no file and no clock."""
+"""When an open item reminds next (spec-follow-up.md sections 3, 4 and 6). No database, no file and no clock."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -9,6 +9,8 @@ from brain.schedule import Calendar, ItemRules
 
 # How many of the user's turns are tried before there is no instant.
 _TURNS = 60
+# The most firings `skipped` looks at.
+_MAX_SKIPPED = 1000
 
 
 @dataclass(frozen=True)
@@ -24,7 +26,8 @@ class Dated:
 class Attempt:
     scheduled_for: datetime
     fired_at: datetime
-    kind: str
+    kind: str  # reminder, turn or ask
+    delivered_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -49,19 +52,23 @@ class Facts:
     done_at: datetime | None = None  # the latest live completion of this one
     rules: ItemRules = ItemRules()
     attempts: tuple[Attempt, ...] = ()
-    delivered: tuple[datetime, ...] = ()
+    closed: frozenset[date] = frozenset()  # the series dates of the repeat that are done
 
 
 @dataclass(frozen=True)
 class Settings:
     due_lead_days: int = 3
     undated_every_days: int = 7
+    ask_after_days: int = 8
+    ask_again_days: int = 7
+    escalate_after_days: int = 3
+    escalate_every_hours: int = 3
 
 
 @dataclass(frozen=True)
 class Fire:
     at: datetime  # in UTC; a past instant is due now
-    kind: str  # reminder or turn
+    kind: str  # reminder, turn or ask
     urgent: bool
 
 
@@ -72,10 +79,18 @@ def next_fire(facts: Facts, calendar: Calendar, settings: Settings, now: datetim
     return _Pacing(facts, calendar, settings, now).next()
 
 
+def skipped(facts: Facts, calendar: Calendar, settings: Settings, scheduled_for: datetime, now: datetime) -> int:
+    """How many firings of the pace were missed after `scheduled_for`, up to `_MAX_SKIPPED`."""
+    return _Pacing(facts, calendar, settings, now).skipped(scheduled_for)
+
+
 class _Pacing:
     def __init__(self, facts, calendar, settings, now):
         self.facts, self.calendar, self.settings, self.now = facts, calendar, settings, now
         self.last = max(facts.attempts, key=lambda attempt: attempt.fired_at, default=None)
+        self.asked_on = self._asked_on()
+        # What ignoring the item has led to; `_enter_stage` sets both for the day of a message.
+        self.stage, self.urgent = "paced", facts.urgent
 
     def next(self):
         begin, clock = self._start()
@@ -96,11 +111,101 @@ class _Pacing:
         if paused and paused >= begin and not any(a.fired_at >= paused for a in self.facts.attempts):
             return self._fire(self._settle(paused))
 
-        at = self._settle(self._candidate(begin))
+        today = self._local_day(self.now)
+        at, kind = self._ordinary(begin, today)
+        if at and self._local_day(at) > today:
+            # By a later day, today's message is one more ignored day.
+            tomorrow = today + timedelta(days=1)
+            at, kind = self._ordinary(max(begin, self._midnight(tomorrow)), tomorrow)
         # The clock time the user gave is one message of its own, whatever the moment and the turn.
         if clock and not any(a.fired_at >= clock for a in self.facts.attempts) and (at is None or at >= clock):
             return self._fire(self._settle(clock, clock), "reminder")
-        return self._fire(at)
+        return self._fire(at, kind)
+
+    def skipped(self, scheduled_for):
+        self._enter_stage(self._local_day(scheduled_for))
+        step, in_hours = self._step()
+        if not step:
+            return 0
+        count = 0
+        local = scheduled_for.astimezone(self.calendar.zone)
+        for number in range(1, _MAX_SKIPPED + 1):
+            if in_hours:
+                at = scheduled_for.astimezone(UTC) + step * number
+            else:
+                # The same wall-clock time, also over a change of the zone's offset.
+                at = datetime.combine(local.date() + step * number, local.time(), self.calendar.zone)
+            if at > self.now:
+                break
+            count += self._can_go(at, None)
+        return count
+
+    def _ordinary(self, begin, day):
+        """(the instant, the kind if it is not the usual one) of the message that the pace gives, for `day`."""
+        self._enter_stage(day)
+        at = self._settle(self._candidate(begin))
+        if not at or self.stage not in ("ask", "asked"):
+            return at, None
+        if self.stage == "asked":
+            sent_on = self._local_day(at)
+            if sent_on < self._ask_again_on() or self._is_near_due(sent_on):
+                return at, None
+        return at, "ask"
+
+    def _enter_stage(self, day):
+        """What has happened by `day` for want of a response: paced, daily, escalate, ask or asked."""
+        on_ignore = self.facts.on_ignore
+        ignored = self._ignored_days(day)
+        if on_ignore == "never":
+            stage = "paced"
+        elif self.asked_on:
+            stage = "asked"
+        elif ignored >= self.settings.ask_after_days - 1:
+            stage = "ask"
+        elif on_ignore == "escalate":
+            stage = "escalate" if ignored >= self.settings.escalate_after_days - 1 else "paced"
+        else:
+            stage = "daily" if ignored else "paced"
+        self.stage, self.day = stage, day
+        self.urgent = self.facts.urgent or stage == "escalate"
+
+    def _unanswered(self):
+        """The delivered messages since the last response that ask for one."""
+        since = self.facts.last_response_at
+        for attempt in self.facts.attempts:
+            delivered = attempt.delivered_at
+            if delivered and attempt.kind != "turn" and (not since or delivered > since):
+                yield attempt
+
+    def _ignored_days(self, day):
+        delivered = {self._local_day(attempt.delivered_at) for attempt in self._unanswered()}
+        return sum(1 for earlier in delivered if earlier < day)
+
+    def _asked_on(self):
+        asked = (self._local_day(a.delivered_at) for a in self._unanswered() if a.kind == "ask")
+        return max(asked, default=None)
+
+    def _ask_again_on(self):
+        return self.asked_on + timedelta(days=self.settings.ask_again_days)
+
+    def _due_days(self):
+        """The days that count as a deadline: the `due`, or every open date of a repeating bill and the next."""
+        facts = self.facts
+        if facts.money and facts.repeat:
+            dated = next((facts.dates[role] for role in ("due", "on", "start") if role in facts.dates), None)
+            if not dated:
+                return []
+            today = self._local_day(self.now)
+            following = facts.repeat.after(today)
+            while following in facts.closed:
+                following = facts.repeat.after(following)
+            return [*facts.repeat.owed(self._day_of(dated), today, facts.closed), following]
+        due = facts.dates.get("due")
+        return [self._day_of(due)] if due else []
+
+    def _is_near_due(self, day):
+        lead = timedelta(days=self.settings.due_lead_days)
+        return any(due - lead <= day <= due for due in self._due_days())
 
     def _start(self):
         """(the instant reminding starts at, the clock time to send a message at), from the dates."""
@@ -143,19 +248,53 @@ class _Pacing:
         return max(begin, min(paced, upcoming) if has_pace else upcoming)
 
     def _paced(self):
-        """The instant after the last message that the pace gives."""
+        """The instant after the last message that the pace of the stage gives."""
         if not self.last:
             return None
-        every, unit = self.facts.pace_every, self.facts.pace_unit
-        if unit == "hour":
-            step = timedelta(hours=every)
+        if self.stage == "asked":
+            return self._after_question()
+        step, in_hours = self._step()
+        if in_hours:
             scheduled = self.last.scheduled_for.astimezone(UTC)
             # The first of the series after it went, so an outage is not followed by a burst.
             return scheduled + step * max((self.last.fired_at - scheduled) // step + 1, 1)
-        if not every:
-            undated = not self.facts.dates and not self.facts.urgent
-            every = self.settings.undated_every_days if undated else 1
-        return self._midnight(self._local_day(self.last.fired_at) + timedelta(days=every))
+        return self._midnight(self._local_day(self.last.fired_at) + (step or timedelta(days=1)))
+
+    def _step(self):
+        """(the time between two messages in this stage, whether it counts in hours).
+
+        None for a turn item with only its `turn` message.
+        """
+        facts = self.facts
+        if self.stage == "escalate":
+            return timedelta(hours=self.settings.escalate_every_hours), True
+        if self.stage == "asked":
+            return timedelta(days=self.settings.ask_again_days), False
+        in_hours = facts.pace_unit == "hour"
+        if in_hours:
+            step = timedelta(hours=facts.pace_every)
+        elif facts.pace_every:
+            step = timedelta(days=facts.pace_every)
+        elif facts.turn_days and not facts.repeat:
+            return None, False
+        else:
+            undated = not facts.dates and not facts.urgent
+            step = timedelta(days=self.settings.undated_every_days if undated else 1)
+        # Ignored, nothing comes more than once a day.
+        if self.stage in ("daily", "ask") and step < timedelta(days=1):
+            return timedelta(days=1), False
+        return step, in_hours
+
+    def _after_question(self):
+        """A week after the question, but daily from `due_lead_days` before a deadline."""
+        next_day = self._local_day(self.last.fired_at) + timedelta(days=1)
+        first = max(next_day, self._ask_again_on())
+        lead = timedelta(days=self.settings.due_lead_days)
+        for due in self._due_days():
+            nearby = max(next_day, due - lead, self.day)
+            if nearby <= due:
+                first = min(first, nearby)
+        return self._midnight(first)
 
     def _settle(self, instant, clock=None):
         """The first instant from `instant` at which it can be sent. A past one that can go now stays as it is."""
@@ -167,14 +306,14 @@ class _Pacing:
     def _search(self, instant, clock):
         facts = self.facts
         for _ in range(_TURNS):
-            at = self.calendar.next_allowed(facts.rules, instant, facts.urgent, clock)
+            at = self.calendar.next_allowed(facts.rules, instant, self.urgent, clock)
             if not at or clock or not facts.turn_days or self._is_mine(self._local_day(at)):
                 return at
             instant = self._midnight(self._next_turn(self._local_day(at)))
         return None
 
     def _can_go(self, instant, clock):
-        if not self.calendar.is_allowed(self.facts.rules, instant, self.facts.urgent, clock):
+        if not self.calendar.is_allowed(self.facts.rules, instant, self.urgent, clock):
             return False
         return bool(clock) or not self.facts.turn_days or self._is_mine(self._local_day(instant))
 
@@ -187,7 +326,7 @@ class _Pacing:
                 start = self._turn_start(self._local_day(at))
                 if not any(self._local_day(a.fired_at) >= start for a in self.facts.attempts):
                     kind = "turn"
-        return Fire(at.astimezone(UTC), kind, self.facts.urgent)
+        return Fire(at.astimezone(UTC), kind, self.urgent)
 
     def _is_mine(self, day):
         return is_users_turn(day, self.facts.turn_days, self.facts.turn_anchor)
