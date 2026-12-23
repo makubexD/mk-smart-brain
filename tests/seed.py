@@ -82,6 +82,22 @@ def _completion(conn, user_id):
     )
 
 
+def _money(conn, user_id):
+    # An advance never closes by itself, so the state tests can still complete the item.
+    conn.execute(
+        "INSERT INTO money (id, user_id, item_id, direction, currency) VALUES (%s, %s, %s, 'advance', 'PEN')",
+        [row_id(user_id, "money"), user_id, row_id(user_id, "item")],
+    )
+
+
+def _ledger_entry(conn, user_id):
+    conn.execute(
+        "INSERT INTO ledger_entry (id, user_id, item_id, entry_type, amount, currency, occurred_on, recorded_at,"
+        " request_key) VALUES (%s, %s, %s, 'principal', 100, 'PEN', %s, %s, 'test')",
+        [row_id(user_id, "ledger_entry"), user_id, row_id(user_id, "item"), date(2026, 1, 1), AT],
+    )
+
+
 # In dependency order.
 SEEDS = {
     "app_user": _app_user,
@@ -95,6 +111,8 @@ SEEDS = {
     "item_person": _item_person,
     "item_link": _item_link,
     "completion": _completion,
+    "money": _money,
+    "ledger_entry": _ledger_entry,
 }
 
 
