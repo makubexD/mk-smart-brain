@@ -53,7 +53,7 @@ Ready: the spec can be written now.
 | `search` | Find from a vague word | items | Ready |
 | `capture` | Free text to items: rules first (R1), then AI (R3) | items; search for the AI part | Written (rules): `spec-capture.md` |
 | `screens` | Web app (PWA) | items, ledger, search | Ready |
-| `operations` | Hosting, backups, export | accounts | Ready |
+| `operations` | Hosting, backups, export | accounts | Draft: `spec-operations.md`; O1 to O4 open |
 
 ## 4. Build order
 
