@@ -112,6 +112,7 @@ def test_a_valid_zone_and_name_are_stored(conn, admin):
     [
         (accounts.set_timezone, "Mars/Olympus"),
         (accounts.set_timezone, "localtime"),
+        (accounts.set_timezone, "Factory"),
         (accounts.set_display_name, ""),
         (accounts.set_display_name, "   "),
     ],

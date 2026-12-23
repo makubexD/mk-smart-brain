@@ -22,3 +22,10 @@ def as_user(conn, user_id):
     with conn.transaction():
         conn.execute("SELECT set_config('app.user_id', %s, true)", [str(user_id)])
         yield conn
+
+
+def require_user(conn, user_id):
+    """Raise unless the open transaction is set to `user_id`: row security would silently hide the rows."""
+    row = conn.execute("SELECT current_setting('app.user_id', true) = %s", [str(user_id)]).fetchone()
+    if not row[0]:
+        raise RuntimeError("call this inside as_user for the same user")

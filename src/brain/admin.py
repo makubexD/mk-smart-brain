@@ -1,5 +1,6 @@
 """The commands the owner runs on the server."""
 
+import re
 import uuid
 
 import psycopg
@@ -25,7 +26,7 @@ def _connect(key):
     dsn = load([key])[key]
     try:
         return connect(dsn)
-    except psycopg.Error:
+    except (psycopg.Error, UnicodeError):
         # libpq's message may quote the DSN.
         raise AdminError(f"could not connect with {key}") from None
 
@@ -34,16 +35,28 @@ def _password(config, role):
     key = f"{role}_dsn"
     try:
         parts = conninfo_to_dict(config[key])
-    except psycopg.Error:
+    except (psycopg.Error, UnicodeError):
         raise ConfigError(f"{key} is not a valid DSN") from None
     if parts.get("user") != role or not parts.get("password"):
         raise ConfigError(f"{key} must have the user {role} and a password")
     return parts["password"]
 
 
+def _database(config, key):
+    try:
+        parts = conninfo_to_dict(config[key])
+    except (psycopg.Error, UnicodeError):
+        raise ConfigError(f"{key} is not a valid DSN") from None
+    return parts.get("dbname") or parts.get("user")
+
+
 def setup_database():
     config = load(["superuser_dsn", *(f"{role}_dsn" for role in _LOGIN_ROLES)])
     passwords = {role: _password(config, role) for role in _LOGIN_ROLES}
+    for role in _LOGIN_ROLES:
+        # Otherwise the wrong database would be prepared, and that looks like success.
+        if _database(config, f"{role}_dsn") != _database(config, "superuser_dsn"):
+            raise ConfigError(f"{role}_dsn and superuser_dsn name different databases")
     with _connect("superuser_dsn") as conn:
         create_roles(conn, passwords)
         prepare_database(conn)
@@ -58,7 +71,7 @@ def migrate_database(clock):
 
 def _check_telegram_id(telegram_id):
     # The sender's numeric id: a @username would be stored and never match.
-    if not (telegram_id.isascii() and telegram_id.isdigit()):
+    if not re.fullmatch(r"[1-9][0-9]{0,18}", telegram_id):
         raise AdminError("the Telegram id must be the number, not the @username")
 
 
@@ -80,6 +93,8 @@ def create_owner(telegram_id, name, clock):
         raise AdminError("the name is empty")
     user_id, at = uuid.uuid4(), clock.now()
     with _connect("owner_dsn") as conn, as_user(conn, user_id):
+        # A short wait: while this one queues for the lock, so does every sign-in behind it.
+        conn.execute("SET LOCAL lock_timeout = '5s'")
         # Without FORCE the owner sees every user. The lock it takes also makes a second call wait.
         conn.execute("ALTER TABLE app_user NO FORCE ROW LEVEL SECURITY")
         if conn.execute("SELECT 1 FROM app_user LIMIT 1").fetchone():

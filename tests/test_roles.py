@@ -1,7 +1,7 @@
 import psycopg
 import pytest
 
-from brain.db.roles import create_roles, prepare_database
+from brain.db.roles import RoleError, create_roles, prepare_database
 from conftest import PASSWORDS, connect
 
 NAMES = ["owner", "app", "ticker", "backup", "resolver"]
@@ -44,3 +44,38 @@ def test_app_cannot_create_tables(empty_database, statement):
     with connect(empty_database, "app") as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(statement)
+
+
+def test_the_only_membership_is_owner_in_resolver_without_inheriting(database):
+    query = (
+        "SELECT member::regrole::text, roleid::regrole::text, inherit_option, set_option FROM pg_auth_members"
+        " WHERE member::regrole::text = ANY(%s)"
+    )
+    with psycopg.connect(database) as conn:
+        assert conn.execute(query, [NAMES]).fetchall() == [("owner", "resolver", False, True)]
+
+
+def test_an_unplanned_membership_stops_the_setup(database):
+    with psycopg.connect(database) as conn:
+        conn.execute("GRANT resolver TO app")
+        with pytest.raises(RoleError, match="app is a member of resolver"):
+            create_roles(conn)
+        conn.rollback()
+
+
+def test_resolver_has_only_the_grants_its_functions_need(database):
+    query = (
+        "SELECT c.relname, a.privilege_type FROM pg_class AS c, aclexplode(c.relacl) AS a"
+        " WHERE c.relnamespace = 'public'::regnamespace AND a.grantee = 'resolver'::regrole"
+    )
+    columns = (
+        "SELECT count(*) FROM pg_attribute AS t, aclexplode(t.attacl) AS a WHERE a.grantee = 'resolver'::regrole"
+    )
+    with psycopg.connect(database) as conn:
+        assert set(conn.execute(query).fetchall()) == {
+            ("app_user", "SELECT"),
+            ("user_identity", "SELECT"),
+            ("user_identity", "DELETE"),
+        }
+        assert conn.execute(columns).fetchone()[0] == 0
+        assert not conn.execute("SELECT has_schema_privilege('resolver', 'public', 'CREATE')").fetchone()[0]

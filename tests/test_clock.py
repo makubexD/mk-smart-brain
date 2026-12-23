@@ -10,9 +10,9 @@ from brain.clock import FixedClock, SystemClock
 
 NOON = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
-IN_PYTHON = re.compile(r"datetime\.now\(|date\.today\(|utcnow|time\.time\(")
+IN_PYTHON = re.compile(r"datetime\.now\(|date\.today\(|datetime\.today\(|utcnow|time\.time(_ns)?\(")
 IN_SQL = re.compile(
-    r"\bnow\s*\(|\b(current_date|current_time|current_timestamp|localtime|localtimestamp|clock_timestamp)\b",
+    r"\bnow\s*\(|\b(current_date|current_time|current_timestamp|localtime|localtimestamp|clock_timestamp|statement_timestamp|transaction_timestamp)\b",
     re.IGNORECASE,
 )
 
@@ -65,6 +65,10 @@ def test_a_naive_time_is_refused(make):
         ("a.py", "x = date.today()"),
         ("a.py", "x = datetime.utcnow()"),
         ("a.py", "x = time.time()"),
+        ("a.py", "x = time.time_ns()"),
+        ("a.py", "x = datetime.today()"),
+        ("a.sql", "SELECT statement_timestamp()"),
+        ("a.sql", "SELECT transaction_timestamp()"),
         ("a.py", "q = 'SELECT now()'"),
         ("a.py", "q = f'SELECT {x}, CURRENT_DATE'"),
         ("a.sql", "DEFAULT clock_timestamp()"),

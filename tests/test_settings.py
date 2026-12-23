@@ -1,4 +1,5 @@
 import logging
+from contextlib import nullcontext
 from datetime import time
 
 import psycopg
@@ -143,6 +144,13 @@ def test_a_stale_stored_value_gives_the_default(registry, app, seeded_database, 
 
     assert registry.get(app, USER_A, key) == next(s.default for s in SETTINGS if s.key == key)
     assert key in caplog.text
+
+
+@pytest.mark.parametrize("block", ["none", "another user"])
+def test_value_outside_the_users_block_is_refused(registry, app, block):
+    context = as_user(app, USER_B) if block == "another user" else nullcontext()
+    with context, pytest.raises(RuntimeError, match="as_user"):
+        registry.value(app, USER_A, "t.count")
 
 
 def test_the_declared_settings_are_listed(registry):

@@ -172,17 +172,28 @@ def test_the_schema_passes(database, check):
         assert check(conn) == []
 
 
+TABLE = "CREATE TABLE loose (user_id uuid)"
+SECURE = "; ALTER TABLE loose ENABLE ROW LEVEL SECURITY; ALTER TABLE loose FORCE ROW LEVEL SECURITY"
+FUNCTION = "CREATE FUNCTION loose() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'"
+
+
 @pytest.mark.parametrize(
-    "check, reported",
-    [(check_row_security, "loose"), (check_backup_grants, "loose"), (check_definer_functions, "loose_function")],
+    "check, setup, problem",
+    [
+        (check_row_security, "CREATE TABLE loose ()" + SECURE, "no user_id column"),
+        (check_row_security, TABLE, "row security is not forced"),
+        (check_row_security, TABLE + "; ALTER TABLE loose ENABLE ROW LEVEL SECURITY", "row security is not forced"),
+        (check_row_security, "CREATE VIEW loose AS SELECT 1", "view without security_invoker"),
+        (check_backup_grants, TABLE, "backup cannot read it"),
+        (check_backup_grants, TABLE + "; GRANT SELECT, INSERT ON loose TO backup", "backup can write it"),
+        (check_definer_functions, FUNCTION + "; REVOKE EXECUTE ON FUNCTION loose() FROM PUBLIC", "no fixed search_path"),
+        (check_definer_functions, FUNCTION + " SET search_path = pg_catalog", "PUBLIC can execute it"),
+    ],
 )
-def test_the_check_reports_what_is_missing(database, check, reported):
+def test_the_check_reports_each_fault(database, check, setup, problem):
     with psycopg.connect(database) as conn:
-        conn.execute("CREATE TABLE loose ()")
-        conn.execute(
-            "CREATE FUNCTION loose_function() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'"
-        )
+        conn.execute(setup)
         problems = check(conn)
         conn.rollback()
 
-    assert any(problem.startswith(f"{reported}:") for problem in problems)
+    assert problems == [f"loose: {problem}"]

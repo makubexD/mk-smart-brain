@@ -113,7 +113,7 @@ def test_a_seed_function_runs_as_the_new_user(database, monkeypatch):
     assert seen == [([(user_id,)], user_id, FIXED.now())]
 
 
-@pytest.mark.parametrize("telegram_id, name", [("@zoila", NAME), ("", NAME), (TELEGRAM, "  ")])
+@pytest.mark.parametrize("telegram_id, name", [("@zoila", NAME), ("", NAME), ("000555", NAME), ("1" * 20, NAME), (TELEGRAM, "  ")])
 def test_a_bad_telegram_id_or_name_is_refused(database, telegram_id, name):
     assert main(["create-owner", "--telegram-id", telegram_id, "--name", name]) == 1
     assert users(database) == []
@@ -179,3 +179,19 @@ def test_output_and_logs_carry_no_chat_id_or_name(database, capsys, caplog):
     output = capsys.readouterr()
     text = output.out + output.err + caplog.text
     assert not any(value in text for value in (NAME, TELEGRAM, OTHER_TELEGRAM))
+
+
+def test_an_unquoted_name_is_refused_without_echoing_it(database, capsys):
+    with pytest.raises(SystemExit):
+        main([*CREATE, "Apellido"])
+
+    assert "Apellido" not in capsys.readouterr().err
+    assert users(database) == []
+
+
+def test_an_unexpected_error_shows_only_its_type(database, capsys):
+    assert main(["create-owner", "--telegram-id", TELEGRAM, "--name", NAME + "\udcff"]) == 1
+
+    error = capsys.readouterr().err
+    assert "unexpected UnicodeEncodeError" in error and NAME not in error
+    assert users(database) == []

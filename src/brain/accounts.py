@@ -18,7 +18,7 @@ def unlink_identity(conn, user_id, channel):
 
 def set_timezone(conn, user_id, name):
     # The lower-case entries (localtime, posixrules) are whatever the server happens to be set to.
-    if name not in available_timezones() or not name[0].isupper():
+    if name not in available_timezones() or not name[0].isupper() or name == "Factory":
         raise ValueError("unknown time zone")
     with as_user(conn, user_id):
         conn.execute("UPDATE app_user SET timezone = %s WHERE id = %s", [name, user_id])

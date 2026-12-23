@@ -8,7 +8,7 @@ from datetime import time
 
 from psycopg.types.json import Jsonb
 
-from brain.db.session import as_user
+from brain.db.session import as_user, require_user
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +71,7 @@ class Registry:
     def value(self, conn, user_id, key):
         """Like `get`, inside a transaction already set to the user, as a subscriber is."""
         setting = self._settings[key]
+        require_user(conn, user_id)
         # The filter matters: `ticker` bypasses row security.
         row = conn.execute(
             "SELECT value FROM user_setting WHERE user_id = %s AND key = %s", [user_id, key]

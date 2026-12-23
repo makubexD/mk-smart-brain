@@ -33,8 +33,10 @@ def test_matching_declarations_and_file_have_no_problems(make):
         (GOOD + 'extra = "?"\n', "accounts.extra: not declared"),
         (GOOD.replace("{name}", "{nombre}"), "greeting: placeholders differ"),
         (GOOD.replace("Hola, {name}", "Hola"), "greeting: placeholders differ"),
+        (GOOD.replace("{name}", "{name"), "greeting: not a valid text"),
+        (GOOD.replace('"Hola, {name}"', "5"), "greeting: not a valid text"),
     ],
-    ids=["missing", "unused", "renamed", "dropped"],
+    ids=["missing", "unused", "renamed", "dropped", "unbalanced", "number"],
 )
 def test_check_reports_each_problem(make, content, problem):
     declared, path = make(content)

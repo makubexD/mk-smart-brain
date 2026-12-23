@@ -9,6 +9,7 @@ from brain import admin
 from brain.clock import SystemClock
 from brain.config import ConfigError
 from brain.db.migrate import MigrationError
+from brain.db.roles import RoleError
 
 
 def _parser():
@@ -42,15 +43,23 @@ def _run(arguments, clock):
 
 
 def main(argv=None):
-    arguments = _parser().parse_args(argv)
+    parser = _parser()
+    arguments, extra = parser.parse_known_args(argv)
+    if extra:
+        # Not echoed: it is usually part of a name.
+        parser.error("unexpected arguments; quote a name that has spaces")
     try:
         print(_run(arguments, SystemClock()))
-    except (admin.AdminError, ConfigError, MigrationError) as error:
+    except (admin.AdminError, ConfigError, MigrationError, RoleError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     except psycopg.Error as error:
         # The server's message may quote values; the code is enough to look it up.
         print(f"error: database error {type(error).__name__} ({error.sqlstate})", file=sys.stderr)
+        return 1
+    except Exception as error:
+        # A traceback or message could quote a value.
+        print(f"error: unexpected {type(error).__name__}", file=sys.stderr)
         return 1
     return 0
 

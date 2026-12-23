@@ -11,6 +11,10 @@ _ATTRIBUTES = {
 }
 
 
+class RoleError(Exception):
+    pass
+
+
 def create_roles(conn, passwords=None):
     """Create the cluster-wide roles. Without passwords they are left unchanged."""
     passwords = passwords or {}
@@ -29,6 +33,21 @@ def create_roles(conn, passwords=None):
                 hashed = conn.pgconn.encrypt_password(passwords[name].encode(), name.encode(), b"scram-sha-256")
                 conn.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(role, sql.Literal(hashed.decode())))
         conn.execute("GRANT resolver TO owner WITH INHERIT FALSE, SET TRUE")
+        _check_memberships(conn)
+
+
+def _check_memberships(conn):
+    """A membership nobody planned can undo every rule above, so stop and name it."""
+    rows = conn.execute(
+        "SELECT member.rolname, granted.rolname FROM pg_auth_members AS m"
+        " JOIN pg_roles AS member ON member.oid = m.member"
+        " JOIN pg_roles AS granted ON granted.oid = m.roleid"
+        " WHERE member.rolname = ANY(%s) ORDER BY 1, 2",
+        [list(_ATTRIBUTES)],
+    ).fetchall()
+    extra = [f"{member} is a member of {granted}" for member, granted in rows if (member, granted) != ("owner", "resolver")]
+    if extra:
+        raise RoleError("unexpected role membership, revoke it: " + ", ".join(extra))
 
 
 def prepare_database(conn):

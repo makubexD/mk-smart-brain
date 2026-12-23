@@ -43,13 +43,26 @@ def test_a_complete_file_loads(directory, caplog):
 
 @pytest.mark.parametrize(
     "content",
-    [f'owner_dsn = "{SECRET}"\n', f'owner_dsn = "{SECRET}"\napp_dsn = ""\n', f'owner_dsn = "{SECRET}"\napp_dsn = "  "\n'],
-    ids=["missing", "empty", "blank"],
+    [f'owner_dsn = "{SECRET}"\n', f'owner_dsn = "{SECRET}"\napp_dsn = ""\n', f'owner_dsn = "{SECRET}"\napp_dsn = "  "\n', f'owner_dsn = "{SECRET}"\napp_dsn = 5\n'],
+    ids=["missing", "empty", "blank", "not a text"],
 )
 def test_a_missing_or_empty_key_is_named(directory, caplog, content):
     write(directory, content)
 
     refused("app_dsn", caplog)
+
+
+def test_only_the_asked_keys_are_returned(directory):
+    assert load(["app_dsn"]) == {"app_dsn": f"{SECRET}-app"}
+
+
+def test_a_link_into_a_repository_stops(directory, caplog):
+    repository = directory.parent / "repository"
+    (repository / ".git").mkdir(parents=True)
+    (directory / "config.toml").rename(repository / "config.toml")
+    (directory / "config.toml").symlink_to(repository / "config.toml")
+
+    refused("git repository", caplog)
 
 
 def test_an_unset_directory_is_named(directory, caplog, monkeypatch):
@@ -76,18 +89,18 @@ def test_an_unparsable_file_stops(directory, caplog):
     refused("not valid TOML", caplog)
 
 
-@pytest.mark.parametrize("mode", [0o640, 0o604])
+@pytest.mark.parametrize("mode", [0o640, 0o604, 0o620, 0o602])
 def test_a_file_others_can_read_stops(directory, caplog, mode):
     write(directory, GOOD, mode=mode)
 
-    refused("config.toml can be read by group or others", caplog)
+    refused("config.toml is open to group or others", caplog)
 
 
-@pytest.mark.parametrize("mode", [0o740, 0o704])
+@pytest.mark.parametrize("mode", [0o740, 0o704, 0o730, 0o703])
 def test_a_directory_others_can_read_stops(directory, caplog, mode):
     directory.chmod(mode)
 
-    refused("directory can be read by group or others", caplog)
+    refused("directory is open to group or others", caplog)
 
 
 @pytest.mark.parametrize("where", ["config", "."])

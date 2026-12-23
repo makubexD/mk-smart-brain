@@ -38,11 +38,14 @@ def check(declared, path):
     written = _read(path)
     problems = [f"{key}: missing" for key in declared.keys() - written.keys()]
     problems += [f"{key}: not declared" for key in written.keys() - declared.keys()]
-    problems += [
-        f"{key}: placeholders differ"
-        for key in declared.keys() & written.keys()
-        if _placeholders(written[key]) != declared[key]
-    ]
+    for key in declared.keys() & written.keys():
+        try:
+            found = _placeholders(written[key])
+        except (TypeError, ValueError):
+            problems.append(f"{key}: not a valid text")
+            continue
+        if found != declared[key]:
+            problems.append(f"{key}: placeholders differ")
     return sorted(problems)
 
 

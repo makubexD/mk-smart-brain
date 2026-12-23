@@ -13,19 +13,25 @@ class ConfigError(Exception):
 
 
 def _check_private(path, label):
-    if path.stat().st_mode & (stat.S_IRGRP | stat.S_IROTH):
-        raise ConfigError(f"{label} can be read by group or others")
+    if path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise ConfigError(f"{label} is open to group or others")
+
+
+def _check_outside_repository(directory):
+    if any((parent / ".git").exists() for parent in (directory, *directory.parents)):
+        raise ConfigError("the configuration is inside a git repository")
 
 
 def load(required):
-    """The contents of config.toml, with every key in `required` present and not empty."""
+    """The keys in `required` from config.toml, each a text that is not empty, and nothing else."""
     directory = os.environ.get(DIRECTORY_VARIABLE)
     if not directory:
         raise ConfigError(f"{DIRECTORY_VARIABLE} is not set")
     directory = Path(directory).resolve()
-    if any((parent / ".git").exists() for parent in (directory, *directory.parents)):
-        raise ConfigError("the configuration directory is inside a git repository")
     path = directory / "config.toml"
+    _check_outside_repository(directory)
+    # The file may be a link to somewhere else.
+    _check_outside_repository(path.resolve().parent)
     try:
         _check_private(directory, "the configuration directory")
         _check_private(path, "config.toml")
@@ -36,6 +42,7 @@ def load(required):
         # The parser's own message may quote the file.
         raise ConfigError("config.toml is not valid TOML") from None
     for key in required:
-        if not str(values.get(key, "")).strip():
-            raise ConfigError(f"{key} is missing or empty in config.toml")
-    return values
+        value = values.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ConfigError(f"{key} is missing, empty or not a text in config.toml")
+    return {key: values[key] for key in required}

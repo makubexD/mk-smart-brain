@@ -51,6 +51,6 @@ def test_a_connection_in_a_transaction_is_refused(conn):
 
 def test_only_the_session_module_names_the_setting():
     package = Path(brain.__file__).parent
-    naming = [path.relative_to(package).as_posix() for path in package.rglob("*.py") if "app.user_id" in path.read_text()]
+    naming = [path.relative_to(package).as_posix() for path in package.rglob("*.py") if "app.user_id" in path.read_text(encoding="utf-8")]
 
     assert naming == ["db/session.py"]
