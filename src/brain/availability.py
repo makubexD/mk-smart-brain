@@ -5,10 +5,10 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -81,7 +81,7 @@ class Review:
 
 
 @contextmanager
-def changing_schedule(conn, user_id, at):
+def changing_schedule(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> Iterator[None]:
     """Every write to the week, a day off or a trip goes through here, in a savepoint of its own.
 
     Two changes of one user take turns: the lock is held until the transaction ends.
@@ -93,14 +93,19 @@ def changing_schedule(conn, user_id, at):
         yield
 
 
-def set_blocks(conn, user_id, at, kind, blocks):
+def set_blocks(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, kind: str, blocks: Iterable[schedule.Block]
+) -> None:
     """Replace every block of one kind. An empty list removes the kind."""
     with as_user(conn, user_id):
         set_blocks_in(conn, user_id, at, kind, blocks)
 
 
-def set_blocks_in(conn, user_id, at, kind, blocks):
+def set_blocks_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, kind: str, blocks: Iterable[schedule.Block]
+) -> None:
     with changing_schedule(conn, user_id, at):
+        blocks = tuple(blocks)  # read twice: checked, then saved
         _check_blocks(kind, blocks)
         conn.execute("DELETE FROM week_block WHERE user_id = %s AND kind = %s", [user_id, kind])
         for block in blocks:
@@ -110,19 +115,35 @@ def set_blocks_in(conn, user_id, at, kind, blocks):
             )
 
 
-def seed_week_in(conn, user_id, at):
+def seed_week_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> None:
     """The week a new user starts with."""
     for kind in KINDS:
         set_blocks_in(conn, user_id, at, kind, [block for block in schedule.PRESET if block.kind == kind])
 
 
-def add_day(conn, user_id, at, kind, first_day, last_day=None, note=None):
+def add_day(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    kind: str,
+    first_day: date,
+    last_day: date | None = None,
+    note: str | None = None,
+) -> Added:
     """A day off (`off`) or a work day (`work`), one day or a range."""
     with as_user(conn, user_id):
         return add_day_in(conn, user_id, at, kind, first_day, last_day, note)
 
 
-def add_day_in(conn, user_id, at, kind, first_day, last_day=None, note=None):
+def add_day_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    kind: str,
+    first_day: date,
+    last_day: date | None = None,
+    note: str | None = None,
+) -> Added:
     with changing_schedule(conn, user_id, at):
         if kind not in DAY_KINDS:
             raise ValueError("unknown kind of day")
@@ -148,24 +169,28 @@ def add_day_in(conn, user_id, at, kind, first_day, last_day=None, note=None):
         return Added(change_id, True)
 
 
-def remove_day(conn, user_id, at, change_id):
+def remove_day(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, change_id: uuid.UUID) -> bool:
     """Whether there was one."""
     with as_user(conn, user_id):
         return remove_day_in(conn, user_id, at, change_id)
 
 
-def remove_day_in(conn, user_id, at, change_id):
+def remove_day_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, change_id: uuid.UUID) -> bool:
     with changing_schedule(conn, user_id, at):
         query = "DELETE FROM day_change WHERE user_id = %s AND id = %s"
         return bool(conn.execute(query, [user_id, change_id]).rowcount)
 
 
-def add_trip(conn, user_id, at, first_day, last_day, name=None):
+def add_trip(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, first_day: date, last_day: date, name: str | None = None
+) -> Added:
     with as_user(conn, user_id):
         return add_trip_in(conn, user_id, at, first_day, last_day, name)
 
 
-def add_trip_in(conn, user_id, at, first_day, last_day, name=None):
+def add_trip_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, first_day: date, last_day: date, name: str | None = None
+) -> Added:
     with changing_schedule(conn, user_id, at):
         _check_days(first_day, last_day)
         name = clean_optional(name)
@@ -183,13 +208,29 @@ def add_trip_in(conn, user_id, at, first_day, last_day, name=None):
         return Added(trip_id, True)
 
 
-def edit_trip(conn, user_id, at, trip_id, first_day, last_day, name=None):
+def edit_trip(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    trip_id: uuid.UUID,
+    first_day: date,
+    last_day: date,
+    name: str | None = None,
+) -> None:
     """Set every field of a trip."""
     with as_user(conn, user_id):
         edit_trip_in(conn, user_id, at, trip_id, first_day, last_day, name)
 
 
-def edit_trip_in(conn, user_id, at, trip_id, first_day, last_day, name=None):
+def edit_trip_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    trip_id: uuid.UUID,
+    first_day: date,
+    last_day: date,
+    name: str | None = None,
+) -> None:
     with changing_schedule(conn, user_id, at):
         _check_days(first_day, last_day)
         query = "UPDATE trip SET first_day = %s, last_day = %s, name = %s WHERE user_id = %s AND id = %s"
@@ -197,25 +238,29 @@ def edit_trip_in(conn, user_id, at, trip_id, first_day, last_day, name=None):
             raise NotFound
 
 
-def remove_trip(conn, user_id, at, trip_id):
+def remove_trip(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID) -> bool:
     """Whether there was one."""
     with as_user(conn, user_id):
         return remove_trip_in(conn, user_id, at, trip_id)
 
 
-def remove_trip_in(conn, user_id, at, trip_id):
+def remove_trip_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID) -> bool:
     with changing_schedule(conn, user_id, at):
         query = "DELETE FROM trip WHERE user_id = %s AND id = %s"
         return bool(conn.execute(query, [user_id, trip_id]).rowcount)
 
 
-def set_moment(conn, user_id, at, item_id, moment):
+def set_moment(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, moment: str | None
+) -> None:
     """When the item may be reminded. None clears it, which means `free`."""
     with as_user(conn, user_id):
         set_moment_in(conn, user_id, at, item_id, moment)
 
 
-def set_moment_in(conn, user_id, at, item_id, moment):
+def set_moment_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, moment: str | None
+) -> None:
     with items.changing(conn, user_id, at, item_id):
         if moment is not None and moment not in MOMENTS:
             raise ValueError("unknown moment")
@@ -226,13 +271,29 @@ def set_moment_in(conn, user_id, at, item_id, moment):
         )
 
 
-def set_needs_home(conn, user_id, at, item_id, value, trip_id=None, confirm=False):
+def set_needs_home(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    value: bool | None,
+    trip_id: uuid.UUID | None = None,
+    confirm: bool = False,
+) -> None:
     """Whether the item pauses on a trip. `trip_id` is the trip whose review was tapped."""
     with as_user(conn, user_id):
         set_needs_home_in(conn, user_id, at, item_id, value, trip_id, confirm)
 
 
-def set_needs_home_in(conn, user_id, at, item_id, value, trip_id=None, confirm=False):
+def set_needs_home_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    value: bool | None,
+    trip_id: uuid.UUID | None = None,
+    confirm: bool = False,
+) -> None:
     require_aware(at)
     require_user(conn, user_id)
     if trip_id is None:
@@ -244,7 +305,15 @@ def set_needs_home_in(conn, user_id, at, item_id, value, trip_id=None, confirm=F
             _save_needs_home(conn, user_id, at, item_id, value, trip_id, confirm)
 
 
-def _save_needs_home(conn, user_id, at, item_id, value, trip_id, confirm):
+def _save_needs_home(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    value: bool | None,
+    trip_id: uuid.UUID | None,
+    confirm: bool,
+) -> None:
     if value is not None and type(value) is not bool:
         raise ValueError("needs home is true, false or empty")
     confirmed_trip_id = confirmed_due = None
@@ -272,13 +341,13 @@ def _save_needs_home(conn, user_id, at, item_id, value, trip_id, confirm):
     )
 
 
-def item_rules(conn, user_id, item_id):
+def item_rules(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> schedule.ItemRules:
     """What the rules need of an item. One with no record gets the defaults."""
     with as_user(conn, user_id):
         return item_rules_in(conn, user_id, item_id)
 
 
-def item_rules_in(conn, user_id, item_id):
+def item_rules_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> schedule.ItemRules:
     require_user(conn, user_id)
     row = conn.execute(
         "SELECT a.moment, a.needs_home, a.confirmed_trip_id, a.confirmed_due FROM item AS i"
@@ -292,13 +361,13 @@ def item_rules_in(conn, user_id, item_id):
     return schedule.ItemRules(moment, needs_home, _due(conn, user_id, item_id), confirmed_trip_id, confirmed_due)
 
 
-def week(conn, user_id, at, holidays):
+def week(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, holidays: Mapping[date, str]) -> Week:
     """The week, and what is coming from the user's today on. `holidays` is `{date: name}`."""
     with as_user(conn, user_id):
         return week_in(conn, user_id, at, holidays)
 
 
-def week_in(conn, user_id, at, holidays):
+def week_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, holidays: Mapping[date, str]) -> Week:
     require_aware(at)
     require_user(conn, user_id)
     today = at.astimezone(_zone(conn, user_id)).date()
@@ -360,7 +429,7 @@ def load_calendar_in(
     )
 
 
-def _blocks(conn, user_id):
+def _blocks(conn: psycopg.Connection, user_id: uuid.UUID) -> tuple[schedule.Block, ...]:
     """The user's blocks: sleep, work and lunch, each in the order of the week."""
     rows = conn.execute(
         "SELECT kind, weekdays, starts, ends FROM week_block WHERE user_id = %s"
@@ -370,13 +439,13 @@ def _blocks(conn, user_id):
     return tuple(schedule.Block(kind, tuple(weekdays), starts, ends) for kind, weekdays, starts, ends in rows)
 
 
-def review(conn, user_id, at, trip_id):
+def review(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID) -> Review:
     """The open items in three lists: what the trip pauses, what falls due in it, and what goes on."""
     with as_user(conn, user_id):
         return review_in(conn, user_id, at, trip_id)
 
 
-def review_in(conn, user_id, at, trip_id):
+def review_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID) -> Review:
     require_aware(at)
     require_user(conn, user_id)
     query = "SELECT first_day, last_day FROM trip WHERE user_id = %s AND id = %s"
@@ -407,14 +476,16 @@ def review_in(conn, user_id, at, trip_id):
     return found
 
 
-def _due(conn, user_id, item_id):
+def _due(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[date, date] | None:
     """The `(first_day, last_day)` of the item's `due`, or None. A clock time is the user's day of it."""
     query = "SELECT first_day, last_day, at FROM item_date WHERE user_id = %s AND item_id = %s AND role = 'due'"
     row = conn.execute(query, [user_id, item_id]).fetchone()
     return None if row is None else _due_days(*row, _zone(conn, user_id))
 
 
-def _due_days(first_day, last_day, instant, zone):
+def _due_days(
+    first_day: date | None, last_day: date | None, instant: datetime | None, zone: ZoneInfo
+) -> tuple[date, date] | None:
     """The `(first_day, last_day)` of a `due` row's columns, or None where there is no row."""
     if instant is not None:
         day = instant.astimezone(zone).date()
@@ -422,12 +493,12 @@ def _due_days(first_day, last_day, instant, zone):
     return None if first_day is None else (first_day, last_day)
 
 
-def _zone(conn, user_id):
+def _zone(conn: psycopg.Connection, user_id: uuid.UUID) -> ZoneInfo:
     name = conn.execute("SELECT timezone FROM app_user WHERE id = %s", [user_id]).fetchone()[0]
     return ZoneInfo(name)
 
 
-def _check_days(first_day, last_day):
+def _check_days(first_day: date, last_day: date) -> None:
     # An exact type: datetime is a subclass of date.
     if not (type(first_day) is date and type(last_day) is date):
         raise ValueError("not a day")
@@ -435,7 +506,7 @@ def _check_days(first_day, last_day):
         raise ValueError("the range ends before it starts")
 
 
-def _check_blocks(kind, blocks):
+def _check_blocks(kind: str, blocks: tuple[schedule.Block, ...]) -> None:
     if kind not in KINDS:
         raise ValueError("unknown kind of block")
     taken = set()
@@ -458,7 +529,7 @@ def _check_blocks(kind, blocks):
         _check_awake(blocks)
 
 
-def _check_awake(blocks):
+def _check_awake(blocks: tuple[schedule.Block, ...]) -> None:
     """Some minute of every day is left awake, also after the tail of the night before."""
     by_weekday = {weekday: block for block in blocks for weekday in block.weekdays}
     for weekday in range(1, 8):
@@ -473,5 +544,5 @@ def _check_awake(blocks):
             raise ValueError("no minute of a day would be left awake")
 
 
-def _minute(at):
+def _minute(at: time) -> int:
     return at.hour * 60 + at.minute

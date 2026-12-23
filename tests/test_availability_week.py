@@ -76,6 +76,14 @@ def test_an_empty_list_removes_the_kind(conn, database):
     assert stored(database) == by_kind(block for block in PRESET if block.kind != "lunch")
 
 
+def test_blocks_given_one_at_a_time_are_saved(conn: psycopg.Connection, database: str) -> None:
+    work = block("work", (1,), (8,), (12,))
+
+    availability.set_blocks(conn, USER_A, AT, "work", iter([work]))
+
+    assert stored(database) == [work]
+
+
 @pytest.mark.parametrize(
     "kind, blocks",
     [

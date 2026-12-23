@@ -1,12 +1,15 @@
 """An item's moment and whether it needs home (spec-availability.md sections 3 and 4, V13, V16)."""
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as StillWaiting
 from datetime import UTC, date, datetime
 
 import psycopg
 import pytest
 
 from brain import availability, items
+from brain.db.session import as_user
 from brain.errors import NeedsConfirmation, NotFound
 from brain.schedule import ItemRules, Trip, pauses
 from conftest import USER_A, USER_B, connect
@@ -203,6 +206,22 @@ def test_another_users_trip_is_not_found(conn, database):
 
     with pytest.raises(NotFound):
         availability.set_needs_home(conn, USER_A, AT, item_id, True, trip_id=theirs.id)
+
+    assert records(database) == []
+
+
+def test_a_tap_on_a_trip_being_removed_waits_and_finds_none(conn: psycopg.Connection, database: str) -> None:
+    item_id = item(conn)
+    away = trip(conn)
+
+    with connect(database, "app") as other, ThreadPoolExecutor(1) as pool:
+        with as_user(conn, USER_A):
+            availability.remove_trip_in(conn, USER_A, AT, away.id)
+            waiting = pool.submit(availability.set_needs_home, other, USER_A, AT, item_id, True, trip_id=away.id)
+            with pytest.raises(StillWaiting):
+                waiting.result(timeout=0.5)
+        with pytest.raises(NotFound):
+            waiting.result(timeout=10)
 
     assert records(database) == []
 

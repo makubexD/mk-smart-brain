@@ -1,6 +1,7 @@
 """The holiday file and its loader (spec-availability.md section 3, V15)."""
 
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -54,6 +55,12 @@ def test_a_good_file_is_read(tmp_path):
 def test_a_bad_file_is_refused(tmp_path, text):
     with pytest.raises(ValueError):
         holidays.load(written(tmp_path, text))
+
+
+@pytest.mark.parametrize("day", ["soon", "2030-02-30", "20300101", "2030-W01-4"])
+def test_a_bad_date_names_the_file_and_line(tmp_path: Path, day: str) -> None:
+    with pytest.raises(ValueError, match="holidays.csv, line 2"):
+        holidays.load(written(tmp_path, f"date,name\n{day},A\n"))
 
 
 def test_the_shipped_file():

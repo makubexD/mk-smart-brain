@@ -4,7 +4,7 @@ A block is `[starts, ends)` in wall-clock time and belongs to the day it starts.
 next day. Weekdays are ISO, 1 (Monday) to 7.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
@@ -48,7 +48,7 @@ class ItemRules:
     confirmed_due: date | None = None
 
 
-def pauses(trip, item):
+def pauses(trip: Trip, item: ItemRules) -> bool:
     """An item with a `due` pauses only with a confirmed tap for this trip and this due day."""
     if item.needs_home is not True:
         return False
@@ -79,14 +79,14 @@ class Calendar:
     lunch_is_personal: bool = False
     urgent_at_lunch: bool = True
 
-    def is_working(self, day):
+    def is_working(self, day: date) -> bool:
         """The newest day change covering the day decides; with none, a work block and no holiday."""
         covering = [change for change in self.day_changes if change.first_day <= day <= change.last_day]
         if covering:
             return max(covering, key=lambda change: (change.created_at, change.id)).kind == "work"
         return bool(self._of_weekday("work", day.isoweekday())) and day not in self.holidays
 
-    def hours(self, kind, day):
+    def hours(self, kind: str, day: date) -> tuple[Block, ...]:
         """The `work` or `lunch` blocks of the day's weekday, or of the nearest earlier weekday that has work."""
         for back in range(7):
             weekday = (day.isoweekday() - 1 - back) % 7 + 1
@@ -94,7 +94,7 @@ class Calendar:
                 return self._of_weekday(kind, weekday)
         return ()
 
-    def is_asleep(self, instant):
+    def is_asleep(self, instant: datetime) -> bool:
         local = self._local(instant)
         return any(
             _covers(block, day, local)
@@ -102,7 +102,7 @@ class Calendar:
             for block in self._of_weekday("sleep", day.isoweekday())
         )
 
-    def is_at_work(self, instant):
+    def is_at_work(self, instant: datetime) -> bool:
         local = self._local(instant)
         return any(
             _covers(block, day, local)
@@ -111,7 +111,7 @@ class Calendar:
             for block in self.hours("work", day)
         )
 
-    def is_allowed(self, item, instant, urgent, clock_time=None):
+    def is_allowed(self, item: ItemRules, instant: datetime, urgent: bool, clock_time: datetime | None = None) -> bool:
         """May the item be reminded now. `clock_time` is for that one message: a repeat or nag passes none."""
         local = self._local(instant)
         paused = self._is_paused(item, local.date())
@@ -137,7 +137,9 @@ class Calendar:
             return self.lunch_is_personal or (urgent and self.urgent_at_lunch)
         return not self.is_at_work(instant)
 
-    def next_allowed(self, item, instant, urgent, clock_time=None):
+    def next_allowed(
+        self, item: ItemRules, instant: datetime, urgent: bool, clock_time: datetime | None = None
+    ) -> datetime | None:
         """The first instant at or after `instant` that is allowed, in UTC; None if there is none within `SEARCH`.
 
         A clock time still to come is the answer, also when something earlier is allowed.
@@ -155,16 +157,16 @@ class Calendar:
             return start
         return next((at for at in self._changes_after(start) if self.is_allowed(item, at, urgent)), None)
 
-    def next_free(self, instant):
+    def next_free(self, instant: datetime) -> datetime | None:
         """The start of the next free time after `instant`, in UTC. Trips do not move it."""
         # An item with no record: the `free` rule, which no trip pauses.
         return self._next_start(instant, lambda at: self.is_allowed(ItemRules(), at, urgent=False))
 
-    def next_wake(self, instant):
+    def next_wake(self, instant: datetime) -> datetime | None:
         """The end of the next sleep after `instant`, in UTC."""
         return self._next_start(instant, lambda at: not self.is_asleep(at))
 
-    def _next_start(self, instant, holds):
+    def _next_start(self, instant: datetime, holds: Callable[[datetime], bool]) -> datetime | None:
         """The first instant after `instant` where `holds` turns true."""
         require_aware(instant)
         start = instant.astimezone(UTC)
@@ -176,7 +178,7 @@ class Calendar:
             before = now
         return None
 
-    def _changes_after(self, start):
+    def _changes_after(self, start: datetime) -> list[datetime]:
         """The instants after `start` where the rules can change, in order.
 
         Those are midnight, a block's start or end, and a change of the zone's offset, which is also where a wall-clock
@@ -195,10 +197,10 @@ class Calendar:
         points.update(_offset_changes(self.zone, start, end))
         return sorted(at for at in points if start < at <= end)
 
-    def _is_paused(self, item, day):
+    def _is_paused(self, item: ItemRules, day: date) -> bool:
         return any(trip.first_day <= day <= trip.last_day and pauses(trip, item) for trip in self.trips)
 
-    def _is_at_lunch(self, local):
+    def _is_at_lunch(self, local: datetime) -> bool:
         return any(
             _covers(block, day, local)
             for day in _days_reaching(local)
@@ -206,30 +208,34 @@ class Calendar:
             for block in self.hours("lunch", day)
         )
 
-    def _is_office_time(self, local):
+    def _is_office_time(self, local: datetime) -> bool:
         """Never at a weekend or on a holiday. On a working day the lunch block, else the usual work hours."""
-        today = local.date()
-        if today.isoweekday() > 5 or today in self.holidays:
+        if self._is_office_closed(local.date()):
             return False
         return any(
             _covers(block, day, local)
             for day in _days_reaching(local)
+            # A night block belongs to the day it starts, so that day must have offices open too.
+            if not self._is_office_closed(day)
             for block in (self.is_working(day) and self.hours("lunch", day)) or self.hours("work", day)
         )
 
-    def _of_weekday(self, kind, weekday):
+    def _is_office_closed(self, day: date) -> bool:
+        return day.isoweekday() > 5 or day in self.holidays
+
+    def _of_weekday(self, kind: str, weekday: int) -> tuple[Block, ...]:
         return tuple(block for block in self.blocks if block.kind == kind and weekday in block.weekdays)
 
-    def _local(self, instant):
+    def _local(self, instant: datetime) -> datetime:
         """The wall-clock time in the user's zone."""
         require_aware(instant)
         return instant.astimezone(self.zone).replace(tzinfo=None)
 
 
-def _offset_changes(zone, start, end):
+def _offset_changes(zone: ZoneInfo, start: datetime, end: datetime) -> Iterator[datetime]:
     """The first minute of each new offset of the zone, from `start` to `end`. At most one change a day is seen."""
 
-    def offset(at):
+    def offset(at: datetime) -> timedelta | None:
         return at.astimezone(zone).utcoffset()
 
     minute = timedelta(minutes=1)
@@ -244,11 +250,11 @@ def _offset_changes(zone, start, end):
         day_start += timedelta(days=1)
 
 
-def _days_reaching(local):
+def _days_reaching(local: datetime) -> tuple[date, date]:
     """The days whose blocks can cover this wall-clock time: its own and the one before."""
     return local.date(), local.date() - timedelta(days=1)
 
 
-def _covers(block, day, local):
+def _covers(block: Block, day: date, local: datetime) -> bool:
     ends_on = day if block.starts < block.ends else day + timedelta(days=1)
     return datetime.combine(day, block.starts) <= local < datetime.combine(ends_on, block.ends)

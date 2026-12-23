@@ -70,6 +70,14 @@ def test_v5_offices_stay_closed_on_a_holiday_that_is_worked():
     assert not allowed("office", at(HOLIDAY, 10), worked)
 
 
+def test_an_office_block_past_midnight_stays_closed_after_a_weekend_or_holiday() -> None:
+    night = calendar([block("work", WEEKDAYS, (22,), (6,)), block("lunch", WEEKDAYS, (1,), (2,))])
+
+    assert allowed("office", at(TUE, 1, 30), night)
+    assert not allowed("office", at(MON, 3, 30), night)  # the night of a Sunday
+    assert not allowed("office", at(date(2026, 3, 11), 3, 30), night)  # the night of the holiday
+
+
 def test_v6_no_work_reminders_on_leave():
     leave = calendar(day_changes=[change("off", MON, FRI)])
 
