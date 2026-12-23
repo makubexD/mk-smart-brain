@@ -10,9 +10,10 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
+from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound
-from brain.lists import clean_optional
+from brain.lists import MAX_NAME, check_text, clean_optional
 
 
 @dataclass(frozen=True)
@@ -30,8 +31,8 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None):
     """None if the item is not open. `done_on` is the user's day of `at`, or an earlier one."""
     if not request_key:
         raise ValueError("the request key is empty")
-    if at.utcoffset() is None:
-        raise ValueError("the instant has no time zone")
+    check_text(request_key, MAX_NAME)
+    require_aware(at)
     require_user(conn, user_id)
     _check_item(conn, user_id, item_id)
     zone = conn.execute("SELECT timezone FROM app_user WHERE id = %s", [user_id]).fetchone()[0]
@@ -58,6 +59,7 @@ def drop(conn, user_id, item_id, at):
 
 def drop_in(conn, user_id, item_id, at):
     """Whether it changed: only an open item is dropped."""
+    require_aware(at)
     require_user(conn, user_id)
     _check_item(conn, user_id, item_id)
     return conn.execute("SELECT drop_item(%s, %s)", [item_id, at]).fetchone()[0]
@@ -70,6 +72,7 @@ def undo_done(conn, user_id, item_id, completion_id, at):
 
 def undo_done_in(conn, user_id, item_id, completion_id, at):
     """Whether it changed: undoing twice does nothing."""
+    require_aware(at)
     require_user(conn, user_id)
     query = "SELECT 1 FROM completion WHERE user_id = %s AND id = %s AND item_id = %s"
     if not conn.execute(query, [user_id, completion_id, item_id]).fetchone():
@@ -84,6 +87,7 @@ def undo_drop(conn, user_id, item_id, at):
 
 def undo_drop_in(conn, user_id, item_id, at):
     """Whether it changed."""
+    require_aware(at)
     require_user(conn, user_id)
     _check_item(conn, user_id, item_id)
     return _reopen(conn, item_id, None, at)

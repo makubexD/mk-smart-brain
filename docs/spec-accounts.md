@@ -78,8 +78,8 @@ From ADR-13, tested in `spikes/tenancy/`.
    or it would silently update no rows.
 
 Still open from Phase 0, for their modules to close: the spike's follow-up tables have no `user_id`, `ticker` writes
-are untested (`follow-up`, `delivery`), and `app` can edit `status`, `currency` and `kind` of an item (`items`,
-`ledger`).
+are untested (`follow-up`, `delivery`), and `app` can edit `currency` and `kind` of an item (`ledger`). An item's
+state is closed: `spec-items.md` section 4.
 
 ## 4. Flows
 

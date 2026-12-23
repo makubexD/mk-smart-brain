@@ -3,6 +3,12 @@
 from datetime import UTC, datetime
 
 
+def require_aware(at):
+    """An instant without a zone would be read as whatever the database session is set to."""
+    if at.utcoffset() is None:
+        raise ValueError("the instant has no time zone")
+
+
 class Clock:
     def now(self):
         """The current instant, aware and in UTC."""

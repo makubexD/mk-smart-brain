@@ -5,11 +5,12 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 
 import re
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from brain import lists
+from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound
 from brain.items import At, Day
@@ -28,8 +29,9 @@ _LAST = "coalesce(d.last_day, (d.at AT TIME ZONE %(zone)s)::date)"
 @dataclass(frozen=True)
 class Item:
     id: uuid.UUID
-    title: str
-    note: str | None
+    # What the user wrote stays out of `repr`, so that logging an item gives nothing away.
+    title: str = field(repr=False)
+    note: str | None = field(repr=False)
     state: str
     closed_at: datetime | None
     category_id: uuid.UUID | None
@@ -37,8 +39,8 @@ class Item:
     is_private: bool
     urgent: bool
     proof: str
-    also_called: list[str]
-    source_text: str
+    also_called: list[str] = field(repr=False)
+    source_text: str = field(repr=False)
     created_at: datetime
     updated_at: datetime
     dates: dict  # {role: Day or At}
@@ -50,7 +52,7 @@ class Item:
 class Completion:
     id: uuid.UUID
     done_on: date
-    note: str | None
+    note: str | None = field(repr=False)
     recorded_at: datetime
     undone_at: datetime | None
 
@@ -142,6 +144,7 @@ def listing_in(
         raise ValueError("unknown state")
     if between and between[0] > between[1]:
         raise ValueError("the range ends before it starts")
+    require_aware(at)
     require_user(conn, user_id)
     zone = conn.execute("SELECT timezone FROM app_user WHERE id = %s", [user_id]).fetchone()[0]
 
@@ -197,14 +200,10 @@ def _items(conn, user_id, tail, params):
     return [Item(**dict(zip(_COLUMNS, row)), dates=dates[row[0]], people=people[row[0]]) for row in rows]
 
 
-def _words(text):
-    """`text` ready to be searched for whole words."""
-    return " ".join(lists.normalise(text).split())
-
-
 def _mentions(conn, user_id, item, linked):
     """The other open items, not linked, whose title or note contains this one's title or word."""
-    wanted = [_words(word) for word in [item.title, *item.also_called]]
+    # Without the punctuation around it: «¿Renovar DNI?» is named by «renovar dni».
+    wanted = [re.sub(r"^\W+|\W+$", "", lists.normalise(word)) for word in [item.title, *item.also_called]]
     # A word with no letter or digit would be found anywhere.
     patterns = [rf"(?<!\w){re.escape(word)}(?!\w)" for word in wanted if any(map(str.isalnum, word))]
     if not patterns:
@@ -216,8 +215,7 @@ def _mentions(conn, user_id, item, linked):
         " WHERE i.user_id = %(user)s AND i.state = 'open' AND i.id <> %(item)s ORDER BY i.created_at, i.id",
         {"item": item.id},
     )
-    return [
-        other
-        for other in others
-        if other.id not in linked and any(pattern.search(_words(text)) for text in (other.title, other.note or ""))
-    ]
+    def named_in(other):
+        return any(pattern.search(lists.normalise(text)) for text in (other.title, other.note or ""))
+
+    return [other for other in others if other.id not in linked and named_in(other)]

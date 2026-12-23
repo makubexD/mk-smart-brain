@@ -24,7 +24,8 @@ def set_timezone(conn, user_id, name):
 def set_timezone_in(conn, user_id, name):
     """Like `set_timezone`, inside a transaction already set to the user."""
     # The lower-case entries (localtime, posixrules) are whatever the server happens to be set to.
-    if name not in available_timezones() or not name[0].isupper() or name == "Factory":
+    # PostgreSQL reads CET, EET, MET and WET as fixed offsets, so its days would differ from Python's in summer.
+    if name not in available_timezones() or not name[0].isupper() or name in ("Factory", "CET", "EET", "MET", "WET"):
         raise ValueError("unknown time zone")
     require_user(conn, user_id)
     conn.execute("UPDATE app_user SET timezone = %s WHERE id = %s", [name, user_id])

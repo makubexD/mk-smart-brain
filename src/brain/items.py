@@ -11,9 +11,10 @@ from datetime import date, datetime
 
 import psycopg
 
+from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound
-from brain.lists import clean_name, clean_optional, clean_words
+from brain.lists import MAX_NAME, MAX_TEXT, check_text, clean_name, clean_optional, clean_words
 
 DATE_ROLES = ("start", "due", "on")
 PERSON_ROLES = ("counterparty", "from", "for", "with")
@@ -76,6 +77,10 @@ def create_in(
     people=(),
 ):
     """`dates` is {role: Day or At}; `people` is (person_id, role) pairs. A blank title takes `source_text`."""
+    require_aware(at)
+    check_text(source_text)
+    if source_key is not None:
+        check_text(source_key, MAX_NAME)
     content = _clean(
         title=(title or "").strip() or source_text,
         note=note,
@@ -206,6 +211,7 @@ def _changing(conn, user_id, at, *item_ids):
     Updating the items first locks them, so two changes to one item take turns, and finds out
     whether they are the user's before anything else is touched.
     """
+    require_aware(at)
     require_user(conn, user_id)
     try:
         with conn.transaction():
@@ -222,7 +228,7 @@ def _changing(conn, user_id, at, *item_ids):
 def _clean(**fields):
     """Content fields as they are stored."""
     if "title" in fields:
-        fields["title"] = clean_name(fields["title"] or "")
+        fields["title"] = clean_name(fields["title"] or "", MAX_TEXT)
     if "note" in fields:
         fields["note"] = clean_optional(fields["note"])
     if "also_called" in fields:

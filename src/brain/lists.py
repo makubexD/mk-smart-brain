@@ -7,12 +7,13 @@ transaction and `name_in` works inside one, so that operations can be combined.
 import tomllib
 import unicodedata
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 import psycopg
 
+from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import ArchivedName, NotFound
 
@@ -27,39 +28,57 @@ _COLUMNS = {
 _ARCHIVABLE = ("project", "person")
 _DETAILS = ("phone", "telegram_username", "note")
 
+# The longest a name, word or key may be, the longest any other text may be, and the most words of one entry.
+MAX_NAME = 200
+MAX_TEXT = 10_000
+MAX_WORDS = 50
+
 
 @dataclass(frozen=True)
 class Entry:
     id: uuid.UUID
-    name: str
-    also_called: list[str]
+    # What the user wrote stays out of `repr`, so that logging an entry gives nothing away.
+    name: str = field(repr=False)
+    also_called: list[str] = field(repr=False)
     archived_at: datetime | None = None
-    phone: str | None = None
-    telegram_username: str | None = None
-    note: str | None = None
+    phone: str | None = field(default=None, repr=False)
+    telegram_username: str | None = field(default=None, repr=False)
+    note: str | None = field(default=None, repr=False)
 
 
 def normalise(text):
-    """What two spellings of a word have in common: case and accents are dropped, but not the ñ."""
+    """What two spellings have in common: case, accents and extra spaces are dropped, but not the ñ."""
     kept = []
     for char in unicodedata.normalize("NFD", text.casefold()):
         enye = char == "\N{COMBINING TILDE}" and kept and kept[-1] == "n"
         if enye or not unicodedata.combining(char):
             kept.append(char)
-    return unicodedata.normalize("NFC", "".join(kept))
+    return " ".join(unicodedata.normalize("NFC", "".join(kept)).split())
 
 
-def clean_name(text):
-    """A name or word as it is stored. Blank is refused."""
-    cleaned = unicodedata.normalize("NFC", text.strip())
+def check_text(text, limit=MAX_TEXT):
+    """`text` as given, if the database can store it. The error never quotes it."""
+    if not isinstance(text, str) or len(text) > limit or any(c == "\0" or "\ud800" <= c <= "\udfff" for c in text):
+        raise ValueError(f"not a text of at most {limit} characters that can be stored")
+    return text
+
+
+def clean_name(text, limit=MAX_NAME):
+    """A required text as it is stored. Blank is refused."""
+    cleaned = unicodedata.normalize("NFC", check_text(text, limit).strip())
     if not cleaned:
         raise ValueError("a name or word is blank")
     return cleaned
 
 
+def clean_label(text):
+    """A name or word as it is stored: one space between its parts."""
+    return " ".join(clean_name(text).split())
+
+
 def clean_optional(text):
     """Free text as it is stored: blank and None are None."""
-    return unicodedata.normalize("NFC", (text or "").strip()) or None
+    return unicodedata.normalize("NFC", check_text(text or "").strip()) or None
 
 
 def clean_words(words):
@@ -67,8 +86,10 @@ def clean_words(words):
     if isinstance(words, str):
         raise ValueError("the words must be a list")
     unique = {}
-    for word in map(clean_name, words):
+    for word in map(clean_label, words):
         unique.setdefault(word.casefold(), word)
+    if len(unique) > MAX_WORDS:
+        raise ValueError(f"at most {MAX_WORDS} words")
     return list(unique.values())
 
 
@@ -80,7 +101,7 @@ def add(conn, user_id, kind, name, words=()):
 def add_in(conn, user_id, kind, name, words=()):
     """The id of the new entry."""
     _COLUMNS[kind]  # KeyError for an unknown kind, before it reaches a query
-    name, words = clean_name(name), clean_words(words)
+    name, words = clean_label(name), clean_words(words)
     require_user(conn, user_id)
     entry_id = uuid.uuid4()
     query = f"INSERT INTO {kind} (id, user_id, name, also_called) VALUES (%s, %s, %s, %s)"
@@ -106,7 +127,7 @@ def rename(conn, user_id, kind, entry_id, name):
 
 def rename_in(conn, user_id, kind, entry_id, name):
     _COLUMNS[kind]
-    name = clean_name(name)
+    name = clean_label(name)
     require_user(conn, user_id)
     query = f"UPDATE {kind} SET name = %s WHERE user_id = %s AND id = %s"
     _found(_write_name(conn, user_id, kind, name, query, [name, user_id, entry_id]))
@@ -175,6 +196,7 @@ def archive(conn, user_id, kind, entry_id, at):
 def archive_in(conn, user_id, kind, entry_id, at):
     """A second time keeps the first date."""
     _check_archivable(kind)
+    require_aware(at)
     require_user(conn, user_id)
     query = f"UPDATE {kind} SET archived_at = coalesce(archived_at, %s) WHERE user_id = %s AND id = %s"
     _found(conn.execute(query, [at, user_id, entry_id]))
