@@ -63,6 +63,7 @@ _REFUSED = {
     "LG011": "the item has entries",
     "LG012": "a money item has one counterparty",
     "LG013": "not a valid amount",
+    "LG014": "a repeating item cannot take this money",
     "23505": "the request key was used for something else",
 }
 

@@ -419,7 +419,7 @@ def _record(conn, user_id, item_id, at, entry_type, amount, key, currency, occur
     state = _state(conn, user_id, item_id)
     new_id = uuid.uuid4()
     with refusals(conn, user_id, item_id):
-        query = "SELECT record_entry(%s, %s, %s, %s, %s::numeric, %s, %s, %s, %s)"
+        query = "SELECT record_entry(%s, %s, %s, %s, %s::numeric, %s, %s, %s, %s, NULL)"
         params = [item_id, new_id, uuid.uuid4(), entry_type, amount, currency, occurred_on, key, at]
         entry_id = conn.execute(query, params).fetchone()[0]
     query = "SELECT id FROM completion WHERE user_id = %s AND item_id = %s AND request_key = %s"
