@@ -1,0 +1,50 @@
+"""PostgreSQL databases for the tests. Every DSN returned here is a superuser's."""
+
+import os
+import uuid
+from contextlib import contextmanager
+
+import psycopg
+import pytest
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
+
+
+def _server_dsn():
+    dsn = os.environ.get("TEST_DSN")
+    if not dsn:
+        pytest.fail("TEST_DSN is not set; run: bash scripts/pg.sh uv run pytest -q", pytrace=False)
+    return dsn
+
+
+@contextmanager
+def _created_database(name):
+    server = _server_dsn()
+    identifier = sql.Identifier(name)
+    with psycopg.connect(server, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(identifier))
+    try:
+        yield make_conninfo(server, dbname=name)
+    finally:
+        with psycopg.connect(server, autocommit=True) as conn:
+            conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(identifier))
+
+
+@pytest.fixture(scope="session")
+def database():
+    """Shared by the whole run."""
+    with _created_database("brain_test") as dsn:
+        yield dsn
+
+
+@pytest.fixture
+def bare_database():
+    """A new database that nothing is ever run on."""
+    with _created_database(f"brain_{uuid.uuid4().hex}") as dsn:
+        yield dsn
+
+
+@pytest.fixture
+def empty_database(bare_database):
+    """A new database with no tables."""
+    return bare_database
