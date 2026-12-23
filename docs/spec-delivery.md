@@ -1,7 +1,7 @@
 # Spec: delivery
 
-Module `delivery` of `docs/spec-roadmap.md`, release R1. Status: **drafted**; section 9 has the open decision. Builds on
-ADR-07, ADR-08 and ADR-14.
+Module `delivery` of `docs/spec-roadmap.md`, release R1. Status: **written**. Section 9 records the decision taken on
+2026-12-22. Builds on ADR-07, ADR-08 and ADR-14.
 
 ## 1. Scope
 
@@ -28,7 +28,7 @@ Every table has `id` and `user_id`, left out below. References between them are 
 | | `status` | `pending`, `sent`, `merged`, `void`, `failed` |
 | | `tries`, `next_try_at`, `error_code` | no provider text, no titles |
 | | `delivered_at` | set on each row sent, also when one message carries several |
-| | `message_id` | the `sent_message` that carried it |
+| | `message_id` | the `sent_message` that carried it; set on `merged` rows too |
 | `sent_message` | `channel`, `provider_message_id`, `sent_at` | one per chat message; many outbox rows point to it |
 
 No message text is stored: it is built at send time from the item as it is then.
@@ -81,8 +81,21 @@ Arreglar el foco
 
 A message held for sleep is not late: `follow-up` schedules it for the first allowed instant.
 
+**Replacing (S1).** When an item is sent again, its earlier lines that still have buttons lose them and point down, so
+each item has one live set of buttons. This covers `reminder`, `ask` and `turn` lines. A morning check is left as it is:
+its ticks are dated yesterday.
+
+```
+Arreglar el foco
+↓ recordado más abajo
+```
+
+The edit happens after the new message is committed, so a failed send removes nothing. Other items in the old message
+keep their lines and buttons; «Posponer todo» covers those and goes when none is left. If an edit fails, the new message
+stands and ids and code are logged. A button left behind acts on the item as it is now.
+
 **Voiding.** Done, snooze and drop set the item's pending rows to `void` in their own transaction, and messages already
-sent that show the item are edited: the line is marked, its buttons give way to undo. A tap that arrives while the
+sent with a live line for the item are edited: the line is marked, its buttons give way to undo. A tap that arrives while the
 worker is sending waits for it, so at most one stale message gets out, and it is edited the same way.
 
 ## 4. Channels
@@ -108,7 +121,8 @@ After a block or an outage, what piled up goes out as one line per item, grouped
 
 Limits (Bot API, read 2026-12-22): 1 to 4096 characters of text, so a title is cut at `line_max_chars`;
 `callback_data` 1 to 64 bytes, so a button carries an action code and a short id. No limit on button count was found;
-`group_max_items` is checked against the real API in `telegram`.
+`group_max_items` is checked against the real API in `telegram`. No time limit on a bot editing its own message was
+found (only deleting is limited, to 48 hours).
 
 ## 5. Writing to a contact
 
@@ -186,6 +200,9 @@ A1 to A6.
 | E14 | `ticker` | cannot update `outbox` or read `sent_message` |
 | E15 | «Mantener» or an edit after an `ask` is queued | the question is not sent |
 | E16 | a group with one line the channel rejects | the others arrive; only that row is `failed` |
+| E17 | an item sent again, its last message in a group and unanswered | only its old line loses its buttons and points down |
+| E18 | the edit of the old line fails | the new message stands; rows stay `sent` |
+| E19 | a morning check, then a reminder for an item in it | the check keeps its tick |
 
 ## 8. Boundaries
 
@@ -197,12 +214,4 @@ A1 to A6.
 
 | # | Question | Decision |
 |---|---|---|
-| S1 | An item reminds again and the last message is unanswered. What happens to the old one? | **Open** |
-
-Options for S1:
-
-| | The old message | For | Against |
-|---|---|---|---|
-| A | stays as it is | nothing to build | an hourly item leaves many live buttons |
-| B (recommended) | that line loses its buttons and points down | one live set of buttons; history stays | the chat still grows |
-| C | is deleted, or edited if it holds other items | clean chat | the Bot API deletes only within 48 hours, so weekly items need B anyway |
+| S1 | An item reminds again and the last message is unanswered. What happens to the old one? | **Decided:** its line loses its buttons and points down |
