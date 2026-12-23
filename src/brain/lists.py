@@ -4,15 +4,20 @@
 transaction and `name_in` works inside one, so that operations can be combined.
 """
 
+import tomllib
 import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 import psycopg
 
 from brain.db.session import as_user, require_user
 from brain.errors import ArchivedName, NotFound
+
+# The categories a new user starts with.
+CATEGORIES = Path(__file__).parent / "data" / "categories.es.toml"
 
 _COLUMNS = {
     "category": ("id", "name", "also_called"),
@@ -76,6 +81,17 @@ def add_in(conn, user_id, kind, name, words=()):
     query = f"INSERT INTO {kind} (id, user_id, name, also_called) VALUES (%s, %s, %s, %s)"
     _write_name(conn, user_id, kind, name, query, [entry_id, user_id, name, words])
     return entry_id
+
+
+def seed_categories(conn, user_id, at):
+    with as_user(conn, user_id):
+        seed_categories_in(conn, user_id, at)
+
+
+def seed_categories_in(conn, user_id, at):
+    """Add the starting categories."""
+    for category in tomllib.loads(CATEGORIES.read_text(encoding="utf-8"))["category"]:
+        add_in(conn, user_id, "category", category["name"], category["words"])
 
 
 def rename(conn, user_id, kind, entry_id, name):

@@ -1,5 +1,6 @@
 """Categories, projects and people (spec-items.md sections 2 and 6)."""
 
+import tomllib
 import unicodedata
 
 import pytest
@@ -177,3 +178,9 @@ def test_a_caught_duplicate_leaves_the_transaction_usable(conn):
         lists.add_in(conn, USER_A, "category", "Nueva")
 
     assert names(conn, "category") == ["Casa", "Nueva"]
+
+
+def test_the_starting_categories_have_no_repeated_name():
+    names = [lists.normalise(c["name"]) for c in tomllib.loads(lists.CATEGORIES.read_text("utf-8"))["category"]]
+
+    assert len(names) == len(set(names))
