@@ -5,7 +5,7 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -52,17 +52,13 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None):
     if type(done_on) is not date or done_on > today:
         raise ValueError("the day it was done is a day, not after today")
     occurrence = occurrences.occurrence_of(conn, user_id, item_id)
-    closing = None if occurrence is None else _closed_by_done(conn, user_id, item_id, occurrence, done_on, today)
+    closing = None if occurrence is None else closing_of(conn, user_id, item_id, occurrence, done_on, today)
     new_id = uuid.uuid4()
     query = "SELECT complete_item(%s, %s, %s, %s, %s, %s)"
     with refusals(conn, user_id, item_id):
         completion_id = conn.execute(query, [item_id, new_id, request_key, done_on, at, closing]).fetchone()[0]
     if completion_id == new_id:
-        if occurrence:
-            follow_up_store.lock_rows(conn, user_id, [item_id])
-            follow_up_store.clear_pause(conn, user_id, item_id)
-            _move_after_done(conn, user_id, item_id, occurrence, closing, done_on)
-        follow_up_store.complete_in(conn, user_id, at, item_id)
+        note_done(conn, user_id, at, item_id, occurrence, closing, done_on)
     return Done(completion_id, completion_id == new_id) if completion_id else None
 
 
@@ -142,12 +138,29 @@ def _reopen(conn, user_id, item_id, completion_id, at):
     if changed:
         occurrence = occurrences.occurrence_of(conn, user_id, item_id)
         if occurrence and completion_id:
-            _move_after_undo(conn, user_id, item_id, occurrence, completion_id)
+            move_after_undo(conn, user_id, item_id, occurrence, completion_id)
         follow_up_store.recompute_in(conn, user_id, at, [item_id])
     return changed
 
 
-def _closed_by_done(
+def note_done(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    occurrence: occurrences.Occurrence | None,
+    closing: date | None,
+    done_on: date,
+) -> None:
+    """What follows a new completion: a repeating item goes on to its next date."""
+    if occurrence:
+        follow_up_store.lock_rows(conn, user_id, [item_id])
+        follow_up_store.clear_pause(conn, user_id, item_id)
+        _move_after_done(conn, user_id, item_id, occurrence, closing, done_on)
+    follow_up_store.complete_in(conn, user_id, at, item_id)
+
+
+def closing_of(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
     item_id: uuid.UUID,
@@ -188,7 +201,7 @@ def _move_after_done(
         occurrences.move_slack(conn, user_id, item_id, occurrence.dates, occurrence.zone, following, due)
 
 
-def _move_after_undo(
+def move_after_undo(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
     item_id: uuid.UUID,

@@ -277,6 +277,24 @@ def next_reminder_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid
     return row[0]
 
 
+def owed(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> list[date]:
+    """The unpaid dates of a repeating bill up to today, the oldest first."""
+    with as_user(conn, user_id):
+        return owed_in(conn, user_id, item_id, at)
+
+
+def owed_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> list[date]:
+    require_aware(at)
+    require_user(conn, user_id)
+    states.lock_item(conn, user_id, item_id)
+    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+    money = conn.execute("SELECT 1 FROM money WHERE user_id = %s AND item_id = %s", [user_id, item_id]).fetchone()
+    if not occurrence or not money:
+        raise ValueError("not a repeating bill")
+    today = at.astimezone(occurrence.zone).date()
+    return occurrence.repeat.owed(occurrence.day, today, follow_up_store.closed_of(conn, user_id, item_id))
+
+
 def recompute(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_ids: Collection[uuid.UUID] | None = None
 ) -> None:
