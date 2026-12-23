@@ -170,10 +170,10 @@ Shape check against the roadmap's examples:
 
 | # | Stored as |
 |---|---|
-| 1 | `due` late January; the February appointment in the title or note |
+| 1 | `on` late January; the February appointment in the title or note |
 | 3 | `start` on payday, `due` the deadline, person `counterparty`, the money in `ledger` |
 | 5 | `start` five days before, `on` the trip day, person `from` |
-| 7 | `due` range in early January, person `with` |
+| 7 | `on` range in early January, person `with` |
 | 9 | project "remodelación", person `for` |
 | 16 | `urgent`, no date |
 | 17 | person `from`, no money |

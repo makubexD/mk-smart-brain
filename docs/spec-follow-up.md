@@ -243,7 +243,7 @@ tables also pass `accounts` A1 to A6. The kill tests of `spikes/ticker/` carry o
 | N20 | an `escalate` item, ignored | every 3 hours from day 3, also at lunch; asks on day 8 and is not urgent after; «Mantener» starts over |
 | N21 | a daily repeat missed one day, then done; or ticked in the morning check | done closes that day; the tick closes yesterday and today stays open |
 
-The roadmap's examples: 1 `due`; 4 waiting; 8 `date` repeat; 11 hourly `never`; 13 daily repeat on `work`; 14 `done`
+The roadmap's examples: 1 `on`; 4 waiting; 8 `date` repeat; 11 hourly `never`; 13 daily repeat on `work`; 14 `done`
 repeat with slack; 15 turn; 16 `urgent`.
 
 - **Always:** check the item is open before firing; hold, never drop.
