@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from zoneinfo import ZoneInfo
 
+from brain import follow_up_store
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound, refusals
@@ -18,6 +19,11 @@ from brain.lists import MAX_NAME, check_text, clean_optional
 class Done:
     completion_id: uuid.UUID
     new: bool  # False when the same request had already been made
+
+
+@dataclass(frozen=True)
+class Dropped:
+    released: tuple[uuid.UUID, ...]  # the items that waited for the dropped one
 
 
 def done(conn, user_id, item_id, request_key, at, done_on=None):
@@ -47,6 +53,8 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None):
     query = "SELECT complete_item(%s, %s, %s, %s, %s, NULL)"
     with refusals(conn, user_id, item_id):
         completion_id = conn.execute(query, [item_id, new_id, request_key, done_on, at]).fetchone()[0]
+    if completion_id == new_id:
+        follow_up_store.complete_in(conn, user_id, at, item_id)
     return Done(completion_id, completion_id == new_id) if completion_id else None
 
 
@@ -56,11 +64,14 @@ def drop(conn, user_id, item_id, at):
 
 
 def drop_in(conn, user_id, item_id, at):
-    """Whether it changed: only an open item is dropped."""
+    """None if nothing changed: only an open item is dropped."""
     require_aware(at)
     require_user(conn, user_id)
+    follow_up_store.lock_waits(conn, user_id)
     _check_item(conn, user_id, item_id)
-    return conn.execute("SELECT drop_item(%s, %s)", [item_id, at]).fetchone()[0]
+    if not conn.execute("SELECT drop_item(%s, %s)", [item_id, at]).fetchone()[0]:
+        return None
+    return Dropped(follow_up_store.release_in(conn, user_id, at, item_id))
 
 
 def undo_done(conn, user_id, item_id, completion_id, at):
@@ -119,4 +130,7 @@ def lock_item(conn, user_id, item_id):
 
 def _reopen(conn, user_id, item_id, completion_id, at):
     with refusals(conn, user_id, item_id):
-        return conn.execute("SELECT reopen_item(%s, %s, %s)", [item_id, completion_id, at]).fetchone()[0]
+        changed = conn.execute("SELECT reopen_item(%s, %s, %s)", [item_id, completion_id, at]).fetchone()[0]
+    if changed:
+        follow_up_store.recompute_in(conn, user_id, at, [item_id])
+    return changed

@@ -58,6 +58,12 @@ def create_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_i
     )
 
 
+def lock_waits(conn: psycopg.Connection, user_id: uuid.UUID) -> None:
+    """Who waits for whom changes one at a time. Take it before any item lock; held to the end of the transaction."""
+    require_user(conn, user_id)
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"wait:{user_id}"])
+
+
 def recompute_in(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
@@ -80,6 +86,29 @@ def respond_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_
         [at, user_id, list(item_ids)],
     )
     _write(conn, user_id, at, locked)
+
+
+def complete_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID) -> None:
+    """The item was done: a response that also starts the snooze count over."""
+    respond_in(conn, user_id, at, [item_id])
+    conn.execute("UPDATE follow_up SET snooze_count = 0 WHERE user_id = %s AND item_id = %s", [user_id, item_id])
+
+
+def release_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID) -> tuple[uuid.UUID, ...]:
+    """The item was dropped: end the waits on it and return the items that waited. The caller holds `lock_waits`."""
+    require_aware(at)
+    require_user(conn, user_id)
+    locked = _lock(conn, user_id, [item_id])
+    released = conn.execute(
+        "UPDATE follow_up SET waits_for_item_id = NULL, waits_since = NULL"
+        " WHERE user_id = %s AND waits_for_item_id = %s RETURNING item_id",
+        [user_id, item_id],
+    ).fetchall()
+    conn.execute(
+        "UPDATE follow_up SET last_response_at = %s WHERE user_id = %s AND item_id = %s", [at, user_id, item_id]
+    )
+    _write(conn, user_id, at, locked)
+    return tuple(sorted(row[0] for row in released))
 
 
 def _lock(conn: psycopg.Connection, user_id: uuid.UUID, item_ids: Collection[uuid.UUID] | None) -> list[uuid.UUID]:

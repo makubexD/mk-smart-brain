@@ -65,8 +65,8 @@ def test_the_same_tap_twice_is_one_completion(conn, admin):
 
 
 def test_an_item_that_is_not_open_is_not_done(conn, admin):
-    assert states.drop(conn, USER_A, ITEM, AT) is True
-    assert states.drop(conn, USER_A, ITEM, AT) is False
+    assert states.drop(conn, USER_A, ITEM, AT) == states.Dropped(())
+    assert states.drop(conn, USER_A, ITEM, AT) is None
 
     assert states.done(conn, USER_A, ITEM, "k1", AT) is None
     assert state(admin) == "dropped"

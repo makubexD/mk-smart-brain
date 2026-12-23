@@ -12,7 +12,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from brain import settings, states
+from brain import follow_up_store, settings, states
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import HasBalance, NotFound, refusals
@@ -52,6 +52,7 @@ class Entry:
 class Dropped:
     state: str  # "dropped", or "done" when forgiving the balance closed the item
     completion_id: uuid.UUID | None  # for the undo notice of a "done"
+    released: tuple[uuid.UUID, ...] = ()  # the items that waited for a dropped one
 
 
 @dataclass(frozen=True)
@@ -208,6 +209,7 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None):
         else:
             recorded = _record(conn, user_id, item_id, at, _REST[rest], left, key, currency, done_on)
             if recorded.completion_id:
+                follow_up_store.complete_in(conn, user_id, at, item_id)
                 return states.Done(recorded.completion_id, True)
         return states.done_in(conn, user_id, item_id, request_key, at, done_on)
 
@@ -223,6 +225,7 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None):
     _check_key(request_key)
     require_user(conn, user_id)
     with conn.transaction():
+        follow_up_store.lock_waits(conn, user_id)
         states.lock_item(conn, user_id, item_id)
         key = f"rest:{request_key}"
         entry = _entry_by_key(conn, user_id, key)
@@ -251,9 +254,10 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None):
             today = _today(conn, user_id, at)
             recorded = _record(conn, user_id, item_id, at, "write_off", left, key, currency, today)
             if recorded.completion_id:
+                follow_up_store.respond_in(conn, user_id, at, [item_id])
                 return Dropped("done", recorded.completion_id)
-        states.drop_in(conn, user_id, item_id, at)
-        return Dropped("dropped", None)
+        dropped = states.drop_in(conn, user_id, item_id, at)
+        return Dropped("dropped", None, dropped.released)
 
 
 def undo_done(conn, user_id, item_id, completion_id, at):
@@ -277,6 +281,7 @@ def undo_done_in(conn, user_id, item_id, completion_id, at):
             if entry and not entry[3]:
                 # Reversing it reopens the item.
                 _reverse(conn, user_id, item_id, entry[0], at, f"undo:{completion_id}", _today(conn, user_id, at))
+                follow_up_store.respond_in(conn, user_id, at, [item_id])
                 return True
         if not states.undo_done_in(conn, user_id, item_id, completion_id, at):
             return False
