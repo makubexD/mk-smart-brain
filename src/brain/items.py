@@ -11,7 +11,7 @@ from datetime import date, datetime
 
 import psycopg
 
-from brain import follow_up_store
+from brain import follow_up_store, occurrences
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound, refusals
@@ -146,10 +146,21 @@ def set_date_in(conn, user_id, item_id, at, role, value):
     role = _date_role(role)
     columns = None if value is None else _date_columns(value)
     with changing(conn, user_id, at, item_id):
+        _check_not_repeating(conn, user_id, item_id, role, columns)
         query = "DELETE FROM item_date WHERE user_id = %s AND item_id = %s AND role = %s"
         conn.execute(query, [user_id, item_id, role])
         if columns:
             _insert_date(conn, user_id, item_id, role, *columns)
+
+
+def _check_not_repeating(conn, user_id, item_id, role, columns):
+    """The date that repeats is moved by done and by `follow_up`, and no other date takes its place."""
+    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+    if not occurrence:
+        return
+    ranks_above = occurrences.ROLES.index(role) < occurrences.ROLES.index(occurrence.role)
+    if role == occurrence.role or (columns and ranks_above):
+        raise ValueError("the date of a repeating item changes with its repeat")
 
 
 def add_person(conn, user_id, item_id, at, person_id, role):

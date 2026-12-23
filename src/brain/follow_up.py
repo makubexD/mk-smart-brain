@@ -1,4 +1,4 @@
-"""How an open item is followed up: pace, turn, wait and the next reminder (spec-follow-up.md).
+"""How an open item is followed up: pace, repeat, turn, wait and the next reminder (spec-follow-up.md).
 
 Every operation is a pair: `name` opens the user's transaction and `name_in` works inside one.
 """
@@ -10,15 +10,18 @@ from datetime import date, datetime, timedelta
 
 import psycopg
 
-from brain import follow_up_store, items, states
+from brain import follow_up_store, items, occurrences, pacing, states
 from brain.calendar_store import zone_of
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound
+from brain.repeats import Repeat
 
 PACE_UNITS = ("hour", "day")
+REPEAT_UNITS = ("day", "week", "month", "year")
+REPEAT_FROM = ("date", "done")
 ON_IGNORE = ("ask", "never", "escalate")
-# The longest pace or turn: far beyond any use, and small enough for the date maths.
+# The longest pace, repeat or turn: far beyond any use, and small enough for the date maths.
 MAX_EVERY = 1000
 
 
@@ -62,6 +65,106 @@ def set_on_ignore_in(
         conn.execute(
             "UPDATE follow_up SET on_ignore = %s WHERE user_id = %s AND item_id = %s", [on_ignore, user_id, item_id]
         )
+
+
+def set_repeat(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    every: int | None,
+    unit: str | None,
+    repeat_from: str = "date",
+    up_to: int | None = None,
+) -> None:
+    """Make the item come back every so many days, weeks, months or years, counted from its date (`date`) or from
+    the day it is done (`done`). `up_to` is the second number of «cada 2 o 3 días». None ends the repeat.
+    """
+    with as_user(conn, user_id):
+        set_repeat_in(conn, user_id, item_id, at, every, unit, repeat_from, up_to)
+
+
+def set_repeat_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    every: int | None,
+    unit: str | None,
+    repeat_from: str = "date",
+    up_to: int | None = None,
+) -> None:
+    with _changing(conn, user_id, at, item_id):
+        if every is None and unit is None:
+            _save_repeat(conn, user_id, item_id, None)
+            return
+        _check_repeat(every, unit, repeat_from, up_to)
+        _check_money(conn, user_id, item_id, repeat_from)
+        current = follow_up_store.repeat_of(conn, user_id, item_id)
+        # A repeated tap keeps the series: the date may have been moved within its occurrence.
+        if current and (current.every, current.unit, current.repeat_from, current.up_to) == (
+            every,
+            unit,
+            repeat_from,
+            up_to,
+        ):
+            return
+        today = at.astimezone(zone_of(conn, user_id)).date()
+        anchor = _first_occurrence(conn, user_id, item_id, today, every, unit, up_to)
+        _save_repeat(conn, user_id, item_id, Repeat(every, unit, up_to, repeat_from, anchor))
+
+
+def skip_once(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, seen_day: date
+) -> bool:
+    """Leave this occurrence out. Nothing if the date changed since `seen_day` was shown. Whether it changed."""
+    with as_user(conn, user_id):
+        return skip_once_in(conn, user_id, item_id, at, seen_day)
+
+
+def skip_once_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, seen_day: date
+) -> bool:
+    require_aware(at)
+    require_user(conn, user_id)
+    states.lock_item(conn, user_id, item_id)
+    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
+    state = conn.execute(query, [user_id, item_id]).fetchone()[0]
+    if not occurrence or occurrence.day != seen_day or state != "open":
+        return False
+    with _changing(conn, user_id, at, item_id):
+        # Each unpaid month of a bill stays owed.
+        if conn.execute("SELECT 1 FROM money WHERE user_id = %s AND item_id = %s", [user_id, item_id]).fetchone():
+            raise ValueError("an occurrence with money is not skipped")
+        follow_up_store.clear_pause(conn, user_id, item_id)
+        _skip(conn, user_id, item_id, occurrence, at.astimezone(occurrence.zone).date())
+    return True
+
+
+def reschedule(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, day: date
+) -> date:
+    """Move this occurrence to another day. The series stays. Returns the day it had."""
+    with as_user(conn, user_id):
+        return reschedule_in(conn, user_id, item_id, at, day)
+
+
+def reschedule_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, day: date
+) -> date:
+    with _changing(conn, user_id, at, item_id):
+        # An exact type: datetime is a subclass of date.
+        if type(day) is not date:
+            raise ValueError("not a day")
+        occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+        if not occurrence:
+            raise ValueError("the item does not repeat")
+        repeat = occurrence.repeat
+        if repeat.repeat_from == "date" and not occurrence.slot <= day < repeat.after(occurrence.slot):
+            raise ValueError("another date stays before the next occurrence")
+        occurrences.move_all(conn, user_id, item_id, occurrence, day)
+        return occurrence.day
 
 
 def set_turn(
@@ -217,3 +320,95 @@ def _check_awaited(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.U
             raise ValueError("the items would wait for each other")
         row = conn.execute(query, [user_id, awaited_id]).fetchone()
         awaited_id = row[0] if row else None
+
+
+def _check_repeat(every: int | None, unit: str | None, repeat_from: str, up_to: int | None) -> None:
+    _check_length(every)
+    if unit not in REPEAT_UNITS or repeat_from not in REPEAT_FROM:
+        raise ValueError("unknown kind of repeat")
+    if up_to is not None:
+        _check_length(up_to)
+        if repeat_from != "done" or up_to <= every:
+            raise ValueError("a second number follows a `done` repeat, and is the larger one")
+
+
+def _check_money(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, repeat_from: str) -> None:
+    """The item's lock guards this: every write of money takes it, and `app` cannot lock `money`."""
+    query = "SELECT direction, outstanding FROM item_balance WHERE user_id = %s AND item_id = %s"
+    money = conn.execute(query, [user_id, item_id]).fetchone()
+    if not money:
+        return
+    direction, outstanding = money
+    query = (
+        "SELECT 1 FROM ledger_entry AS e WHERE e.user_id = %s AND e.item_id = %s AND e.entry_type = 'principal'"
+        " AND NOT EXISTS (SELECT FROM ledger_entry AS r WHERE r.user_id = e.user_id AND r.reverses_entry_id = e.id)"
+    )
+    if outstanding > 0 or conn.execute(query, [user_id, item_id]).fetchone():
+        raise ValueError("an item with a balance cannot repeat")
+    if direction in ("held", "advance") or repeat_from == "done":
+        raise ValueError("a repeating item cannot take this money")
+
+
+def _first_occurrence(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    today: date,
+    every: int,
+    unit: str,
+    up_to: int | None,
+) -> date:
+    """Give the item the dates a repeat needs, and return the day of the one that repeats."""
+    dates = occurrences.dates_of(conn, user_id, item_id)
+    zone = zone_of(conn, user_id)
+    role = next((role for role in occurrences.ROLES if role in dates), None)
+    if up_to is None:
+        if role:
+            return occurrences.day_of(dates[role], zone)
+        occurrences.save_date(conn, user_id, item_id, "on", pacing.Dated(today, today))
+        return today
+    # «2 o 3 días»: a `start` and a `due`, and no `on`.
+    day = occurrences.day_of(dates[role], zone) if role else today
+    gap = occurrences.slack(Repeat(every, unit, up_to, "done", day))
+    start, due = (day - gap, day) if role == "due" else (day, day + gap)
+    # Both ends come from the date the item had.
+    ends = {"start": dates[role], "due": dates[role]} if role else {}
+    occurrences.save_date(conn, user_id, item_id, "on", None)
+    occurrences.move_slack(conn, user_id, item_id, ends, zone, start, due)
+    return due
+
+
+def _save_repeat(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, repeat: Repeat | None) -> None:
+    values = [None] * 5
+    if repeat:
+        values = [repeat.every, repeat.unit, repeat.up_to, repeat.repeat_from, repeat.anchor]
+    conn.execute(
+        "UPDATE follow_up SET repeat_every = %s, repeat_unit = %s, repeat_up_to = %s, repeat_from = %s,"
+        " repeat_anchor = %s WHERE user_id = %s AND item_id = %s",
+        [*values, user_id, item_id],
+    )
+
+
+def _skip(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    occurrence: occurrences.Occurrence,
+    today: date,
+) -> None:
+    repeat = occurrence.repeat
+    if repeat.repeat_from == "date":
+        closed = follow_up_store.closed_of(conn, user_id, item_id)
+        following = repeat.next_date(occurrence.slot, today, closed)
+        occurrences.move_all(conn, user_id, item_id, occurrence, following)
+        return
+    # A `done` repeat has no series: it counts from today, or from a date still to come.
+    first = occurrence.day if repeat.up_to is None else occurrence.day - occurrences.slack(repeat)
+    base = max(today, first)
+    following = repeat.next_date(first, base)
+    if repeat.up_to is None:
+        occurrences.move_all(conn, user_id, item_id, occurrence, following)
+    else:
+        occurrences.move_slack(
+            conn, user_id, item_id, occurrence.dates, occurrence.zone, following, repeat.due_after(base)
+        )

@@ -196,18 +196,8 @@ def facts_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -
         "SELECT role, first_day, last_day, at FROM item_date WHERE user_id = %s AND item_id = %s",
         [user_id, item_id],
     )
-    repeat = None
-    closed = frozenset()
-    if row.repeat_every:
-        repeat = Repeat(row.repeat_every, row.repeat_unit, row.repeat_up_to, row.repeat_from, row.repeat_anchor)
-        closed = frozenset(
-            day
-            for (day,) in conn.execute(
-                "SELECT occurrence_on FROM completion"
-                " WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND occurrence_on IS NOT NULL",
-                [user_id, item_id],
-            )
-        )
+    repeat = repeat_of(conn, user_id, item_id)
+    closed = closed_of(conn, user_id, item_id) if repeat else frozenset()
     awaited = row.waits_for_item_id
     return pacing.Facts(
         created_at=row.created_at,
@@ -230,6 +220,30 @@ def facts_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -
         attempts=_attempts(conn, user_id, row.id, row.last_response_at),
         closed=closed,
     )
+
+
+def repeat_of(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Repeat | None:
+    row = conn.execute(
+        "SELECT repeat_every, repeat_unit, repeat_up_to, repeat_from, repeat_anchor FROM follow_up"
+        " WHERE user_id = %s AND item_id = %s",
+        [user_id, item_id],
+    ).fetchone()
+    return Repeat(*row) if row and row[0] else None
+
+
+def closed_of(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> frozenset[date]:
+    """The occurrences that have a completion that was not undone."""
+    rows = conn.execute(
+        "SELECT occurrence_on FROM completion"
+        " WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND occurrence_on IS NOT NULL",
+        [user_id, item_id],
+    )
+    return frozenset(day for (day,) in rows)
+
+
+def clear_pause(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> None:
+    """End a snooze. The caller holds the row's lock."""
+    conn.execute("UPDATE follow_up SET paused_until = NULL WHERE user_id = %s AND item_id = %s", [user_id, item_id])
 
 
 def _done_at(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> datetime | None:
