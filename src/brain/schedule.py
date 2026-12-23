@@ -58,6 +58,9 @@ def pauses(trip, item):
 # How late a clock time still counts.
 CLOCK_GRACE = timedelta(hours=1)
 
+# How far ahead the next instant is looked for.
+SEARCH = timedelta(days=366)
+
 
 PRESET = (
     Block("sleep", (1, 2, 3, 4, 5, 6, 7), time(22), time(9)),
@@ -134,6 +137,64 @@ class Calendar:
             return self.lunch_is_personal or (urgent and self.urgent_at_lunch)
         return not self.is_at_work(instant)
 
+    def next_allowed(self, item, instant, urgent, clock_time=None):
+        """The first instant at or after `instant` that is allowed, in UTC; None if there is none within `SEARCH`.
+
+        A clock time still to come is the answer, also when something earlier is allowed.
+        """
+        require_aware(instant)
+        start = instant.astimezone(UTC)
+        if clock_time is not None:
+            require_aware(clock_time)
+            asked = clock_time.astimezone(UTC)
+            if asked > start:
+                if not self._is_paused(item, self._local(asked).date()):
+                    return asked
+                start, clock_time = asked, None
+        if self.is_allowed(item, start, urgent, clock_time):
+            return start
+        return next((at for at in self._changes_after(start) if self.is_allowed(item, at, urgent)), None)
+
+    def next_free(self, instant):
+        """The start of the next free time after `instant`, in UTC. Trips do not move it."""
+        # An item with no record: the `free` rule, which no trip pauses.
+        return self._next_start(instant, lambda at: self.is_allowed(ItemRules(), at, urgent=False))
+
+    def next_wake(self, instant):
+        """The end of the next sleep after `instant`, in UTC."""
+        return self._next_start(instant, lambda at: not self.is_asleep(at))
+
+    def _next_start(self, instant, holds):
+        """The first instant after `instant` where `holds` turns true."""
+        require_aware(instant)
+        start = instant.astimezone(UTC)
+        before = holds(start)
+        for at in self._changes_after(start):
+            now = holds(at)
+            if now and not before:
+                return at
+            before = now
+        return None
+
+    def _changes_after(self, start):
+        """The instants after `start` where the rules can change, in order.
+
+        Those are midnight, a block's start or end, and a change of the zone's offset, which is also where a wall-clock
+        time that the zone skips moves to.
+        """
+        end = start + SEARCH
+        first = self._local(start).date() - timedelta(days=1)
+        times = {time(0)} | {at for block in self.blocks for at in (block.starts, block.ends)}
+        points = {
+            # Both folds: a repeated time counts both times.
+            datetime.combine(first + timedelta(days=number), at.replace(fold=fold), self.zone).astimezone(UTC)
+            for number in range(SEARCH.days + 3)
+            for at in times
+            for fold in (0, 1)
+        }
+        points.update(_offset_changes(self.zone, start, end))
+        return sorted(at for at in points if start < at <= end)
+
     def _is_paused(self, item, day):
         return any(trip.first_day <= day <= trip.last_day and pauses(trip, item) for trip in self.trips)
 
@@ -163,6 +224,24 @@ class Calendar:
         """The wall-clock time in the user's zone."""
         require_aware(instant)
         return instant.astimezone(self.zone).replace(tzinfo=None)
+
+
+def _offset_changes(zone, start, end):
+    """The first minute of each new offset of the zone, from `start` to `end`. At most one change a day is seen."""
+
+    def offset(at):
+        return at.astimezone(zone).utcoffset()
+
+    minute = timedelta(minutes=1)
+    day_start = start.replace(second=0, microsecond=0)
+    while day_start < end:
+        low, high = day_start, day_start + timedelta(days=1)
+        if offset(low) != offset(high):
+            while high - low > minute:
+                middle = low + (high - low) // minute // 2 * minute
+                low, high = (middle, high) if offset(middle) == offset(low) else (low, middle)
+            yield high
+        day_start += timedelta(days=1)
 
 
 def _days_reaching(local):
