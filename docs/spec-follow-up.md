@@ -142,7 +142,7 @@ advances `next_fire_at`, in one transaction. Before writing, it checks in that t
 - the item is `open`;
 - it is still due, read after locking the row;
 - the instant is allowed (an escalating item counts as urgent) and, with a turn, inside the user's turn. If not, it moves `next_fire_at` and writes nothing. A
-  clock time the user gave skips this check.
+  clock time the user gave skips the moment and turn checks, not the trip pause.
 
 Many missed firings (sleep, an outage) become **one**, with `skipped` set. A change to the week, a day off, a trip, the
 time zone, a setting or the item recomputes `next_fire_at` for what it affects, in the same transaction.

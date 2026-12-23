@@ -6,7 +6,7 @@ next day. Weekdays are ISO, 1 (Monday) to 7.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -35,6 +35,28 @@ class Trip:
     id: UUID
     first_day: date
     last_day: date
+
+
+@dataclass(frozen=True)
+class ItemRules:
+    """What the rules need of an item. `due` is `(first_day, last_day)`; `confirmed_due` is a due's last day."""
+
+    moment: str | None = None
+    needs_home: bool | None = None
+    due: tuple[date, date] | None = None
+    confirmed_trip_id: UUID | None = None
+    confirmed_due: date | None = None
+
+
+def pauses(trip, item):
+    """An item with a `due` pauses only with a confirmed tap for this trip and this due day."""
+    if item.needs_home is not True:
+        return False
+    return item.due is None or (item.confirmed_trip_id == trip.id and item.confirmed_due == item.due[1])
+
+
+# How late a clock time still counts.
+CLOCK_GRACE = timedelta(hours=1)
 
 
 PRESET = (
@@ -84,6 +106,54 @@ class Calendar:
             for day in _days_reaching(local)
             if self.is_working(day)
             for block in self.hours("work", day)
+        )
+
+    def is_allowed(self, item, instant, urgent, clock_time=None):
+        """May the item be reminded now. `clock_time` is for that one message: a repeat or nag passes none."""
+        local = self._local(instant)
+        paused = self._is_paused(item, local.date())
+        if clock_time is not None:
+            require_aware(clock_time)
+            # In UTC: between two times of one zone, Python compares the wall clock and ignores a repeated hour.
+            late = instant.astimezone(UTC) - clock_time.astimezone(UTC)
+            if timedelta() <= late < CLOCK_GRACE and not self._is_paused(item, self._local(clock_time).date()):
+                return not paused
+        if paused or self.is_asleep(instant):
+            return False
+
+        moment = item.moment or "free"
+        if moment == "any":
+            return True
+        if moment == "work":
+            return self.is_at_work(instant)
+        if moment == "office":
+            return self._is_office_time(local)
+        if moment != "free":
+            raise ValueError(f"unknown moment: {moment}")
+        if self._is_at_lunch(local):
+            return self.lunch_is_personal or (urgent and self.urgent_at_lunch)
+        return not self.is_at_work(instant)
+
+    def _is_paused(self, item, day):
+        return any(trip.first_day <= day <= trip.last_day and pauses(trip, item) for trip in self.trips)
+
+    def _is_at_lunch(self, local):
+        return any(
+            _covers(block, day, local)
+            for day in _days_reaching(local)
+            if self.is_working(day)
+            for block in self.hours("lunch", day)
+        )
+
+    def _is_office_time(self, local):
+        """Never at a weekend or on a holiday. On a working day the lunch block, else the usual work hours."""
+        today = local.date()
+        if today.isoweekday() > 5 or today in self.holidays:
+            return False
+        return any(
+            _covers(block, day, local)
+            for day in _days_reaching(local)
+            for block in (self.is_working(day) and self.hours("lunch", day)) or self.hours("work", day)
         )
 
     def _of_weekday(self, kind, weekday):
