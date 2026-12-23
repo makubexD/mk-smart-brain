@@ -54,6 +54,10 @@ INSIDE = {
     "ledger.record_in": lambda c: ledger.record_in(c, USER_A, ITEM, AT, "principal", 1, "k1"),
     "ledger.reverse_in": lambda c: ledger.reverse_in(c, USER_A, ENTRY, AT, "k1"),
     "ledger.history_in": lambda c: ledger.history_in(c, USER_A, ITEM),
+    "ledger.done_in": lambda c: ledger.done_in(c, USER_A, ITEM, "k1", AT),
+    "ledger.drop_in": lambda c: ledger.drop_in(c, USER_A, ITEM, "k1", AT),
+    "ledger.undo_done_in": lambda c: ledger.undo_done_in(c, USER_A, ITEM, COMPLETION, AT),
+    "ledger.undo_drop_in": lambda c: ledger.undo_drop_in(c, USER_A, ITEM, AT),
     "views.get_in": lambda c: views.get_in(c, USER_A, ITEM),
     "views.listing_in": lambda c: views.listing_in(c, USER_A, AT),
 }
@@ -81,8 +85,12 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: ledger.remove_money(c, USER_A, ITEM, NAIVE),
         lambda c: ledger.record(c, USER_A, ITEM, NAIVE, "principal", 1, "k1"),
         lambda c: ledger.reverse(c, USER_A, ENTRY, NAIVE, "k1"),
+        lambda c: ledger.done(c, USER_A, ITEM, "k1", NAIVE),
+        lambda c: ledger.drop(c, USER_A, ITEM, "k1", NAIVE),
+        lambda c: ledger.undo_done(c, USER_A, ITEM, COMPLETION, NAIVE),
+        lambda c: ledger.undo_drop(c, USER_A, ITEM, NAIVE),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):
@@ -105,8 +113,10 @@ UNSTORABLE = ["SECRET\0", "SECRET\ud83d", "SECRET" * 2000]
         lambda c, text: items.create(c, USER_A, AT, "x", source_key=text),
         lambda c, text: states.done(c, USER_A, ITEM, text, AT),
         lambda c, text: states.set_note(c, USER_A, COMPLETION, text),
+        lambda c, text: ledger.done(c, USER_A, ITEM, text, AT),
+        lambda c, text: ledger.drop(c, USER_A, ITEM, text, AT),
     ],
-    ids=["name", "word", "detail", "title", "note", "source text", "source key", "request key", "completion note"],
+    ids=["name", "word", "detail", "title", "note", "source text", "source key", "request key", "completion note", "money done", "money drop"],
 )
 def test_a_text_that_cannot_be_stored_is_refused_without_quoting_it(conn, call, text):
     with pytest.raises(ValueError) as raised:

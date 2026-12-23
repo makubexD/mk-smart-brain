@@ -1,5 +1,7 @@
 """Money on an item (spec-ledger.md). The database functions make every change.
 
+`done`, `drop` and their undo are what command, button, API and tool call for every item, with money or not.
+
 Every operation is a pair: `name` opens the user's transaction and `name_in` works inside one.
 """
 
@@ -10,10 +12,10 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from brain import settings
+from brain import settings, states
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import NotFound, refusals
+from brain.errors import HasBalance, NotFound, refusals
 from brain.items import changing
 from brain.lists import MAX_NAME, check_text
 
@@ -22,6 +24,8 @@ DIRECTIONS = ("owe", "owed", "held", "advance")
 _TOO_LARGE = 10**14
 # Request keys this module and the database build. A caller's key starts with none of them.
 _RESERVED = ("ledger:", "fix:", "rest:", "undo:")
+# The entry that records or forgives the rest of a balance.
+_REST = {"paid": "repayment", "forgive": "write_off"}
 
 
 @dataclass(frozen=True)
@@ -42,6 +46,12 @@ class Entry:
     recorded_at: datetime
     reverses_entry_id: uuid.UUID | None
     reversed: bool
+
+
+@dataclass(frozen=True)
+class Dropped:
+    state: str  # "dropped", or "done" when forgiving the balance closed the item
+    completion_id: uuid.UUID | None  # for the undo notice of a "done"
 
 
 def _is_currency(code):
@@ -137,6 +147,151 @@ def reverse_in(conn, user_id, entry_id, at, request_key):
         return _reverse(conn, user_id, row[0], entry_id, at, request_key, _today(conn, user_id, at))
 
 
+def done(conn, user_id, item_id, request_key, at, done_on=None, rest=None):
+    with as_user(conn, user_id):
+        return done_in(conn, user_id, item_id, request_key, at, done_on, rest)
+
+
+def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None):
+    """`states.done_in`, asking first what happens to a balance: `rest` is "paid" or "forgive"."""
+    require_aware(at)
+    _check_key(request_key)
+    require_user(conn, user_id)
+    with conn.transaction():
+        states.lock_item(conn, user_id, item_id)
+        today = _today(conn, user_id, at)
+        if done_on is None:
+            done_on = today
+        if type(done_on) is not date or done_on > today:
+            raise ValueError("the day it was done is a day, not after today")
+
+        key = f"rest:{request_key}"
+        entry = _entry_by_key(conn, user_id, key)
+        completion = _completion_by_key(conn, user_id, request_key, f"ledger:{key}")
+        if entry and (entry[1] != item_id or entry[2] != _REST.get(rest) or not completion):
+            raise ValueError("the request key was used for something else")
+        if completion:
+            if completion[1] != item_id:
+                raise ValueError("the request key belongs to another item")
+            return states.Done(completion[0], False)
+        if _state(conn, user_id, item_id) != "open":
+            return None
+
+        if rest is not None and rest not in _REST:
+            raise ValueError("the rest is paid or forgiven")
+        direction, currency, left = _balance(conn, user_id, item_id)
+        # An advance is closed when what it paid for is delivered, whatever was given.
+        due = left > 0 and direction != "advance"
+        if rest is None:
+            if due:
+                raise HasBalance(left, currency)
+        elif not due or (rest == "forgive" and direction == "held"):
+            raise ValueError("there is no rest to record that way")
+        else:
+            recorded = _record(conn, user_id, item_id, at, _REST[rest], left, key, currency, done_on)
+            if recorded.completion_id:
+                return states.Done(recorded.completion_id, True)
+        return states.done_in(conn, user_id, item_id, request_key, at, done_on)
+
+
+def drop(conn, user_id, item_id, request_key, at, balance=None):
+    with as_user(conn, user_id):
+        return drop_in(conn, user_id, item_id, request_key, at, balance)
+
+
+def drop_in(conn, user_id, item_id, request_key, at, balance=None):
+    """`states.drop_in`, asking first what happens to a balance: `balance` is "keep" or "forgive"."""
+    require_aware(at)
+    _check_key(request_key)
+    require_user(conn, user_id)
+    with conn.transaction():
+        states.lock_item(conn, user_id, item_id)
+        key = f"rest:{request_key}"
+        entry = _entry_by_key(conn, user_id, key)
+        if entry:
+            # A repayment, or a completion with the plain key, is what `done` writes.
+            if entry[1] != item_id or entry[2] != "write_off" or _completion_by_key(conn, user_id, request_key):
+                raise ValueError("the request key was used for something else")
+            completion = _completion_by_key(conn, user_id, f"ledger:{key}")
+            return Dropped("done", completion[0]) if completion else Dropped("dropped", None)
+        if _state(conn, user_id, item_id) != "open":
+            return None
+
+        if balance not in (None, "keep", "forgive"):
+            raise ValueError("the balance is kept or forgiven")
+        direction, currency, left = _balance(conn, user_id, item_id)
+        due = left > 0 and direction != "advance"
+        if balance is None:
+            if due:
+                raise HasBalance(left, currency)
+        elif not due or (balance == "forgive" and direction == "held"):
+            raise ValueError("there is no balance to treat that way")
+        if balance == "forgive":
+            today = _today(conn, user_id, at)
+            recorded = _record(conn, user_id, item_id, at, "write_off", left, key, currency, today)
+            if recorded.completion_id:
+                return Dropped("done", recorded.completion_id)
+        states.drop_in(conn, user_id, item_id, at)
+        return Dropped("dropped", None)
+
+
+def undo_done(conn, user_id, item_id, completion_id, at):
+    with as_user(conn, user_id):
+        return undo_done_in(conn, user_id, item_id, completion_id, at)
+
+
+def undo_done_in(conn, user_id, item_id, completion_id, at):
+    """Whether it changed. The entry that closed the item, or was written to close it, is reversed."""
+    require_aware(at)
+    require_user(conn, user_id)
+    with conn.transaction():
+        states.lock_item(conn, user_id, item_id)
+        query = "SELECT request_key, undone_at FROM completion WHERE user_id = %s AND id = %s AND item_id = %s"
+        row = conn.execute(query, [user_id, completion_id, item_id]).fetchone()
+        if not row:
+            raise NotFound
+        key, undone_at = row
+        if key.startswith("ledger:") and undone_at is None:
+            entry = _entry_by_key(conn, user_id, key.removeprefix("ledger:"))
+            if entry and not entry[3]:
+                # Reversing it reopens the item.
+                _reverse(conn, user_id, item_id, entry[0], at, f"undo:{completion_id}", _today(conn, user_id, at))
+                return True
+        if not states.undo_done_in(conn, user_id, item_id, completion_id, at):
+            return False
+        entry = _entry_by_key(conn, user_id, f"rest:{key}")
+        if entry and entry[1] == item_id and not entry[3]:
+            _reverse(conn, user_id, item_id, entry[0], at, f"undo:{completion_id}", _today(conn, user_id, at))
+        return True
+
+
+def undo_drop(conn, user_id, item_id, at):
+    with as_user(conn, user_id):
+        return undo_drop_in(conn, user_id, item_id, at)
+
+
+def undo_drop_in(conn, user_id, item_id, at):
+    """Whether it changed. What the drop forgave is owed again."""
+    require_aware(at)
+    require_user(conn, user_id)
+    with conn.transaction():
+        states.lock_item(conn, user_id, item_id)
+        query = "SELECT closed_at FROM item WHERE user_id = %s AND id = %s"
+        closed_at = conn.execute(query, [user_id, item_id]).fetchone()[0]
+        if not states.undo_drop_in(conn, user_id, item_id, at):
+            return False
+        # A forgiving drop writes its entry at the instant it closes the item.
+        query = (
+            "SELECT e.id FROM ledger_entry AS e WHERE e.user_id = %s AND e.item_id = %s AND e.recorded_at = %s"
+            " AND starts_with(e.request_key, 'rest:') AND NOT EXISTS"
+            " (SELECT FROM ledger_entry AS r WHERE r.user_id = e.user_id AND r.reverses_entry_id = e.id)"
+        )
+        row = conn.execute(query, [user_id, item_id, closed_at]).fetchone()
+        if row:
+            _reverse(conn, user_id, item_id, row[0], at, f"undo:{row[0]}", _today(conn, user_id, at))
+        return True
+
+
 def history(conn, user_id, item_id):
     with as_user(conn, user_id):
         return history_in(conn, user_id, item_id)
@@ -201,6 +356,28 @@ def _principal_to_rewrite(conn, user_id, item_id, direction, currency):
     if record[0] != direction:
         raise ValueError("the direction and the currency do not change together")
     return live[0][:3]
+
+
+def _entry_by_key(conn, user_id, key):
+    """(id, item, type, reversed) of the user's entry with this request key, or None."""
+    query = (
+        "SELECT e.id, e.item_id, e.entry_type,"
+        " EXISTS (SELECT FROM ledger_entry AS r WHERE r.user_id = e.user_id AND r.reverses_entry_id = e.id)"
+        " FROM ledger_entry AS e WHERE e.user_id = %s AND e.request_key = %s"
+    )
+    return conn.execute(query, [user_id, key]).fetchone()
+
+
+def _completion_by_key(conn, user_id, *keys):
+    """(id, item) of the user's completion with one of these request keys, or None."""
+    query = "SELECT id, item_id FROM completion WHERE user_id = %s AND request_key = ANY(%s)"
+    return conn.execute(query, [user_id, list(keys)]).fetchone()
+
+
+def _balance(conn, user_id, item_id):
+    """(direction, currency, outstanding); an item without money has nothing outstanding."""
+    query = "SELECT direction, currency, outstanding FROM item_balance WHERE user_id = %s AND item_id = %s"
+    return conn.execute(query, [user_id, item_id]).fetchone() or (None, None, 0)
 
 
 def _state(conn, user_id, item_id):

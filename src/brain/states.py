@@ -8,11 +8,9 @@ from dataclasses import dataclass
 from datetime import date
 from zoneinfo import ZoneInfo
 
-import psycopg
-
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import NotFound
+from brain.errors import NotFound, refusals
 from brain.lists import MAX_NAME, check_text, clean_optional
 
 
@@ -32,9 +30,12 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None):
     if not request_key:
         raise ValueError("the request key is empty")
     check_text(request_key, MAX_NAME)
+    # Such a key ties a completion to the entry that caused it; the database refuses it less readably.
+    if request_key.startswith("ledger:"):
+        raise ValueError("the request key starts with a reserved prefix")
     require_aware(at)
     require_user(conn, user_id)
-    _check_item(conn, user_id, item_id)
+    lock_item(conn, user_id, item_id)
     zone = conn.execute("SELECT timezone FROM app_user WHERE id = %s", [user_id]).fetchone()[0]
     today = at.astimezone(ZoneInfo(zone)).date()
     if done_on is None:
@@ -44,11 +45,8 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None):
         raise ValueError("the day it was done is a day, not after today")
     new_id = uuid.uuid4()
     query = "SELECT complete_item(%s, %s, %s, %s, %s, NULL)"
-    try:
-        with conn.transaction():
-            completion_id = conn.execute(query, [item_id, new_id, request_key, done_on, at]).fetchone()[0]
-    except psycopg.errors.UniqueViolation:
-        raise ValueError("the request key belongs to another item") from None
+    with refusals(conn, user_id, item_id):
+        completion_id = conn.execute(query, [item_id, new_id, request_key, done_on, at]).fetchone()[0]
     return Done(completion_id, completion_id == new_id) if completion_id else None
 
 
@@ -74,10 +72,11 @@ def undo_done_in(conn, user_id, item_id, completion_id, at):
     """Whether it changed: undoing twice does nothing."""
     require_aware(at)
     require_user(conn, user_id)
+    lock_item(conn, user_id, item_id)
     query = "SELECT 1 FROM completion WHERE user_id = %s AND id = %s AND item_id = %s"
     if not conn.execute(query, [user_id, completion_id, item_id]).fetchone():
         raise NotFound
-    return _reopen(conn, item_id, completion_id, at)
+    return _reopen(conn, user_id, item_id, completion_id, at)
 
 
 def undo_drop(conn, user_id, item_id, at):
@@ -89,8 +88,8 @@ def undo_drop_in(conn, user_id, item_id, at):
     """Whether it changed."""
     require_aware(at)
     require_user(conn, user_id)
-    _check_item(conn, user_id, item_id)
-    return _reopen(conn, item_id, None, at)
+    lock_item(conn, user_id, item_id)
+    return _reopen(conn, user_id, item_id, None, at)
 
 
 def set_note(conn, user_id, completion_id, text):
@@ -111,5 +110,13 @@ def _check_item(conn, user_id, item_id):
         raise NotFound
 
 
-def _reopen(conn, item_id, completion_id, at):
-    return conn.execute("SELECT reopen_item(%s, %s, %s)", [item_id, completion_id, at]).fetchone()[0]
+def lock_item(conn, user_id, item_id):
+    """Held to the end of the transaction, so it outlives the savepoint of a refused call."""
+    query = "SELECT 1 FROM item WHERE user_id = %s AND id = %s FOR UPDATE"
+    if not conn.execute(query, [user_id, item_id]).fetchone():
+        raise NotFound
+
+
+def _reopen(conn, user_id, item_id, completion_id, at):
+    with refusals(conn, user_id, item_id):
+        return conn.execute("SELECT reopen_item(%s, %s, %s)", [item_id, completion_id, at]).fetchone()[0]
