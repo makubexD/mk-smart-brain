@@ -41,7 +41,7 @@ and copies it off the machine with `rclone`.
 - **Nothing unencrypted leaves the machine** or stays on disk after the run.
 - The machine holds only the `age` **public** key, so it can write backups and cannot read them. The private key is
   kept in the owner's password manager and on paper; copies go to Google Drive, with `rclone` limited to the files it
-  created (`drive.file` scope) (O2). Without it the backups cannot be read by anyone.
+  created (`drive.file` scope) (O2). The account is chosen in the chat. Without it the backups cannot be read by anyone.
 - A run counts only when the remote copy has the size and hash of the local one.
 - Old copies are removed only after a newer one has been verified. A failed run removes nothing.
 - A local encrypted copy is kept too, for quick restores. With one disk, it is not a backup on its own.
@@ -49,6 +49,39 @@ and copies it off the machine with `rclone`.
 
 Not in the dump: database roles and passwords, bot token, `rclone` configuration. Roles come from a script in the
 repository; the rest is created again.
+
+### Choosing how to back up
+
+As in WhatsApp, the owner chooses in the chat: `/ajustes`, then «Copia de seguridad». Backups hold every user's data,
+so only the owner sees it.
+
+```
+Copia de seguridad
+Última: hoy 03:00 · 2,4 MB
+Cuenta: tu@gmail.com
+Frecuencia: diaria, 03:00
+
+[Copiar ahora]
+[Frecuencia] [Hora]
+[Cambiar cuenta]
+```
+
+- **Frequency:** «Cada 6 horas», «Diaria», «Semanal», «Mensual», «Nunca». «Nunca» asks to confirm, pauses the `copia`
+  check and keeps the copies already made. «Copiar ahora» still works.
+- **Time:** the first run of the day, in the owner's zone. A run missed because the machine was off happens at the next
+  start.
+- **Account:** the bot shows a Google address and a code; the owner types the code there and picks the account (OAuth
+  device flow, `drive.file` scope). The token is kept in the state volume, not in the database or the dump.
+- After an account change a backup is made at once. Old copies stay in the old account, untouched.
+
+```
+Abre google.com/device y escribe:  ABCD-EFGH
+```
+
+This needs the owner's own Google OAuth client («TVs and Limited Input devices»), published «In production»: while
+in testing, Google ends the sign-in after 7 days. Whether Google asks to verify a personal app is checked at setup
+(docs read 2026-12-22). A restore on a new machine signs in the same way, with the same client, or the files are not
+visible.
 
 ## 4. Restore
 
@@ -83,7 +116,7 @@ A ping is a request to a secret address with no body: no user data leaves.
 |---|---|
 | `vivo` | no ping arrives; or the database is down; or `bot`, `ticker` or `sender` has not completed a cycle in `stale_minutes` (for `bot`, a successful poll) |
 | `telegram` | the token is rejected, the bot is blocked, or a pending message has been due for more than `stuck_minutes` (one held for sleep is not due) |
-| `copia` | the last verified backup is older than `backup_max_age_hours` |
+| `copia` | a scheduled backup is more than `backup_grace_hours` late, or no account is linked |
 
 **Chat notices.** The three messages below are sent by `bot` itself, not through the outbox. Each waits for the next
 allowed instant (`availability`) and is sent once; `bot` records it as sent in the state volume.
@@ -137,14 +170,21 @@ How it is asked for is O3. The command is `export [--with-locked]` on the server
 
 ## 7. Settings and contracts
 
-All are server configuration, changed without code.
+The owner changes these from the bot (stored in `user_setting`):
 
 | Name | Default |
 |---|---|
-| `backup_every_hours` | 6 (O4) |
+| `backup_frequency` | `daily` (O4) |
+| `backup_time` | 03:00 |
+
+The rest are server configuration, changed without code.
+
+| Name | Default |
+|---|---|
 | `keep_all_days`, `keep_daily_days` | 7, 90 (O4) |
-| `backup_remote`, `backup_public_key` | none; `jobs` will not start without them |
-| `backup_max_age_hours` | 24 |
+| `backup_folder`, `backup_public_key` | none; `jobs` will not start without them |
+| `google_client_id`, `google_client_secret` | none; without them no account can be linked |
+| `backup_grace_hours` | 24: how late a scheduled backup may be |
 | `health_every_minutes` | 1 |
 | `stale_minutes` | 5 |
 | `stuck_minutes` | 30 |
@@ -153,7 +193,7 @@ All are server configuration, changed without code.
 
 | Module | Contract |
 |---|---|
-| `telegram` | Texts in `text/es.toml`; reports a bad token; records each successful poll |
+| `telegram` | Texts in `text/es.toml`; the «Copia de seguridad» screen; reports a bad token; records each successful poll |
 | `delivery` | Reports «cannot send» and «blocked» as problem codes |
 | `follow-up` | `ticker` records each completed cycle |
 | `items`, `ledger`, `follow-up`, `availability`, `delivery` | Each reads its own records for the export, and omits those of a given set of items |
@@ -183,6 +223,9 @@ for the test, invented data.
 | B13 | a backup that fails during sleep | the chat notice is held until waking and sent once |
 | B14 | the restore command | no process started, nothing sent |
 | B15 | a dump that `pg_restore` cannot list | not uploaded; no old copy removed |
+| B16 | each frequency; a run missed while off; «Nunca» | runs when due; once at start; no run and no `copia` alert |
+| B17 | a user who is not the owner | no backup screen, and its buttons do nothing |
+| B18 | the account is changed | a backup goes to the new one; the old copies remain; no token in the dump |
 
 The automated restore uses a test key. It does not prove the owner's key works: the manual restore of section 4 does.
 
@@ -197,7 +240,7 @@ The automated restore uses a test key. It does not prove the owner's key works: 
 | O1 | How do you learn that the app stopped? | A healthchecks.io ping, mail to you. B a second Telegram bot for alerts: silent when the machine is off. C only the notice when it comes back | **Decided:** A |
 | O2 | Where do backups go, and where is the private key? | A Google Drive; key in your password manager and on paper. B another disk or machine at home: lost with the house. C both | **Decided:** A |
 | O3 | How do you ask for an export? | A only on the server. B also `/exportar`, which sends the zip in the chat, never with locked items | B |
-| O4 | How often, and how long kept? | A every 6 hours; all for 7 days, then one a day up to 90. B nightly, 30 days | A |
+| O4 | How often, and how long kept? | The owner picks the frequency in the chat. Default: daily; all copies for 7 days, then one a day up to 90 | Schedule in the chat **decided**; defaults proposed |
 
 O1 limits (read 2026-12-22): the free plan has 20 checks and 100 log entries per check. The pricing page meters only
 SMS, WhatsApp and calls, and does not say that mail is included; it is confirmed at sign-up.
