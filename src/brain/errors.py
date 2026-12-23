@@ -45,6 +45,14 @@ class HeldOpen(ValueError):
         self.item_id = item_id
 
 
+class NeedsConfirmation(ValueError):
+    """Pausing an item with a `due` takes a confirmed tap. `due` is its `(first_day, last_day)`."""
+
+    def __init__(self, due):
+        super().__init__("pausing an item with a due day must be confirmed")
+        self.due = due
+
+
 # The codes of the ledger functions that mean the request cannot be accepted.
 _REFUSED = {
     "LG003": "the entry that closed the item is live",

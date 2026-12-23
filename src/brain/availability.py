@@ -7,15 +7,17 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
-from brain import schedule, settings
+from brain import items, schedule, settings
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import NotFound
+from brain.errors import NeedsConfirmation, NotFound
 from brain.lists import clean_optional
 
 KINDS = ("sleep", "work", "lunch")
 DAY_KINDS = ("off", "work")
+MOMENTS = ("free", "work", "office", "any")
 _MINUTES_A_DAY = 24 * 60
 
 settings.registry.declare(settings.Setting("lunch_is_personal", "bool", False, "availability"))
@@ -155,6 +157,107 @@ def remove_trip_in(conn, user_id, at, trip_id):
     with changing_schedule(conn, user_id, at):
         query = "DELETE FROM trip WHERE user_id = %s AND id = %s"
         return bool(conn.execute(query, [user_id, trip_id]).rowcount)
+
+
+def set_moment(conn, user_id, at, item_id, moment):
+    """When the item may be reminded. None clears it, which means `free`."""
+    with as_user(conn, user_id):
+        set_moment_in(conn, user_id, at, item_id, moment)
+
+
+def set_moment_in(conn, user_id, at, item_id, moment):
+    with items.changing(conn, user_id, at, item_id):
+        if moment is not None and moment not in MOMENTS:
+            raise ValueError("unknown moment")
+        conn.execute(
+            "INSERT INTO item_availability (id, user_id, item_id, moment) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (user_id, item_id) DO UPDATE SET moment = EXCLUDED.moment",
+            [uuid.uuid4(), user_id, item_id, moment],
+        )
+
+
+def set_needs_home(conn, user_id, at, item_id, value, trip_id=None, confirm=False):
+    """Whether the item pauses on a trip. `trip_id` is the trip whose review was tapped."""
+    with as_user(conn, user_id):
+        set_needs_home_in(conn, user_id, at, item_id, value, trip_id, confirm)
+
+
+def set_needs_home_in(conn, user_id, at, item_id, value, trip_id=None, confirm=False):
+    require_aware(at)
+    require_user(conn, user_id)
+    if trip_id is None:
+        with items.changing(conn, user_id, at, item_id):
+            _save_needs_home(conn, user_id, at, item_id, value, trip_id, confirm)
+    else:
+        # The schedule first, then the item: `remove_trip` must not wait for us while we wait for it.
+        with changing_schedule(conn, user_id, at), items.changing(conn, user_id, at, item_id):
+            _save_needs_home(conn, user_id, at, item_id, value, trip_id, confirm)
+
+
+def _save_needs_home(conn, user_id, at, item_id, value, trip_id, confirm):
+    if value is not None and type(value) is not bool:
+        raise ValueError("needs home is true, false or empty")
+    confirmed_trip_id = confirmed_due = None
+    if trip_id is None:
+        if confirm:
+            raise ValueError("there is no trip to confirm")
+    else:
+        query = "SELECT last_day FROM trip WHERE user_id = %s AND id = %s"
+        trip = conn.execute(query, [user_id, trip_id]).fetchone()
+        if trip is None:
+            raise NotFound
+        if trip[0] < at.astimezone(_zone(conn, user_id)).date():
+            raise ValueError("the trip has ended")
+        due = _due(conn, user_id, item_id) if value else None
+        if due:
+            if not confirm:
+                raise NeedsConfirmation(due)
+            confirmed_trip_id, confirmed_due = trip_id, due[1]
+    conn.execute(
+        "INSERT INTO item_availability (id, user_id, item_id, needs_home, confirmed_trip_id, confirmed_due)"
+        " VALUES (%s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (user_id, item_id) DO UPDATE SET needs_home = EXCLUDED.needs_home,"
+        " confirmed_trip_id = EXCLUDED.confirmed_trip_id, confirmed_due = EXCLUDED.confirmed_due",
+        [uuid.uuid4(), user_id, item_id, value, confirmed_trip_id, confirmed_due],
+    )
+
+
+def item_rules(conn, user_id, item_id):
+    """What the rules need of an item. One with no record gets the defaults."""
+    with as_user(conn, user_id):
+        return item_rules_in(conn, user_id, item_id)
+
+
+def item_rules_in(conn, user_id, item_id):
+    require_user(conn, user_id)
+    row = conn.execute(
+        "SELECT a.moment, a.needs_home, a.confirmed_trip_id, a.confirmed_due FROM item AS i"
+        " LEFT JOIN item_availability AS a ON a.user_id = i.user_id AND a.item_id = i.id"
+        " WHERE i.user_id = %s AND i.id = %s",
+        [user_id, item_id],
+    ).fetchone()
+    if row is None:
+        raise NotFound
+    moment, needs_home, confirmed_trip_id, confirmed_due = row
+    return schedule.ItemRules(moment, needs_home, _due(conn, user_id, item_id), confirmed_trip_id, confirmed_due)
+
+
+def _due(conn, user_id, item_id):
+    """The `(first_day, last_day)` of the item's `due`, or None. A clock time is the user's day of it."""
+    query = "SELECT first_day, last_day, at FROM item_date WHERE user_id = %s AND item_id = %s AND role = 'due'"
+    row = conn.execute(query, [user_id, item_id]).fetchone()
+    if row is None:
+        return None
+    first_day, last_day, instant = row
+    if instant is None:
+        return first_day, last_day
+    day = instant.astimezone(_zone(conn, user_id)).date()
+    return day, day
+
+
+def _zone(conn, user_id):
+    name = conn.execute("SELECT timezone FROM app_user WHERE id = %s", [user_id]).fetchone()[0]
+    return ZoneInfo(name)
 
 
 def _check_days(first_day, last_day):
