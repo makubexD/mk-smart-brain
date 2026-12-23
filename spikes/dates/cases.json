@@ -1,0 +1,22 @@
+[
+ {"id":"C1","text":"llamar a la clínica a fines de enero para la cita de febrero","date":["2027-01-25","2027-01-31"]},
+ {"id":"C2","text":"pagarle 1400 dólares a un amigo antes del 7 de enero","date":["2027-01-07","2027-01-07"]},
+ {"id":"C3","text":"recuérdame desde el 5 de enero enviar 200 dólares","date":["2027-01-05","2027-01-05"]},
+ {"id":"C4","text":"comprar flores cada 15 días","repeat":"15 day"},
+ {"id":"C5","text":"revisar los objetivos del trabajo todos los días","repeat":"1 day"},
+ {"id":"C6","text":"arreglar el foco, recuérdame cada hora","repeat":"1 hour"},
+ {"id":"C7","text":"escribir a mamá cada 2 o 3 días","repeat":"2-3 day"},
+ {"id":"C8","text":"comprar arena para el gato lo antes posible","none":true},
+ {"id":"C9","text":"un conocido me debe 250 soles a más tardar a fin de mes","date":["2026-12-31","2026-12-31"]},
+ {"id":"C10","text":"el 31 viajo, recuérdame 5 días antes buscar una maleta","date":["2026-12-26","2026-12-26"]},
+ {"id":"H1","text":"renovar el DNI a mediados de marzo","date":["2027-03-11","2027-03-20"]},
+ {"id":"H2","text":"pagar la luz el 15","date":["2027-01-15","2027-01-15"]},
+ {"id":"H3","text":"llamar al banco pasado mañana","date":["2026-12-24","2026-12-24"]},
+ {"id":"H4","text":"regar las plantas cada 3 días","repeat":"3 day"},
+ {"id":"H5","text":"pagar el alquiler todos los meses","repeat":"1 month"},
+ {"id":"H6","text":"ir al dentista el próximo viernes","date":["2026-12-25","2026-12-25"],"alt":["2027-01-01","2027-01-01"]},
+ {"id":"H7","text":"en dos semanas revisar el seguro","date":["2027-01-05","2027-01-05"]},
+ {"id":"H8","text":"sacar la basura los lunes","repeat":"1 week monday"},
+ {"id":"H9","text":"antes de fin de año cerrar la cuenta","date":["2026-12-31","2026-12-31"]},
+ {"id":"H10","text":"3 días antes del 20 de enero comprar el regalo","date":["2027-01-17","2027-01-17"]}
+]

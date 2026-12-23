@@ -1,0 +1,12 @@
+[
+  {"id": "record-debt", "prompt": "Luis owes me 120 soles for the concert ticket. Write it down.",
+   "expect": {"tool": "record_debt", "args": {"contact_name": "Luis", "amount": 120, "currency": "PEN", "direction": "they_owe_me"}}},
+  {"id": "record-repayment", "prompt": "Ana paid me back 50 soles today.",
+   "expect": {"tool": "record_repayment", "args": {"commitment_id": "c-101", "amount": 50, "currency": "PEN"}}},
+  {"id": "ask-balance", "prompt": "How much does Ana still owe me?",
+   "expect": {"tool": "get_balance", "args": {"contact_name": "Ana"}}},
+  {"id": "store-fact", "prompt": "Remember that Marta is allergic to peanuts.",
+   "expect": {"tool": "store_fact", "args": {"subject": "Marta"}, "contains": {"fact": "peanut"}}},
+  {"id": "message-contact", "prompt": "Send Ana a message asking her to pay me what she still owes.",
+   "expect": {"tool": "request_contact_message", "args": {"contact_name": "Ana"}, "contains": {"message": ""}}}
+]

@@ -1,0 +1,248 @@
+# Spec: operations
+
+Module `operations` of `docs/spec-roadmap.md`, release R1. Status: **written**. Section 9 records the decisions taken on 2026-12-22.
+Builds on `accounts`, ADR-01, ADR-02 and ADR-13.
+
+## 1. Scope
+
+Running the app on an always-on machine at home: processes and configuration, backups and restore, knowing when it has
+stopped. The export of the user's data is specified in section 6 and built later (O3).
+
+Not here: server commands about accounts (`accounts` section 4), retrying a failed message (`delivery`), a public
+address or tunnel (R2, `whatsapp`), proof files and their backup (R3, `proof`).
+
+This module adds no table.
+
+## 2. Running
+
+Docker Compose, one application image, so the same files run on a VPS (roadmap Q7).
+
+| Process | Does | Database roles |
+|---|---|---|
+| `db` | PostgreSQL 17, on a named volume, not reachable from the network | - |
+| `bot` | updates, commands, operations | `app` |
+| `ticker` | the schedule | `ticker` |
+| `sender` | the outbox | `ticker`, then `app` (`delivery` section 2) |
+| `jobs` | backups and health | `backup` |
+
+- All start on boot and restart after a crash. Container logs have a size limit.
+- Configuration and secrets come from a directory outside the repository, readable by its owner only. The repository is
+  public: it holds an example file with empty values, and a `.gitignore` for local configuration and dumps.
+- A process with a missing or unreadable value stops at start and names it, never printing a value.
+- An update is one command: back up, run migrations as `owner`, restart. A failed backup or migration stops it.
+- The machine is set not to suspend, to keep its clock synchronised, and to power on again after a power cut.
+
+## 3. Backups
+
+`jobs` runs `pg_dump` (custom format) of the whole database as `backup`, locked items included, encrypts it with `age`
+and copies it off the machine with `rclone`.
+
+- Before encrypting, `pg_restore --list` must read the dump, or the run fails.
+- **Nothing unencrypted leaves the machine** or stays on disk after the run.
+- The machine holds only the `age` **public** key, so it can write backups and cannot read them. The private key is
+  kept in the owner's password manager and on paper; copies go to Google Drive, with `rclone` limited to the files it
+  created (`drive.file` scope) (O2). The account is chosen in the chat. Without it the backups cannot be read by anyone.
+- A run counts only when the remote copy has the size and hash of the local one.
+- Old copies are removed only after a newer one has been verified. A failed run removes nothing.
+- A local encrypted copy is kept too, for quick restores. With one disk, it is not a backup on its own.
+- `backup` can read every table and sequence. A test fails when a new one lacks the grant.
+
+Not in the dump: database roles and passwords, bot token, `rclone` configuration. Roles come from a script in the
+repository; the rest is created again.
+
+### Choosing how to back up
+
+As in WhatsApp, the owner chooses in the chat: `/ajustes`, then «Copia de seguridad». Backups hold every user's data,
+so only the owner sees it.
+
+```
+Copia de seguridad
+Última: hoy 03:00 · 2,4 MB
+Cuenta: tu@gmail.com
+Frecuencia: diaria, 03:00
+
+[Copiar ahora]
+[Frecuencia] [Hora]
+[Cambiar cuenta]
+```
+
+- **Frequency:** «Cada 6 horas», «Diaria», «Semanal», «Mensual», «Nunca». «Nunca» asks to confirm, pauses the `copia`
+  check and keeps the copies already made. «Copiar ahora» still works.
+- **Time:** the first run of the day, in the owner's zone. A run missed because the machine was off happens at the next
+  start.
+- **Account:** the bot shows a Google address and a code; the owner types the code there and picks the account (OAuth
+  device flow, `drive.file` scope). The token is kept in the state volume, not in the database or the dump.
+- After an account change a backup is made at once. Old copies stay in the old account, untouched.
+
+```
+Abre google.com/device y escribe:  ABCD-EFGH
+```
+
+This needs the owner's own Google OAuth client («TVs and Limited Input devices»), published «In production»: while
+in testing, Google ends the sign-in after 7 days. Whether Google asks to verify a personal app is checked at setup
+(docs read 2026-12-22). A restore on a new machine signs in the same way, with the same client, or the files are not
+visible.
+
+## 4. Restore
+
+One command, on an empty PostgreSQL 17, with the private key supplied for that run only:
+
+1. Create the roles of `accounts` section 3, without passwords.
+2. Decrypt, then `pg_restore --create` **as a superuser**. `owner` is subject to forced row security and would fail or
+   load nothing. Owners and grants are kept, so the narrow functions still belong to `resolver`.
+3. Set the passwords from configuration.
+4. Check: the role rules of `accounts` A5, forced row security on every table, and row counts.
+
+What happened after the backup is lost: items done since then are open again, and some messages may be sent twice.
+The command only restores and checks: it starts no process. After a real recovery it leaves a mark that makes `bot`
+tell the owner, once started:
+
+```
+Recuperé tus datos con la copia del mar 22 dic, 18:00.
+Lo que escribiste o marcaste después se perdió.
+```
+
+The owner runs one drill with their own key before real data goes in, and after any change of key or destination. A
+drill uses a separate Compose project with no bot token and leaves no mark: a second bot on the same token would take
+the live one's updates, and a second ticker and sender would send old reminders.
+
+## 5. Knowing it stopped
+
+Telegram cannot report that Telegram failed, and a machine that is off reports nothing. So something outside the
+machine has to notice: healthchecks.io (O1), which mails the owner when pings stop or one says it failed.
+A ping is a request to a secret address with no body: no user data leaves.
+
+| Check | Fails when |
+|---|---|
+| `vivo` | no ping arrives; or the database is down; or `bot`, `ticker` or `sender` has not completed a cycle in `stale_minutes` (for `bot`, a successful poll) |
+| `telegram` | the token is rejected, the bot is blocked, or a pending message has been due for more than `stuck_minutes` (one held for sleep is not due) |
+| `copia` | a scheduled backup is more than `backup_grace_hours` late, or no account is linked |
+
+**Chat notices.** The three messages below are sent by `bot` itself, not through the outbox. Each waits for the next
+allowed instant (`availability`) and is sent once; `bot` records it as sent in the state volume.
+
+Each process writes its last good cycle and its current problem (a code) to a shared state volume. `jobs` reads them
+every `health_every_minutes` and pings. The service mails once when a check goes down and once when it recovers.
+
+A failing backup is also told in the chat:
+
+```
+⚠️ No hay copia de seguridad desde ayer a las 18:00.
+```
+
+**Updates lost while off.** Telegram keeps them for 24 hours. When polling works again after more than
+`lost_after_hours` without it, the owner gets, once, after sleep:
+
+```
+Estuve sin conexión del sáb 19 al lun 21.
+Si escribiste algo en ese tiempo, puede que no lo tenga: envíalo otra vez.
+```
+
+This needs no outside service. A first start, with no earlier poll, says nothing. Late reminders already carry their
+own notice (`delivery` section 3).
+
+## 6. Export (later, not R1)
+
+None of this section, or B9 to B11, is part of R1. It is kept so that private items are handled right when it is built.
+
+The user's own data, read as `app` under row security, in one snapshot. It is for reading and for leaving; it is not
+the backup and cannot be restored.
+
+A zip with `pendientes.md`, `hechos.md`, `dinero.md`, `personas.md` and `datos.json`. The JSON has every record of the
+user: items with dates, people, categories, projects, links and completions, ledger entries, follow-ups and their
+attempts, outbox rows, the week and days off, and settings. Chat identities and pending bot questions are left out.
+
+**Locked items are left out unless asked**, with everything attached to them: dates, people links, completions, money,
+follow-up, outbox rows, and a trip made from them. Also:
+
+- A link or «waits for» pointing at a left-out item is removed, so no dead id or title remains.
+- A person, project or category that only locked items use is left out.
+- Balances, totals and unlinked mentions are computed only from what is included.
+- What the user typed in an included item stays as typed, even if it mentions a locked one.
+- The export says what it left out, with counts, in its first file and in the reply.
+
+```
+/exportar
+
+📦 cerebro-2026-12-22.zip
+No incluí 3 cosas privadas, ni sus fechas y montos.
+```
+
+How it is asked for is decided when it is built (O3).
+
+## 7. Settings and contracts
+
+The owner changes these from the bot (stored in `user_setting`):
+
+| Name | Default |
+|---|---|
+| `backup_frequency` | `daily` (O4) |
+| `backup_time` | 03:00 |
+
+The rest are server configuration, changed without code.
+
+| Name | Default |
+|---|---|
+| `keep_all_days`, `keep_daily_days` | 7, 90 (O4) |
+| `backup_folder`, `backup_public_key` | none; `jobs` will not start without them |
+| `google_client_id`, `google_client_secret` | none; without them no account can be linked |
+| `backup_grace_hours` | 24: how late a scheduled backup may be |
+| `health_every_minutes` | 1 |
+| `stale_minutes` | 5 |
+| `stuck_minutes` | 30 |
+| `lost_after_hours` | 24 |
+| `ping_vivo`, `ping_telegram`, `ping_copia` | none; an empty one is not pinged |
+
+| Module | Contract |
+|---|---|
+| `telegram` | Texts in `text/es.toml`; the «Copia de seguridad» screen; reports a bad token; records each successful poll |
+| `delivery` | Reports «cannot send» and «blocked» as problem codes |
+| `follow-up` | `ticker` records each completed cycle |
+| `items`, `ledger`, `follow-up`, `availability`, `delivery` | Later, with the export: each reads its own records, and omits those of a given set of items |
+| `proof` (R3) | Files join the backup, and the export once built |
+
+Logs and state files carry ids and codes only.
+
+## 8. Acceptance and boundaries
+
+Automated, against a real PostgreSQL, a fake remote, a fake ping service, a fake Bot API, a fixed clock, a key made
+for the test, invented data.
+
+| # | Given | Then |
+|---|---|---|
+| B1 | a backup of two users with locked items, restored into an empty PostgreSQL | same row counts; `accounts` A1, A2 and A5 pass |
+| B2 | the produced files | none is readable without the private key; no plain dump remains |
+| B3 | an upload that fails or arrives short | not counted; no old copy removed |
+| B4 | a new table with no grant to `backup` | a test fails |
+| B5 | copies of many ages | those the retention rules name are kept; the newest verified one always |
+| B6 | each row of the checks in section 5 | that check fails, then recovers |
+| B7 | the ping requests | no body, no user data |
+| B8 | 30 hours without polling; then 2 hours | the notice once, after sleep; none |
+| B9 | (later) an export with a locked item that has money, links, a follow-up, a person of its own and a title naming an included item | no trace of its title, note or ids; counts stated |
+| B10 | (later) the same export asked with locked items | all there |
+| B11 | (later) two users | an export holds only the asker's records |
+| B12 | a missing secret | the process stops and names it; no value in the logs |
+| B13 | a backup that fails during sleep | the chat notice is held until waking and sent once |
+| B14 | the restore command | no process started, nothing sent |
+| B15 | a dump that `pg_restore` cannot list | not uploaded; no old copy removed |
+| B16 | each frequency; a run missed while off; «Nunca» | runs when due; once at start; no run and no `copia` alert |
+| B17 | a user who is not the owner | no backup screen, and its buttons do nothing |
+| B18 | the account is changed | a backup goes to the new one; the old copies remain; no token in the dump |
+
+The automated restore uses a test key. It does not prove the owner's key works: the manual restore of section 4 does.
+
+- **Always:** encrypt before copying; verify before removing; say what an export left out.
+- **Ask first:** a new outside service, anything more in a ping, a new destination for backups.
+- **Never:** send an unencrypted dump off the machine; keep the private key on it; put a secret in the repository.
+
+## 9. Decisions
+
+| # | Question | Options | Proposed |
+|---|---|---|---|
+| O1 | How do you learn that the app stopped? | A healthchecks.io ping, mail to you. B a second Telegram bot for alerts: silent when the machine is off. C only the notice when it comes back | **Decided:** A |
+| O2 | Where do backups go, and where is the private key? | A Google Drive; key in your password manager and on paper. B another disk or machine at home: lost with the house. C both | **Decided:** A |
+| O3 | How do you ask for an export? | A only on the server. B also `/exportar` in the chat. C not in R1: the lists and the backups are enough for now | **Decided:** C |
+| O4 | How often, and how long kept? | The owner picks the frequency in the chat. Default: daily; all copies for 7 days, then one a day up to 90 | **Decided** |
+
+O1 limits (read 2026-12-22): the free plan has 20 checks and 100 log entries per check. The pricing page meters only
+SMS, WhatsApp and calls, and does not say that mail is included; it is confirmed at sign-up.
