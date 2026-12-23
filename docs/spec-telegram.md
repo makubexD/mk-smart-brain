@@ -87,7 +87,8 @@ answered «Todavía no guardo archivos», and its caption is captured. Editing a
 
 ## 5. Commands
 
-Telegram allows only lowercase letters, digits and underscores in a command name, so no accents.
+The lists are reached from the command menu (`setMyCommands`, T1); there are no buttons under the text box. Telegram
+allows only lowercase letters, digits and underscores in a command name, so no accents.
 
 | Command | Shows |
 |---|---|
@@ -164,18 +165,9 @@ A1 to A6.
 
 | # | Question | Decision |
 |---|---|---|
-| T1 | How do you reach the lists from the phone? | **Open** |
+| T1 | How do you reach the lists from the phone? | **Decided:** the command menu only |
 | T2 | What does «Hoy» show? | **Decided:** overdue, due today or reminding today; the rest is in «Pendientes» |
 | T3 | Can you swipe-reply to a reminder? | **Open** |
-
-Options for T1:
-
-| | How | For | Against |
-|---|---|---|---|
-| A | the command menu only | the screen stays free | two taps and a list to read |
-| B (recommended) | buttons under the text box: «Hoy», «Pendientes», «Dinero», «Ajustes»; commands too | one tap | takes screen space; those four words are not captured |
-
-To try on a real phone with B: whether the buttons stay after a question sent with `ForceReply`; the docs do not say.
 
 Options for T3:
 
