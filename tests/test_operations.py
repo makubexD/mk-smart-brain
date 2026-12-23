@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, items, ledger, lists, states, views
+from brain import accounts, availability, items, ledger, lists, states, views
 from brain.db.session import as_user, connect
 from conftest import PASSWORDS, USER_A, USER_B
 from seed import AT, row_id
@@ -63,6 +63,8 @@ INSIDE = {
     "ledger.undo_drop_in": lambda c: ledger.undo_drop_in(c, USER_A, ITEM, AT),
     "views.get_in": lambda c: views.get_in(c, USER_A, ITEM),
     "views.listing_in": lambda c: views.listing_in(c, USER_A, AT),
+    "availability.set_blocks_in": lambda c: availability.set_blocks_in(c, USER_A, AT, "work", []),
+    "availability.seed_week_in": lambda c: availability.seed_week_in(c, USER_A, AT),
 }
 
 
@@ -92,8 +94,9 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: ledger.drop(c, USER_A, ITEM, "k1", NAIVE),
         lambda c: ledger.undo_done(c, USER_A, ITEM, COMPLETION, NAIVE),
         lambda c: ledger.undo_drop(c, USER_A, ITEM, NAIVE),
+        lambda c: availability.set_blocks(c, USER_A, NAIVE, "work", []),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):
