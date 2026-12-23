@@ -1,0 +1,133 @@
+# Spec: capture (rules)
+
+Module `capture` of `docs/spec-roadmap.md`, release R1. Status: **draft**. No AI here; the AI fallback is R3 and gets
+its own section then.
+
+## 1. Scope
+
+Turning a Spanish message into an item and its fields, or into an operation on an existing one. It calls the operations
+of `items`, `ledger`, `follow-up` and `availability` and holds none of their rules. The reply is `telegram`'s.
+
+## 2. Steps
+
+1. Build `source_key` (`spec-items.md` section 5) and keep the message as `source_text`. A repeat returns the item
+   already made.
+2. Set aside quoted text and web addresses: they are never read as dates, amounts or words.
+3. Is it a question or a money movement about something that exists (section 6)? If so, do that.
+4. Otherwise read the parts of sections 3 to 5. The title is what is left, without the lead words used («antes del»,
+   «recuérdame»). If nothing is left, the whole line is the title.
+5. Create the item with its parts in one transaction, and return each part with how to remove it. Removing a part puts
+   its words back in the title.
+
+One message makes one item. A message where nothing is understood is still an item. A part that fails to parse is left
+in the title, never guessed.
+
+## 3. Dates and times
+
+Read in the user's zone. A day without a year, month or week is the next one from today, today included, except that a
+weekday name alone is the next one after today.
+
+| Words | Meaning |
+|---|---|
+| «hoy», «mañana», «pasado mañana», «en 3 días», «el viernes», «el 15», «15 de marzo» | that day |
+| «principios de», «los primeros días de» + month | days 1 to 7 |
+| «mediados de» | days 12 to 18 |
+| «fines de», «finales de» | day 25 to the last |
+| «fin de mes», «fin de año» | the last day |
+| a month alone | the whole month |
+| «a las 7», «6 pm», «al mediodía» | a clock time (`at`); 1 to 7 without «am» is the afternoon |
+
+The words before a date give its role (`spec-items.md` section 3):
+
+| Before the date | Role |
+|---|---|
+| «antes de», «a más tardar», «hasta», «vence» | `due` |
+| «desde», «a partir de» | `start` |
+| anything else | `on` |
+
+- «5 días antes» with an event date gives `start` five days before and `on` the event.
+- With several dates and no role words, the earliest is the day to remind and the others stay in the title.
+- Amounts are read first, so a number that is money is never a date.
+
+## 4. Repeats and reminding
+
+| Words | Sets |
+|---|---|
+| «cada 15 días», «todos los días», «cada lunes», «cada mes» | a repeat from the date (F11) |
+| «cada 2 o 3 días», «al menos cada …» | a `done` repeat with slack (F6) |
+| «cada hora» | pace hourly |
+| «insísteme» | `escalate` |
+| «hasta que lo haga» | `never` (F10) |
+| «lo antes posible», «cuanto antes», «urgente» | `urgent` |
+| «esta semana me toca …, la próxima a Ana» | turns of 7 days with that person |
+| «cuando me paguen», «después de cobrar» | waits for the pay item (F8); none yet: offers to create it |
+| «en mi rato libre», «en las noches», «los fines de semana» | moment `free` |
+| work words (the category «trabajo») | moment `work` |
+| «llamar a» + a business | moment `office` |
+
+## 5. Money, people, groups
+
+- **Amount:** a number with a currency («soles», «S/», «dólares», «$»), or next to a money verb. «3 mil» is 3000. No
+  currency said: `default_currency`. The amount is recorded only after a tap (`spec-ledger.md`).
+- **Direction:** «debo», «pagarle» → `owe`; «me debe» → `owed`; «guardar», «tengo … de» a person → `held`; «adelanté» →
+  `advance`. No verb: the reply asks.
+- **Person:** linked only when a word matches one known name or `also_called` («mamá»). Two matches: ask. Unknown: the
+  name stays in the title, and where the words around it say it is a person, the reply offers to save them. The role
+  comes from the verb: money → `counterparty`, «me debe devolver», «me diga» → `from`, «escribir a», «para» → `for`,
+  «con», turns → `with`.
+- **Category:** the first whose words appear (I2). **Project:** only an existing one named in the text.
+- **Lock:** a message that starts with «🔒» or «privado» makes a locked item.
+
+## 6. Messages about what exists
+
+| Words | Effect |
+|---|---|
+| «¿cuánto le guardo a X?», «¿cuánto me debe X?», «¿cuánto debo?» | answers with the balance; nothing is stored |
+| «le pagué 200 a X», «X me pagó 50» | payment by person (`spec-ledger.md` section 5), after a tap |
+| «hoy no trabajo», «vacaciones del 3 al 7» | a day off; a range is confirmed first |
+| «ahora trabajo de 8 a 5» | the new week is shown and confirmed |
+| «viajo el 31» | the item is created and the reply offers «Guardar viaje», which asks the return day |
+
+A question that matches no one known says so and stores nothing.
+
+## 7. Words and settings
+
+The words of sections 3 to 6 are in one data file, `rules/es.toml`, apart from the reply texts, so a new way of saying
+something is a line in a file. The day ranges of section 3 are in it too. The library is `dateparser` with our rules on
+top (`spikes/dates/`).
+
+## 8. Acceptance and boundaries
+
+Automated, with a fixed clock (Tuesday 2026-12-22 12:00, `America/Lima`), known people and invented data.
+
+| # | Message | Understood as |
+|---|---|---|
+| P1 | llamar a la clínica a fines de enero para la cita de febrero | `on` 25 to 31 January; `office` |
+| P2 | terminar las facturas antes de fin de año, en las noches | `due` 31 December; `free` |
+| P3 | pagarle 900 dólares a Ana antes del 7 de enero, recuérdame desde el 5 | `owe` 900 USD; `due` 7, `start` 5; Ana |
+| P4 | cuando me paguen enviar 150 dólares a Rosa | waits for the pay item; 150 USD; Rosa |
+| P5 | el 31 viajo, recuérdame 5 días antes que Ana me debe devolver la maleta | `start` 26, `on` 31; Ana `from`; trip offered |
+| P6 | tengo 2 mil soles de mamá guardados | `held` 2000 PEN |
+| P7 | ir al seguro con Ana los primeros días de enero | `on` 1 to 7 January; `with` |
+| P8 | comprar flores para Ana cada 15 días | repeat 15 days; `for` |
+| P9 | recordarle a Beto que revisemos los colores de la remodelación | Beto `for`; the project |
+| P10 | adelanté 4 mil soles a Beto de la remodelación | `advance` 4000; the project |
+| P11 | arreglar el foco, recuérdame cada hora hasta que lo haga | hourly, `never` |
+| P12 | Rosa me debe 80 soles, a más tardar fin de mes | `owed` 80; `due` 31 December |
+| P13 | revisar los objetivos del trabajo todos los días | daily; `work` |
+| P14 | escribir a mamá al menos cada 2 o 3 días | slack repeat 2 to 3; `for` |
+| P15 | esta semana me toca el arenero, la próxima a Ana | turns of 7 days; `with` |
+| P16 | comprar arena lo antes posible | `urgent`, no date |
+| P17 | preguntar a Beto cómo quedó el estudio | Beto `from` |
+| P18 | pagar "plan 5 de mayo" | no date; the quoted words stay |
+| P19 | 🔒 cita médica el viernes | locked; `on` 25 December |
+| P20 | the same update twice | one item |
+
+P1 to P17 follow the roadmap's examples in order.
+
+The rules are written against these lines, so passing them proves little. The measure is real use: each message where
+the owner removed or changed a part is kept as a new case (kept on the machine, never in the repo).
+
+- **Always:** keep the original message; show what was understood.
+- **Ask first:** a new library; reading two items from one message.
+- **Never:** record money without a tap; create a person or project without a tap; call AI.

@@ -51,7 +51,7 @@ Ready: the spec can be written now.
 | `whatsapp` | Official Cloud API, free window only, fallback to Telegram | telegram | Ready |
 | `proof` | Photos and files that show something was done | items | Ready |
 | `search` | Find from a vague word | items | Ready |
-| `capture` | Free text to items: rules first (R1), then AI (R3) | items; search for the AI part | Ready |
+| `capture` | Free text to items: rules first (R1), then AI (R3) | items; search for the AI part | Draft (rules): `spec-capture.md` |
 | `screens` | Web app (PWA) | items, ledger, search | Ready |
 | `operations` | Hosting, backups, export | accounts | Ready |
 
