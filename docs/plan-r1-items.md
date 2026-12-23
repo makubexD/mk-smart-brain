@@ -255,3 +255,7 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_views.py`
 
 - Phase 3: `complete_item` and `reopen_item` are replaced in place (same signature). A request key starting `ledger:`
   must be refused from anywhere but `ledger`, since API clients choose keys in phase 10.
+- Phase 5: step 8's helper is where «any edit is a response» and the `next_fire_at` recompute go. Write the `follow_up`
+  row and move dates only when `Created.new` or `Done.new` is true. `complete_item` already takes `occurrence_on`.
+- Phase 7: add parts only when `Created.new` is true (P20). Reuse step 5's `normalise` and its one load of names and
+  words.
