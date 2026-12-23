@@ -8,7 +8,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, admin, lists
+from brain import accounts, admin, lists, schedule
 from brain.__main__ import main
 from brain.clock import FixedClock
 from brain.db.session import connect
@@ -70,6 +70,15 @@ def test_create_owner_gives_the_starting_categories(database):
     assert stored == {category["name"]: category["words"] for category in written}
     assert "gastro" in stored["salud"]
     assert rows(database, "SELECT DISTINCT user_id FROM category") == [(owner_id(database),)]
+
+
+def test_create_owner_gives_the_starting_week(database):
+    assert main(CREATE) == 0
+
+    stored = rows(database, "SELECT kind, weekdays, starts, ends FROM week_block")
+    preset = [(block.kind, list(block.weekdays), block.starts, block.ends) for block in schedule.PRESET]
+    assert sorted(stored) == sorted(preset)
+    assert rows(database, "SELECT DISTINCT user_id FROM week_block") == [(owner_id(database),)]
 
 
 def test_a_second_create_owner_is_refused_and_changes_nothing(database, capsys):

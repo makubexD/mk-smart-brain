@@ -1,7 +1,7 @@
 """One function per table that writes a row for a user, as superuser. A new table adds its own here."""
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 
 AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -98,6 +98,36 @@ def _ledger_entry(conn, user_id):
     )
 
 
+# The availability rows are of the year 2000, so they change no result.
+def _week_block(conn, user_id):
+    conn.execute(
+        "INSERT INTO week_block (id, user_id, kind, weekdays, starts, ends) VALUES (%s, %s, 'sleep', '{1}', %s, %s)",
+        [row_id(user_id, "week_block"), user_id, time(22), time(9)],
+    )
+
+
+def _day_change(conn, user_id):
+    conn.execute(
+        "INSERT INTO day_change (id, user_id, first_day, last_day, kind, created_at)"
+        " VALUES (%s, %s, %s, %s, 'off', %s)",
+        [row_id(user_id, "day_change"), user_id, date(2000, 1, 3), date(2000, 1, 3), AT],
+    )
+
+
+def _trip(conn, user_id):
+    conn.execute(
+        "INSERT INTO trip (id, user_id, first_day, last_day) VALUES (%s, %s, %s, %s)",
+        [row_id(user_id, "trip"), user_id, date(2000, 1, 3), date(2000, 1, 4)],
+    )
+
+
+def _item_availability(conn, user_id):
+    conn.execute(
+        "INSERT INTO item_availability (id, user_id, item_id) VALUES (%s, %s, %s)",
+        [row_id(user_id, "item_availability"), user_id, row_id(user_id, "item")],
+    )
+
+
 # In dependency order.
 SEEDS = {
     "app_user": _app_user,
@@ -113,6 +143,10 @@ SEEDS = {
     "completion": _completion,
     "money": _money,
     "ledger_entry": _ledger_entry,
+    "week_block": _week_block,
+    "day_change": _day_change,
+    "trip": _trip,
+    "item_availability": _item_availability,
 }
 
 

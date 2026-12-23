@@ -34,7 +34,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 1 Foundation and accounts (done 2026-12-22) | `plan-r1-foundation.md` | `spec-accounts.md` | accounts A1-A7, A11-A13, A15-A17; operations B4, B12 |
 | 2 Items (done 2026-12-23) | `plan-r1-items.md` | `spec-items.md` | items B1-B6 (one-off), B8-B16, B18 |
 | 3 Ledger (done 2026-12-23) | `plan-r1-ledger.md` | `spec-ledger.md` | M1-M15, M17-M22 |
-| 4 Availability | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
+| 4 Availability (done 2026-12-23) | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
 | 5 Follow-up | `plan-r1-follow-up.md` | `spec-follow-up.md` | N1-N21; items B6 (repeating), B7, B17; M16, M23 |
 | 6 Delivery | `plan-r1-delivery.md` | `spec-delivery.md` | E1-E19, against a fake channel |
 | 7 Capture | `plan-r1-capture.md` | `spec-capture.md` | P1-P25 |
@@ -51,7 +51,7 @@ Not in R1: accounts A8 and A9 (R2), operations B9-B11 (export).
 | Every phase with a table | adds its rows to `tests/seed.py`, so the isolation tests cover it |
 | 2 | creating a user writes the starting categories |
 | 3 | `complete_item` and `reopen_item` refuse some calls on money items |
-| 4 | creating a user writes the preset week; adds `data/holidays/PE.csv` |
+| 4 | creating a user writes the preset week; adds `src/brain/data/holidays/PE.csv` |
 | 5 | a change to the week, a day off, a trip, the time zone, a setting (through `registry.on_change`) or an item recomputes `next_fire_at` in the same transaction; creating an item writes its `follow_up` row; done moves repeating dates; repeating items reach `ledger`; creates the `outbox` and `sent_message` tables; adds the `ticker` process |
 | 6 | done, drop and snooze void queued messages; adds the `sender` process |
 | 8 | adds the `bot` process and the real Telegram channel |
@@ -80,6 +80,16 @@ integration needs.
 - Phases 8 and 10, from the phase 2 review: turn ids from buttons and requests into `uuid.UUID` before calling an
   operation, or PostgreSQL's error quotes the input. `views.get` leaves `overdue` empty. `views.listing` has no
   default limit. A view's unlinked mentions read every open item: measure it, and index words if it is slow.
+- Phase 5, from phase 4: grant `ticker` the due day, and pass `ItemRules` and `clock_time` to the rules (a clock time
+  skips the moment check only, so the trip pause still applies to it). Tell the user when `next_allowed` is None.
+  Recompute in `availability.changing_schedule`, on `set_moment` and `set_needs_home`, and on `lunch_is_personal` and
+  `urgent_at_lunch`.
+- Phase 9, from phase 4: report `holidays.missing_years` to the owner; `load_calendar` only logs it.
+- Phase 5, from the phase 4 audit: `load_calendar` reads every past day change and trip, and logs a missing year on each
+  call. Load only what can still matter, look at the cost of `next_allowed` per item, and keep one user's failure from
+  stopping the pass.
+- Phase 7, from the phase 4 audit: a `due` clock time near year 1 or 9999 makes `availability.review` raise
+  `OverflowError`. Refuse such instants where they are read from text.
 - Phase 5: N4 and N5 need `delivered_at`, which only phase 6 writes; the tests set it directly.
 - Phase 6: E1, E17 and E19 need buttons; define a channel-neutral message structure that phase 8 words and lays out.
 - Phase 7: P25 is the time zone phrase.

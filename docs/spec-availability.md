@@ -29,6 +29,7 @@ Every table has `id` and `user_id`, left out below.
 | `item_availability` | `item_id` | one record per item, by composite key |
 | | `moment` | `free`, `work`, `office` or `any`; empty means `free` |
 | | `needs_home` | whether it pauses on a trip; empty until the user says |
+| | `confirmed_trip_id`, `confirmed_due` | the confirmed pause of an item with a `due` (section 3) |
 
 - **Free time is never stored.** It is what is left after sleep and work. Sleep wins where the two overlap.
 - Lunch is part of work. It matters for `office`, and for `free` items as the two settings below say.
@@ -58,7 +59,7 @@ A day is a **working day** when the newest `day_change` covering it says `work`,
 `work` block and it is not a national holiday. A `day_change` of `work` on a day with no block (a Saturday) uses the
 hours of the nearest earlier day that has one.
 
-- **National holidays of Peru** are a data file in the repo, `data/holidays/PE.csv` (`date`, `name`), not a table: the
+- **National holidays of Peru** are a data file in the repo, `src/brain/data/holidays/PE.csv` (`date`, `name`), not a table: the
   same for everyone and public. The user overrides one with a `day_change` of `work`.
 - Each year's rows are added before the year starts and checked against the official gazette, El Peruano. R1 does not
   ship without the current and the next year. A year with no rows is reported to the owner, not silently treated as having no holidays.
@@ -69,12 +70,14 @@ hours of the nearest earlier day that has one.
 
 **Trip review.** When a trip is saved, the bot lists the open items with what will happen to each:
 
-- **Pausa:** `needs_home` is true. Not reminded from `first_day` to `last_day`.
-- **Sigue:** `needs_home` false or empty.
-- **Vence en el viaje:** `due` falls inside the trip. Listed apart, and keeps reminding unless the user pauses it.
+- **Pausa:** `needs_home` is true and, for an item with a `due`, the pause is confirmed for this trip. Not reminded from
+  `first_day` to `last_day`.
+- **Sigue:** the rest, also an item with `needs_home` true whose `due` is outside the trip and not confirmed.
+- **Vence en el viaje:** `due` falls inside the trip and the item is not paused. Listed apart, and keeps reminding.
 
-A tap moves an item between lists and is saved in `needs_home`, so the next trip proposes it. For an item due inside
-the trip the tap asks to confirm first. Pausing changes no date and closes nothing; reminders resume the day after
+A tap moves an item between lists and is saved in `needs_home`, so the next trip proposes it. For any item with a `due`
+the tap asks to confirm first, and the confirmation holds for that trip and that due day: another trip or a new due day
+asks again. Pausing changes no date and closes nothing; reminders resume the day after
 `last_day`. An item added during a trip follows its `needs_home`.
 
 The trip does not change the time zone. When the user says where they are, `accounts` handles it.
@@ -183,7 +186,7 @@ invented holiday rows.
 | V11 | the zone changes | the same wall-clock hours in the new zone |
 | V12 | a trip and an item with `needs_home` true | not allowed during it, allowed the day after |
 | V13 | a trip and an item with no record, due inside it | never paused without a confirmed tap |
-| V14 | an item paused on one trip | proposed as paused on the next |
+| V14 | an item with no `due` paused on one trip | proposed as paused on the next; one with a `due` asks again |
 | V15 | a year missing from the holiday file | reported |
 | V16 | user B's item | user A cannot set its moment |
 | V17 | a `free` item on a working day at 13:00, urgent and not | allowed, not allowed |

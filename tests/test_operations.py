@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, items, ledger, lists, states, views
+from brain import accounts, availability, items, ledger, lists, states, views
 from brain.db.session import as_user, connect
 from conftest import PASSWORDS, USER_A, USER_B
 from seed import AT, row_id
@@ -16,6 +16,7 @@ ITEM, OTHER = row_id(USER_A, "item"), row_id(USER_A, "other item")
 PERSON, CATEGORY = row_id(USER_A, "person"), row_id(USER_A, "category")
 COMPLETION = row_id(USER_A, "completion")
 ENTRY = row_id(USER_A, "ledger_entry")
+TRIP = row_id(USER_A, "trip")
 NAIVE = datetime(2026, 1, 1)
 
 
@@ -63,6 +64,19 @@ INSIDE = {
     "ledger.undo_drop_in": lambda c: ledger.undo_drop_in(c, USER_A, ITEM, AT),
     "views.get_in": lambda c: views.get_in(c, USER_A, ITEM),
     "views.listing_in": lambda c: views.listing_in(c, USER_A, AT),
+    "availability.set_blocks_in": lambda c: availability.set_blocks_in(c, USER_A, AT, "work", []),
+    "availability.seed_week_in": lambda c: availability.seed_week_in(c, USER_A, AT),
+    "availability.add_day_in": lambda c: availability.add_day_in(c, USER_A, AT, "off", AT.date()),
+    "availability.remove_day_in": lambda c: availability.remove_day_in(c, USER_A, AT, ITEM),
+    "availability.add_trip_in": lambda c: availability.add_trip_in(c, USER_A, AT, AT.date(), AT.date()),
+    "availability.edit_trip_in": lambda c: availability.edit_trip_in(c, USER_A, AT, TRIP, AT.date(), AT.date()),
+    "availability.remove_trip_in": lambda c: availability.remove_trip_in(c, USER_A, AT, TRIP),
+    "availability.set_moment_in": lambda c: availability.set_moment_in(c, USER_A, AT, ITEM, None),
+    "availability.set_needs_home_in": lambda c: availability.set_needs_home_in(c, USER_A, AT, ITEM, True),
+    "availability.item_rules_in": lambda c: availability.item_rules_in(c, USER_A, ITEM),
+    "availability.week_in": lambda c: availability.week_in(c, USER_A, AT, {}),
+    "availability.review_in": lambda c: availability.review_in(c, USER_A, AT, TRIP),
+    "availability.load_calendar_in": lambda c: availability.load_calendar_in(c, USER_A, AT, {}),
 }
 
 
@@ -92,8 +106,19 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: ledger.drop(c, USER_A, ITEM, "k1", NAIVE),
         lambda c: ledger.undo_done(c, USER_A, ITEM, COMPLETION, NAIVE),
         lambda c: ledger.undo_drop(c, USER_A, ITEM, NAIVE),
+        lambda c: availability.set_blocks(c, USER_A, NAIVE, "work", []),
+        lambda c: availability.add_day(c, USER_A, NAIVE, "off", AT.date()),
+        lambda c: availability.remove_day(c, USER_A, NAIVE, ITEM),
+        lambda c: availability.add_trip(c, USER_A, NAIVE, AT.date(), AT.date()),
+        lambda c: availability.edit_trip(c, USER_A, NAIVE, TRIP, AT.date(), AT.date()),
+        lambda c: availability.remove_trip(c, USER_A, NAIVE, TRIP),
+        lambda c: availability.set_moment(c, USER_A, NAIVE, ITEM, None),
+        lambda c: availability.set_needs_home(c, USER_A, NAIVE, ITEM, True),
+        lambda c: availability.week(c, USER_A, NAIVE, {}),
+        lambda c: availability.review(c, USER_A, NAIVE, TRIP),
+        lambda c: availability.load_calendar(c, USER_A, NAIVE, {}),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):
@@ -118,8 +143,11 @@ UNSTORABLE = ["SECRET\0", "SECRET\ud83d", "SECRET" * 2000]
         lambda c, text: states.set_note(c, USER_A, COMPLETION, text),
         lambda c, text: ledger.done(c, USER_A, ITEM, text, AT),
         lambda c, text: ledger.drop(c, USER_A, ITEM, text, AT),
+        lambda c, text: availability.add_day(c, USER_A, AT, "off", AT.date(), note=text),
+        lambda c, text: availability.add_trip(c, USER_A, AT, AT.date(), AT.date(), text),
+        lambda c, text: availability.edit_trip(c, USER_A, AT, TRIP, AT.date(), AT.date(), text),
     ],
-    ids=["name", "word", "detail", "title", "note", "source text", "source key", "request key", "completion note", "money done", "money drop"],
+    ids=["name", "word", "detail", "title", "note", "source text", "source key", "request key", "completion note", "money done", "money drop", "day note", "trip name", "edited trip name"],
 )
 def test_a_text_that_cannot_be_stored_is_refused_without_quoting_it(conn, call, text):
     with pytest.raises(ValueError) as raised:

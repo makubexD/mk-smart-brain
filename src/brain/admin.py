@@ -6,7 +6,7 @@ import uuid
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
-from brain import lists
+from brain import availability, lists
 from brain.config import ConfigError, load
 from brain.db.migrate import migrate
 from brain.db.roles import create_roles, prepare_database
@@ -15,7 +15,7 @@ from brain.db.session import as_user, connect
 _LOGIN_ROLES = ("owner", "app", "ticker", "backup")
 
 # Each is called as `seed(conn, user_id, at)`, inside the transaction that creates a user.
-NEW_USER_SEEDS = [lists.seed_categories_in]
+NEW_USER_SEEDS = [lists.seed_categories_in, availability.seed_week_in]
 
 
 class AdminError(Exception):

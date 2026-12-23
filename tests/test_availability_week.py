@@ -1,0 +1,153 @@
+"""The week's blocks, the preset and the two settings (spec-availability.md section 2)."""
+
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as StillWaiting
+from datetime import UTC, time
+
+import psycopg
+import pytest
+
+from brain import availability, settings
+from brain.db.session import as_user
+from brain.schedule import PRESET, Block
+from conftest import USER_A, USER_B, connect
+from seed import AT, SEEDS
+
+EVERY_DAY = (1, 2, 3, 4, 5, 6, 7)
+
+
+@pytest.fixture
+def database(fresh_database):
+    """Users A and B, with no blocks."""
+    with psycopg.connect(fresh_database) as admin:
+        SEEDS["app_user"](admin, USER_A)
+        SEEDS["app_user"](admin, USER_B)
+    return fresh_database
+
+
+@pytest.fixture
+def conn(database):
+    with connect(database, "app") as conn:
+        yield conn
+
+
+def block(kind, weekdays, starts, ends):
+    return Block(kind, weekdays, time(*starts), time(*ends))
+
+
+def stored(database, user_id=USER_A):
+    query = "SELECT kind, weekdays, starts, ends FROM week_block WHERE user_id = %s ORDER BY kind, weekdays"
+    with psycopg.connect(database) as admin:
+        return [Block(row[0], tuple(row[1]), row[2], row[3]) for row in admin.execute(query, [user_id])]
+
+
+def by_kind(blocks):
+    return sorted(blocks, key=lambda block: (block.kind, block.weekdays))
+
+
+def test_the_week_a_new_user_starts_with(conn, database):
+    with as_user(conn, USER_A):
+        availability.seed_week_in(conn, USER_A, AT)
+
+    assert stored(database) == by_kind(PRESET)
+    assert stored(database, USER_B) == []
+
+
+def test_blocks_of_one_kind_are_replaced(conn, database):
+    with as_user(conn, USER_A):
+        availability.seed_week_in(conn, USER_A, AT)
+    with as_user(conn, USER_B):
+        availability.seed_week_in(conn, USER_B, AT)
+    short_friday = [block("work", (4, 3, 2, 1), (9,), (18,)), block("work", (5,), (9,), (15,))]
+
+    availability.set_blocks(conn, USER_A, AT, "work", short_friday)
+
+    kept = [block for block in PRESET if block.kind != "work"]
+    assert stored(database) == by_kind([*kept, block("work", (1, 2, 3, 4), (9,), (18,)), short_friday[1]])
+    assert stored(database, USER_B) == by_kind(PRESET)
+
+
+def test_an_empty_list_removes_the_kind(conn, database):
+    with as_user(conn, USER_A):
+        availability.seed_week_in(conn, USER_A, AT)
+
+    availability.set_blocks(conn, USER_A, AT, "lunch", [])
+
+    assert stored(database) == by_kind(block for block in PRESET if block.kind != "lunch")
+
+
+def test_blocks_given_one_at_a_time_are_saved(conn: psycopg.Connection, database: str) -> None:
+    work = block("work", (1,), (8,), (12,))
+
+    availability.set_blocks(conn, USER_A, AT, "work", iter([work]))
+
+    assert stored(database) == [work]
+
+
+@pytest.mark.parametrize(
+    "kind, blocks",
+    [
+        ("gym", []),
+        ("work", [block("lunch", (1,), (13,), (14,))]),
+        ("work", [block("work", (), (9,), (18,))]),
+        ("work", [block("work", (0,), (9,), (18,))]),
+        ("work", [block("work", (8,), (9,), (18,))]),
+        ("work", [block("work", (True,), (9,), (18,))]),
+        ("work", [block("work", (1, 1), (9,), (18,))]),
+        ("work", [block("work", (1, 2), (9,), (18,)), block("work", (2,), (19,), (20,))]),
+        ("work", [block("work", (1,), (9,), (9,))]),
+        ("work", [block("work", (1,), (9, 0, 30), (18,))]),
+        ("work", [block("work", (1,), (9,), (18, 0, 0, 1))]),
+        ("work", [Block("work", (1,), time(9, tzinfo=UTC), time(18))]),
+        # Tuesday: asleep until 12:00 by Monday's night, and from 12:00 by its own.
+        ("sleep", [block("sleep", (1,), (22,), (12,)), block("sleep", (2,), (12,), (6,))]),
+        # Monday: the same, after the night of Sunday.
+        ("sleep", [block("sleep", (7,), (22,), (12,)), block("sleep", (1,), (12,), (6,))]),
+    ],
+)
+def test_refused_blocks_write_nothing(conn, database, kind, blocks):
+    with as_user(conn, USER_A):
+        availability.seed_week_in(conn, USER_A, AT)
+
+    with pytest.raises(ValueError):
+        availability.set_blocks(conn, USER_A, AT, kind, blocks)
+
+    assert stored(database) == by_kind(PRESET)
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        [block("sleep", (1,), (22,), (12,)), block("sleep", (2,), (12, 1), (6,))],
+        [block("sleep", EVERY_DAY, (8,), (7, 59))],
+        [block("sleep", EVERY_DAY, (0,), (23, 59))],
+    ],
+)
+def test_sleep_that_leaves_a_minute_awake_is_accepted(conn, database, blocks):
+    availability.set_blocks(conn, USER_A, AT, "sleep", blocks)
+
+    assert stored(database) == by_kind(blocks)
+
+
+def test_two_changes_at_once_leave_one_whole_set(database):
+    first = [block("work", (1,), (8,), (12,))]
+    second = [block("work", (2,), (9,), (13,))]
+
+    with connect(database, "app") as one, connect(database, "app") as other, ThreadPoolExecutor(1) as pool:
+        with as_user(one, USER_A):
+            availability.set_blocks_in(one, USER_A, AT, "work", first)
+            waiting = pool.submit(availability.set_blocks, other, USER_A, AT, "work", second)
+            with pytest.raises(StillWaiting):
+                waiting.result(timeout=0.5)
+        waiting.result(timeout=10)
+
+    assert stored(database) == second
+
+
+@pytest.mark.parametrize("key, default", [("lunch_is_personal", False), ("urgent_at_lunch", True)])
+def test_the_settings_and_their_defaults(conn, key, default):
+    assert settings.registry.get(conn, USER_A, key) is default
+
+    settings.registry.set_value(conn, USER_A, key, not default, AT)
+
+    assert settings.registry.get(conn, USER_A, key) is not default
