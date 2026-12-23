@@ -1,7 +1,7 @@
 """When an open item reminds next (spec-follow-up.md sections 3, 4 and 6). No database, no file and no clock."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 
 from brain.repeats import Repeat, is_users_turn, next_turn_start
@@ -77,6 +77,21 @@ def next_fire(facts: Facts, calendar: Calendar, settings: Settings, now: datetim
     if is_silent(facts):
         return None
     return _Pacing(facts, calendar, settings, now).next()
+
+
+def next_after(
+    facts: Facts, calendar: Calendar, settings: Settings, now: datetime, scheduled_for: datetime, kind: str
+) -> datetime | None:
+    """The next instant once `scheduled_for` has its attempt: the earlier of the message being delivered and not."""
+    # An instant still to come counts as fired then, so that the pace moves past it.
+    fired_at = max(now, scheduled_for)
+    found = []
+    for delivered_at in (fired_at, None):
+        attempts = (*facts.attempts, Attempt(scheduled_for, fired_at, kind, delivered_at))
+        fire = next_fire(replace(facts, attempts=attempts), calendar, settings, now)
+        if fire:
+            found.append(fire.at)
+    return min(found, default=None)
 
 
 def is_silent(facts: Facts) -> bool:

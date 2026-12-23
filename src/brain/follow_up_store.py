@@ -171,16 +171,36 @@ def _write(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_ids:
     if not item_ids:
         return
     calendar = calendar_in(conn, user_id, at)
-    rules = pacing.Settings(**{key: settings.registry.value(conn, user_id, key) for key in _PACING_KEYS})
+    rules = rules_in(conn, user_id)
     for item_id in item_ids:
         facts = facts_in(conn, user_id, item_id)
         fire = pacing.next_fire(facts, calendar, rules, at)
         if not fire and not pacing.is_silent(facts):
             log.warning("no instant is allowed, user_id=%s item_id=%s", user_id, item_id)
-        conn.execute(
-            "UPDATE follow_up SET next_fire_at = %s WHERE user_id = %s AND item_id = %s",
-            [fire.at if fire else None, user_id, item_id],
-        )
+        next_at = fire.at if fire else None
+        if fire and _was_attempted(conn, user_id, item_id, fire.at):
+            next_at = pacing.next_after(facts, calendar, rules, at, fire.at, fire.kind)
+        set_next_fire(conn, user_id, item_id, next_at)
+
+
+def set_next_fire(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime | None) -> None:
+    """The one column `ticker` may write. The caller holds the row's lock."""
+    conn.execute(
+        "UPDATE follow_up SET next_fire_at = %s WHERE user_id = %s AND item_id = %s", [at, user_id, item_id]
+    )
+
+
+def rules_in(conn: psycopg.Connection, user_id: uuid.UUID) -> pacing.Settings:
+    """The user's settings of the pacing rules."""
+    return pacing.Settings(**{key: settings.registry.value(conn, user_id, key) for key in _PACING_KEYS})
+
+
+def _was_attempted(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, scheduled_for: datetime) -> bool:
+    query = (
+        "SELECT 1 FROM follow_up_attempt AS a JOIN follow_up AS f ON f.user_id = a.user_id AND f.id = a.follow_up_id"
+        " WHERE f.user_id = %s AND f.item_id = %s AND a.scheduled_for = %s"
+    )
+    return conn.execute(query, [user_id, item_id, scheduled_for]).fetchone() is not None
 
 
 def facts_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> pacing.Facts:
