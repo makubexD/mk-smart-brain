@@ -21,6 +21,7 @@ export (`operations`), sleep, work and holidays (`availability`).
 | | `display_name` | set at creation, editable |
 | | `timezone` | IANA name, default `America/Lima` |
 | | `status` | `active` or `disabled` |
+| | `is_owner` | set by `create-owner`; at most one user; `app` cannot change it. Owner-only screens check it |
 | | `created_at` | |
 | `user_identity` | `user_id` | the owner of the identity |
 | | `channel` | `telegram` or `whatsapp` (both from the start) |

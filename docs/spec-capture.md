@@ -91,6 +91,7 @@ The words before a date give its role (`spec-items.md` section 3):
 | «guardé 500 de X», when a `held` item for X and that currency is open | a new `principal` on it, after a tap |
 | «hoy no trabajo», «vacaciones del 3 al 7» | a day off; a range is confirmed first |
 | «ahora trabajo de 8 a 5» | the new week is shown and confirmed |
+| «estoy en Madrid» | the new time zone is shown and confirmed (`spec-accounts.md` section 9) |
 | «viajo el 31» | the item is created and the reply offers «Guardar viaje», which asks the return day |
 
 A question that matches no one known says so and stores nothing.
@@ -133,6 +134,7 @@ Each row lists every part; any other part fails the test.
 | P22 | a rule that raises | an item with the whole line, no parts |
 | P23 | ordenar en la mañana | no date |
 | P24 | llamar a Ana a las 8, sent at 12:00 | `at` today 20:00 |
+| P25 | estoy en Madrid | zone `Europe/Madrid` proposed; nothing changes before the tap |
 
 P1 to P17 follow the roadmap's examples in order.
 
