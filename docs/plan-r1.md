@@ -31,7 +31,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 
 | Phase | Plan file | Spec | Acceptance |
 |---|---|---|---|
-| 1 Foundation and accounts | `plan-r1-foundation.md` | `spec-accounts.md` | accounts A1-A7, A11-A13, A15-A17; operations B4, B12 |
+| 1 Foundation and accounts (done 2026-12-22) | `plan-r1-foundation.md` | `spec-accounts.md` | accounts A1-A7, A11-A13, A15-A17; operations B4, B12 |
 | 2 Items | `plan-r1-items.md` | `spec-items.md` | items B1-B6 (one-off), B8-B16, B18 |
 | 3 Ledger | `plan-r1-ledger.md` | `spec-ledger.md` | M1-M15, M17-M22 |
 | 4 Availability | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
@@ -82,3 +82,14 @@ integration needs.
 
 Each phase is one branch, `feat/r1-<phase>`, and one pull request. The work is done on Claude only (owner,
 2026-12-22), so every step is `[inline: worker unavailable]`.
+- Phase 2, from the phase 1 reviews: a public operation opens the transaction (`as_user`) and does its work in an inner
+  function that takes the open connection, so operations can be combined (`Registry.get` and `value` already do this).
+  `set_value`, `reset`, `set_timezone` and `set_display_name` need that split before a subscriber or seed calls them.
+  A catalog test beside `check_row_security` requires `user_id` in every key between per-user tables, because foreign
+  key checks bypass row security.
+- Phase 5: `Registry.value` refuses a transaction not set to that user; choose there how `ticker` reads many users.
+- Before the first long-running process (phase 5): `config.toml` holds all five DSNs. Give each process its own file, so
+  `superuser_dsn` and `owner_dsn` never reach `bot`, `ticker`, `sender` or `jobs`.
+- Phase 9, left open by the phase 1 re-review: `create_roles` checks what the five roles are members of, not who is a
+  member of them (nor `ADMIN OPTION`); `setup-database` compares database names, not host and port; no `enable` command
+  undoes `disable`.
