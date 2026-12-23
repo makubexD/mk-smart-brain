@@ -402,3 +402,36 @@ def test_a_null_value_of_a_reversal_prints_no_row(app, admin, name):
 
     assert not error.diag.message_detail
     assert entries(admin, ITEM) == 1
+
+
+def test_a_reversal_waits_for_a_payment_and_cannot_overdraw(seeded_database, app, admin):
+    money(app)
+    principal = record(app)
+
+    _, other = at_once(
+        seeded_database, app, admin, lambda c: record(c, "repayment", "300"), lambda c: reverse(c, principal)
+    )
+
+    with pytest.raises(psycopg.Error) as error:
+        other.result(timeout=10)
+    assert error.value.sqlstate == "LG001"
+    assert left(admin) == (200, False)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"occurred_on": "infinity"},
+        {"occurred_on": "-infinity"},
+        {"occurred_on": date(9999, 1, 1)},
+        {"at": "infinity"},
+        {"at": "20000-01-01 00:00Z"},
+    ],
+    ids=str,
+)
+@pytest.mark.parametrize("write", ["record", "reverse"])
+def test_a_day_or_instant_python_cannot_read_is_refused(app, write, values):
+    if write == "record":
+        refused("22023", record, app, item_id=ITEM, **values)
+    else:
+        refused("22023", reverse, app, SEEDED, **values)

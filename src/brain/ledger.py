@@ -130,6 +130,8 @@ def record_in(conn, user_id, item_id, at, entry_type, amount, request_key, curre
     """With no currency, the record's. `occurred_on` is the user's day of `at`, or an earlier one."""
     require_aware(at)
     _check_key(request_key)
+    if not isinstance(entry_type, str):
+        raise ValueError("the entry type is a word")
     _check_amount(amount)
     if currency is not None:
         _check_currency(currency)
@@ -243,6 +245,9 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None):
         elif not due or (balance == "forgive" and direction == "held"):
             raise ValueError("there is no balance to treat that way")
         if balance == "forgive":
+            # Refused now, or a retry of this drop would be taken for a `done`.
+            if _completion_by_key(conn, user_id, request_key):
+                raise ValueError("the request key was used for something else")
             today = _today(conn, user_id, at)
             recorded = _record(conn, user_id, item_id, at, "write_off", left, key, currency, today)
             if recorded.completion_id:
@@ -347,7 +352,8 @@ def balance_in(conn, user_id, item_id):
     if not row:
         raise ValueError("the item has no money")
     total = row[4]
-    return Balance(*row, None if total is None else total - row[2])
+    # An advance paid above its total has nothing left to pay.
+    return Balance(*row, None if total is None else max(total - row[2], Decimal(0)))
 
 
 def totals(conn, user_id, person_id=None, project_id=None):

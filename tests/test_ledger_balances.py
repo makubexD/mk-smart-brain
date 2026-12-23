@@ -175,3 +175,11 @@ def test_the_shape_of_the_examples(conn, empty, direction, currency, amount, det
     view = views.get(conn, USER_A, item_id)
     assert view.item.note == detail.get("note")
     assert (view.project and view.project.name) == detail.get("project")
+
+
+def test_an_advance_paid_above_its_total_has_nothing_left(conn, empty):
+    item_id = money(conn, "advance", 1200, total=1000)
+
+    balance = ledger.balance(conn, USER_A, item_id)
+
+    assert (balance.outstanding, balance.left_to_pay) == (1200, 0)

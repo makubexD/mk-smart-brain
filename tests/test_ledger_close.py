@@ -1,11 +1,14 @@
 """Done, drop and undo on items with money (spec-ledger.md section 4)."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 
 import psycopg
 import pytest
 
 from brain import accounts, items, ledger, states, views
+from brain.db.session import as_user
 from brain.errors import HasBalance, HeldOpen, NotFound
 from conftest import USER_A, USER_B, connect
 from seed import row_id
@@ -355,3 +358,70 @@ def test_states_cannot_undo_a_completion_whose_entry_is_live(conn):
 
     with pytest.raises(ValueError):
         states.undo_done(conn, USER_A, item_id, paid.completion_id, LATER)
+
+
+def test_a_later_undo_of_a_drop_leaves_an_earlier_forgiving_alone(conn, admin):
+    item_id = money(conn)
+    ledger.done(conn, USER_A, item_id, "k1", AT, rest="forgive")
+    ledger.record(conn, USER_A, item_id, LATER, "adjustment_up", 50, "more")
+    ledger.drop(conn, USER_A, item_id, "k2", LATER, balance="keep")
+
+    assert ledger.undo_drop(conn, USER_A, item_id, LATER) is True
+
+    assert (state(conn, item_id), left(admin, item_id)) == ("open", 50)
+
+
+def test_a_forgiving_drop_with_a_dones_key_is_refused_the_first_time(conn, admin):
+    item_id = money(conn, amount=None)
+    done = ledger.done(conn, USER_A, item_id, "k1", AT)
+    ledger.undo_done(conn, USER_A, item_id, done.completion_id, AT)
+    ledger.record(conn, USER_A, item_id, AT, "principal", 100, "late")
+
+    with pytest.raises(ValueError):
+        ledger.drop(conn, USER_A, item_id, "k1", AT, balance="forgive")
+
+    assert (state(conn, item_id), left(admin, item_id)) == ("open", 100)
+
+
+def at_once(seeded_database, conn, admin, first_call, second_call):
+    """`second_call` starts while the first transaction holds the item, and must wait for it."""
+    waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted"
+    with connect(seeded_database, "app") as second, ThreadPoolExecutor() as pool:
+        with as_user(conn, USER_A):
+            first = first_call(conn)
+            other = pool.submit(second_call, second)
+            deadline = time.monotonic() + 10
+            while not admin.execute(waiting).fetchone()[0]:
+                assert time.monotonic() < deadline and not other.done(), "the second did not wait"
+                time.sleep(0.01)
+        return first, other.result(timeout=10)
+
+
+def test_done_with_the_rest_twice_at_once_is_one_payment(seeded_database, conn, admin):
+    item_id = money(conn)
+
+    first, other = at_once(
+        seeded_database,
+        conn,
+        admin,
+        lambda c: ledger.done_in(c, USER_A, item_id, "k1", AT, rest="paid"),
+        lambda c: ledger.done(c, USER_A, item_id, "k1", AT, rest="paid"),
+    )
+
+    assert other == states.Done(first.completion_id, False)
+    assert types(conn, item_id)[1:] == ["repayment"]
+
+
+def test_done_waits_for_a_payment_and_records_what_is_left(seeded_database, conn, admin):
+    item_id = money(conn)
+
+    _, done = at_once(
+        seeded_database,
+        conn,
+        admin,
+        lambda c: ledger.record_in(c, USER_A, item_id, AT, "repayment", 100, "part"),
+        lambda c: ledger.done(c, USER_A, item_id, "k1", LATER, rest="paid"),
+    )
+
+    assert done.new and left(admin, item_id) == 0
+    assert [e.amount for e in ledger.history(conn, USER_A, item_id)][1:] == [100, 400]

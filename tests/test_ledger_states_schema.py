@@ -214,3 +214,11 @@ def test_repeatable_read_is_refused(app, call):
     app.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
     with app.transaction():
         refused("LG005", call, app)
+
+
+def test_reopening_without_an_instant_is_refused(seeded_database):
+    with connect(seeded_database, "app") as conn:
+        conn.execute("SELECT set_config('app.user_id', %s, false)", [str(USER_A)])
+
+        with pytest.raises(psycopg.errors.NullValueNotAllowed):
+            conn.execute("SELECT reopen_item(%s, NULL, NULL)", [row_id(USER_A, "item")])

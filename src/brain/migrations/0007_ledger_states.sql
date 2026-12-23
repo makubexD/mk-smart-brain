@@ -89,6 +89,9 @@ DECLARE
     closed_as text := 'dropped';
 BEGIN
     PERFORM public.require_read_committed();
+    IF reopen_item.at IS NULL THEN
+        RAISE null_value_not_allowed USING MESSAGE = 'reopening needs an instant';
+    END IF;
     SELECT * INTO found_item FROM public.item AS i WHERE i.id = reopen_item.item_id FOR UPDATE;
     IF NOT FOUND THEN
         RETURN false;

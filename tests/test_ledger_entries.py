@@ -230,3 +230,11 @@ def test_a_refused_currency_fix_writes_nothing(conn, admin):
 
     assert error.value.item_id == soles
     assert everything(admin, dollars) == before
+
+
+@pytest.mark.parametrize("entry_type", [None, 1], ids=str)
+def test_an_entry_type_is_a_word(conn, admin, entry_type):
+    with pytest.raises(ValueError):
+        ledger.record(conn, USER_A, SEEDED, AT, entry_type, 1, "k1")
+
+    assert len(everything(admin, SEEDED)[0]) == 1

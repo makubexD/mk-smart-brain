@@ -34,6 +34,13 @@ BEGIN
     THEN
         RAISE null_value_not_allowed USING MESSAGE = 'an entry needs every value';
     END IF;
+    -- A value Python cannot read would break the history for good: entries are never changed.
+    IF record_entry.at NOT BETWEEN TIMESTAMPTZ '0001-01-02 00:00Z' AND TIMESTAMPTZ '9999-12-30 00:00Z'
+        -- A day ahead of UTC is today in zones east of it.
+        OR record_entry.occurred_on NOT BETWEEN DATE '0001-01-01' AND (record_entry.at AT TIME ZONE 'UTC')::date + 1
+    THEN
+        RAISE invalid_parameter_value USING MESSAGE = 'not a valid day or instant';
+    END IF;
 
     SELECT * INTO earlier FROM public.ledger_entry AS e WHERE e.request_key = record_entry.request_key;
     IF FOUND THEN
@@ -127,6 +134,13 @@ BEGIN
         OR reverse_entry.at IS NULL
     THEN
         RAISE null_value_not_allowed USING MESSAGE = 'a reversal needs every value';
+    END IF;
+    -- A value Python cannot read would break the history for good: entries are never changed.
+    IF reverse_entry.at NOT BETWEEN TIMESTAMPTZ '0001-01-02 00:00Z' AND TIMESTAMPTZ '9999-12-30 00:00Z'
+        -- A day ahead of UTC is today in zones east of it.
+        OR reverse_entry.occurred_on NOT BETWEEN DATE '0001-01-01' AND (reverse_entry.at AT TIME ZONE 'UTC')::date + 1
+    THEN
+        RAISE invalid_parameter_value USING MESSAGE = 'not a valid day or instant';
     END IF;
 
     SELECT * INTO earlier FROM public.ledger_entry AS e WHERE e.request_key = reverse_entry.request_key;
