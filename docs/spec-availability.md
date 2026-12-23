@@ -58,7 +58,7 @@ A day is a **working day** when the newest `day_change` covering it says `work`,
 `work` block and it is not a national holiday. A `day_change` of `work` on a day with no block (a Saturday) uses the
 hours of the nearest earlier day that has one.
 
-- **National holidays of Peru** are a data file in the repo, `data/holidays/PE.csv` (`date`, `name`), not a table: the
+- **National holidays of Peru** are a data file in the repo, `src/brain/data/holidays/PE.csv` (`date`, `name`), not a table: the
   same for everyone and public. The user overrides one with a `day_change` of `work`.
 - Each year's rows are added before the year starts and checked against the official gazette, El Peruano. R1 does not
   ship without the current and the next year. A year with no rows is reported to the owner, not silently treated as having no holidays.
