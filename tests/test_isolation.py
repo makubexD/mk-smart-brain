@@ -173,7 +173,7 @@ def test_a_user_cannot_touch_another_users_rows(seeded_database):
                 update = statement("UPDATE {table} SET {column} = {column} WHERE {user} = %s", name, column)
                 if may(conn, table, column, "UPDATE"):
                     assert conn.execute(update, [USER_A]).rowcount == 0, f"{name}.{column}"
-                    assert conn.execute(update, [USER_B]).rowcount == 1, f"{name}.{column}"  # control
+                    assert conn.execute(update, [USER_B]).rowcount >= 1, f"{name}.{column}"  # control
                 else:
                     denied(conn, update, [USER_A], "permission denied")
 

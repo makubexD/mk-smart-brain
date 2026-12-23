@@ -1,6 +1,7 @@
 """One function per table that writes a row for a user, as superuser. A new table adds its own here."""
 
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, date, datetime
 
 AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -20,11 +21,80 @@ def _user_setting(conn, user_id):
     conn.execute("INSERT INTO user_setting (user_id, key, value) VALUES (%s, 'test', '1')", [user_id])
 
 
+def row_id(user_id, name):
+    """The id of a user's seeded row: fixed, and different for each user."""
+    return uuid.uuid5(user_id, name)
+
+
+def _category(conn, user_id):
+    conn.execute(
+        "INSERT INTO category (id, user_id, name) VALUES (%s, %s, 'Casa')", [row_id(user_id, "category"), user_id]
+    )
+
+
+def _project(conn, user_id):
+    conn.execute(
+        "INSERT INTO project (id, user_id, name) VALUES (%s, %s, 'Obra')", [row_id(user_id, "project"), user_id]
+    )
+
+
+def _person(conn, user_id):
+    conn.execute("INSERT INTO person (id, user_id, name) VALUES (%s, %s, 'Ana')", [row_id(user_id, "person"), user_id])
+
+
+def _item(conn, user_id):
+    # Two, for the link between them.
+    for name in ("item", "other item"):
+        conn.execute(
+            "INSERT INTO item (id, user_id, title, category_id, created_at, updated_at)"
+            " VALUES (%s, %s, 'Pagar', %s, %s, %s)",
+            [row_id(user_id, name), user_id, row_id(user_id, "category"), AT, AT],
+        )
+
+
+def _item_date(conn, user_id):
+    conn.execute(
+        "INSERT INTO item_date (id, user_id, item_id, role, first_day, last_day) VALUES (%s, %s, %s, 'due', %s, %s)",
+        [row_id(user_id, "item_date"), user_id, row_id(user_id, "item"), date(2026, 1, 2), date(2026, 1, 2)],
+    )
+
+
+def _item_person(conn, user_id):
+    conn.execute(
+        "INSERT INTO item_person (id, user_id, item_id, person_id, role) VALUES (%s, %s, %s, %s, 'with')",
+        [row_id(user_id, "item_person"), user_id, row_id(user_id, "item"), row_id(user_id, "person")],
+    )
+
+
+def _item_link(conn, user_id):
+    item_a, item_b = sorted([row_id(user_id, "item"), row_id(user_id, "other item")])
+    conn.execute(
+        "INSERT INTO item_link (id, user_id, item_a, item_b) VALUES (%s, %s, %s, %s)",
+        [row_id(user_id, "item_link"), user_id, item_a, item_b],
+    )
+
+
+def _completion(conn, user_id):
+    conn.execute(
+        "INSERT INTO completion (id, user_id, item_id, done_on, request_key, recorded_at)"
+        " VALUES (%s, %s, %s, %s, 'test', %s)",
+        [row_id(user_id, "completion"), user_id, row_id(user_id, "item"), date(2026, 1, 1), AT],
+    )
+
+
 # In dependency order.
 SEEDS = {
     "app_user": _app_user,
     "user_identity": _user_identity,
     "user_setting": _user_setting,
+    "category": _category,
+    "project": _project,
+    "person": _person,
+    "item": _item,
+    "item_date": _item_date,
+    "item_person": _item_person,
+    "item_link": _item_link,
+    "completion": _completion,
 }
 
 
