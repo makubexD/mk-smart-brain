@@ -85,22 +85,32 @@ class Registry:
             return setting.default
 
     def set_value(self, conn, user_id, key, value, at):
+        with as_user(conn, user_id):
+            self.set_value_in(conn, user_id, key, value, at)
+
+    def set_value_in(self, conn, user_id, key, value, at):
+        """Like `set_value`, inside a transaction already set to the user."""
         setting = self._settings[key]
         _check(setting, value)
         stored = value.strftime("%H:%M") if setting.kind == "time" else value
-        with as_user(conn, user_id):
-            conn.execute(
-                "INSERT INTO user_setting (user_id, key, value) VALUES (%s, %s, %s)"
-                " ON CONFLICT (user_id, key) DO UPDATE SET value = EXCLUDED.value",
-                [user_id, key, Jsonb(stored)],
-            )
-            self._notify(conn, user_id, key, at)
+        require_user(conn, user_id)
+        conn.execute(
+            "INSERT INTO user_setting (user_id, key, value) VALUES (%s, %s, %s)"
+            " ON CONFLICT (user_id, key) DO UPDATE SET value = EXCLUDED.value",
+            [user_id, key, Jsonb(stored)],
+        )
+        self._notify(conn, user_id, key, at)
 
     def reset(self, conn, user_id, key, at):
-        self._settings[key]
         with as_user(conn, user_id):
-            conn.execute("DELETE FROM user_setting WHERE user_id = %s AND key = %s", [user_id, key])
-            self._notify(conn, user_id, key, at)
+            self.reset_in(conn, user_id, key, at)
+
+    def reset_in(self, conn, user_id, key, at):
+        """Like `reset`, inside a transaction already set to the user."""
+        self._settings[key]
+        require_user(conn, user_id)
+        conn.execute("DELETE FROM user_setting WHERE user_id = %s AND key = %s", [user_id, key])
+        self._notify(conn, user_id, key, at)
 
     def _notify(self, conn, user_id, key, at):
         for callback in self._subscribers.get(key, []):
