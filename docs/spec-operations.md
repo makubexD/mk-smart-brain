@@ -75,7 +75,7 @@ the live one's updates, and a second ticker and sender would send old reminders.
 ## 5. Knowing it stopped
 
 Telegram cannot report that Telegram failed, and a machine that is off reports nothing. So something outside the
-machine has to notice (O1). Proposed: healthchecks.io, which mails the owner when pings stop or one says it failed.
+machine has to notice: healthchecks.io (O1), which mails the owner when pings stop or one says it failed.
 A ping is a request to a secret address with no body: no user data leaves.
 
 | Check | Fails when |
@@ -189,11 +189,11 @@ The automated restore uses a test key. It does not prove the owner's key works: 
 - **Ask first:** a new outside service, anything more in a ping, a new destination for backups.
 - **Never:** send an unencrypted dump off the machine; keep the private key on it; put a secret in the repository.
 
-## 9. Decisions (open)
+## 9. Decisions
 
 | # | Question | Options | Proposed |
 |---|---|---|---|
-| O1 | How do you learn that the app stopped? | A healthchecks.io ping, mail to you. B a second Telegram bot for alerts: silent when the machine is off. C only the notice when it comes back | A |
+| O1 | How do you learn that the app stopped? | A healthchecks.io ping, mail to you. B a second Telegram bot for alerts: silent when the machine is off. C only the notice when it comes back | **Decided:** A |
 | O2 | Where do backups go, and where is the private key? | A Google Drive; key in your password manager and on paper. B another disk or machine at home: lost with the house. C both | A |
 | O3 | How do you ask for an export? | A only on the server. B also `/exportar`, which sends the zip in the chat, never with locked items | B |
 | O4 | How often, and how long kept? | A every 6 hours; all for 7 days, then one a day up to 90. B nightly, 30 days | A |
