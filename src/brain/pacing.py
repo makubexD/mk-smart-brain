@@ -74,9 +74,21 @@ class Fire:
 
 def next_fire(facts: Facts, calendar: Calendar, settings: Settings, now: datetime) -> Fire | None:
     """The next message of the item, or None if nothing is to be sent."""
-    if facts.state != "open" or (facts.money in ("held", "advance") and not facts.dates):
+    if is_silent(facts):
         return None
     return _Pacing(facts, calendar, settings, now).next()
+
+
+def is_silent(facts: Facts) -> bool:
+    """Whether nothing is to be sent by design, whatever the calendar says."""
+    if facts.state != "open" or (facts.money in ("held", "advance") and not facts.dates):
+        return True
+    return _is_waiting(facts) and "due" not in facts.dates
+
+
+def _is_waiting(facts: Facts) -> bool:
+    since, done = facts.waits_since, facts.awaited_done_at
+    return bool(since) and (not done or done <= max(since, facts.done_at or since))
 
 
 def skipped(facts: Facts, calendar: Calendar, settings: Settings, scheduled_for: datetime, now: datetime) -> int:
@@ -94,11 +106,9 @@ class _Pacing:
 
     def next(self):
         begin, clock = self._start()
-        waiting = self._is_waiting()
+        waiting = _is_waiting(self.facts)
         if waiting:
-            due = self.facts.dates.get("due")
-            if not due:
-                return None
+            due = self.facts.dates["due"]
             # A deadline is not hidden by a wait.
             window = self._midnight(self._day_of(due) - timedelta(days=self.settings.due_lead_days))
             begin = max(begin, window)
@@ -224,13 +234,6 @@ class _Pacing:
         if self.facts.urgent or self.facts.pace_every or self.facts.turn_days:
             return created, None
         return self._midnight(self._local_day(created) + timedelta(days=self.settings.undated_every_days)), None
-
-    def _is_waiting(self):
-        since = self.facts.waits_since
-        if not since:
-            return False
-        done = self.facts.awaited_done_at
-        return not done or done <= max(since, self.facts.done_at or since)
 
     def _candidate(self, begin):
         """The earliest instant the pace allows, before the rules of moments and turns."""

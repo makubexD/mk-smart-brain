@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, availability, items, ledger, lists, states, views
+from brain import accounts, availability, follow_up_store, items, ledger, lists, states, views
 from brain.db.session import as_user, connect
 from conftest import PASSWORDS, USER_A, USER_B
 from seed import AT, row_id
@@ -39,6 +39,7 @@ INSIDE = {
     "lists.restore_in": lambda c: lists.restore_in(c, USER_A, "person", PERSON),
     "lists.edit_person_in": lambda c: lists.edit_person_in(c, USER_A, PERSON, note="x"),
     "items.create_in": lambda c: items.create_in(c, USER_A, AT, "x"),
+    "follow_up_store.recompute_in": lambda c: follow_up_store.recompute_in(c, USER_A, AT),
     "items.edit_in": lambda c: items.edit_in(c, USER_A, ITEM, AT, note="x"),
     "items.set_date_in": lambda c: items.set_date_in(c, USER_A, ITEM, AT, "due", None),
     "items.add_person_in": lambda c: items.add_person_in(c, USER_A, ITEM, AT, PERSON, "for"),

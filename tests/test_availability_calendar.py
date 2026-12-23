@@ -3,13 +3,13 @@
 import logging
 import uuid
 from collections.abc import Iterator, Mapping
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
 
-from brain import accounts, availability, items, settings
+from brain import accounts, availability, calendar_store, items, settings
 from brain.db.session import as_user
 from brain.errors import NeedsConfirmation
 from brain.schedule import PRESET, Block, Calendar, DayChange, ItemRules, Trip
@@ -48,9 +48,7 @@ def local(day: date, hour: int, minute: int = 0, zone: ZoneInfo = LIMA) -> datet
     return datetime.combine(day, time(hour, minute), zone)
 
 
-def load(
-    conn: psycopg.Connection, user_id: uuid.UUID = USER_A, holidays: Mapping[date, str] = HOLIDAYS
-) -> Calendar:
+def load(conn: psycopg.Connection, user_id: uuid.UUID = USER_A, holidays: Mapping[date, str] = HOLIDAYS) -> Calendar:
     return availability.load_calendar(conn, user_id, AT, holidays)
 
 
@@ -171,12 +169,28 @@ def test_v15_a_missing_year_is_logged(
 ) -> None:
     # The years are those of the user's day: in UTC it is already 2026.
     holidays = {date(year, 1, 1): "Invented" for year in years}
+    calendar_store.forget_missing_years()
 
-    with caplog.at_level(logging.WARNING, logger="brain.availability"):
+    with caplog.at_level(logging.WARNING, logger="brain.calendar_store"):
         load(conn, holidays=holidays)
+        load(conn, holidays=holidays)  # once per process
 
     assert [record.args for record in caplog.records] == [(year,) for year in missing]
     assert all(record.levelno == logging.WARNING for record in caplog.records)
+
+
+def test_what_ended_before_yesterday_is_not_loaded(conn: psycopg.Connection) -> None:
+    # The user's today is 31 December 2025.
+    today = date(2025, 12, 31)
+    yesterday, before = today - timedelta(days=1), today - timedelta(days=2)
+    for day in (before, yesterday):
+        availability.add_day(conn, USER_A, AT, "off", day)
+        availability.add_trip(conn, USER_A, AT, day, day)
+
+    calendar = load(conn)
+
+    assert [change.first_day for change in calendar.day_changes] == [yesterday]
+    assert [trip.first_day for trip in calendar.trips] == [yesterday]
 
 
 # A working Wednesday at work, at lunch, in the evening and in sleep, then a Saturday.
