@@ -160,6 +160,12 @@ def test_a_pass_on_the_day_escalation_begins_schedules_nothing_before_it():
     assert next_fire(item, CALENDAR, Settings(), march(4, 13)).at == march(4, 13)
 
 
+def test_an_answer_days_after_the_question_schedules_nothing_before_it():
+    item = facts(dates={"on": day(2)}, last_response_at=march(12, 19), attempts=(sent(march(9), "ask"),))
+
+    assert next_fire(item, CALENDAR, Settings(), march(12, 20)).at == march(12, 19)
+
+
 def test_n20_asks_on_day_8_is_not_urgent_after_and_keep_starts_over():
     item, fires = run(facts(dates={"on": day(2)}, on_ignore="escalate"), 40)
     asked = next(number for number, fire in enumerate(fires) if fire.kind == "ask")

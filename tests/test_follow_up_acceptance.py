@@ -301,6 +301,14 @@ def test_n20_keep_starts_the_escalation_over(conn, walk) -> None:
     assert walk(item_id, at(9, 20), at(12, 14)) == reminders(at(10), at(11), at(12, 13))
 
 
+def test_n20_keep_tapped_days_later_reminds_from_the_tap(conn, walk) -> None:
+    item_id = escalate_until_asked(conn, walk)
+
+    follow_up.keep(conn, USER_A, item_id, at(12, 19))
+
+    assert walk(item_id, at(12, 20), at(14, 9)) == reminders(at(12, 19), at(13), at(14, 9))
+
+
 def test_n21_a_daily_repeat_missed_one_day_then_done_closes_that_day(conn, database, walk) -> None:
     item_id = create(conn, on=2)
     follow_up.set_repeat(conn, USER_A, item_id, NOW, 1, "day")

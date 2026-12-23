@@ -251,6 +251,14 @@ class _Pacing:
         return self._midnight(self._local_day(created) + timedelta(days=self.settings.undated_every_days)), None
 
     def _candidate(self, begin):
+        """`_after_last`, but never earlier than an answer given since the last message: it would be called late."""
+        at = self._after_last(begin)
+        since = self.facts.last_response_at
+        if self.last and since and since > self.last.fired_at:
+            return max(at, since)
+        return at
+
+    def _after_last(self, begin):
         """The earliest instant the pace allows, before the rules of moments and turns."""
         paced = self._paced()
         if not self.facts.turn_days:
