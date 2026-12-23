@@ -37,6 +37,7 @@ Docker Compose, one application image, so the same files run on a VPS (roadmap Q
 `jobs` runs `pg_dump` (custom format) of the whole database as `backup`, locked items included, encrypts it with `age`
 and copies it off the machine with `rclone`.
 
+- Before encrypting, `pg_restore --list` must read the dump, or the run fails.
 - **Nothing unencrypted leaves the machine** or stays on disk after the run.
 - The machine holds only the `age` **public** key, so it can write backups and cannot read them. The private key is
   kept elsewhere (O2). Without it the backups cannot be read by anyone.
@@ -59,15 +60,17 @@ One command, on an empty PostgreSQL 17, with the private key supplied for that r
 4. Check: the role rules of `accounts` A5, forced row security on every table, and row counts.
 
 What happened after the backup is lost: items done since then are open again, and some messages may be sent twice.
-When the app starts, the owner is told:
+The command only restores and checks: it starts no process. After a real recovery it leaves a mark that makes `bot`
+tell the owner, once started:
 
 ```
 Recuperé tus datos con la copia del mar 22 dic, 18:00.
 Lo que escribiste o marcaste después se perdió.
 ```
 
-The owner runs one real restore with their own key before real data goes in, and after any change of key or
-destination.
+The owner runs one drill with their own key before real data goes in, and after any change of key or destination. A
+drill uses a separate Compose project with no bot token and leaves no mark: a second bot on the same token would take
+the live one's updates, and a second ticker and sender would send old reminders.
 
 ## 5. Knowing it stopped
 
@@ -78,8 +81,11 @@ A ping is a request to a secret address with no body: no user data leaves.
 | Check | Fails when |
 |---|---|
 | `vivo` | no ping arrives; or the database is down; or `bot`, `ticker` or `sender` has not completed a cycle in `stale_minutes` (for `bot`, a successful poll) |
-| `telegram` | the token is rejected, the bot is blocked, or pending messages are older than `stuck_minutes` outside sleep |
+| `telegram` | the token is rejected, the bot is blocked, or a pending message has been due for more than `stuck_minutes` (one held for sleep is not due) |
 | `copia` | the last verified backup is older than `backup_max_age_hours` |
+
+**Chat notices.** The three messages below are sent by `bot` itself, not through the outbox. Each waits for the next
+allowed instant (`availability`) and is sent once; `bot` records it as sent in the state volume.
 
 Each process writes its last good cycle and its current problem (a code) to a shared state volume. `jobs` reads them
 every `health_every_minutes` and pings. The service mails once when a check goes down and once when it recovers.
@@ -115,7 +121,7 @@ follow-up, outbox rows, and a trip made from them. Also:
 
 - A link or «waits for» pointing at a left-out item is removed, so no dead id or title remains.
 - A person, project or category that only locked items use is left out.
-- Balances and totals are computed from what is included.
+- Balances, totals and unlinked mentions are computed only from what is included.
 - What the user typed in an included item stays as typed, even if it mentions a locked one.
 - The export says what it left out, with counts, in its first file and in the reply.
 
@@ -161,18 +167,21 @@ for the test, invented data.
 
 | # | Given | Then |
 |---|---|---|
-| O-1 | a backup of two users with locked items, restored into an empty PostgreSQL | same row counts; `accounts` A1, A2 and A5 pass |
-| O-2 | the produced files | none is readable without the private key; no plain dump remains |
-| O-3 | an upload that fails or arrives short | not counted; no old copy removed |
-| O-4 | a new table with no grant to `backup` | a test fails |
-| O-5 | copies of many ages | those the retention rules name are kept; the newest verified one always |
-| O-6 | each row of the checks in section 5 | that check fails, then recovers |
-| O-7 | the ping requests | no body, no user data |
-| O-8 | 30 hours without polling; then 2 hours | the notice once, after sleep; none |
-| O-9 | an export with a locked item that has money, links, a follow-up and a person of its own | no trace of its title, note or ids; counts stated |
-| O-10 | the same export asked with locked items | all there |
-| O-11 | two users | an export holds only the asker's records |
-| O-12 | a missing secret | the process stops and names it; no value in the logs |
+| B1 | a backup of two users with locked items, restored into an empty PostgreSQL | same row counts; `accounts` A1, A2 and A5 pass |
+| B2 | the produced files | none is readable without the private key; no plain dump remains |
+| B3 | an upload that fails or arrives short | not counted; no old copy removed |
+| B4 | a new table with no grant to `backup` | a test fails |
+| B5 | copies of many ages | those the retention rules name are kept; the newest verified one always |
+| B6 | each row of the checks in section 5 | that check fails, then recovers |
+| B7 | the ping requests | no body, no user data |
+| B8 | 30 hours without polling; then 2 hours | the notice once, after sleep; none |
+| B9 | an export with a locked item that has money, links, a follow-up, a person of its own and a title naming an included item | no trace of its title, note or ids; counts stated |
+| B10 | the same export asked with locked items | all there |
+| B11 | two users | an export holds only the asker's records |
+| B12 | a missing secret | the process stops and names it; no value in the logs |
+| B13 | a backup that fails during sleep | the chat notice is held until waking and sent once |
+| B14 | the restore command | no process started, nothing sent |
+| B15 | a dump that `pg_restore` cannot list | not uploaded; no old copy removed |
 
 The automated restore uses a test key. It does not prove the owner's key works: the manual restore of section 4 does.
 
