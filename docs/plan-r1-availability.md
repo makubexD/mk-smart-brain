@@ -22,7 +22,7 @@ Python operations. Nothing is recomputed on a change: `next_fire_at` arrives in 
 
 ## Decisions made in this plan
 
-The spec does not settle these. Change any of them here before `/next`.
+What the spec leaves open, and one change to it (an item with a `due`). Change any of them here before `/next`.
 
 | Choice | Value |
 |---|---|
@@ -40,6 +40,7 @@ The spec does not settle these. Change any of them here before `/next`.
 | How a clock time reaches the rules | the caller passes it (`clock_time`) for that one message only; a repeat or nag passes none |
 | How late a clock time still counts | less than 1 hour (`CLOCK_GRACE`); later, the normal rules apply, so an outage does not send it in the night |
 | **An item with a `due`** | `needs_home` alone never pauses it, wherever the due day falls. Pausing needs a confirmed tap for that trip, stored as `confirmed_trip_id` and `confirmed_due`. Another trip or a new due day asks again; changing the days of the confirmed trip does not |
+| The spec's section 3 | step 9 changes it: «Pausa» is `needs_home` true and, with a `due`, confirmed for this trip; «Sigue» is the rest; V14 holds for an item with no `due` |
 | One confirmation per item | confirming for a second trip replaces the first, which then keeps reminding |
 | The due day | `last_day`, or the user's day of `at`. A `due` range is «inside» a trip when any of its days is. Only the `due` role counts |
 | `next_free`, `next_wake` | the first start **after** the instant, also when it is free or asleep already. Trip pauses do not move them |
@@ -59,7 +60,7 @@ each with `(user_id, id)` as primary key, forced row security and the policy of 
 
 | Table | Constraints | `app` | `ticker` |
 |---|---|---|---|
-| `week_block` | `kind` one of three; `weekdays smallint[]` not null, `cardinality > 0`, and the count of `n = ANY(weekdays)` for n 1 to 7 equals its `cardinality` (no `CHECK` subquery; this covers range, null and repeat); one dimension; `starts <> ends`, both not null and with no seconds | select, insert, delete | select |
+| `week_block` | `kind` one of three; `weekdays smallint[]` not null, `cardinality > 0`, and the count of `n = ANY(weekdays)` for n 1 to 7 equals its `cardinality` (no `CHECK` subquery; this covers range and repeat), plus `array_position(weekdays, NULL) IS NULL`, since a null element makes the count null and a null `CHECK` passes; one dimension; `starts <> ends`, both not null and with no seconds | select, insert, delete | select |
 | `day_change` | `first_day <= last_day`, both not null; `kind` `off` or `work`; `created_at` not null | select, insert, delete | select |
 | `trip` | `first_day <= last_day`, both not null | select, insert, update, delete | select |
 | `item_availability` | unique `(user_id, item_id)`; key to `item` with `user_id`; `moment` null or one of four; `needs_home` boolean, null allowed; `confirmed_trip_id` with key `(user_id, confirmed_trip_id)` to `trip`, `ON DELETE SET NULL (confirmed_trip_id)`; `confirmed_due date`; either confirmation column only when `needs_home` is true | select, insert, update of `moment`, `needs_home` and the two confirmation columns only | select |
@@ -68,7 +69,7 @@ each with `(user_id, id)` as primary key, forced row security and the policy of 
 of later steps delete the seeded availability rows first, or start from a database without them. `item_availability`
 adds a key to `item`: check every fixture that deletes items.
 
-Cases: each constraint refuses a bad row; `ticker` reads every user's rows in the four tables and cannot insert,
+Cases: each constraint refuses a bad row (`{1,NULL}` among them); `ticker` reads every user's rows in the four tables and cannot insert,
 update or delete them (V19), and still cannot read `item` or `item_date`; the isolation and schema checks pass.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_availability_schema.py tests/test_isolation.py tests/test_views.py`
@@ -110,15 +111,15 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_schedule_days.py`
 
 ## Step 4: Moments `[inline: worker unavailable]`
 
-Files: `src/brain/schedule.py`, `tests/test_schedule_moments.py`.
-
-Also in the files: `docs/spec-follow-up.md`, section 7: a clock time «skips the moment check, not the trip pause».
+Files: `src/brain/schedule.py`, `tests/test_schedule_moments.py`,
+`docs/spec-follow-up.md` (section 7: a clock time «skips the moment and turn checks, not the trip pause»).
 
 `ItemRules(moment=None, needs_home=None, due=None, confirmed_trip_id=None, confirmed_due=None)`; `due` is a
 `(first_day, last_day)` pair and `confirmed_due` its last day.
 `Calendar.is_allowed(item, instant, urgent, clock_time=None)` follows the table of spec section 4 and the decisions
 above. An empty `moment` is `free`. Sleep wins over every moment. With `clock_time` set and
-`clock_time <= instant < clock_time + CLOCK_GRACE`, the moment and sleep are not checked; the trip pause still is.
+`clock_time <= instant < clock_time + CLOCK_GRACE`, the moment and sleep are not checked; the trip pause still is. If the item is
+paused at `clock_time` itself, the grace does not apply: the normal rules do, also after midnight.
 
 Trip pause is one pure function, `pauses(trip, item)`, also used by `review` (step 9): `needs_home` is true and, when
 the item has a `due`, `confirmed_trip_id == trip.id` and `confirmed_due` is the due's last day. An instant is paused
@@ -128,7 +129,8 @@ Cases: V1, V3 (the «not allowed» half), V4, V5, V6 (not allowed), V8 (10:00 no
 time yes, a nag at 07:30 no), V12, V13, V17, V18; a clock time 20 seconds late is allowed, 2 hours late in sleep is
 not, and before it nothing changes; `office` on a day off that is a weekday, on a weekday with no work block, on a
 Saturday with a `work` change, on a holiday, with no lunch block and with no work block; a `work` change with no work
-block; a `work` item at lunch; `any` asleep and awake; a paused item at its clock time; an item with a `due` that is
+block; a `work` item at lunch; `any` asleep and awake; a paused item at its clock time; a clock time of 23:30 on the last day of a trip that pauses it is
+not allowed at 00:00; an item with a `due` that is
 overdue, due the day after the trip or due across its end is not paused without its confirmation; a confirmation for
 another trip does not count.
 
@@ -140,13 +142,14 @@ Files: `src/brain/schedule.py`, `tests/test_schedule_next.py`.
 
 `next_allowed(item, instant, urgent, clock_time=None)`, `next_free(instant)` and `next_wake(instant)`; each returns an
 aware UTC instant, or None if there is none within 366 days. With `clock_time` after `instant` and not paused then, the
-answer is `clock_time`, even if something earlier is allowed; paused then, search on from there. Otherwise what is
+answer is `clock_time`, even if something earlier is allowed; paused then, search on from there without `clock_time`. Otherwise what is
 allowed changes only at midnight, at a block's start or end, and **at each change of the zone's UTC offset**: try the
 instant itself, then all of those in order. No minute-by-minute search in the code. `next_free` uses the `free` rule
 with `urgent` false and no trip, and returns where it turns from not free to free.
 
 Cases: V3 (next is Wednesday 09:00), V6 (the Monday after at 09:00), V8 (13:00), V9 (the nag waits until 09:00), V12
-(the day after the trip); asked at 18:30 with a clock time of 19:00, the answer is 19:00; `next_free` while free gives
+(the day after the trip); asked at 18:30 with a clock time of 19:00, the answer is 19:00; with a clock time of 23:30 on the last
+day of a trip that pauses a `free` item, the next is 09:00 on the free day after; `next_free` while free gives
 the next one, at lunch only with `lunch_is_personal`; `next_wake` asleep gives the end of this sleep and awake the end
 of the next; an item paused beyond 366 days gives None, and so do `next_free` and `next_wake` with no blocks; in
 `America/Santiago`, a block end in the skipped hour moves to the first minute that exists, one in the repeated hour is
@@ -200,8 +203,9 @@ Files: `src/brain/availability.py`, `src/brain/errors.py`, `tests/test_availabil
 `items.changing`. `item_rules(conn, user_id, item_id)` returns the `ItemRules` with the real `due`; an item with no
 record gets the defaults, and `NotFound` is only for an item the user cannot see.
 
-`trip_id` is the trip whose review was tapped; it must be the user's (`NotFound`) and not ended by their today
-(`ValueError`). With `trip_id`, `value` true and an item that has a `due`, it raises `NeedsConfirmation(due)`, a
+With `trip_id`, the per-user schedule lock is taken before `items.changing`, so that a `remove_trip` cannot deadlock
+with it. `trip_id` is the trip whose review was tapped; it must be the user's (`NotFound`) and not ended by their today
+(`ValueError`). With `trip_id`, `value` true and an item that has a `due`, it raises `NeedsConfirmation(due)` (the same pair), a
 `ValueError`, unless `confirm` is true; confirmed, it stores both confirmation columns. `confirm` without `trip_id` is a
 `ValueError`. Every other write of `needs_home` clears both. One field's write never changes the other.
 
@@ -214,13 +218,17 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_availability_items.py test
 
 ## Step 9: Show the week and review a trip `[inline: worker unavailable]`
 
-Files: `src/brain/availability.py`, `tests/test_availability_review.py`, `tests/test_operations.py`.
+Files: `src/brain/availability.py`, `tests/test_availability_review.py`, `tests/test_operations.py`,
+`docs/spec-availability.md`.
+
+In the spec, change section 3 and V14 as the decisions table says: «Pausa», «Sigue», the tap asks to confirm for any
+item with a `due`, and V14 is an item with no `due` (one with a `due` asks again).
 
 `week(conn, user_id, at, holidays)` returns `Week(blocks, days, trips, next_holiday, missing_years)`: `blocks` are
 `schedule.Block`s; `days` are `DayEntry(id, kind, first_day, last_day, note)` and `trips`
 `TripEntry(id, first_day, last_day, name)`, both not yet over; `next_holiday` is `(day, name)` or None, from the user's
 today. `note` and `name` are not in `repr`. `review(conn, user_id, at, trip_id)` returns three lists of
-`(item_id, title, due)` over the open items, raising `NotFound` for a trip the user cannot see:
+`(item_id, title, due)` over the open items (`due` as in `ItemRules`: the pair, or None), raising `NotFound` for a trip the user cannot see:
 
 | List | Holds |
 |---|---|
@@ -228,7 +236,7 @@ today. `note` and `name` are not in `repr`. `review(conn, user_id, at, trip_id)`
 | `due_inside` | a `due` with a day in the trip, not paused |
 | `continues` | the rest, also an item with `needs_home` true and an unconfirmed `due` outside the trip |
 
-Cases: each list; V13; V14; an item added after the trip follows its `needs_home`; done and dropped items are absent;
+Cases: each list; V13; V14 (an item with no `due`; one with a `due` asks again); an item added after the trip follows its `needs_home`; done and dropped items are absent;
 another user's items are absent; titles are not in `repr`.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_availability_review.py tests/test_operations.py`
@@ -249,7 +257,7 @@ moment check only, so the trip pause still applies to it); tell the user when `n
 `missing_years` to the owner.
 
 Cases: with two users who differ, each loads only their own, as `app` and as `ticker` (V19); V10 and V11 through
-`set_blocks`, `set_timezone` and the loader; V12, V13 and V14 end to end
+`set_blocks`, `set_timezone` and the loader; V12, V13 and V14 (an item with no `due`) end to end
 through `add_trip`, `set_needs_home`, `item_rules`, `load_calendar` and `is_allowed`; a changed setting is seen; a naive
 instant in `tests/test_operations.py`; the six rows of the spec's shape check, built
 with `items.create` and the operations above, answer `is_allowed` as their `moment` says.
