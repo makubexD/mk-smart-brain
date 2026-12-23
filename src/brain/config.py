@@ -22,27 +22,27 @@ def _check_outside_repository(directory):
         raise ConfigError("the configuration is inside a git repository")
 
 
-def load(required):
-    """The keys in `required` from config.toml, each a text that is not empty, and nothing else."""
+def load(required, name="config.toml"):
+    """The keys in `required` from the file `name`, each a text that is not empty, and nothing else."""
     directory = os.environ.get(DIRECTORY_VARIABLE)
     if not directory:
         raise ConfigError(f"{DIRECTORY_VARIABLE} is not set")
     directory = Path(directory).resolve()
-    path = directory / "config.toml"
+    path = directory / name
     _check_outside_repository(directory)
     # The file may be a link to somewhere else.
     _check_outside_repository(path.resolve().parent)
     try:
         _check_private(directory, "the configuration directory")
-        _check_private(path, "config.toml")
+        _check_private(path, name)
         values = tomllib.loads(path.read_text(encoding="utf-8"))
     except OSError:
-        raise ConfigError("cannot read config.toml") from None
+        raise ConfigError(f"cannot read {name}") from None
     except ValueError:
         # The parser's own message may quote the file.
-        raise ConfigError("config.toml is not valid TOML") from None
+        raise ConfigError(f"{name} is not valid TOML") from None
     for key in required:
         value = values.get(key)
         if not isinstance(value, str) or not value.strip():
-            raise ConfigError(f"{key} is missing, empty or not a text in config.toml")
+            raise ConfigError(f"{key} is missing, empty or not a text in {name}")
     return {key: values[key] for key in required}

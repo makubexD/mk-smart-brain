@@ -2,6 +2,7 @@
 __pycache__/
 .pytest_cache/
 config.toml
+ticker.toml
 *.dump
 *.age
 .claude/settings.local.json

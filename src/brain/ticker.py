@@ -5,19 +5,26 @@ takes no lock on an item. Logs carry ids and error types only.
 """
 
 import logging
+import time as timer
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, time, timedelta
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 
 from brain import follow_up_store, pacing, schedule, settings
 from brain.calendar_store import load_calendar_in
 from brain.clock import Clock
-from brain.db.session import as_user
+from brain.config import ConfigError
+from brain.db.session import as_user, connect
 
 log = logging.getLogger(__name__)
 
+# The pause between two passes, and before connecting again after a database error.
+PASS_INTERVAL = timedelta(seconds=30)
+# The only role the pass runs as: any other would be refused rows, or be allowed more than a pass may do.
+ROLE = "ticker"
 # The most rows of one user in one pass; the rest stay due for the next.
 BATCH_SIZE = 100
 # How long after the end of sleep the morning check may still go.
@@ -26,6 +33,39 @@ MORNING_WINDOW = timedelta(hours=3)
 NO_SLEEP_WAKE = time(9)
 # No «yesterday» of any zone starts earlier than this before now.
 YESTERDAY_REACH = timedelta(days=3)
+
+
+def run(dsn: str, clock: Clock, holidays: Mapping[date, str], once: bool = False) -> int:
+    """Pass every `PASS_INTERVAL` until the process ends, connecting again after a database error.
+
+    With `once`, one pass, whose errors are the caller's: returns how many messages it queued.
+    """
+    try:
+        conninfo_to_dict(dsn)
+    except (psycopg.Error, UnicodeError):
+        raise ConfigError("ticker_dsn is not a valid DSN") from None
+    while True:
+        try:
+            with _connect(dsn) as conn:
+                while True:
+                    queued = tick(conn, clock, holidays)
+                    if once:
+                        return queued
+                    timer.sleep(PASS_INTERVAL.total_seconds())
+        except psycopg.Error as error:
+            if once:
+                raise
+            # The type only: the message may quote the DSN or a value.
+            log.error("database error=%s", type(error).__name__)
+            timer.sleep(PASS_INTERVAL.total_seconds())
+
+
+def _connect(dsn: str) -> psycopg.Connection:
+    conn = connect(dsn)
+    if conn.execute("SELECT current_user").fetchone()[0] != ROLE:
+        conn.close()
+        raise ConfigError(f"ticker_dsn does not connect as {ROLE}")
+    return conn
 
 
 def tick(conn: psycopg.Connection, clock: Clock, holidays: Mapping[date, str]) -> int:

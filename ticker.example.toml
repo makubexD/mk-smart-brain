@@ -1,0 +1,4 @@
+# Copy to the private directory of config.toml, as ticker.toml (chmod 600), and set BRAIN_CONFIG_DIR to that directory.
+# The ticker reads this file only, so its process never holds another role's password.
+
+ticker_dsn = ""

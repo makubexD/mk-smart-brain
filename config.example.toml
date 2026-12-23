@@ -1,5 +1,6 @@
 # Copy to a private directory outside the repository, as config.toml (chmod 700 the directory, 600 the file),
 # and set BRAIN_CONFIG_DIR to that directory.
+# The ticker reads its own file instead: see ticker.example.toml.
 
 superuser_dsn = ""
 owner_dsn = ""

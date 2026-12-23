@@ -114,3 +114,25 @@ def test_the_example_file_holds_only_empty_values():
     example = tomllib.loads((Path(__file__).parent.parent / "config.example.toml").read_text(encoding="utf-8"))
 
     assert example == dict.fromkeys(["superuser_dsn", "owner_dsn", "app_dsn", "ticker_dsn", "backup_dsn"], "")
+
+
+@pytest.mark.parametrize(
+    ("content", "cause"),
+    [(None, "cannot read ticker.toml"), (f'ticker_dns = "{SECRET}"\n', "ticker_dsn .* ticker.toml")],
+    ids=["missing file", "wrong key"],
+)
+def test_another_file_is_named_in_what_is_wrong(directory, content, cause):
+    if content:
+        path = directory / "ticker.toml"
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o600)
+
+    with pytest.raises(ConfigError, match=cause) as error:
+        load(["ticker_dsn"], "ticker.toml")
+    assert SECRET not in str(error.value)
+
+
+def test_the_ticker_example_file_holds_only_its_own_empty_value():
+    example = tomllib.loads((Path(__file__).parent.parent / "ticker.example.toml").read_text(encoding="utf-8"))
+
+    assert example == {"ticker_dsn": ""}
