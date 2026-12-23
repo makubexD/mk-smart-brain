@@ -40,7 +40,8 @@ and copies it off the machine with `rclone`.
 - Before encrypting, `pg_restore --list` must read the dump, or the run fails.
 - **Nothing unencrypted leaves the machine** or stays on disk after the run.
 - The machine holds only the `age` **public** key, so it can write backups and cannot read them. The private key is
-  kept elsewhere (O2). Without it the backups cannot be read by anyone.
+  kept in the owner's password manager and on paper; copies go to Google Drive, with `rclone` limited to the files it
+  created (`drive.file` scope) (O2). Without it the backups cannot be read by anyone.
 - A run counts only when the remote copy has the size and hash of the local one.
 - Old copies are removed only after a newer one has been verified. A failed run removes nothing.
 - A local encrypted copy is kept too, for quick restores. With one disk, it is not a backup on its own.
@@ -194,7 +195,7 @@ The automated restore uses a test key. It does not prove the owner's key works: 
 | # | Question | Options | Proposed |
 |---|---|---|---|
 | O1 | How do you learn that the app stopped? | A healthchecks.io ping, mail to you. B a second Telegram bot for alerts: silent when the machine is off. C only the notice when it comes back | **Decided:** A |
-| O2 | Where do backups go, and where is the private key? | A Google Drive; key in your password manager and on paper. B another disk or machine at home: lost with the house. C both | A |
+| O2 | Where do backups go, and where is the private key? | A Google Drive; key in your password manager and on paper. B another disk or machine at home: lost with the house. C both | **Decided:** A |
 | O3 | How do you ask for an export? | A only on the server. B also `/exportar`, which sends the zip in the chat, never with locked items | B |
 | O4 | How often, and how long kept? | A every 6 hours; all for 7 days, then one a day up to 90. B nightly, 30 days | A |
 
