@@ -28,6 +28,8 @@ Every table has `id` and `user_id`, left out below. References between them are 
 | | `on_ignore` | `ask` (default), `never` (never give up) or `escalate` |
 | | `paused_until` | set by snooze; never moves a date |
 | | `snooze_count`, `last_response_at` | |
+| | `snooze_revision` | 0 at first; an undo or a second tap that saw an older one changes nothing |
+| | `created_at` | the undated pace counts from it |
 | | `repeat_every`, `repeat_unit` | `day`, `week`, `month`, `year`; empty means one-off |
 | | `repeat_up_to` | `done` repeats with slack («cada 2 o 3 días»): the second number; else empty |
 | | `repeat_from` | `date` or `done` |
@@ -120,8 +122,8 @@ done on Tuesday closes Tuesday, and a morning-check tick closes Monday and leave
   `done_on` plus `repeat_up_to` (F6): it reminds from day 2 and is overdue after day 3.
 - «Otra fecha» on a repeating item moves this occurrence only, not past the next one. The series changes only by editing
   the repeat.
-- Setting a repeat on an item with a live `principal` is refused (`spec-ledger.md`), checked under a lock on its `money`
-  row.
+- Setting a repeat on an item with a live `principal` is refused (`spec-ledger.md`), checked under the item's lock, not one on
+  its `money` row.
 
 **Turns.** Turns alternate between the user and the item's `with` person, `turn_days` each, from `turn_anchor`. The item
 reminds only in the user's turns, with one `turn` message at the first allowed instant of each (F7). Nothing more follows unless a pace or repeat is set
@@ -158,7 +160,9 @@ not a response and adds no ignored day.
 | `follow_up` | read; update `next_fire_at` |
 | `follow_up_attempt`, `daily_check` | read and insert |
 | `item` | read `id`, `user_id`, `state`, `urgent` only |
-| `item_date`, `completion`, `money` | read |
+| `item_date` | read |
+| `completion` | read, without `note` or `request_key` |
+| `money` | read `id`, `user_id`, `item_id`, `direction` only |
 | outbox | insert, and read what was delivered |
 
 Every ticker query filters by `user_id`. It cannot read titles or names, or change an item. Message text is built by
