@@ -1,0 +1,197 @@
+import logging
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+
+import psycopg
+import pytest
+from psycopg.conninfo import make_conninfo
+
+from brain import accounts, admin
+from brain.__main__ import main
+from brain.clock import FixedClock
+from brain.db.session import connect
+from conftest import PASSWORDS
+
+NAME, TELEGRAM, OTHER_TELEGRAM = "Zoila", "555000111", "555000222"
+CREATE = ["create-owner", "--telegram-id", TELEGRAM, "--name", NAME]
+FIXED = FixedClock(datetime(2026, 1, 1, tzinfo=UTC))
+
+
+@pytest.fixture
+def database(fresh_database, tmp_path, monkeypatch):
+    """A migrated database and a configuration that points the commands at it."""
+    directory = tmp_path / "config"
+    directory.mkdir(mode=0o700)
+    path = directory / "config.toml"
+    dsn = make_conninfo(fresh_database, user="owner", password=PASSWORDS["owner"])
+    path.write_text(f"owner_dsn = '''{dsn}'''\n", encoding="utf-8")
+    path.chmod(0o600)
+    monkeypatch.setenv("BRAIN_CONFIG_DIR", str(directory))
+    return fresh_database
+
+
+def rows(database, query, params=None):
+    with psycopg.connect(database) as conn:
+        return conn.execute(query, params).fetchall()
+
+
+def users(database):
+    return rows(database, "SELECT id, display_name, is_owner, status FROM app_user ORDER BY created_at")
+
+
+def identities(database):
+    return rows(database, "SELECT user_id, channel, external_id, blocked_at FROM user_identity ORDER BY external_id")
+
+
+def forced(database):
+    return rows(database, "SELECT relforcerowsecurity FROM pg_class WHERE oid = 'app_user'::regclass")[0][0]
+
+
+def owner_id(database):
+    return users(database)[0][0]
+
+
+def test_create_owner_makes_one_user_with_its_identity(database):
+    assert main(CREATE) == 0
+
+    user_id = owner_id(database)
+    assert users(database) == [(user_id, NAME, True, "active")]
+    assert identities(database) == [(user_id, "telegram", TELEGRAM, None)]
+    assert forced(database)
+
+
+def test_a_second_create_owner_is_refused_and_changes_nothing(database, capsys):
+    main(CREATE)
+    before = users(database), identities(database)
+
+    assert main(["create-owner", "--telegram-id", OTHER_TELEGRAM, "--name", "Other"]) == 1
+    assert "already exists" in capsys.readouterr().err
+    assert (users(database), identities(database)) == before
+    assert forced(database)
+
+
+def test_two_concurrent_calls_make_one_user(database):
+    def create(telegram_id):
+        try:
+            admin.create_owner(telegram_id, NAME, clock=FIXED)
+        except admin.AdminError:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        made = sorted(pool.map(create, [TELEGRAM, OTHER_TELEGRAM]))
+
+    assert made == [False, True]
+    assert len(users(database)) == 1
+    assert forced(database)
+
+
+def test_a_failing_seed_function_leaves_no_user(database, monkeypatch):
+    def fail(conn, user_id, at):
+        raise RuntimeError
+
+    monkeypatch.setattr(admin, "NEW_USER_SEEDS", [fail])
+
+    with pytest.raises(RuntimeError):
+        admin.create_owner(TELEGRAM, NAME, clock=FIXED)
+
+    assert users(database) == identities(database) == []
+    assert forced(database)
+
+
+def test_a_seed_function_runs_as_the_new_user(database, monkeypatch):
+    seen = []
+
+    def look(conn, user_id, at):
+        seen.append((conn.execute("SELECT id FROM app_user").fetchall(), user_id, at))
+
+    monkeypatch.setattr(admin, "NEW_USER_SEEDS", [look])
+    admin.create_owner(TELEGRAM, NAME, clock=FIXED)
+
+    user_id = owner_id(database)
+    assert seen == [([(user_id,)], user_id, FIXED.now())]
+
+
+@pytest.mark.parametrize("telegram_id, name", [("@zoila", NAME), ("", NAME), ("000555", NAME), ("1" * 20, NAME), (TELEGRAM, "  ")])
+def test_a_bad_telegram_id_or_name_is_refused(database, telegram_id, name):
+    assert main(["create-owner", "--telegram-id", telegram_id, "--name", name]) == 1
+    assert users(database) == []
+
+
+def test_relink_replaces_the_telegram_identity(database):
+    main(CREATE)
+    user_id = owner_id(database)
+    with psycopg.connect(database) as conn:
+        conn.execute("UPDATE user_identity SET blocked_at = '2026-01-02Z'")
+
+    assert main(["relink", "--user", str(user_id), "--telegram-id", OTHER_TELEGRAM]) == 0
+    assert identities(database) == [(user_id, "telegram", OTHER_TELEGRAM, None)]
+
+
+def test_relink_to_an_id_linked_elsewhere_fails(database, capsys):
+    main(CREATE)
+    user_id, other = owner_id(database), uuid.uuid4()
+    with psycopg.connect(database) as conn:
+        conn.execute("INSERT INTO app_user (id, display_name, created_at) VALUES (%s, 'B', '2026-01-02Z')", [other])
+        conn.execute(
+            "INSERT INTO user_identity (user_id, channel, external_id, linked_at)"
+            " VALUES (%s, 'telegram', %s, '2026-01-02Z')",
+            [other, OTHER_TELEGRAM],
+        )
+    before = identities(database)
+
+    assert main(["relink", "--user", str(user_id), "--telegram-id", OTHER_TELEGRAM]) == 1
+    error = capsys.readouterr().err
+    assert "another user" in error and OTHER_TELEGRAM not in error
+    assert identities(database) == before
+
+
+def test_a_disabled_user_is_not_resolved(database):
+    main(CREATE)
+
+    assert main(["disable", "--user", str(owner_id(database))]) == 0
+
+    with connect(make_conninfo(database, user="app", password=PASSWORDS["app"])) as conn:
+        assert accounts.resolve_identity(conn, "telegram", TELEGRAM) is None
+
+
+@pytest.mark.parametrize("user", [str(uuid.UUID(int=9)), "not-an-id"])
+@pytest.mark.parametrize("command", [["disable"], ["relink", "--telegram-id", OTHER_TELEGRAM]])
+def test_an_unknown_user_fails(database, capsys, command, user):
+    main(CREATE)
+    before = users(database), identities(database)
+
+    assert main([*command, "--user", user]) == 1
+    assert "no such user" in capsys.readouterr().err
+    assert (users(database), identities(database)) == before
+
+
+def test_output_and_logs_carry_no_chat_id_or_name(database, capsys, caplog):
+    caplog.set_level(logging.DEBUG)
+
+    main(CREATE)
+    main(CREATE)
+    user = str(owner_id(database))
+    main(["relink", "--user", user, "--telegram-id", OTHER_TELEGRAM])
+    main(["disable", "--user", user])
+
+    output = capsys.readouterr()
+    text = output.out + output.err + caplog.text
+    assert not any(value in text for value in (NAME, TELEGRAM, OTHER_TELEGRAM))
+
+
+def test_an_unquoted_name_is_refused_without_echoing_it(database, capsys):
+    with pytest.raises(SystemExit):
+        main([*CREATE, "Apellido"])
+
+    assert "Apellido" not in capsys.readouterr().err
+    assert users(database) == []
+
+
+def test_an_unexpected_error_shows_only_its_type(database, capsys):
+    assert main(["create-owner", "--telegram-id", TELEGRAM, "--name", NAME + "\udcff"]) == 1
+
+    error = capsys.readouterr().err
+    assert "unexpected UnicodeEncodeError" in error and NAME not in error
+    assert users(database) == []

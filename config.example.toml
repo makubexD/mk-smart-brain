@@ -1,0 +1,8 @@
+# Copy to a private directory outside the repository, as config.toml (chmod 700 the directory, 600 the file),
+# and set BRAIN_CONFIG_DIR to that directory.
+
+superuser_dsn = ""
+owner_dsn = ""
+app_dsn = ""
+ticker_dsn = ""
+backup_dsn = ""
