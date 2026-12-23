@@ -60,6 +60,8 @@ CLOCK_GRACE = timedelta(hours=1)
 
 # How far ahead the next instant is looked for.
 SEARCH = timedelta(days=366)
+# Searched first: almost every answer is this close, and a shorter search is much cheaper.
+NEAR = timedelta(days=8)
 
 
 PRESET = (
@@ -155,7 +157,11 @@ class Calendar:
                 start, clock_time = asked, None
         if self.is_allowed(item, start, urgent, clock_time):
             return start
-        return next((at for at in self._changes_after(start) if self.is_allowed(item, at, urgent)), None)
+        for span in (NEAR, SEARCH):
+            found = next((at for at in self._changes_after(start, span) if self.is_allowed(item, at, urgent)), None)
+            if found:
+                return found
+        return None
 
     def next_free(self, instant: datetime) -> datetime | None:
         """The start of the next free time after `instant`, in UTC. Trips do not move it."""
@@ -178,19 +184,19 @@ class Calendar:
             before = now
         return None
 
-    def _changes_after(self, start: datetime) -> list[datetime]:
+    def _changes_after(self, start: datetime, span: timedelta = SEARCH) -> list[datetime]:
         """The instants after `start` where the rules can change, in order.
 
         Those are midnight, a block's start or end, and a change of the zone's offset, which is also where a wall-clock
         time that the zone skips moves to.
         """
-        end = start + SEARCH
+        end = start + span
         first = self._local(start).date() - timedelta(days=1)
         times = {time(0)} | {at for block in self.blocks for at in (block.starts, block.ends)}
         points = {
             # Both folds: a repeated time counts both times.
             datetime.combine(first + timedelta(days=number), at.replace(fold=fold), self.zone).astimezone(UTC)
-            for number in range(SEARCH.days + 3)
+            for number in range(span.days + 3)
             for at in times
             for fold in (0, 1)
         }
