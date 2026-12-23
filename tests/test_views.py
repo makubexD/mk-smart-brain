@@ -10,7 +10,7 @@ from brain import accounts, items, lists, states, views
 from brain.db.session import connect
 from brain.errors import NotFound
 from conftest import PASSWORDS, USER_A, USER_B
-from seed import row_id
+from seed import SEEDS, row_id, seed
 
 CATEGORY, PROJECT, PERSON = (row_id(USER_A, name) for name in ("category", "project", "person"))
 AT = datetime(2026, 1, 10, 17, 0, tzinfo=UTC)
@@ -18,12 +18,14 @@ LIMA = "America/Lima"
 
 
 @pytest.fixture
-def conn(seeded_database):
-    """User A with a category, a project and a person, and no items."""
-    with psycopg.connect(seeded_database) as admin:
-        for table in ("completion", "item_link", "item_person", "item_date", "item"):
-            admin.execute(f"DELETE FROM {table} WHERE user_id = %s", [USER_A])
-    with connect(make_conninfo(seeded_database, user="app", password=PASSWORDS["app"])) as conn:
+def conn(fresh_database):
+    """User A with a category, a project and a person, and no items. User B has everything."""
+    tables = list(SEEDS)
+    with psycopg.connect(fresh_database) as admin:
+        seed(admin, USER_B)
+        for table in tables[: tables.index("person") + 1]:
+            SEEDS[table](admin, USER_A)
+    with connect(make_conninfo(fresh_database, user="app", password=PASSWORDS["app"])) as conn:
         yield conn
 
 

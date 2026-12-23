@@ -33,7 +33,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 |---|---|---|---|
 | 1 Foundation and accounts (done 2026-12-22) | `plan-r1-foundation.md` | `spec-accounts.md` | accounts A1-A7, A11-A13, A15-A17; operations B4, B12 |
 | 2 Items (done 2026-12-23) | `plan-r1-items.md` | `spec-items.md` | items B1-B6 (one-off), B8-B16, B18 |
-| 3 Ledger | `plan-r1-ledger.md` | `spec-ledger.md` | M1-M15, M17-M22 |
+| 3 Ledger (done 2026-12-23) | `plan-r1-ledger.md` | `spec-ledger.md` | M1-M15, M17-M22 |
 | 4 Availability | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
 | 5 Follow-up | `plan-r1-follow-up.md` | `spec-follow-up.md` | N1-N21; items B6 (repeating), B7, B17; M16, M23 |
 | 6 Delivery | `plan-r1-delivery.md` | `spec-delivery.md` | E1-E19, against a fake channel |
@@ -75,7 +75,7 @@ integration needs.
 
 - Phases 3, 5 and 7, from phase 2: `complete_item` and `reopen_item` are replaced in place (same signature), and a
   request key starting `ledger:` must be refused from anywhere but `ledger`. «Any edit is a response» hooks into
-  `items._changing`; write `follow_up` rows and move dates only when `Created.new` or `Done.new` is true. `capture`
+  `items.changing`; write `follow_up` rows and move dates only when `Created.new` or `Done.new` is true. `capture`
   adds parts only when `Created.new` is true, and reuses `lists.normalise`.
 - Phases 8 and 10, from the phase 2 review: turn ids from buttons and requests into `uuid.UUID` before calling an
   operation, or PostgreSQL's error quotes the input. `views.get` leaves `overdue` empty. `views.listing` has no
@@ -84,6 +84,11 @@ integration needs.
 - Phase 6: E1, E17 and E19 need buttons; define a channel-neutral message structure that phase 8 words and lays out.
 - Phase 7: P25 is the time zone phrase.
 - Phase 8 finish: replay the 17 examples of `spec-roadmap.md` section 5 end to end, from message to reminder.
+
+- Phase 8, from the phase 3 review: `ledger.done` and `drop` record the balance as it is at the tap, which may differ
+  from the one `HasBalance` showed. Ask the owner whether the tap should be refused when it changed.
+- Phase 9, from the phase 3 audit: set `log_parameter_max_length` and `log_parameter_max_length_on_error` to 0 for
+  `app`, so that turning on statement logging does not log amounts.
 
 ## Delivery
 

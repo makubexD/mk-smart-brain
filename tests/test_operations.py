@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, items, lists, states, views
+from brain import accounts, items, ledger, lists, states, views
 from brain.db.session import as_user, connect
 from conftest import PASSWORDS, USER_A, USER_B
 from seed import AT, row_id
@@ -15,6 +15,7 @@ from seed import AT, row_id
 ITEM, OTHER = row_id(USER_A, "item"), row_id(USER_A, "other item")
 PERSON, CATEGORY = row_id(USER_A, "person"), row_id(USER_A, "category")
 COMPLETION = row_id(USER_A, "completion")
+ENTRY = row_id(USER_A, "ledger_entry")
 NAIVE = datetime(2026, 1, 1)
 
 
@@ -48,6 +49,18 @@ INSIDE = {
     "states.undo_done_in": lambda c: states.undo_done_in(c, USER_A, ITEM, COMPLETION, AT),
     "states.undo_drop_in": lambda c: states.undo_drop_in(c, USER_A, ITEM, AT),
     "states.set_note_in": lambda c: states.set_note_in(c, USER_A, COMPLETION, "x"),
+    "ledger.set_money_in": lambda c: ledger.set_money_in(c, USER_A, ITEM, AT, "advance"),
+    "ledger.remove_money_in": lambda c: ledger.remove_money_in(c, USER_A, ITEM, AT),
+    "ledger.record_in": lambda c: ledger.record_in(c, USER_A, ITEM, AT, "principal", 1, "k1"),
+    "ledger.reverse_in": lambda c: ledger.reverse_in(c, USER_A, ENTRY, AT, "k1"),
+    "ledger.history_in": lambda c: ledger.history_in(c, USER_A, ITEM),
+    "ledger.balance_in": lambda c: ledger.balance_in(c, USER_A, ITEM),
+    "ledger.totals_in": lambda c: ledger.totals_in(c, USER_A),
+    "ledger.open_with_in": lambda c: ledger.open_with_in(c, USER_A, PERSON, "owe"),
+    "ledger.done_in": lambda c: ledger.done_in(c, USER_A, ITEM, "k1", AT),
+    "ledger.drop_in": lambda c: ledger.drop_in(c, USER_A, ITEM, "k1", AT),
+    "ledger.undo_done_in": lambda c: ledger.undo_done_in(c, USER_A, ITEM, COMPLETION, AT),
+    "ledger.undo_drop_in": lambda c: ledger.undo_drop_in(c, USER_A, ITEM, AT),
     "views.get_in": lambda c: views.get_in(c, USER_A, ITEM),
     "views.listing_in": lambda c: views.listing_in(c, USER_A, AT),
 }
@@ -71,8 +84,16 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: states.undo_drop(c, USER_A, ITEM, NAIVE),
         lambda c: lists.archive(c, USER_A, "person", PERSON, NAIVE),
         lambda c: views.listing(c, USER_A, NAIVE),
+        lambda c: ledger.set_money(c, USER_A, ITEM, NAIVE, "advance"),
+        lambda c: ledger.remove_money(c, USER_A, ITEM, NAIVE),
+        lambda c: ledger.record(c, USER_A, ITEM, NAIVE, "principal", 1, "k1"),
+        lambda c: ledger.reverse(c, USER_A, ENTRY, NAIVE, "k1"),
+        lambda c: ledger.done(c, USER_A, ITEM, "k1", NAIVE),
+        lambda c: ledger.drop(c, USER_A, ITEM, "k1", NAIVE),
+        lambda c: ledger.undo_done(c, USER_A, ITEM, COMPLETION, NAIVE),
+        lambda c: ledger.undo_drop(c, USER_A, ITEM, NAIVE),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):
@@ -95,8 +116,10 @@ UNSTORABLE = ["SECRET\0", "SECRET\ud83d", "SECRET" * 2000]
         lambda c, text: items.create(c, USER_A, AT, "x", source_key=text),
         lambda c, text: states.done(c, USER_A, ITEM, text, AT),
         lambda c, text: states.set_note(c, USER_A, COMPLETION, text),
+        lambda c, text: ledger.done(c, USER_A, ITEM, text, AT),
+        lambda c, text: ledger.drop(c, USER_A, ITEM, text, AT),
     ],
-    ids=["name", "word", "detail", "title", "note", "source text", "source key", "request key", "completion note"],
+    ids=["name", "word", "detail", "title", "note", "source text", "source key", "request key", "completion note", "money done", "money drop"],
 )
 def test_a_text_that_cannot_be_stored_is_refused_without_quoting_it(conn, call, text):
     with pytest.raises(ValueError) as raised:
