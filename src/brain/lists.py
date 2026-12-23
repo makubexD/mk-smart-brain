@@ -57,6 +57,11 @@ def clean_name(text):
     return cleaned
 
 
+def clean_optional(text):
+    """Free text as it is stored: blank and None are None."""
+    return unicodedata.normalize("NFC", (text or "").strip()) or None
+
+
 def clean_words(words):
     """The words as they are stored, each one once."""
     if isinstance(words, str):
@@ -196,7 +201,7 @@ def edit_person_in(conn, user_id, person_id, **details):
     """Change `phone`, `telegram_username` or `note`; blank or None clears one."""
     if not details or set(details) - set(_DETAILS):
         raise ValueError("only phone, telegram_username and note can be edited")
-    values = [unicodedata.normalize("NFC", (value or "").strip()) or None for value in details.values()]
+    values = [clean_optional(value) for value in details.values()]
     require_user(conn, user_id)
     changes = ", ".join(f"{column} = %s" for column in details)
     query = f"UPDATE person SET {changes} WHERE user_id = %s AND id = %s"
