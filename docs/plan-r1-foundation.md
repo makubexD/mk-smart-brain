@@ -33,10 +33,11 @@ Test: `uv run pytest -q tests/test_package.py`
 
 Files: `scripts/pg.sh`, `tests/conftest.py`, `tests/test_database.py`.
 
-`scripts/pg.sh` is `spikes/pg.sh`, exporting `TEST_DSN`. `conftest.py` has two fixtures, each returning a superuser
-DSN: `database` (session scope, `brain_test`, shared) and `empty_database` (function scope, a unique name, dropped
-afterwards). They read `TEST_DSN` only when requested, so tests without a database run alone; requested without it, they
-fail with the `pg.sh` command to use.
+`scripts/pg.sh` is `spikes/pg.sh`, exporting `TEST_DSN`. `conftest.py` has three fixtures, each returning a superuser
+DSN: `database` (session scope, `brain_test`, shared), and two of function scope with a unique name, dropped afterwards:
+`bare_database`, which nothing is ever run on, and `empty_database`, built on it (later steps add its roles). They read
+`TEST_DSN` only when requested, so tests without a database run alone; requested without it, they fail with the `pg.sh`
+command to use.
 
 Cases: the fixture's database answers `SELECT current_database()` with `brain_test`; its server version is 17; two `empty_database` uses get different, empty databases.
 
@@ -192,17 +193,17 @@ Test: `uv run pytest -q tests/test_clock.py`
 
 Files: `src/brain/settings.py`, `tests/test_settings.py`.
 
-A `Registry` object holds `Setting(key, kind, default, module, validate=None, on_change=None)`, with `kind` one of
+A `Registry` object holds `Setting(key, kind, default, module, validate=None)`, with `kind` one of
 `bool`, `int`, `str`, `time` (stored as `"HH:MM"`); `bool` is not accepted as `int`. Modules declare into one default
 registry; tests make their own. `get(conn, user_id, key)` returns the user's row or the default;
-`set_value(conn, user_id, key, value)` validates and stores; `reset(conn, user_id, key)` deletes the row. All run inside
-`as_user` and also filter by `user_id`, because `ticker` bypasses row security. `set_value` and `reset` call `on_change`
-in the same transaction. A stored value that no longer validates gives the default
-and logs the key. The list of declared settings is readable, for `/ajustes`.
+`set_value(conn, user_id, key, value, at)` validates and stores; `reset(conn, user_id, key, at)` deletes the row. All run inside
+`as_user` and also filter by `user_id`, because `ticker` bypasses row security. A later module
+subscribes with `registry.on_change(key, callback)`; `set_value` and `reset` call each `callback(conn, user_id, at)` in
+the same transaction.
 
 Cases, with test settings: no row gives the default; set then get for each kind; a wrong type is refused; an unknown key
-raises; reset returns the default; a second declaration of one key raises; a failing `validate` is refused; `on_change` runs on
-set and reset and its failure undoes the change; user B, as `app` and as `ticker`, does not get user A's value.
+raises; reset returns the default; a second declaration of one key raises; a failing `validate` is refused; a callback registered after the declaration receives `at` on set and
+reset, and its failure undoes the change; user B, as `app` and as `ticker`, does not get user A's value.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_settings.py`
 
@@ -228,8 +229,10 @@ Files: `src/brain/admin.py`, `src/brain/__main__.py`, `tests/test_setup.py`.
 configuration, and runs `create_roles` and `prepare_database`. `python -m brain migrate` runs the migrations with
 `owner_dsn`. The database itself must already exist.
 
-Cases, on `empty_database` with a temporary configuration directory: both commands, then each role connects with its
-DSN; running both again succeeds; output and logs contain no DSN or password.
+Cases, on `bare_database`, with a temporary configuration directory whose role passwords differ from the test ones:
+after both commands each role connects with its new password, `owner` owns schema `public` and `app` cannot create a
+temporary table; running both again succeeds; output and logs contain no DSN or password. Roles are shared by the whole
+server, so the test's teardown runs `create_roles` with the normal test passwords, also after a failure.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_setup.py`
 

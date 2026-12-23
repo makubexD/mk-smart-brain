@@ -51,7 +51,7 @@ Not in R1: accounts A8 and A9 (R2), operations B9-B11 (export).
 | 2 | creating a user writes the starting categories |
 | 3 | `complete_item` and `reopen_item` refuse some calls on money items |
 | 4 | creating a user writes the preset week; adds `data/holidays/PE.csv` |
-| 5 | a change to the week, a day off, a trip, the time zone, a setting (its `on_change` hook) or an item recomputes `next_fire_at` in the same transaction; creating an item writes its `follow_up` row; done moves repeating dates; repeating items reach `ledger`; creates the `outbox` and `sent_message` tables; adds the `ticker` process |
+| 5 | a change to the week, a day off, a trip, the time zone, a setting (through `registry.on_change`) or an item recomputes `next_fire_at` in the same transaction; creating an item writes its `follow_up` row; done moves repeating dates; repeating items reach `ledger`; creates the `outbox` and `sent_message` tables; adds the `ticker` process |
 | 6 | done, drop and snooze void queued messages; adds the `sender` process |
 | 8 | adds the `bot` process and the real Telegram channel |
 | 9 | adds the `jobs` process, Docker Compose, backups and restore |
