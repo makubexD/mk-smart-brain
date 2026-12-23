@@ -6,12 +6,13 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 import uuid
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 
 import psycopg
 
-from brain import follow_up_store, items, occurrences, pacing, states
-from brain.calendar_store import zone_of
+from brain import follow_up_store, items, occurrences, pacing, settings, states
+from brain.calendar_store import item_rules_in, zone_of
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound
@@ -23,6 +24,18 @@ REPEAT_FROM = ("date", "done")
 ON_IGNORE = ("ask", "never", "escalate")
 # The longest pace, repeat or turn: far beyond any use, and small enough for the date maths.
 MAX_EVERY = 1000
+# «1 hora», «Más tarde», «Mañana» and «Otra fecha».
+SNOOZE_CHOICES = ("hour", "later", "tomorrow", "date")
+
+
+@dataclass(frozen=True)
+class Snoozed:
+    """What a snooze replaced, for its undo button."""
+
+    previous_paused_until: datetime | None
+    previous_count: int
+    revision: int
+    ask: bool  # keep, another date or drop must be asked now
 
 
 def set_pace(
@@ -142,24 +155,123 @@ def skip_once_in(
     return True
 
 
+def snooze_choices(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> tuple[str, ...]:
+    """The choices to show now: «Más tarde» only when free time still starts today."""
+    with as_user(conn, user_id):
+        return snooze_choices_in(conn, user_id, at)
+
+
+def snooze_choices_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> tuple[str, ...]:
+    require_aware(at)
+    require_user(conn, user_id)
+    if _later_today(conn, user_id, at):
+        return SNOOZE_CHOICES
+    return tuple(choice for choice in SNOOZE_CHOICES if choice != "later")
+
+
+def snooze(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    choice: str,
+    seen_revision: int,
+    day: date | None = None,
+) -> Snoozed | None:
+    """Hold the item's reminders back; no date moves. `day` goes with the choice `date`. None, with nothing
+    written, if the item is not open or was snoozed or unsnoozed since `seen_revision` was shown.
+    """
+    with as_user(conn, user_id):
+        return snooze_in(conn, user_id, item_id, at, choice, seen_revision, day)
+
+
+def snooze_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    choice: str,
+    seen_revision: int,
+    day: date | None = None,
+) -> Snoozed | None:
+    require_aware(at)
+    require_user(conn, user_id)
+    states.lock_item(conn, user_id, item_id)
+    query = (
+        "SELECT f.paused_until, f.snooze_count, f.snooze_revision, f.on_ignore, i.state, i.urgent"
+        " FROM follow_up AS f JOIN item AS i ON i.user_id = f.user_id AND i.id = f.item_id"
+        " WHERE f.user_id = %s AND f.item_id = %s"
+    )
+    row = conn.execute(query, [user_id, item_id]).fetchone()
+    if not row:
+        return None
+    previous, count, revision, on_ignore, state, urgent = row
+    if state != "open" or revision != seen_revision:
+        return None
+    with _changing(conn, user_id, at, item_id):
+        until = _snoozed_until(conn, user_id, item_id, at, choice, day, urgent)
+        _save_snooze(conn, user_id, item_id, until, count + 1, revision + 1)
+    limit = settings.registry.value(conn, user_id, "snooze_limit")
+    return Snoozed(previous, count, revision + 1, on_ignore != "never" and count + 1 >= limit)
+
+
+def undo_snooze(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, snoozed: Snoozed
+) -> bool | None:
+    """Put back the pause and the count. None, with nothing written, if a later snooze or undo came first."""
+    with as_user(conn, user_id):
+        return undo_snooze_in(conn, user_id, item_id, at, snoozed)
+
+
+def undo_snooze_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, snoozed: Snoozed
+) -> bool | None:
+    require_aware(at)
+    require_user(conn, user_id)
+    states.lock_item(conn, user_id, item_id)
+    query = "SELECT snooze_revision FROM follow_up WHERE user_id = %s AND item_id = %s"
+    row = conn.execute(query, [user_id, item_id]).fetchone()
+    if not row or row[0] != snoozed.revision:
+        return None
+    with _changing(conn, user_id, at, item_id):
+        _save_snooze(
+            conn, user_id, item_id, snoozed.previous_paused_until, snoozed.previous_count, snoozed.revision + 1
+        )
+    return True
+
+
+def keep(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> None:
+    """«Mantener»: the item returns to its pace, and the count of snoozes starts over."""
+    with as_user(conn, user_id):
+        keep_in(conn, user_id, item_id, at)
+
+
+def keep_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> None:
+    with _changing(conn, user_id, at, item_id):
+        conn.execute("UPDATE follow_up SET snooze_count = 0 WHERE user_id = %s AND item_id = %s", [user_id, item_id])
+
+
 def reschedule(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, day: date
-) -> date:
-    """Move this occurrence to another day. The series stays. Returns the day it had."""
+) -> date | None:
+    """Move the item, or this occurrence of a repeating one, to another day; the series stays.
+
+    Returns the day it had, or None if it had no date and got an `on`.
+    """
     with as_user(conn, user_id):
         return reschedule_in(conn, user_id, item_id, at, day)
 
 
 def reschedule_in(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, day: date
-) -> date:
+) -> date | None:
     with _changing(conn, user_id, at, item_id):
         # An exact type: datetime is a subclass of date.
         if type(day) is not date:
             raise ValueError("not a day")
         occurrence = occurrences.occurrence_of(conn, user_id, item_id)
         if not occurrence:
-            raise ValueError("the item does not repeat")
+            return _move_one_off(conn, user_id, item_id, day)
         repeat = occurrence.repeat
         if repeat.repeat_from == "date" and not occurrence.slot <= day < repeat.after(occurrence.slot):
             raise ValueError("another date stays before the next occurrence")
@@ -301,6 +413,77 @@ def recompute(
     """Write again when the items remind next. None means every open item."""
     with as_user(conn, user_id):
         follow_up_store.recompute_in(conn, user_id, at, item_ids)
+
+
+def _move_one_off(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, day: date) -> date | None:
+    """Move its `due`, else its `on`, else its `start`; the other dates stay."""
+    dates = occurrences.dates_of(conn, user_id, item_id)
+    role = next((role for role in occurrences.ROLES if role in dates), None)
+    if not role:
+        occurrences.save_date(conn, user_id, item_id, "on", pacing.Dated(day, day))
+        return None
+    zone = zone_of(conn, user_id)
+    old = occurrences.day_of(dates[role], zone)
+    occurrences.save_date(conn, user_id, item_id, role, occurrences.shifted(dates[role], day - old, zone))
+    return old
+
+
+def _later_today(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> datetime | None:
+    """The start of the next free time, if it is today."""
+    calendar = follow_up_store.calendar_in(conn, user_id, at)
+    free = calendar.next_free(at)
+    if free and free.astimezone(calendar.zone).date() == at.astimezone(calendar.zone).date():
+        return free
+    return None
+
+
+def _snoozed_until(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    choice: str,
+    day: date | None,
+    urgent: bool,
+) -> datetime:
+    if choice not in SNOOZE_CHOICES:
+        raise ValueError("unknown kind of snooze")
+    if (day is not None) != (choice == "date"):
+        raise ValueError("a day goes with the choice of another date only")
+    if choice == "hour":
+        return at + timedelta(minutes=settings.registry.value(conn, user_id, "snooze_short_minutes"))
+    if choice == "later":
+        free = _later_today(conn, user_id, at)
+        if not free:
+            raise ValueError("there is no free time later today")
+        return free
+    calendar = follow_up_store.calendar_in(conn, user_id, at)
+    today = at.astimezone(calendar.zone).date()
+    if choice == "tomorrow":
+        day = today + timedelta(days=1)
+    # An exact type: datetime is a subclass of date.
+    elif type(day) is not date or day <= today:
+        raise ValueError("another date is a day after today")
+    midnight = datetime.combine(day, time(0), calendar.zone)
+    until = calendar.next_allowed(item_rules_in(conn, user_id, item_id), midnight, urgent)
+    if not until:
+        raise ValueError("no instant is allowed from that day")
+    return until
+
+
+def _save_snooze(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    paused_until: datetime | None,
+    count: int,
+    revision: int,
+) -> None:
+    conn.execute(
+        "UPDATE follow_up SET paused_until = %s, snooze_count = %s, snooze_revision = %s"
+        " WHERE user_id = %s AND item_id = %s",
+        [paused_until, count, revision, user_id, item_id],
+    )
 
 
 @contextmanager

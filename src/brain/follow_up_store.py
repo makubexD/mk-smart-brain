@@ -13,7 +13,7 @@ from datetime import date, datetime
 import psycopg
 from psycopg.rows import namedtuple_row
 
-from brain import holidays, pacing, settings
+from brain import holidays, pacing, schedule, settings
 from brain.calendar_store import item_rules_in, load_calendar_in
 from brain.clock import require_aware
 from brain.db.session import require_user
@@ -59,6 +59,11 @@ for _key in ("lunch_is_personal", "urgent_at_lunch", *_FOLLOW_UP_KEYS):
 def _holidays() -> Mapping[date, str]:
     """The holiday file, read once. Tests replace this function."""
     return holidays.load()
+
+
+def calendar_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> schedule.Calendar:
+    """The user's calendar, with the holidays listed."""
+    return load_calendar_in(conn, user_id, at, _holidays())
 
 
 def create_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID) -> None:
@@ -165,7 +170,7 @@ def lock_rows(
 def _write(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_ids: list[uuid.UUID]) -> None:
     if not item_ids:
         return
-    calendar = load_calendar_in(conn, user_id, at, _holidays())
+    calendar = calendar_in(conn, user_id, at)
     rules = pacing.Settings(**{key: settings.registry.value(conn, user_id, key) for key in _PACING_KEYS})
     for item_id in item_ids:
         facts = facts_in(conn, user_id, item_id)

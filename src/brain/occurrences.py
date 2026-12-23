@@ -63,7 +63,7 @@ def move_all(
     """Put the repeating role on `day`, and move the other dates by the same number of days."""
     delta = day - occurrence.day
     for role, dated in occurrence.dates.items():
-        save_date(conn, user_id, item_id, role, _shifted(dated, delta, occurrence.zone))
+        save_date(conn, user_id, item_id, role, shifted(dated, delta, occurrence.zone))
 
 
 def move_slack(
@@ -78,7 +78,7 @@ def move_slack(
     """Set both ends of a «2 o 3 días» occurrence. A clock time in `dates` stays on its new day."""
     for role, day in (("start", start), ("due", due)):
         dated = dates.get(role) or pacing.Dated(day, day)
-        save_date(conn, user_id, item_id, role, _shifted(dated, day - day_of(dated, zone), zone))
+        save_date(conn, user_id, item_id, role, shifted(dated, day - day_of(dated, zone), zone))
 
 
 def slack(repeat: Repeat) -> timedelta:
@@ -99,7 +99,7 @@ def save_date(
         )
 
 
-def _shifted(dated: pacing.Dated, delta: timedelta, zone: ZoneInfo) -> pacing.Dated:
+def shifted(dated: pacing.Dated, delta: timedelta, zone: ZoneInfo) -> pacing.Dated:
     if dated.at:
         # A clock time stays the same wall-clock time, also over a change of the zone's offset.
         local = dated.at.astimezone(zone)

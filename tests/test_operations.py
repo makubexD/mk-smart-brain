@@ -38,6 +38,12 @@ INSIDE = {
     "follow_up.swap_turn_in": lambda c: follow_up.swap_turn_in(c, USER_A, ITEM, AT, AT.date()),
     "follow_up.set_wait_in": lambda c: follow_up.set_wait_in(c, USER_A, ITEM, AT, OTHER),
     "follow_up.next_reminder_in": lambda c: follow_up.next_reminder_in(c, USER_A, ITEM),
+    "follow_up.snooze_choices_in": lambda c: follow_up.snooze_choices_in(c, USER_A, AT),
+    "follow_up.snooze_in": lambda c: follow_up.snooze_in(c, USER_A, ITEM, AT, "hour", 0),
+    "follow_up.undo_snooze_in": lambda c: follow_up.undo_snooze_in(
+        c, USER_A, ITEM, AT, follow_up.Snoozed(None, 0, 1, False)
+    ),
+    "follow_up.keep_in": lambda c: follow_up.keep_in(c, USER_A, ITEM, AT),
     "follow_up.owed_in": lambda c: follow_up.owed_in(c, USER_A, ITEM, AT),
     "lists.add_in": lambda c: lists.add_in(c, USER_A, "category", "x"),
     "lists.seed_categories_in": lambda c: lists.seed_categories_in(c, USER_A, AT),
@@ -113,6 +119,10 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: ledger.set_money(c, USER_A, ITEM, NAIVE, "advance"),
         lambda c: ledger.remove_money(c, USER_A, ITEM, NAIVE),
         lambda c: follow_up.owed(c, USER_A, ITEM, NAIVE),
+        lambda c: follow_up.snooze_choices(c, USER_A, NAIVE),
+        lambda c: follow_up.snooze(c, USER_A, ITEM, NAIVE, "hour", 0),
+        lambda c: follow_up.undo_snooze(c, USER_A, ITEM, NAIVE, follow_up.Snoozed(None, 0, 1, False)),
+        lambda c: follow_up.keep(c, USER_A, ITEM, NAIVE),
         lambda c: ledger.record(c, USER_A, ITEM, NAIVE, "principal", 1, "k1"),
         lambda c: ledger.reverse(c, USER_A, ENTRY, NAIVE, "k1"),
         lambda c: ledger.done(c, USER_A, ITEM, "k1", NAIVE),
@@ -141,7 +151,7 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: follow_up.skip_once(c, USER_A, ITEM, NAIVE, AT.date()),
         lambda c: follow_up.reschedule(c, USER_A, ITEM, NAIVE, AT.date()),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "snooze choices", "snooze", "undo snooze", "keep", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):

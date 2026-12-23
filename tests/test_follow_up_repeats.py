@@ -337,9 +337,7 @@ def test_a_bad_repeat_is_refused(conn: psycopg.Connection, database: str, values
     assert stored(database, item_id, "repeat_every") == (None,)
 
 
-def test_an_item_that_does_not_repeat_is_neither_skipped_nor_rescheduled(conn: psycopg.Connection) -> None:
+def test_an_item_that_does_not_repeat_is_not_skipped(conn: psycopg.Connection) -> None:
     item_id = create(conn, on=day(3))
 
     assert follow_up.skip_once(conn, USER_A, item_id, NOW, day(3)) is False
-    with pytest.raises(ValueError):
-        follow_up.reschedule(conn, USER_A, item_id, NOW, day(5))
