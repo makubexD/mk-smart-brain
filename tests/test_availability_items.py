@@ -220,10 +220,12 @@ def test_a_tap_on_a_trip_being_removed_waits_and_finds_none(conn: psycopg.Connec
             waiting = pool.submit(availability.set_needs_home, other, USER_A, AT, item_id, True, trip_id=away.id)
             with pytest.raises(StillWaiting):
                 waiting.result(timeout=0.5)
+            # The waiting tap holds no item lock yet: taken in the other order, the two would deadlock here.
+            availability.set_moment_in(conn, USER_A, AT, item_id, "any")
         with pytest.raises(NotFound):
             waiting.result(timeout=10)
 
-    assert records(database) == []
+    assert records(database) == [("any", None, None, None)]
 
 
 @pytest.mark.parametrize(
