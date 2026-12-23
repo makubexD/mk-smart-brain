@@ -15,6 +15,7 @@ from seed import AT, row_id
 ITEM, OTHER = row_id(USER_A, "item"), row_id(USER_A, "other item")
 PERSON, CATEGORY = row_id(USER_A, "person"), row_id(USER_A, "category")
 COMPLETION = row_id(USER_A, "completion")
+ENTRY = row_id(USER_A, "ledger_entry")
 NAIVE = datetime(2026, 1, 1)
 
 
@@ -50,6 +51,9 @@ INSIDE = {
     "states.set_note_in": lambda c: states.set_note_in(c, USER_A, COMPLETION, "x"),
     "ledger.set_money_in": lambda c: ledger.set_money_in(c, USER_A, ITEM, AT, "advance"),
     "ledger.remove_money_in": lambda c: ledger.remove_money_in(c, USER_A, ITEM, AT),
+    "ledger.record_in": lambda c: ledger.record_in(c, USER_A, ITEM, AT, "principal", 1, "k1"),
+    "ledger.reverse_in": lambda c: ledger.reverse_in(c, USER_A, ENTRY, AT, "k1"),
+    "ledger.history_in": lambda c: ledger.history_in(c, USER_A, ITEM),
     "views.get_in": lambda c: views.get_in(c, USER_A, ITEM),
     "views.listing_in": lambda c: views.listing_in(c, USER_A, AT),
 }
@@ -75,8 +79,10 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: views.listing(c, USER_A, NAIVE),
         lambda c: ledger.set_money(c, USER_A, ITEM, NAIVE, "advance"),
         lambda c: ledger.remove_money(c, USER_A, ITEM, NAIVE),
+        lambda c: ledger.record(c, USER_A, ITEM, NAIVE, "principal", 1, "k1"),
+        lambda c: ledger.reverse(c, USER_A, ENTRY, NAIVE, "k1"),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):

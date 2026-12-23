@@ -5,16 +5,43 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 
 import re
 import uuid
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from brain import settings
+from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import refusals
+from brain.errors import NotFound, refusals
 from brain.items import changing
+from brain.lists import MAX_NAME, check_text
 
 DIRECTIONS = ("owe", "owed", "held", "advance")
 # What `numeric(18,4)` holds is below this.
 _TOO_LARGE = 10**14
+# Request keys this module and the database build. A caller's key starts with none of them.
+_RESERVED = ("ledger:", "fix:", "rest:", "undo:")
+
+
+@dataclass(frozen=True)
+class Recorded:
+    entry_id: uuid.UUID
+    new: bool  # False when the same request had already been made
+    completion_id: uuid.UUID | None  # the completion this entry caused, for the notice with undo
+    reopened: bool
+
+
+@dataclass(frozen=True)
+class Entry:
+    id: uuid.UUID
+    entry_type: str
+    amount: Decimal = field(repr=False)
+    currency: str
+    occurred_on: date
+    recorded_at: datetime
+    reverses_entry_id: uuid.UUID | None
+    reversed: bool
 
 
 def _is_currency(code):
@@ -40,11 +67,20 @@ def set_money_in(conn, user_id, item_id, at, direction, currency=None, agreed_to
         if direction != "advance":
             raise ValueError("only an advance has an agreed total")
     with changing(conn, user_id, at, item_id):
+        principal = None
         if currency is None:
             currency = _currency(conn, user_id, item_id)
+        else:
+            principal = _principal_to_rewrite(conn, user_id, item_id, direction, currency)
+        if principal:
+            entry_id, amount, occurred_on = principal
+            _reverse(conn, user_id, item_id, entry_id, at, f"fix:reverse:{entry_id}", _today(conn, user_id, at))
         with refusals(conn, user_id, item_id):
             query = "SELECT set_money(%s, %s, %s, %s, %s::numeric)"
             conn.execute(query, [item_id, uuid.uuid4(), direction, currency, agreed_total])
+        if principal:
+            key = f"fix:principal:{entry_id}"
+            _record(conn, user_id, item_id, at, "principal", amount, key, currency, occurred_on)
 
 
 def remove_money(conn, user_id, item_id, at):
@@ -57,6 +93,139 @@ def remove_money_in(conn, user_id, item_id, at):
     require_user(conn, user_id)
     with changing(conn, user_id, at, item_id), refusals(conn, user_id, item_id):
         return conn.execute("SELECT remove_money(%s)", [item_id]).fetchone()[0]
+
+
+def record(conn, user_id, item_id, at, entry_type, amount, request_key, currency=None, occurred_on=None):
+    with as_user(conn, user_id):
+        return record_in(conn, user_id, item_id, at, entry_type, amount, request_key, currency, occurred_on)
+
+
+def record_in(conn, user_id, item_id, at, entry_type, amount, request_key, currency=None, occurred_on=None):
+    """With no currency, the record's. `occurred_on` is the user's day of `at`, or an earlier one."""
+    require_aware(at)
+    _check_key(request_key)
+    _check_amount(amount)
+    if currency is not None:
+        _check_currency(currency)
+    require_user(conn, user_id)
+    today = _today(conn, user_id, at)
+    if occurred_on is None:
+        occurred_on = today
+    # An exact type: datetime is a subclass of date.
+    if type(occurred_on) is not date or occurred_on > today:
+        raise ValueError("the day it happened is a day, not after today")
+    with changing(conn, user_id, at, item_id):
+        record_currency = _record_currency(conn, user_id, item_id)
+        currency = currency or record_currency
+        return _record(conn, user_id, item_id, at, entry_type, amount, request_key, currency, occurred_on)
+
+
+def reverse(conn, user_id, entry_id, at, request_key):
+    with as_user(conn, user_id):
+        return reverse_in(conn, user_id, entry_id, at, request_key)
+
+
+def reverse_in(conn, user_id, entry_id, at, request_key):
+    require_aware(at)
+    _check_key(request_key)
+    require_user(conn, user_id)
+    query = "SELECT item_id FROM ledger_entry WHERE user_id = %s AND id = %s"
+    row = conn.execute(query, [user_id, entry_id]).fetchone()
+    if not row:
+        raise NotFound
+    with changing(conn, user_id, at, row[0]):
+        return _reverse(conn, user_id, row[0], entry_id, at, request_key, _today(conn, user_id, at))
+
+
+def history(conn, user_id, item_id):
+    with as_user(conn, user_id):
+        return history_in(conn, user_id, item_id)
+
+
+def history_in(conn, user_id, item_id):
+    """The entries of an item, the oldest first."""
+    require_user(conn, user_id)
+    if not conn.execute("SELECT 1 FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone():
+        raise NotFound
+    _record_currency(conn, user_id, item_id)
+    # A currency fix writes two entries at one instant: the reversal comes first.
+    query = (
+        "SELECT e.id, e.entry_type, e.amount, e.currency, e.occurred_on, e.recorded_at, e.reverses_entry_id,"
+        " EXISTS (SELECT FROM ledger_entry AS r WHERE r.user_id = e.user_id AND r.reverses_entry_id = e.id)"
+        " FROM ledger_entry AS e WHERE e.user_id = %s AND e.item_id = %s"
+        " ORDER BY e.recorded_at, e.entry_type <> 'reversal', e.id"
+    )
+    return [Entry(*row) for row in conn.execute(query, [user_id, item_id])]
+
+
+def _record(conn, user_id, item_id, at, entry_type, amount, key, currency, occurred_on):
+    """Inside `changing`, with every value checked."""
+    state = _state(conn, user_id, item_id)
+    new_id = uuid.uuid4()
+    with refusals(conn, user_id, item_id):
+        query = "SELECT record_entry(%s, %s, %s, %s, %s::numeric, %s, %s, %s, %s)"
+        params = [item_id, new_id, uuid.uuid4(), entry_type, amount, currency, occurred_on, key, at]
+        entry_id = conn.execute(query, params).fetchone()[0]
+    query = "SELECT id FROM completion WHERE user_id = %s AND item_id = %s AND request_key = %s"
+    completion = conn.execute(query, [user_id, item_id, "ledger:" + key]).fetchone()
+    reopened = state == "done" and _state(conn, user_id, item_id) == "open"
+    return Recorded(entry_id, entry_id == new_id, completion[0] if completion else None, reopened)
+
+
+def _reverse(conn, user_id, item_id, entry_id, at, key, occurred_on):
+    """Inside `changing`."""
+    state = _state(conn, user_id, item_id)
+    new_id = uuid.uuid4()
+    with refusals(conn, user_id, item_id):
+        query = "SELECT reverse_entry(%s, %s, %s, %s, %s)"
+        reversal_id = conn.execute(query, [entry_id, new_id, key, occurred_on, at]).fetchone()[0]
+    reopened = state == "done" and _state(conn, user_id, item_id) == "open"
+    return Recorded(reversal_id, reversal_id == new_id, None, reopened)
+
+
+def _principal_to_rewrite(conn, user_id, item_id, direction, currency):
+    """(id, amount, day) of the principal a change of currency rewrites: the only live entry. Otherwise None."""
+    query = "SELECT direction, currency FROM money WHERE user_id = %s AND item_id = %s"
+    record = conn.execute(query, [user_id, item_id]).fetchone()
+    if not record or record[1] == currency:
+        return None
+    query = (
+        "SELECT e.id, e.amount, e.occurred_on, e.entry_type FROM ledger_entry AS e"
+        " WHERE e.user_id = %s AND e.item_id = %s AND e.entry_type <> 'reversal' AND NOT EXISTS"
+        " (SELECT FROM ledger_entry AS r WHERE r.user_id = e.user_id AND r.reverses_entry_id = e.id)"
+    )
+    live = conn.execute(query, [user_id, item_id]).fetchall()
+    if len(live) != 1 or live[0][3] != "principal":
+        return None
+    # Reversing first would leave no live entry, and then the database would let both change.
+    if record[0] != direction:
+        raise ValueError("the direction and the currency do not change together")
+    return live[0][:3]
+
+
+def _state(conn, user_id, item_id):
+    return conn.execute("SELECT state FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone()[0]
+
+
+def _today(conn, user_id, at):
+    zone = conn.execute("SELECT timezone FROM app_user WHERE id = %s", [user_id]).fetchone()[0]
+    return at.astimezone(ZoneInfo(zone)).date()
+
+
+def _record_currency(conn, user_id, item_id):
+    query = "SELECT currency FROM money WHERE user_id = %s AND item_id = %s"
+    row = conn.execute(query, [user_id, item_id]).fetchone()
+    if not row:
+        raise ValueError("the item has no money")
+    return row[0]
+
+
+def _check_key(key):
+    if not key:
+        raise ValueError("the request key is empty")
+    check_text(key, MAX_NAME)
+    if key.startswith(_RESERVED):
+        raise ValueError("the request key starts with a reserved prefix")
 
 
 def _currency(conn, user_id, item_id):
