@@ -1,4 +1,4 @@
-"""One pass over the due follow-up rows (spec-follow-up.md section 7).
+"""One pass over the due follow-up rows and the morning checks (spec-follow-up.md sections 6 and 7).
 
 Connected as `ticker`, which bypasses row security: every query filters by the user. It reads no title or name, and
 takes no lock on an item. Logs carry ids and error types only.
@@ -6,12 +6,12 @@ takes no lock on an item. Logs carry ids and error types only.
 
 import logging
 import uuid
-from collections.abc import Mapping
-from datetime import date, datetime
+from collections.abc import Callable, Mapping
+from datetime import UTC, date, datetime, time, timedelta
 
 import psycopg
 
-from brain import follow_up_store, pacing, schedule
+from brain import follow_up_store, pacing, schedule, settings
 from brain.calendar_store import load_calendar_in
 from brain.clock import Clock
 from brain.db.session import as_user
@@ -20,27 +20,90 @@ log = logging.getLogger(__name__)
 
 # The most rows of one user in one pass; the rest stay due for the next.
 BATCH_SIZE = 100
+# How long after the end of sleep the morning check may still go.
+MORNING_WINDOW = timedelta(hours=3)
+# When it goes for a week with no sleep block.
+NO_SLEEP_WAKE = time(9)
+# No «yesterday» of any zone starts earlier than this before now.
+YESTERDAY_REACH = timedelta(days=3)
 
 
 def tick(conn: psycopg.Connection, clock: Clock, holidays: Mapping[date, str]) -> int:
-    """Queue a message for every row that is due, and move its next instant. Returns how many were queued."""
+    """Queue a message for every row that is due, and move its next instant, then the morning checks.
+
+    Returns how many messages were queued.
+    """
     now = clock.now()
     # No lock: the rows are claimed, and read again, in each user's own transaction.
-    users = conn.execute(
+    due = conn.execute(
         "SELECT DISTINCT f.user_id FROM follow_up AS f JOIN app_user AS u ON u.id = f.user_id"
         " WHERE u.status = 'active' AND f.next_fire_at <= %s ORDER BY f.user_id",
         [now],
     ).fetchall()
+    queued = _each_user(conn, due, _tick_user, now, holidays)
+    # Due rows or not: what was delivered yesterday is what counts.
+    reminded = conn.execute(
+        "SELECT DISTINCT o.user_id FROM outbox AS o JOIN app_user AS u ON u.id = o.user_id"
+        " WHERE u.status = 'active' AND o.kind IN ('reminder', 'ask') AND o.delivered_at >= %s ORDER BY o.user_id",
+        [now - YESTERDAY_REACH],
+    ).fetchall()
+    return queued + _each_user(conn, reminded, _check_morning, now, holidays)
+
+
+def _each_user(
+    conn: psycopg.Connection,
+    users: list[tuple[uuid.UUID]],
+    step: Callable[[psycopg.Connection, uuid.UUID, datetime, Mapping[date, str]], int],
+    now: datetime,
+    holidays: Mapping[date, str],
+) -> int:
     queued = 0
     for (user_id,) in users:
         try:
-            queued += _tick_user(conn, user_id, now, holidays)
+            queued += step(conn, user_id, now, holidays)
         except Exception as error:
             # A lost connection is for the caller to open again; anything else is this user's alone.
             if conn.broken:
                 raise
             log.error("the pass failed, user_id=%s error=%s", user_id, type(error).__name__)
     return queued
+
+
+def _check_morning(conn: psycopg.Connection, user_id: uuid.UUID, now: datetime, holidays: Mapping[date, str]) -> int:
+    """Queue today's morning check if it may go now and something is open from yesterday. 1 if it was queued."""
+    with as_user(conn, user_id):
+        if not settings.registry.value(conn, user_id, "morning_check"):
+            return 0
+        calendar = load_calendar_in(conn, user_id, now, holidays)
+        wake = _wake_of_window(calendar, now)
+        if not wake:
+            return 0
+        today = wake.astimezone(calendar.zone).date()
+        if not follow_up_store.yesterday_open_in(conn, user_id, today - timedelta(days=1), calendar.zone):
+            return 0
+        # One a day: another pass, or a restarted ticker, finds the row and queues nothing.
+        check = conn.execute(
+            "INSERT INTO daily_check (id, user_id, day) VALUES (%s, %s, %s)"
+            " ON CONFLICT (user_id, day) DO NOTHING RETURNING id",
+            [uuid.uuid4(), user_id, today],
+        ).fetchone()
+        if not check:
+            return 0
+        conn.execute(
+            "INSERT INTO outbox (id, user_id, daily_check_id, kind, scheduled_for) VALUES (%s, %s, %s, 'check', %s)",
+            [uuid.uuid4(), user_id, check[0], wake],
+        )
+    return 1
+
+
+def _wake_of_window(calendar: schedule.Calendar, now: datetime) -> datetime | None:
+    """The end of sleep, if `now` is within the morning window that it opens."""
+    if any(block.kind == "sleep" for block in calendar.blocks):
+        wake = calendar.next_wake(now - MORNING_WINDOW)
+    else:
+        today = now.astimezone(calendar.zone).date()
+        wake = datetime.combine(today, NO_SLEEP_WAKE, calendar.zone).astimezone(UTC)
+    return wake if wake and now - MORNING_WINDOW < wake <= now else None
 
 
 def _tick_user(conn: psycopg.Connection, user_id: uuid.UUID, now: datetime, holidays: Mapping[date, str]) -> int:

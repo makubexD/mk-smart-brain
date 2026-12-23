@@ -38,6 +38,23 @@ class Snoozed:
     ask: bool  # keep, another date or drop must be asked now
 
 
+def yesterday_open(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> tuple[uuid.UUID, ...]:
+    """What the morning check lists. `at` is the check's `scheduled_for`, so a late send lists the same day.
+
+    A tick on one of them is `done` with `done_on` the day before `at`.
+    """
+    with as_user(conn, user_id):
+        return yesterday_open_in(conn, user_id, at)
+
+
+def yesterday_open_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> tuple[uuid.UUID, ...]:
+    require_aware(at)
+    require_user(conn, user_id)
+    zone = zone_of(conn, user_id)
+    yesterday = at.astimezone(zone).date() - timedelta(days=1)
+    return follow_up_store.yesterday_open_in(conn, user_id, yesterday, zone)
+
+
 def set_pace(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, every: int | None, unit: str | None
 ) -> None:

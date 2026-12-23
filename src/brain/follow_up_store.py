@@ -8,7 +8,8 @@ import logging
 import uuid
 from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg.rows import namedtuple_row
@@ -264,6 +265,25 @@ def closed_of(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) 
         [user_id, item_id],
     )
     return frozenset(day for (day,) in rows)
+
+
+def yesterday_open_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, day: date, zone: ZoneInfo
+) -> tuple[uuid.UUID, ...]:
+    """The open items reminded or asked about on `day`, with no completion dated that day."""
+    require_user(conn, user_id)
+    starts = datetime.combine(day, time(0), zone)
+    rows = conn.execute(
+        "SELECT DISTINCT o.item_id FROM outbox AS o"
+        " JOIN item AS i ON i.user_id = o.user_id AND i.id = o.item_id"
+        " WHERE o.user_id = %(user)s AND o.kind IN ('reminder', 'ask')"
+        " AND o.delivered_at >= %(starts)s AND o.delivered_at < %(ends)s AND i.state = 'open'"
+        " AND NOT EXISTS (SELECT 1 FROM completion AS c WHERE c.user_id = o.user_id AND c.item_id = o.item_id"
+        " AND c.done_on = %(day)s AND c.undone_at IS NULL)"
+        " ORDER BY o.item_id",
+        {"user": user_id, "day": day, "starts": starts, "ends": starts + timedelta(days=1)},
+    )
+    return tuple(item_id for (item_id,) in rows)
 
 
 def clear_pause(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> None:

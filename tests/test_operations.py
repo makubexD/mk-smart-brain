@@ -29,6 +29,7 @@ def conn(seeded_database):
 # Each `_in` operation, with arguments that would work inside user A's transaction.
 INSIDE = {
     "accounts.set_timezone_in": lambda c: accounts.set_timezone_in(c, USER_A, "Europe/Madrid", AT),
+    "follow_up.yesterday_open_in": lambda c: follow_up.yesterday_open_in(c, USER_A, AT),
     "follow_up.set_pace_in": lambda c: follow_up.set_pace_in(c, USER_A, ITEM, AT, 1, "day"),
     "follow_up.set_on_ignore_in": lambda c: follow_up.set_on_ignore_in(c, USER_A, ITEM, AT, "never"),
     "follow_up.set_repeat_in": lambda c: follow_up.set_repeat_in(c, USER_A, ITEM, AT, 1, "day"),
@@ -119,6 +120,7 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: ledger.set_money(c, USER_A, ITEM, NAIVE, "advance"),
         lambda c: ledger.remove_money(c, USER_A, ITEM, NAIVE),
         lambda c: follow_up.owed(c, USER_A, ITEM, NAIVE),
+        lambda c: follow_up.yesterday_open(c, USER_A, NAIVE),
         lambda c: follow_up.snooze_choices(c, USER_A, NAIVE),
         lambda c: follow_up.snooze(c, USER_A, ITEM, NAIVE, "hour", 0),
         lambda c: follow_up.undo_snooze(c, USER_A, ITEM, NAIVE, follow_up.Snoozed(None, 0, 1, False)),
@@ -151,7 +153,7 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: follow_up.skip_once(c, USER_A, ITEM, NAIVE, AT.date()),
         lambda c: follow_up.reschedule(c, USER_A, ITEM, NAIVE, AT.date()),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "snooze choices", "snooze", "undo snooze", "keep", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "yesterday open", "snooze choices", "snooze", "undo snooze", "keep", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):
