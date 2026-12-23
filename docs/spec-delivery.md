@@ -39,7 +39,9 @@ No message text is stored: it is built at send time from the item as it is then.
 | `app` | read and update `outbox`; read, insert and update `sent_message`; neither deletes |
 
 No new role or grant to `ticker`. The worker asks as `ticker` only which users have pending rows, then does the rest as
-`app` with `app.user_id` set, one user at a time. Locking rows needs `UPDATE`, which `ticker` does not have.
+`app`, one user at a time. Locking rows needs `UPDATE`, which `ticker` does not have. The worker sets `app.user_id` from
+the outbox row's `user_id`, through the same transaction-local function as `accounts` section 3: that row is its second
+allowed source, beside a resolved identity.
 
 ## 3. Sending
 
@@ -48,7 +50,7 @@ For each user with pending rows that are due (`next_try_at` empty or past), in o
 1. Lock them (`FOR UPDATE SKIP LOCKED`). `follow_up` rows are read, never locked.
 2. Skip the user if disabled or the identity is blocked; the rows stay pending.
 3. Drop to `void` a row whose item is not `open`, is snoozed (`paused_until` ahead), or is outside the user's turn.
-   A `check` with nothing left open is void too.
+   A `check` with nothing left open is void too, and so is an `ask` scheduled before `follow_up.last_response_at`.
 4. If the instant is not allowed (a retry that reached sleep), set `next_try_at` to `next_allowed`. A clock time the
    user gave is exempt only while it is not yet late.
 5. Several rows of one item become one line: the newest row is sent, the others are `merged`, their count added to the
@@ -58,8 +60,8 @@ For each user with pending rows that are due (`next_try_at` empty or past), in o
 Delivery writes nothing on items or follow-up, so a failure never closes, snoozes or counts as ignored. It is
 at-least-once: a crash between send and commit repeats that one message. A repeated tap does nothing (`request_key`).
 
-**Grouping.** Reminders and turns pending together go in one message, up to `group_max_items`, then a next message. It
-does not wait for more. Each question (`ask`) and the morning check are their own message.
+**Grouping.** Reminders and turns pending together go in one message, up to `group_max_items` and the channel's text
+length, then a next message. It does not wait for more. Each question (`ask`) and the morning check are their own message.
 
 ```
 Arreglar el foco
@@ -91,15 +93,18 @@ One interface per channel: `can_send(user)`, `send(user, message)`, `edit(sent_m
 |---|---|---|
 | sent | provider message id | rows `sent` |
 | wait | 429 with `retry_after` | `next_try_at` after that time |
-| transient | network, 5xx, bad token | retry with a doubling delay up to the cap; no limit of tries |
+| transient | network, 5xx | retry with a doubling delay up to the cap; no limit of tries |
+| misconfigured | 401, bad token | rows stay pending; `operations` is alerted |
 | blocked | 403, the user blocked the bot | set `blocked_at`; rows stay pending |
-| rejected | other 4xx | rows `failed`; ids and code are logged; the next firing tries again |
+| rejected | other 4xx | a group is resent line by line; only a rejected line is `failed`, ids and code logged; the next firing tries again |
 
 After a block or an outage, what piled up goes out as one line per item, grouped, with the late notice.
 
 - **R1:** Telegram only, long polling. Sends to one chat are spaced `send_gap_seconds`.
 - **R2:** one channel per message, never both: WhatsApp inside its free window, else Telegram. `can_send` is where the
   `whatsapp` spec puts the window and the budget.
+- **A channel that fails or is blocked** (ADR-08): reported on the other channel in R2; in R1 it is an `operations`
+  alert.
 
 Limits (Bot API, read 2026-12-22): 1 to 4096 characters of text, so a title is cut at `line_max_chars`;
 `callback_data` 1 to 64 bytes, so a button carries an action code and a short id. No limit on button count was found;
@@ -117,6 +122,9 @@ closes nothing.
 | `telegram_username` | `https://t.me/<username>?text=` |
 | both | both |
 | neither | `https://wa.me/?text=`, which asks which contact (`t.me/share/url` needs a web address, so it is not used) |
+
+`wa.me` takes the full international number, digits only. A number typed without a country code gets
+`default_country_code`; one that still cannot be read counts as no phone.
 
 The text comes from the Spanish text file, by person role, and the user can change it before sending. For a locked item
 it is left empty. Roadmap examples 9 and 17.
@@ -136,6 +144,7 @@ Operations (command, button, API, tool): list what is pending and what failed, a
 | `late_after_minutes` | 15 |
 | `group_max_items` | 8 |
 | `line_max_chars` | 200 |
+| `default_country_code` | 51 |
 
 | Server configuration | Default |
 |---|---|
@@ -147,7 +156,7 @@ Operations (command, button, API, tool): list what is pending and what failed, a
 | Module | Contract |
 |---|---|
 | `follow-up` | Writes `outbox` rows with the attempt. Ignored days are read from `delivered_at` |
-| `items`, `ledger` | Done, snooze and drop call `void_pending(item)` in their transaction |
+| `items`, `follow-up` | Done and drop (`items`) and snooze (`follow-up`) call `void_pending(item)` in their transaction |
 | `telegram` | Wording, button layout, the adapter; clears `blocked_at` on the user's next message |
 | `whatsapp` | A second adapter; the window rule of section 4 |
 | `operations` | Alerting when nothing can be sent; export leaves a locked item's rows out unless asked |
@@ -175,6 +184,8 @@ A1 to A6.
 | E12 | a morning check with all items done by send time | nothing sent |
 | E13 | a person with phone, username, both, neither | the links of section 5; a locked item has no text |
 | E14 | `ticker` | cannot update `outbox` or read `sent_message` |
+| E15 | «Mantener» or an edit after an `ask` is queued | the question is not sent |
+| E16 | a group with one line the channel rejects | the others arrive; only that row is `failed` |
 
 ## 8. Boundaries
 
@@ -187,3 +198,11 @@ A1 to A6.
 | # | Question | Decision |
 |---|---|---|
 | S1 | An item reminds again and the last message is unanswered. What happens to the old one? | **Open** |
+
+Options for S1:
+
+| | The old message | For | Against |
+|---|---|---|---|
+| A | stays as it is | nothing to build | an hourly item leaves many live buttons |
+| B (recommended) | that line loses its buttons and points down | one live set of buttons; history stays | the chat still grows |
+| C | is deleted, or edited if it holds other items | clean chat | the Bot API deletes only within 48 hours, so weekly items need B anyway |
