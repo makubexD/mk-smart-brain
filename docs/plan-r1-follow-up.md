@@ -1,0 +1,306 @@
+# Plan: R1 phase 5, follow-up
+
+Phase 5 of `docs/plan-r1.md`. Spec: `docs/spec-follow-up.md`; the tables of `docs/spec-delivery.md` section 2.
+Branch: `feat/r1-follow-up`, from `main`.
+
+Covers N1-N21; items B6 (repeating), B7, B17; ledger M16, M23. No command or button yet (phase 8) and nothing is sent
+(phase 6): this phase is the database, the pacing rules, the Python operations and the `ticker` process.
+
+## Rules for every step
+
+- Claude only: nothing goes to `mk-exec`. Commit trailer: `Route: inline:worker unavailable`.
+- Test first. Data is invented; no secrets or personal data in any file (the repository is public).
+- Logs and error messages carry ids only: never titles or names.
+- No `now()`, `current_date` or `current_timestamp` in SQL; Python passes the instant in. Only `brain/clock.py` reads
+  the time.
+- A step is accepted only when the whole suite also passes: `bash scripts/pg.sh uv run pytest -q`.
+- `repeats.py` and `pacing.py` are pure: no database, no file, no clock. Tests give them invented values.
+- Every operation is a pair: `name(conn, user_id, ...)` opens `as_user` and calls `name_in(conn, user_id, ...)`. Each
+  new `_in` operation is added to `INSIDE` of `tests/test_operations.py`, with a naive instant case there.
+- Every query of `follow_up_store.py` filters by `user_id`: `ticker` bypasses row security.
+- Lock order, always: the schedule's advisory lock, then `item` rows by id, then `follow_up` rows by item id.
+  `ticker` locks only `follow_up` rows, with `SKIP LOCKED`, and takes no lock on an `item`.
+
+## Modules
+
+| Module | Holds |
+|---|---|
+| `brain/repeats.py` | pure date maths: series, slots, next occurrence, turns |
+| `brain/pacing.py` | pure rules: when an item fires next and with what kind |
+| `brain/follow_up_store.py` | reads the facts, locks, writes `next_fire_at`; `recompute_in`. Imports no operation module |
+| `brain/follow_up.py` | operations: pace, repeat, turn, wait, snooze, keep, reschedule, skip, next reminder |
+| `brain/ticker.py` | one pass over the due rows, the morning check, and the loop |
+
+`items`, `states`, `ledger`, `availability`, `accounts` and `admin` call `follow_up_store` (and `repeats`), never
+`follow_up`, so there is no import cycle. The nine settings of spec section 8 are declared in `follow_up_store`.
+
+## Decisions made in this plan
+
+What the specs leave open. Change any of them here before `/next`.
+
+| Choice | Value |
+|---|---|
+| How `ticker` reads many users | it lists the users with due rows (no lock), then one `as_user` transaction per user, up to 100 rows each. One user's failure is logged by id and the pass goes on |
+| `outbox.item_id` | no foreign key: it would lock the item while `ticker` holds the `follow_up` row, and deadlock with done. The row reaches the item through its attempt |
+| Ignored days | read from `outbox.delivered_at`, `turn` and `check` rows excluded, in the user's zone, after `last_response_at`, today not counted |
+| The 8th day | the question goes when the days already ignored are at least `ask_after_days` - 1; then again `ask_again_days` after a delivered question |
+| A snooze that reaches the limit | snooze returns whether it must ask now (N6); no attempt is written by the snooze itself |
+| `next_allowed` finds nothing | `next_fire_at` empty, a warning with the ids; «show when it reminds next» returns none. Phase 8 words it |
+| Holidays in a recompute | `follow_up_store` loads the file once and caches it; tests replace it |
+| `load_calendar` | reads only day changes and trips that end yesterday or later (the user's day); warns a missing year once per process |
+| Current occurrence of a repeat | the date of its repeating role: `due`, else `on`, else `start` |
+| Its slot in a `date` repeat | the latest series date not after the item's date |
+| `completion.occurrence_on` | non-money `date` repeat: the slot closed; money and `done` repeats: the item's date before the move |
+| All dates of a repeating item | move by the same number of days; an `at` keeps its wall-clock time in the user's zone |
+| A repeat on an item with no date | it gets `on` = today, which is the anchor |
+| «Otra fecha» on a repeating item | only within [slot, next slot). `items.set_date` refuses the repeating role of a repeating item |
+| Money repeats | the item's date is the oldest unpaid occurrence; owed = series dates from it up to today. No new table |
+| `usual_amount` | not set in this phase: nothing reads it before capture |
+| Done on a waiting or turn item | allowed at any time |
+| A dropped awaited item | the waits on it are cleared and the operation returns the released item ids |
+| Turns | the user's turn is every even block of `turn_days` from `turn_anchor`; «Cambiar turno» moves the anchor by `turn_days` |
+| A firing found disallowed | `next_fire_at` moves to the next allowed instant and nothing is written |
+| `skipped` | firings of the pace between `scheduled_for` and now, counted up to 1000 |
+| A new due instant already used | the attempt's `(follow_up_id, scheduled_for)` exists: nothing is queued and `next_fire_at` moves on |
+| `ticker` interval | a pass every 30 seconds |
+| Configuration | `ticker` reads `ticker.toml` (only `ticker_dsn`); `config.toml` stays for the admin commands |
+| Existing items | no backfill: there is no real data yet. An item with no `follow_up` row is left alone |
+
+## Step 1: Follow-up and outbox tables `[inline: worker unavailable]`
+
+Files: `src/brain/migrations/0010_follow_up.sql`, `tests/seed.py`, `tests/test_follow_up_schema.py`,
+`tests/test_isolation.py`.
+
+Create branch `feat/r1-follow-up` from `main` first, unless it already exists. Tables `follow_up`, `follow_up_attempt`,
+`daily_check` (spec section 2) and `outbox`, `sent_message` (every column of `spec-delivery.md` section 2), each with
+primary key `(user_id, id)`, forced row security and the `per_user` policy. Composite foreign keys, except
+`outbox.item_id`. Checks: the value lists of the specs; `pace_every` and `pace_unit` set together, above zero; the same
+for `repeat_*`, with `repeat_from` and `repeat_anchor`; `turn_days` with `turn_anchor`; exactly one of
+`outbox.attempt_id` and `daily_check_id`, each unique. An item cannot wait for itself.
+
+Grants: `app` reads, inserts and updates the first three, reads and updates `outbox`, reads, inserts and updates
+`sent_message`, deletes none. `ticker` as spec section 7: `follow_up` read and update of `next_fire_at`; attempt and
+`daily_check` read and insert; `item` columns `id, user_id, state, urgent`; `item_date`, `completion`, `money` read;
+`outbox` insert and read. Seed one row per new table.
+
+Cases: the isolation and schema checks pass with the five tables; each check refuses one bad row; `ticker` cannot read
+`item.title`, `item.note`, `person` or `sent_message`, cannot insert or update an `item`, cannot update a column of
+`follow_up` other than `next_fire_at`, and cannot delete anything (N16, grants).
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_schema.py tests/test_isolation.py`
+
+## Step 2: Database functions for repeating items `[inline: worker unavailable]`
+
+Files: `src/brain/migrations/0011_follow_up_states.sql`, `tests/test_follow_up_states_schema.py`.
+
+Replace in place, same signatures: `complete_item_unchecked` writes the completion and leaves an item with a
+`follow_up.repeat_every` `open`; with a null `occurrence_on` on such an item it stores the date of the repeating role.
+`record_entry` allows `occurrence_payment` only on a repeating item with money, refuses `principal` there, and completes
+that occurrence with the `ledger:` key; its retry returns the first entry. `reverse_entry` of an `occurrence_payment`
+undoes its completion, also when the item is `open`. `reopen_item` needs no change unless a test says so.
+
+Cases: B7 two completions, `open`; B6 the same request key twice, one completion; B17 `reopen_item` twice, the second
+false; M16 two payments, two entries, two completions, `open`; M23 the `owe` sum of `item_balance` is unchanged; a
+reversed payment undoes its completion; `occurrence_payment` on a one-off and `principal` on a repeating item give
+LG009; a one-off item still closes.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_states_schema.py tests/test_ledger_states_schema.py tests/test_ledger_entries_schema.py`
+
+## Step 3: Repeat and turn maths `[inline: worker unavailable]`
+
+Files: `src/brain/repeats.py`, `tests/test_repeats.py`.
+
+A `Repeat(every, unit, up_to, repeat_from, anchor)` with: `occurrence(n)`; `slot(day)`, the latest series date not after
+it; `after(day)`, the first later one; `closed_by(item_date, done_on)`, the slot a done closes; `next_date(closed,
+done_on)`; `owed(item_date, today)`. `is_users_turn(day, turn_days, anchor)` and `next_turn_start(day, ...)`.
+
+Cases: every 15 days; monthly from 31 January gives 28 February then 31 March; 29 February yearly; daily missed Monday,
+done Tuesday, closes Tuesday; the same with `done_on` Monday closes Monday; a date already past the slot takes the next
+one; `done` repeat from `done_on`; «2 o 3 días»: start +2, due +3; owed months; weekly turns before and after the
+anchor.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_repeats.py`
+
+## Step 4: First reminder and pace `[inline: worker unavailable]`
+
+Files: `src/brain/pacing.py`, `tests/test_pacing_dates.py`.
+
+`Facts` (item state, urgent, dates, money direction, follow-up fields, `schedule.ItemRules`, attempts, delivered
+instants) and `next_fire(facts, calendar, settings, now) -> Fire(at, kind, urgent) | None`, `ask` ignored for now.
+Spec section 3 (every row), paces in hours and days, `paused_until`, turns (one `turn` per turn; a pace or repeat adds
+reminders in the user's turns only), waiting (silent until a newer completion of the awaited item, except from
+`due_lead_days` before a `due`). A clock time is passed to the rules for the first message only.
+
+Cases: N1, N2, N3, N11, N12 (pure); each row of the section 3 table; a range starts on its first day; past `due` goes on;
+done or dropped gives none; `money` `held`/`advance` with no date gives none.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_pacing_dates.py`
+
+## Step 5: Ignored reminders `[inline: worker unavailable]`
+
+Files: `src/brain/pacing.py`, `tests/test_pacing_ignored.py`.
+
+Spec section 4: the three `on_ignore` values, the ignored-day count of the decisions table, the question and its weekly
+repeat, daily again from `due_lead_days` before a `due` through that day, `escalate` every `escalate_every_hours` from
+day `escalate_after_days` with `urgent` true, until the question. `skipped(facts, scheduled_for, now)`.
+
+Cases: N4, N5 (no delivery, no question), N19, N20 (also at lunch); `never` over 30 days; an `ask` item slower than daily
+keeps its pace; a response starts the count over; days without a message do not count.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_pacing_ignored.py tests/test_pacing_dates.py`
+
+## Step 6: Recompute, and new items `[inline: worker unavailable]`
+
+Files: `src/brain/follow_up_store.py`, `src/brain/items.py`, `src/brain/availability.py`,
+`tests/test_follow_up_recompute.py`.
+
+`recompute_in(conn, user_id, at, item_ids=None)`: locks the rows in id order, builds `Facts`, writes `next_fire_at`.
+None means every open item of the user. Declare the nine settings. `items.create_in` inserts the `follow_up` row only
+for a new item and recomputes. `items.changing`, after its body, sets `last_response_at` and recomputes; `edit`,
+`set_date`, `add_person`, `link`, `set_moment` and `set_needs_home` all pass through it. `load_calendar_in` reads as in
+the decisions table.
+
+Cases: a new item has its row and a `next_fire_at`; the same source message twice keeps one row and no response; a date
+edit moves it and sets `last_response_at`; `set_moment` moves it; user B's row untouched; works as `app`; past trips are
+not loaded and the year warning is logged once.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_recompute.py tests/test_availability_calendar.py tests/test_items_create.py`
+
+## Step 7: Done, drop and undo `[inline: worker unavailable]`
+
+Files: `src/brain/states.py`, `src/brain/ledger.py`, `src/brain/follow_up_store.py`, `tests/test_follow_up_close.py`.
+
+`done_in`, `drop_in`, `undo_done_in`, `undo_drop_in` and the ledger's writes (`record`, `reverse`, `set_money`,
+`remove_money`, which can close, reopen or silence an item) recompute the item and every item waiting for it, in the same
+transaction. Done and drop set `last_response_at`; a repeated tap changes nothing. `drop_in` clears the waits on the
+dropped item and returns the released ids; `states.drop_in`, `ledger.drop_in` and their callers carry them.
+
+Cases: done empties `next_fire_at`, undo restores it; a paid debt stops reminding, a reversal restarts it; N12 end to
+end; a dropped awaited item frees the waiter, which is reported; N10 for a one-off.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_close.py tests/test_ledger_close.py tests/test_states.py`
+
+## Step 8: Changes of the schedule `[inline: worker unavailable]`
+
+Files: `src/brain/availability.py`, `src/brain/accounts.py`, `src/brain/follow_up_store.py`,
+`tests/test_follow_up_schedule.py`.
+
+`changing_schedule`, after its body, recomputes every open item of the user. `set_timezone_in` takes the instant (change
+its callers) and does the same under the schedule lock. Register `settings.registry.on_change` for `lunch_is_personal`,
+`urgent_at_lunch` and the follow-up settings. With no items, as when a new user's week is seeded, it does nothing.
+
+Cases: N14 for sleep, a day off, a trip added, edited and removed, the zone; each setting that moves a time; `create-owner`
+still works; two changes of one user still take turns.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_schedule.py tests/test_admin.py tests/test_settings.py`
+
+## Step 9: Pace, turn and wait `[inline: worker unavailable]`
+
+Files: `src/brain/follow_up.py`, `tests/test_follow_up_operations.py`, `tests/test_operations.py`.
+
+`set_pace`, `set_on_ignore`, `set_turn` (needs a `with` person), `swap_turn`, `set_wait` (refuses itself and a cycle),
+each taking None to clear where it makes sense, through `items.changing`. `next_reminder(user, item)` returns the instant
+or none. `recompute` is exposed as an operation.
+
+Cases: each set and cleared; bad values refused; a wait cycle of two and three items refused; another user's item is
+`NotFound`; N11 end to end.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_operations.py tests/test_operations.py`
+
+## Step 10: Repeats `[inline: worker unavailable]`
+
+Files: `src/brain/follow_up.py`, `src/brain/states.py`, `src/brain/items.py`, `tests/test_follow_up_repeats.py`.
+
+`set_repeat` and clearing it: anchor as in the decisions table, locks the `money` row and refuses a live `principal`.
+`states.done_in`, only when `Done.new`, computes the slot, passes it as `occurrence_on` and moves all dates;
+`undo_done_in`, only when it changed, moves them back to the completion's `occurrence_on`. `skip_once` moves to the next
+occurrence with no completion. `reschedule` within its bound. `items.set_date` refuses the repeating role. «Todos los
+días» is a daily repeat.
+
+Cases: N7, N8, N10, N13, N21 (the done half), B6, B7, B17; a month-end series over three dones; skip; reschedule out of
+bound refused; `set_repeat` on a debt with a balance refused.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_repeats.py tests/test_states.py tests/test_items_edit.py`
+
+## Step 11: Bills that repeat `[inline: worker unavailable]`
+
+Files: `src/brain/ledger.py`, `src/brain/follow_up.py`, `tests/test_follow_up_bills.py`.
+
+`ledger.record_in` accepts `occurrence_payment` and, only for a new entry, moves the dates to the next occurrence;
+reversing it moves them back. `ledger.done_in` on a repeating item closes the oldest occurrence. `owed(user, item)` lists
+the unpaid dates. Nothing skips an unpaid month.
+
+Cases: M16, M23 through `ledger`; N9; the same payment key twice moves the date once; a reversal restores the date; an
+undo tap on a ledger completion does both.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_bills.py tests/test_ledger_entries.py`
+
+## Step 12: Snooze and the answers to the question `[inline: worker unavailable]`
+
+Files: `src/brain/follow_up.py`, `tests/test_follow_up_snooze.py`, `tests/test_operations.py`.
+
+`snooze(user, item, at, choice, day=None)` with the four choices of spec section 5; `next_free` gives «Más tarde», hidden
+when it is not later today (`snooze_choices`). It returns the old `paused_until` and count for `undo_snooze`, and
+`ask` when the count reaches `snooze_limit` (never for `never`). `keep` resets the count and is a response. «Otra fecha»
+of the question is `reschedule`, now also for one-off items (`due`, else `on`, else `start`), returning the old date.
+
+Cases: each choice; N6; no due date ever moves; undo restores both values, twice is harmless; keep resets; done resets
+the count.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_snooze.py tests/test_operations.py`
+
+## Step 13: The ticker's pass `[inline: worker unavailable]`
+
+Files: `src/brain/ticker.py`, `src/brain/follow_up_store.py`, `tests/test_ticker.py`.
+
+`tick(conn, clock, holidays)` as `ticker`: spec section 7 and the decisions table. Per user, in one transaction: claim
+due rows `FOR UPDATE SKIP LOCKED`, read them again, check open, due and allowed, write the attempt
+(`ON CONFLICT DO NOTHING`), the `outbox` row and `next_fire_at`. A recompute never moves a row to an instant already
+attempted.
+
+Cases, all connected as `ticker`: N18; N1, N2 and N3 end to end with a `FixedClock`; a week asleep gives one firing with
+`skipped`; a done or newly disallowed row writes nothing; two users each get their own rows (N16); a user whose data
+fails does not stop the other.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_ticker.py`
+
+## Step 14: The morning check `[inline: worker unavailable]`
+
+Files: `src/brain/ticker.py`, `src/brain/follow_up.py`, `tests/test_morning_check.py`.
+
+At the end of sleep (`next_wake`), with `morning_check` on: when an item delivered a `reminder` or `ask` yesterday is
+still open with no completion dated yesterday, insert the `daily_check` row and one `outbox` row of kind `check`, once a
+day. `yesterday_open(user, at)` lists those items for delivery; ticking one is `done` with `done_on` yesterday. Not a
+response, no ignored day.
+
+Cases: N17 both halves; N21 the tick closes yesterday and today stays open; setting off; no second check after a restart;
+turn messages left out.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_morning_check.py`
+
+## Step 15: The ticker process `[inline: worker unavailable]`
+
+Files: `src/brain/__main__.py`, `src/brain/ticker.py`, `src/brain/config.py`, `config.example.toml`, `ticker.example.toml`,
+`README.md`, `tests/test_ticker_process.py`, `tests/test_config.py`.
+
+`python -m brain ticker` loads `ticker.toml` (same privacy checks), loads holidays once, passes every 30 seconds, survives
+a database error by reconnecting, and logs ids and error types only. A `--once` flag for tests. The interval and the batch
+size are named constants. Carry over the cases of `spikes/ticker/test_ticker.py`. The spike's crash points are
+environment variables inside the ticker; here a test kills the process while its own lock holds it at that point, so
+product code gets no test hook.
+
+Cases: N15: two tickers on 100 rows, a kill before commit, a kill after the first commit, each firing once; `ticker.toml`
+missing or with a wrong key says which, never the value; the command cannot connect with another role's DSN.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_ticker_process.py tests/test_config.py`
+
+## Step 16: Acceptance `[inline: worker unavailable]`
+
+Files: `tests/test_follow_up_acceptance.py`.
+
+One case per N1-N21 that no earlier test runs end to end through operations and `tick` (delivery faked by setting
+`delivered_at`), and the roadmap's examples 1, 4, 8, 11, 13, 14, 15 and 16 built with `items.create` and the operations.
+Name each test by its id and list in the file header which earlier test covers the rest. A failure is fixed in its
+module, in this step.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_acceptance.py`
