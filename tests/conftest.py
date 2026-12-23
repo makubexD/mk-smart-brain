@@ -3,12 +3,14 @@
 import os
 import uuid
 from contextlib import contextmanager
+from datetime import UTC, datetime
 
 import psycopg
 import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
+from brain.db.migrate import migrate
 from brain.db.roles import create_roles, prepare_database
 
 PASSWORDS = {role: f"{role}-test" for role in ("owner", "app", "ticker", "backup")}
@@ -23,6 +25,11 @@ def _set_up(dsn):
     with psycopg.connect(dsn) as conn:
         create_roles(conn, PASSWORDS)
         prepare_database(conn)
+
+
+def _migrate(dsn):
+    with connect(dsn, "owner") as conn:
+        migrate(conn, None, datetime(2026, 1, 1, tzinfo=UTC))
 
 
 def _server_dsn():
@@ -50,6 +57,7 @@ def database():
     """Shared by the whole run."""
     with _created_database("brain_test") as dsn:
         _set_up(dsn)
+        _migrate(dsn)
         yield dsn
 
 
@@ -65,3 +73,10 @@ def empty_database(bare_database):
     """A new database with its roles and grants, and no tables."""
     _set_up(bare_database)
     return bare_database
+
+
+@pytest.fixture
+def fresh_database(empty_database):
+    """An empty database with the migrations applied."""
+    _migrate(empty_database)
+    return empty_database
