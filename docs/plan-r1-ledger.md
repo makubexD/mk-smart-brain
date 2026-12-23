@@ -161,7 +161,8 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_ledger_entries_schema.py t
 Files: `src/brain/ledger.py`, `src/brain/errors.py`, `src/brain/items.py`, `tests/test_ledger_money.py`.
 
 Rename `items._changing` to `changing`. `ledger.py` declares the setting `default_currency` (`str`, default `PEN`,
-three capital letters) in `settings.registry`. `set_money(conn, user_id, item_id, at, direction, currency=None,
+three capital letters) in `settings.registry`. `add_person_in` of `items.py` goes through the same error helper as
+below, since the trigger of step 2 fires there (`create_in` cannot reach it: a new item has no money). `set_money(conn, user_id, item_id, at, direction, currency=None,
 agreed_total=None)`: with no currency a new record takes the setting and an existing one keeps its own. It sets every
 field, so a null `agreed_total` clears it. `remove_money(conn, user_id, item_id, at)` returns whether there was one.
 The exceptions of the table above, with one helper that turns a `psycopg` error into them by its code, used in a
@@ -169,7 +170,8 @@ savepoint and raised `from None`.
 
 Cases: the default currency, also after the user changes the setting, and an existing record keeps its own; a bad
 direction, currency, `float`, third decimal or `agreed_total` off an `advance` raises `ValueError` and writes nothing;
-another user's item raises `NotFound`; after a caught refusal the transaction still commits; no message or `repr` holds
+another user's item raises `NotFound`; `add_person` of a second counterparty raises `ValueError`, and of a counterparty
+with another open `held` item `HeldOpen`; after a caught refusal the transaction still commits; no message or `repr` holds
 an amount.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_ledger_money.py tests/test_items_edit.py`
@@ -180,14 +182,16 @@ Files: `src/brain/ledger.py`, `tests/test_ledger_entries.py`.
 
 `record(conn, user_id, item_id, at, entry_type, amount, request_key, currency=None, occurred_on=None)` and
 `reverse(conn, user_id, entry_id, at, request_key)` return `Recorded(entry_id, new, completion_id, reopened)`:
-`completion_id` when this entry closed the item (the notice with undo, I1). `history(conn, user_id, item_id)` returns
+`completion_id` when this entry closed the item (the notice with undo, I1), also on a retry: it is the completion with
+key `ledger:` plus the entry's. `record` and `reverse` refuse a `request_key` starting `ledger:`, `fix:`, `rest:` or
+`undo:`; the operations that build those keys call an inner function. `history(conn, user_id, item_id)` returns
 the entries by `recorded_at, id`, each with `reversed`. An item with no money record raises `ValueError`.
 
 `set_money` gains the one-step currency fix: when the only live entry is one `principal` and the currency differs, it
-reverses it, changes the record and writes it again with the same day, in one transaction, keys `fix:` plus the old
-entry's id.
+reverses it, changes the record and writes it again with the same day, in one transaction, keys `fix:reverse:` and
+`fix:principal:` plus the old entry's id. A retry finds the currency already set and writes nothing.
 
-Cases: M1-M3, M6, M8-M10 through these functions; `new` false on a retry; `occurred_on` near midnight is the user's
+Cases: M1-M3, M6, M8-M10 through these functions; `new` false on a retry, which keeps its `completion_id`; a reserved key is refused; `occurred_on` near midnight is the user's
 day, and a later day is refused; `AboveBalance` carries what is left; another user's item or entry raises `NotFound`;
 the currency fix keeps the amount and day, leaves three entries, and is refused with a second live entry; history marks
 the reversed ones.
@@ -200,7 +204,11 @@ Files: `src/brain/ledger.py`, `src/brain/states.py`, `tests/test_ledger_close.py
 
 These three are what command, button, API and tool call for **every** item (section 7); on one without money they pass
 straight to `states`. `states.done` and `undo_done` translate the new errors, so a direct call gets `HasBalance` or
-`ValueError`, not a database error.
+`ValueError`, not a database error, and `undo_drop` gets `HeldOpen`.
+
+The entry that `rest` or `"forgive"` writes has the key `rest:` plus the request key. `done` and `drop` **look that
+entry up first** (section 5 of the spec): if it exists this is a retry, and it returns what the first call did without
+checking the balance, which is zero by then. Only a first call validates `rest` and `balance`.
 
 | Operation | Does |
 |---|---|
@@ -211,7 +219,8 @@ straight to `states`. `states.done` and `undo_done` translate the new errors, so
 «No cerrar» is the caller not calling again. `states.undo_drop` stays.
 
 Cases: each row of section 4 about done, drop and undo; `rest` and `balance` values that do not apply raise; a retried
-`done` with `rest` writes one entry and one completion; undo twice changes nothing; an item without money behaves as
+`done` with `rest` writes one entry and one completion and returns the same id, for both values of `rest`, also on a
+`held` item; a retried `drop` with `"forgive"` writes one entry; undo twice changes nothing; an item without money behaves as
 in `test_states.py`; B-numbered cases still pass.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_ledger_close.py tests/test_states.py`
@@ -236,6 +245,8 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_ledger_balances.py`
 
 - Phase 5: repeating items add `usual_amount` to `set_money` (drop and recreate it), allow `occurrence_payment` in
   `record_entry`, exempt them from `LG002` and from totals (M16, M23), and refuse a repeat on a live `principal`.
+- Phase 8: `default_currency` is declared only once `brain.ledger` is imported; whatever lists the settings imports the
+  modules that declare them, as `texts.MODULES` does.
 - Phase 7: an entry read from free text is recorded only after a tap; use `open_with` for payment by person.
 - Phases 8 and 10: call `ledger.done`, `drop` and `undo_done`, not those of `states`. «Guardado» is `totals` and the
   items of direction `held`. Turn ids into `uuid.UUID` and amounts into `Decimal` before calling.
