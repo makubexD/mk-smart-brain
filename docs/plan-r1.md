@@ -6,9 +6,9 @@ with no AI. The specs are the requirements; this file only orders the work. Each
 
 ## Scope of R1
 
-- **One operations layer in Python.** Every operation is a function that commands and buttons call. There is **no HTTP
-  API, no MCP server or AI tool interface, and no API keys** in R1; they call the same functions when the first outside
-  client arrives (`spec-accounts.md` section 5). This narrows "command, button, API and tool" for R1.
+- **One operations layer in Python.** Every operation is a function taking plain values; commands and buttons call it.
+- **A REST API comes last** (phase 10, owner 2026-12-22), with a key per user, over the same functions. An MCP server
+  for AI tools is after R1. A public address is still R2, so only apps on the home machine or network reach the API.
 - Owner only. No export, WhatsApp, proof files, search or screens.
 
 ## Engineering choices
@@ -40,6 +40,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 7 Capture | `plan-r1-capture.md` | `spec-capture.md` | P1-P25 |
 | 8 Telegram | `plan-r1-telegram.md` | `spec-telegram.md` | G1-G16; accounts A10, A14 |
 | 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
+| 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
 
 Not in R1: accounts A8 and A9 (R2), operations B9-B11 (export).
 
@@ -55,6 +56,9 @@ Not in R1: accounts A8 and A9 (R2), operations B9-B11 (export).
 | 6 | done, drop and snooze void queued messages; adds the `sender` process |
 | 8 | adds the `bot` process and the real Telegram channel |
 | 9 | adds the `jobs` process, Docker Compose, backups and restore |
+
+Phase 10 starts by writing `docs/spec-api.md` for the owner to review: endpoints, keys, private items, and what the first
+integration needs.
 
 ## What the owner does
 

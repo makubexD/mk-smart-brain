@@ -110,8 +110,8 @@ data stays.
 ## 5. How the bots and the API reach data (P3)
 
 The roadmap's R1 has no outside client. The Telegram and WhatsApp adapters run inside the backend: they resolve the
-sender, then call the same operations the REST API will expose. No API keys in R1. They arrive with the first outside
-client (ADR-10: hashed, scoped to one user, rotatable).
+sender, then call the same operations the REST API will expose. API keys arrive with the API, the last phase of R1
+(ADR-10: hashed, scoped to one user, rotatable).
 
 This reads ADR-10's "bots use only the API" as "the same operations", not HTTP calls inside one program.
 
@@ -158,7 +158,7 @@ Each is an automated test against a real PostgreSQL. The first five extend `spik
 
 | # | Question | Proposed |
 |---|---|---|
-| P3 | API keys in R1? | No, until an outside client exists |
+| P3 | API keys in R1? | **Decided** 2026-12-22: yes, with a REST API as the last phase of R1 (`plan-r1.md`) |
 | P4 | Deleting an account, when the ledger forbids deletes | R1: disable only. Before a second user: an owner-run purge of everything of one user |
 | P5 | Can the admin see a friend's data? | Later, with invites: not through the app; whoever runs the server can, and friends are told so |
 
