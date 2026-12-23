@@ -3,11 +3,15 @@
 Every operation is a pair: `name` opens the user's transaction and `name_in` works inside one.
 """
 
+import logging
 import uuid
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
+
+import psycopg
 
 from brain import items, schedule, settings
 from brain.clock import require_aware
@@ -15,6 +19,8 @@ from brain.db.session import as_user, require_user
 from brain.errors import NeedsConfirmation, NotFound
 from brain.holidays import missing_years
 from brain.lists import clean_optional
+
+log = logging.getLogger(__name__)
 
 KINDS = ("sleep", "work", "lunch")
 DAY_KINDS = ("off", "work")
@@ -315,6 +321,42 @@ def week_in(conn, user_id, at, holidays):
         trips,
         None if coming is None else (coming, holidays[coming]),
         missing_years(holidays, today),
+    )
+
+
+def load_calendar(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, holidays: Mapping[date, str]
+) -> schedule.Calendar:
+    """What the rules need of a user. The caller loads `holidays` once, with `holidays.load`."""
+    with as_user(conn, user_id):
+        return load_calendar_in(conn, user_id, at, holidays)
+
+
+def load_calendar_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, holidays: Mapping[date, str]
+) -> schedule.Calendar:
+    # `ticker` bypasses row security, so every query here filters by the user.
+    require_aware(at)
+    require_user(conn, user_id)
+    zone = _zone(conn, user_id)
+    for year in missing_years(holidays, at.astimezone(zone).date()):
+        log.warning("no national holidays listed for %s", year)
+    day_changes = conn.execute(
+        "SELECT kind, first_day, last_day, created_at, id FROM day_change WHERE user_id = %s"
+        " ORDER BY created_at, id",
+        [user_id],
+    )
+    day_changes = tuple(schedule.DayChange(*row) for row in day_changes)
+    query = "SELECT id, first_day, last_day FROM trip WHERE user_id = %s ORDER BY first_day, id"
+    trips = conn.execute(query, [user_id])
+    return schedule.Calendar(
+        zone,
+        _blocks(conn, user_id),
+        day_changes,
+        tuple(schedule.Trip(*row) for row in trips),
+        holidays,
+        lunch_is_personal=settings.registry.value(conn, user_id, "lunch_is_personal"),
+        urgent_at_lunch=settings.registry.value(conn, user_id, "urgent_at_lunch"),
     )
 
 

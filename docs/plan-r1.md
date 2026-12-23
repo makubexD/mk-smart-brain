@@ -80,6 +80,11 @@ integration needs.
 - Phases 8 and 10, from the phase 2 review: turn ids from buttons and requests into `uuid.UUID` before calling an
   operation, or PostgreSQL's error quotes the input. `views.get` leaves `overdue` empty. `views.listing` has no
   default limit. A view's unlinked mentions read every open item: measure it, and index words if it is slow.
+- Phase 5, from phase 4: grant `ticker` the due day, and pass `ItemRules` and `clock_time` to the rules (a clock time
+  skips the moment check only, so the trip pause still applies to it). Tell the user when `next_allowed` is None.
+  Recompute in `availability.changing_schedule`, on `set_moment` and `set_needs_home`, and on `lunch_is_personal` and
+  `urgent_at_lunch`.
+- Phase 9, from phase 4: report `holidays.missing_years` to the owner; `load_calendar` only logs it.
 - Phase 5: N4 and N5 need `delivered_at`, which only phase 6 writes; the tests set it directly.
 - Phase 6: E1, E17 and E19 need buttons; define a channel-neutral message structure that phase 8 words and lays out.
 - Phase 7: P25 is the time zone phrase.
