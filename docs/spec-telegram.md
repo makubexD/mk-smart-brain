@@ -16,29 +16,33 @@ The bot holds no rules of its own: every button and command calls the operation 
 ## 2. Updates
 
 - Long polling, private chats only. The sender is resolved as in `accounts`; a stranger or a disabled user gets nothing.
-- An update is confirmed (`getUpdates` offset) only after it is handled, so a crash repeats it. A repeat has one effect
-  (`accounts` A14).
+- Updates are handled one at a time, in order. An update is confirmed (`getUpdates` offset) only after it is handled,
+  and confirming one confirms all before it. A crash repeats it; a repeat has one effect (`accounts` A14).
 - An update from a user clears `blocked_at`.
-- An update that fails is retried `update_tries` times, then confirmed, logged by id, and the user is told it was not
-  saved. One bad update never stops the rest.
+- **The database or network is down:** nothing is confirmed; the bot backs off and resumes.
+- **One update fails on its own** (the sender is known, and it is a bug or bad content): it is tried `update_tries`
+  times, then confirmed, logged by id, and the user is told it was not saved. Later updates carry on.
 - **Telegram keeps updates for 24 hours at most.** What is sent while the machine is off longer than that is lost. A
   message with no reply from the bot was not saved. `operations` alerts when the bot has been down.
 
 | Table | Field | Rule |
 |---|---|---|
-| `bot_prompt` | `user_id` | one open question per user; a new one replaces it |
-| | `kind`, `item_id`, `expires_at` | «Otra fecha», an amount, a new title |
+| `bot_prompt` | `provider_message_id` | the question the bot asked, unique per user |
+| | `kind`, `item_id`, `used_at` | «Otra fecha», an amount, a new title |
 
-While a prompt is open, a message that reads as the answer is used as one. Anything else is captured as usual and the
-prompt stays until `prompt_minutes` pass or «Cancelar».
+A question is sent with `ForceReply`, so the next message arrives as a reply to it. Only a reply to a question answers
+it; anything else is captured as usual. An answer that cannot be read is asked again. If the reply is closed and the
+answer typed plain, it is captured as a new item, which the capture reply lets you drop.
 
 ## 3. Buttons
 
-- `callback_data` is 1 to 64 bytes: an action code, the short id (the uuid in 22 characters) and, for done, the item's
-  completion count and the occurrence shown.
-- **Taps repeat safely.** The `request_key` of a done is built from the item and that count: a double tap returns the
-  same completion, a button drawn again after an undo has a new count, and an old button answers «Ya estaba hecho» and
-  never closes the next occurrence.
+- `callback_data` is 1 to 64 bytes: an action code, the short id (the uuid in 22 characters) and, for done and ticks, a
+  count.
+- **Taps repeat safely.** The count is the item's completions, undone ones included, morning-check ticks left out. The
+  `request_key` of a done is the item and that count; of a tick, the check, the item and the count of all completions.
+  So a double tap has one effect, a button drawn again after an undo is new, and a tick never blocks today's done.
+- A done whose key exists, or whose count is behind, answers «Ya estaba hecho», redraws the line and never closes the
+  next occurrence. Count and completion are checked in one transaction, under the item's `follow_up` lock.
 - Every tap is answered at once (`answerCallbackQuery`), and the message is edited to show the new state.
 - Every done, snooze and drop offers undo.
 - A tap on something that no longer applies says so and redraws the line.
@@ -69,10 +73,14 @@ free text is the exception: the entry needs a tap (`spec-ledger.md`).
 ```
 Guardado: Pagar la luz
 📅 vence vie 15 ene
-💰 120 soles (debo)
+💰 120 soles (debo), sin confirmar
 
-[Confirmar monto] [✕ Fecha] [✕ Monto] [Editar]
+[Confirmar monto] [Cambiar moneda]
+[✕ Fecha] [✕ Monto] [Editar]
 ```
+
+Before «Confirmar monto», the money record holds direction and currency and the amount is missing; the amount travels in
+the button. A currency that was not said is `default_currency` (L6).
 
 A forwarded message is captured the same way; who it was forwarded from is not stored. A photo, voice note or file is
 answered «Todavía no guardo archivos», and its caption is captured. Editing an already sent message changes nothing.
@@ -83,7 +91,7 @@ Telegram allows only lowercase letters, digits and underscores in a command name
 
 | Command | Shows |
 |---|---|
-| `/hoy` | T2 |
+| `/hoy` | open items overdue, due today or with a reminder today |
 | `/pendientes` | open items, filtered by category, project or person |
 | `/hechos` | done and dropped, latest first, with undo |
 | `/dinero` | totals by direction and currency, and missing amounts |
@@ -104,7 +112,6 @@ unused key or a placeholder that does not match.
 | Per-user setting | Default |
 |---|---|
 | `list_page_size` | 8 |
-| `prompt_minutes` | 30 |
 
 | Server configuration | Default |
 |---|---|
@@ -123,6 +130,9 @@ blocked. `edit` treats «message is not modified» as done.
 | `delivery` | Calls the adapter; layouts follow its sections 3 and 5 |
 | `operations` | Alerting on a bad token and on downtime |
 
+`delivery` leaves `group_max_items` to be checked here. Telegram documents no maximum number of buttons (read
+2026-12-22), so it is tried once on the real Bot API: that many lines with their buttons, plus «Posponer todo».
+
 No message text goes to logs; ids and codes only.
 
 ## 8. Acceptance and boundaries
@@ -138,19 +148,40 @@ A1 to A6.
 | G4 | a crash before the update is confirmed | handled again, one effect |
 | G5 | an update that always fails | told it was not saved; later updates are handled |
 | G6 | a stranger, a group, a disabled user | no reply, nothing stored |
-| G7 | an open date prompt, then an unrelated message | captured as an item; the prompt stays |
+| G7 | a date question, then a message that is not a reply to it | captured as an item; a later reply still works |
 | G8 | every button, at the longest ids | `callback_data` within 64 bytes |
 | G9 | a tap on a dropped item | says so; nothing changes |
 | G10 | a message from a blocked identity | `blocked_at` cleared |
+| G11 | a morning-check tick, then today's done on a daily item | yesterday and today closed |
+| G12 | today's done, then the tick | yesterday and today closed |
+| G13 | the database down for 10 minutes | nothing confirmed; each message handled once afterwards |
 
 - **Always:** reply to everything a known user sends; offer undo; take text from the file.
 - **Ask first:** a new command, storing anything from Telegram beyond what section 2 and `items` name.
 - **Never:** answer a stranger; message a contact; put a rule in the adapter.
 
-## 9. Open decisions
+## 9. Decisions
 
-| # | Question | Recommended |
+| # | Question | Decision |
 |---|---|---|
-| T1 | How do you reach the lists from the phone: the command menu only, or buttons always under the text box? | Buttons: «Hoy», «Pendientes», «Dinero», «Ajustes» |
-| T2 | What does «Hoy» show? | What is due, overdue or will remind today; the rest is in «Pendientes» |
-| T3 | Can you swipe-reply to a reminder with «mañana» or a note? | Yes: a date snoozes, other text is added to the item's note |
+| T1 | How do you reach the lists from the phone? | **Open** |
+| T2 | What does «Hoy» show? | **Decided:** overdue, due today or reminding today; the rest is in «Pendientes» |
+| T3 | Can you swipe-reply to a reminder? | **Open** |
+
+Options for T1:
+
+| | How | For | Against |
+|---|---|---|---|
+| A | the command menu only | the screen stays free | two taps and a list to read |
+| B (recommended) | buttons under the text box: «Hoy», «Pendientes», «Dinero», «Ajustes»; commands too | one tap | takes screen space; those four words are not captured |
+
+To try on a real phone with B: whether the buttons stay after a question sent with `ForceReply`; the docs do not say.
+
+Options for T3:
+
+| | A reply to a reminder | For | Against |
+|---|---|---|---|
+| A | is captured like any message | nothing to build | «mañana» makes a new item |
+| B (recommended) | a date snoozes it; other text is added to its note, shown back with undo | fast, no buttons | in a grouped reminder the bot must ask which item |
+
+With B, a reply to a message with no reminder behind it (a list, a capture reply) is captured as usual.
