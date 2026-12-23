@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, items, lists, states, views
+from brain import accounts, items, ledger, lists, states, views
 from brain.db.session import as_user, connect
 from conftest import PASSWORDS, USER_A, USER_B
 from seed import AT, row_id
@@ -48,6 +48,8 @@ INSIDE = {
     "states.undo_done_in": lambda c: states.undo_done_in(c, USER_A, ITEM, COMPLETION, AT),
     "states.undo_drop_in": lambda c: states.undo_drop_in(c, USER_A, ITEM, AT),
     "states.set_note_in": lambda c: states.set_note_in(c, USER_A, COMPLETION, "x"),
+    "ledger.set_money_in": lambda c: ledger.set_money_in(c, USER_A, ITEM, AT, "advance"),
+    "ledger.remove_money_in": lambda c: ledger.remove_money_in(c, USER_A, ITEM, AT),
     "views.get_in": lambda c: views.get_in(c, USER_A, ITEM),
     "views.listing_in": lambda c: views.listing_in(c, USER_A, AT),
 }
@@ -71,8 +73,10 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: states.undo_drop(c, USER_A, ITEM, NAIVE),
         lambda c: lists.archive(c, USER_A, "person", PERSON, NAIVE),
         lambda c: views.listing(c, USER_A, NAIVE),
+        lambda c: ledger.set_money(c, USER_A, ITEM, NAIVE, "advance"),
+        lambda c: ledger.remove_money(c, USER_A, ITEM, NAIVE),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):

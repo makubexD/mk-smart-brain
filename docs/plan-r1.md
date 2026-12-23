@@ -75,7 +75,7 @@ integration needs.
 
 - Phases 3, 5 and 7, from phase 2: `complete_item` and `reopen_item` are replaced in place (same signature), and a
   request key starting `ledger:` must be refused from anywhere but `ledger`. «Any edit is a response» hooks into
-  `items._changing`; write `follow_up` rows and move dates only when `Created.new` or `Done.new` is true. `capture`
+  `items.changing`; write `follow_up` rows and move dates only when `Created.new` or `Done.new` is true. `capture`
   adds parts only when `Created.new` is true, and reuses `lists.normalise`.
 - Phases 8 and 10, from the phase 2 review: turn ids from buttons and requests into `uuid.UUID` before calling an
   operation, or PostgreSQL's error quotes the input. `views.get` leaves `overdue` empty. `views.listing` has no

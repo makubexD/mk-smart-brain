@@ -13,7 +13,7 @@ import psycopg
 
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import NotFound
+from brain.errors import NotFound, refusals
 from brain.lists import MAX_NAME, MAX_TEXT, check_text, clean_name, clean_optional, clean_words
 
 DATE_ROLES = ("start", "due", "on")
@@ -127,7 +127,7 @@ def edit_in(conn, user_id, item_id, at, **fields):
     if not fields or set(fields) - set(_CONTENT):
         raise ValueError(f"only these can be edited: {', '.join(_CONTENT)}")
     fields = _clean(**fields)
-    with _changing(conn, user_id, at, item_id):
+    with changing(conn, user_id, at, item_id):
         changes = ", ".join(f"{column} = %s" for column in fields)
         query = f"UPDATE item SET {changes} WHERE user_id = %s AND id = %s"
         conn.execute(query, [*fields.values(), user_id, item_id])
@@ -142,7 +142,7 @@ def set_date_in(conn, user_id, item_id, at, role, value):
     """Set the date of a role to a Day or an At; None removes it."""
     role = _date_role(role)
     columns = None if value is None else _date_columns(value)
-    with _changing(conn, user_id, at, item_id):
+    with changing(conn, user_id, at, item_id):
         query = "DELETE FROM item_date WHERE user_id = %s AND item_id = %s AND role = %s"
         conn.execute(query, [user_id, item_id, role])
         if columns:
@@ -156,7 +156,7 @@ def add_person(conn, user_id, item_id, at, person_id, role):
 
 def add_person_in(conn, user_id, item_id, at, person_id, role):
     role = _person_role(role)
-    with _changing(conn, user_id, at, item_id):
+    with changing(conn, user_id, at, item_id), refusals(conn, user_id, item_id):
         _insert_person(conn, user_id, item_id, person_id, role)
 
 
@@ -167,7 +167,7 @@ def remove_person(conn, user_id, item_id, at, person_id, role):
 
 def remove_person_in(conn, user_id, item_id, at, person_id, role):
     role = _person_role(role)
-    with _changing(conn, user_id, at, item_id):
+    with changing(conn, user_id, at, item_id):
         conn.execute(
             "DELETE FROM item_person WHERE user_id = %s AND item_id = %s AND person_id = %s AND role = %s",
             [user_id, item_id, person_id, role],
@@ -183,7 +183,7 @@ def link_in(conn, user_id, item_id, at, other_id):
     """Relate two items. The pair is stored once and shown on both."""
     if item_id == other_id:
         raise ValueError("an item is not linked to itself")
-    with _changing(conn, user_id, at, item_id, other_id):
+    with changing(conn, user_id, at, item_id, other_id):
         conn.execute(
             "INSERT INTO item_link (id, user_id, item_a, item_b) VALUES (%s, %s, %s, %s)"
             " ON CONFLICT (user_id, item_a, item_b) DO NOTHING",
@@ -197,7 +197,7 @@ def unlink(conn, user_id, item_id, at, other_id):
 
 
 def unlink_in(conn, user_id, item_id, at, other_id):
-    with _changing(conn, user_id, at, item_id, other_id):
+    with changing(conn, user_id, at, item_id, other_id):
         conn.execute(
             "DELETE FROM item_link WHERE user_id = %s AND item_a = %s AND item_b = %s",
             [user_id, *sorted([item_id, other_id])],
@@ -205,7 +205,7 @@ def unlink_in(conn, user_id, item_id, at, other_id):
 
 
 @contextmanager
-def _changing(conn, user_id, at, *item_ids):
+def changing(conn, user_id, at, *item_ids):
     """Every change to an existing item goes through here, in a savepoint of its own.
 
     Updating the items first locks them, so two changes to one item take turns, and finds out
