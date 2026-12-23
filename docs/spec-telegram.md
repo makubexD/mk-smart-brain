@@ -1,6 +1,6 @@
 # Spec: telegram
 
-Module `telegram` of `docs/spec-roadmap.md`, release R1. Status: **draft**; section 9 has the open decisions. Builds on
+Module `telegram` of `docs/spec-roadmap.md`, release R1. Status: **written**. Section 9 records the decisions taken on 2026-12-22. Builds on
 `accounts`, `items`, `ledger`, `availability`, `follow-up` and `delivery`.
 
 ## 1. Scope
@@ -85,9 +85,24 @@ the button. A currency that was not said is `default_currency` (L6).
 A forwarded message is captured the same way; who it was forwarded from is not stored. A photo, voice note or file is
 answered «Todavía no guardo archivos», and its caption is captured. Editing an already sent message changes nothing.
 
+**Replying to a reminder (T3).** A swipe-reply to a reminder acts on its item:
+
+| The reply is | Effect |
+|---|---|
+| a done word («hecho», «listo», «ya está») | done |
+| only a date («mañana», «el viernes») | snoozed to that day, as «Otra fecha» |
+| anything else | added to the item's note, shown back |
+
+Each has undo; undoing a note removes the line shown. If the message holds several items, the bot asks «¿Para cuál?»,
+replying to the user's message so the tap carries the text and nothing is stored. A reply to a question (section 2) is
+its answer. A reply to anything else, the morning check included, is captured as usual.
+
 ## 5. Commands
 
-The lists are reached from the command menu (`setMyCommands`, T1); there are no buttons under the text box. Telegram
+Four buttons stay under the text box (T1): «Hoy», «Pendientes», «Dinero» and «Ajustes», which run `/hoy`,
+`/pendientes`, `/dinero` and `/ajustes`. A message that is exactly one of those words is not captured. The command menu
+(`setMyCommands`) has every command. Whether the buttons stay after a `ForceReply` question is not documented; it is
+tried on a real phone. Telegram
 allows only lowercase letters, digits and underscores in a command name, so no accents.
 
 | Command | Shows |
@@ -156,6 +171,9 @@ A1 to A6.
 | G11 | a morning-check tick, then today's done on a daily item | yesterday and today closed |
 | G12 | today's done, then the tick | yesterday and today closed |
 | G13 | the database down for 10 minutes | nothing confirmed; each message handled once afterwards |
+| G14 | a reply to a reminder: a done word, a date, other text | done; snoozed; added to the note; each can be undone |
+| G15 | a reply to a grouped reminder | asks which; only that item changes |
+| G16 | a reply to a list, or «Hoy» typed alone | captured; the list opens and nothing is stored |
 
 - **Always:** reply to everything a known user sends; offer undo; take text from the file.
 - **Ask first:** a new command, storing anything from Telegram beyond what section 2 and `items` name.
@@ -165,15 +183,6 @@ A1 to A6.
 
 | # | Question | Decision |
 |---|---|---|
-| T1 | How do you reach the lists from the phone? | **Decided:** the command menu only |
+| T1 | How do you reach the lists from the phone? | **Decided:** buttons under the text box, and the command menu |
 | T2 | What does «Hoy» show? | **Decided:** overdue, due today or reminding today; the rest is in «Pendientes» |
-| T3 | Can you swipe-reply to a reminder? | **Open** |
-
-Options for T3:
-
-| | A reply to a reminder | For | Against |
-|---|---|---|---|
-| A | is captured like any message | nothing to build | «mañana» makes a new item |
-| B (recommended) | a date snoozes it; other text is added to its note, shown back with undo | fast, no buttons | in a grouped reminder the bot must ask which item |
-
-With B, a reply to a message with no reminder behind it (a list, a capture reply) is captured as usual.
+| T3 | Can you swipe-reply to a reminder? | **Decided:** yes, it acts on the item |

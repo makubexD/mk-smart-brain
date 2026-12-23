@@ -47,7 +47,7 @@ Ready: the spec can be written now.
 | `availability` | Sleep, work, free hours, holidays, leave | accounts | Written: `spec-availability.md` |
 | `follow-up` | When to remind: cadence, triggers, turns, snooze | items, availability | Written: `spec-follow-up.md` |
 | `delivery` | Outbox, retries, channel adapters | follow-up | Written: `spec-delivery.md` |
-| `telegram` | Commands, buttons, settings | delivery, items, ledger | Draft: `spec-telegram.md` |
+| `telegram` | Commands, buttons, settings | delivery, items, ledger | Written: `spec-telegram.md` |
 | `whatsapp` | Official Cloud API, free window only, fallback to Telegram | telegram | Ready |
 | `proof` | Photos and files that show something was done | items | Ready |
 | `search` | Find from a vague word | items | Ready |
