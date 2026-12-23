@@ -54,6 +54,22 @@ class Dropped:
     completion_id: uuid.UUID | None  # for the undo notice of a "done"
 
 
+@dataclass(frozen=True)
+class Balance:
+    direction: str
+    currency: str
+    outstanding: Decimal = field(repr=False)
+    missing: bool  # there is no live entry, so the amount is unknown rather than zero
+    agreed_total: Decimal | None = field(repr=False)
+    left_to_pay: Decimal | None = field(repr=False)  # only with an agreed total
+
+
+@dataclass(frozen=True)
+class Totals:
+    sums: dict = field(repr=False)  # {(direction, currency): Decimal}
+    missing: list  # ids of the items with no amount, which no sum includes
+
+
 def _is_currency(code):
     return re.fullmatch("[A-Z]{3}", code) is not None
 
@@ -311,6 +327,85 @@ def history_in(conn, user_id, item_id):
         " ORDER BY e.recorded_at, e.entry_type <> 'reversal', e.id"
     )
     return [Entry(*row) for row in conn.execute(query, [user_id, item_id])]
+
+
+def balance(conn, user_id, item_id):
+    with as_user(conn, user_id):
+        return balance_in(conn, user_id, item_id)
+
+
+def balance_in(conn, user_id, item_id):
+    require_user(conn, user_id)
+    if not conn.execute("SELECT 1 FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone():
+        raise NotFound
+    query = (
+        "SELECT b.direction, b.currency, b.outstanding, b.missing, m.agreed_total"
+        " FROM item_balance AS b JOIN money AS m ON m.user_id = b.user_id AND m.item_id = b.item_id"
+        " WHERE b.user_id = %s AND b.item_id = %s"
+    )
+    row = conn.execute(query, [user_id, item_id]).fetchone()
+    if not row:
+        raise ValueError("the item has no money")
+    total = row[4]
+    return Balance(*row, None if total is None else total - row[2])
+
+
+def totals(conn, user_id, person_id=None, project_id=None):
+    with as_user(conn, user_id):
+        return totals_in(conn, user_id, person_id, project_id)
+
+
+def totals_in(conn, user_id, person_id=None, project_id=None):
+    """The open money items by direction and currency. A person is the counterparty."""
+    require_user(conn, user_id)
+    sums, missing = {}, []
+    for item_id, direction, currency, outstanding, unknown in _open_money(conn, user_id, person_id, project_id):
+        if unknown:
+            missing.append(item_id)
+        else:
+            sums[direction, currency] = sums.get((direction, currency), 0) + outstanding
+    return Totals(sums, missing)
+
+
+def open_with(conn, user_id, person_id, direction, currency=None):
+    with as_user(conn, user_id):
+        return open_with_in(conn, user_id, person_id, direction, currency)
+
+
+def open_with_in(conn, user_id, person_id, direction, currency=None):
+    """Who can take a payment by person: one item takes it, several mean ask, none means offer to create."""
+    if person_id is None:
+        raise ValueError("a payment by person names the person")
+    if direction not in DIRECTIONS:
+        raise ValueError(f"the direction is one of: {', '.join(DIRECTIONS)}")
+    if currency is not None:
+        _check_currency(currency)
+    require_user(conn, user_id)
+    return [
+        item_id
+        for item_id, found_direction, found_currency, _, _ in _open_money(conn, user_id, person_id)
+        if found_direction == direction and currency in (None, found_currency)
+    ]
+
+
+def _open_money(conn, user_id, person_id=None, project_id=None):
+    """(item, direction, currency, outstanding, missing) of the open money items, the oldest first."""
+    where, params = ["b.user_id = %(user)s", "i.state = 'open'"], {"user": user_id}
+    if person_id is not None:
+        where.append(
+            "EXISTS (SELECT FROM item_person AS p WHERE p.user_id = i.user_id AND p.item_id = i.id"
+            " AND p.role = 'counterparty' AND p.person_id = %(person)s)"
+        )
+        params["person"] = person_id
+    if project_id is not None:
+        where.append("i.project_id = %(project)s")
+        params["project"] = project_id
+    query = (
+        "SELECT b.item_id, b.direction, b.currency, b.outstanding, b.missing"
+        " FROM item_balance AS b JOIN item AS i ON i.user_id = b.user_id AND i.id = b.item_id"
+        f" WHERE {' AND '.join(where)} ORDER BY i.created_at, i.id"
+    )
+    return conn.execute(query, params).fetchall()
 
 
 def _record(conn, user_id, item_id, at, entry_type, amount, key, currency, occurred_on):
