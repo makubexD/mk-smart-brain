@@ -1,0 +1,221 @@
+"""What the user reads: one item with everything on it, or a list of items (spec-items.md).
+
+Every operation is a pair: `name` opens the user's transaction and `name_in` works inside one.
+"""
+
+import re
+import uuid
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+from brain import lists
+from brain.clock import require_aware
+from brain.db.session import as_user, require_user
+from brain.errors import NotFound
+from brain.items import At, Day
+
+_STATES = ("open", "done", "dropped")
+_COLUMNS = (
+    "id", "title", "note", "state", "closed_at", "category_id", "project_id", "is_private", "urgent", "proof",
+    "also_called", "source_text", "created_at", "updated_at",
+)  # fmt: skip
+_SELECT = "SELECT " + ", ".join(f"i.{column}" for column in _COLUMNS) + " FROM item AS i"
+# The first and last day of a date `d`; a clock time counts as its day in the user's zone.
+_FIRST = "coalesce(d.first_day, (d.at AT TIME ZONE %(zone)s)::date)"
+_LAST = "coalesce(d.last_day, (d.at AT TIME ZONE %(zone)s)::date)"
+
+
+@dataclass(frozen=True)
+class Item:
+    id: uuid.UUID
+    # What the user wrote stays out of `repr`, so that logging an item gives nothing away.
+    title: str = field(repr=False)
+    note: str | None = field(repr=False)
+    state: str
+    closed_at: datetime | None
+    category_id: uuid.UUID | None
+    project_id: uuid.UUID | None
+    is_private: bool
+    urgent: bool
+    proof: str
+    also_called: list[str] = field(repr=False)
+    source_text: str = field(repr=False)
+    created_at: datetime
+    updated_at: datetime
+    dates: dict  # {role: Day or At}
+    people: list  # (person_id, role)
+    overdue: bool | None = None  # only a list, which knows the instant, says
+
+
+@dataclass(frozen=True)
+class Completion:
+    id: uuid.UUID
+    done_on: date
+    note: str | None = field(repr=False)
+    recorded_at: datetime
+    undone_at: datetime | None
+
+
+@dataclass(frozen=True)
+class View:
+    item: Item
+    category: lists.Entry | None
+    project: lists.Entry | None
+    people: list  # (lists.Entry, role)
+    links: list  # Item
+    completions: list  # Completion, the undone ones too
+    mentions: list  # Item: open, not linked, and naming this one
+
+
+def is_overdue(item, zone, at):
+    """Open, and its `due` has passed in the zone named `zone`. Derived, never stored."""
+    due = item.dates.get("due")
+    if item.state != "open" or due is None:
+        return False
+    if isinstance(due, At):
+        return due.instant < at
+    return due.last < at.astimezone(ZoneInfo(zone)).date()
+
+
+def get(conn, user_id, item_id):
+    with as_user(conn, user_id):
+        return get_in(conn, user_id, item_id)
+
+
+def get_in(conn, user_id, item_id):
+    require_user(conn, user_id)
+    found = _items(conn, user_id, " WHERE i.user_id = %(user)s AND i.id = %(item)s", {"item": item_id})
+    if not found:
+        raise NotFound
+    item = found[0]
+
+    def entries(kind):
+        return {entry.id: entry for entry in lists.entries_in(conn, user_id, kind, archived=True)}
+
+    people = entries("person")
+    linked = _items(
+        conn,
+        user_id,
+        " JOIN item_link AS l ON l.user_id = i.user_id"
+        " AND ((l.item_a = %(item)s AND l.item_b = i.id) OR (l.item_b = %(item)s AND l.item_a = i.id))"
+        " WHERE i.user_id = %(user)s ORDER BY i.created_at, i.id",
+        {"item": item_id},
+    )
+    completions = conn.execute(
+        "SELECT id, done_on, note, recorded_at, undone_at FROM completion"
+        " WHERE user_id = %s AND item_id = %s ORDER BY recorded_at, id",
+        [user_id, item_id],
+    )
+    return View(
+        item=item,
+        category=entries("category").get(item.category_id),
+        project=entries("project").get(item.project_id),
+        people=[(people[person_id], role) for person_id, role in item.people],
+        links=linked,
+        completions=[Completion(*row) for row in completions],
+        mentions=_mentions(conn, user_id, item, {other.id for other in linked}),
+    )
+
+
+def listing(conn, user_id, at, **filters):
+    with as_user(conn, user_id):
+        return listing_in(conn, user_id, at, **filters)
+
+
+def listing_in(
+    conn,
+    user_id,
+    at,
+    *,
+    state="open",
+    category_id=None,
+    project_id=None,
+    person_id=None,
+    between=None,
+    limit=None,
+    offset=0,
+):
+    """Open items by date, undated last; done and dropped ones by when they closed, newest first.
+
+    `between` is a pair of days and keeps the items with a date touching it.
+    """
+    if state not in _STATES:
+        raise ValueError("unknown state")
+    if between and between[0] > between[1]:
+        raise ValueError("the range ends before it starts")
+    require_aware(at)
+    require_user(conn, user_id)
+    zone = conn.execute("SELECT timezone FROM app_user WHERE id = %s", [user_id]).fetchone()[0]
+
+    where = ["i.user_id = %(user)s", "i.state = %(state)s"]
+    params = {"state": state, "zone": zone, "limit": limit, "offset": offset}
+    if category_id:
+        where.append("i.category_id = %(category)s")
+        params["category"] = category_id
+    if project_id:
+        where.append("i.project_id = %(project)s")
+        params["project"] = project_id
+    if person_id:
+        where.append(
+            "EXISTS (SELECT FROM item_person AS p"
+            " WHERE p.user_id = i.user_id AND p.item_id = i.id AND p.person_id = %(person)s)"
+        )
+        params["person"] = person_id
+    if between:
+        where.append(
+            "EXISTS (SELECT FROM item_date AS d WHERE d.user_id = i.user_id AND d.item_id = i.id"
+            f" AND {_FIRST} <= %(last)s AND {_LAST} >= %(first)s)"
+        )
+        params["first"], params["last"] = between
+
+    join, order = "", "i.closed_at DESC, i.id"
+    if state == "open":
+        # The item's date is its `due`, else `on`, else `start`.
+        join = (
+            f" LEFT JOIN LATERAL (SELECT {_FIRST} AS day FROM item_date AS d"
+            " WHERE d.user_id = i.user_id AND d.item_id = i.id"
+            " ORDER BY array_position(ARRAY['due', 'on', 'start'], d.role) LIMIT 1) AS k ON true"
+        )
+        order = "k.day NULLS LAST, i.created_at, i.id"
+    tail = f"{join} WHERE {' AND '.join(where)} ORDER BY {order} LIMIT %(limit)s OFFSET %(offset)s"
+    return [replace(item, overdue=is_overdue(item, zone, at)) for item in _items(conn, user_id, tail, params)]
+
+
+def _items(conn, user_id, tail, params):
+    """The items a query finds, in its order, their dates and people read in one query each."""
+    rows = conn.execute(_SELECT + tail, params | {"user": user_id}).fetchall()
+    dates = {row[0]: {} for row in rows}
+    people = {row[0]: [] for row in rows}
+    if rows:
+        query = "SELECT item_id, role, first_day, last_day, at FROM item_date WHERE user_id = %s AND item_id = ANY(%s)"
+        for item_id, role, first_day, last_day, instant in conn.execute(query, [user_id, list(dates)]):
+            dates[item_id][role] = At(instant) if instant else Day(first_day, last_day)
+        query = (
+            "SELECT item_id, person_id, role FROM item_person WHERE user_id = %s AND item_id = ANY(%s)"
+            " ORDER BY role, person_id"
+        )
+        for item_id, person_id, role in conn.execute(query, [user_id, list(people)]):
+            people[item_id].append((person_id, role))
+    return [Item(**dict(zip(_COLUMNS, row)), dates=dates[row[0]], people=people[row[0]]) for row in rows]
+
+
+def _mentions(conn, user_id, item, linked):
+    """The other open items, not linked, whose title or note contains this one's title or word."""
+    # Without the punctuation around it: «¿Renovar DNI?» is named by «renovar dni».
+    wanted = [re.sub(r"^\W+|\W+$", "", lists.normalise(word)) for word in [item.title, *item.also_called]]
+    # A word with no letter or digit would be found anywhere.
+    patterns = [rf"(?<!\w){re.escape(word)}(?!\w)" for word in wanted if any(map(str.isalnum, word))]
+    if not patterns:
+        return []
+    pattern = re.compile("|".join(patterns))
+    others = _items(
+        conn,
+        user_id,
+        " WHERE i.user_id = %(user)s AND i.state = 'open' AND i.id <> %(item)s ORDER BY i.created_at, i.id",
+        {"item": item.id},
+    )
+    def named_in(other):
+        return any(pattern.search(lists.normalise(text)) for text in (other.title, other.note or ""))
+
+    return [other for other in others if other.id not in linked and named_in(other)]

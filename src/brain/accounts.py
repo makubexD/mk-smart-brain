@@ -2,7 +2,7 @@
 
 from zoneinfo import available_timezones
 
-from brain.db.session import as_user
+from brain.db.session import as_user, require_user
 
 
 def resolve_identity(conn, channel, external_id):
@@ -17,15 +17,28 @@ def unlink_identity(conn, user_id, channel):
 
 
 def set_timezone(conn, user_id, name):
-    # The lower-case entries (localtime, posixrules) are whatever the server happens to be set to.
-    if name not in available_timezones() or not name[0].isupper() or name == "Factory":
-        raise ValueError("unknown time zone")
     with as_user(conn, user_id):
-        conn.execute("UPDATE app_user SET timezone = %s WHERE id = %s", [name, user_id])
+        set_timezone_in(conn, user_id, name)
+
+
+def set_timezone_in(conn, user_id, name):
+    """Like `set_timezone`, inside a transaction already set to the user."""
+    # The lower-case entries (localtime, posixrules) are whatever the server happens to be set to.
+    # PostgreSQL reads CET, EET, MET and WET as fixed offsets, so its days would differ from Python's in summer.
+    if name not in available_timezones() or not name[0].isupper() or name in ("Factory", "CET", "EET", "MET", "WET"):
+        raise ValueError("unknown time zone")
+    require_user(conn, user_id)
+    conn.execute("UPDATE app_user SET timezone = %s WHERE id = %s", [name, user_id])
 
 
 def set_display_name(conn, user_id, name):
+    with as_user(conn, user_id):
+        set_display_name_in(conn, user_id, name)
+
+
+def set_display_name_in(conn, user_id, name):
+    """Like `set_display_name`, inside a transaction already set to the user."""
     if not name.strip():
         raise ValueError("the name is empty")
-    with as_user(conn, user_id):
-        conn.execute("UPDATE app_user SET display_name = %s WHERE id = %s", [name.strip(), user_id])
+    require_user(conn, user_id)
+    conn.execute("UPDATE app_user SET display_name = %s WHERE id = %s", [name.strip(), user_id])

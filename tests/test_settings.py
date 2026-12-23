@@ -155,3 +155,42 @@ def test_value_outside_the_users_block_is_refused(registry, app, block):
 
 def test_the_declared_settings_are_listed(registry):
     assert registry.settings() == SETTINGS
+
+
+def test_two_changes_in_one_transaction_both_apply(registry, app):
+    registry.set_value(app, USER_A, "t.word", "chau", AT)
+
+    with as_user(app, USER_A):
+        registry.set_value_in(app, USER_A, "t.count", 9, AT)
+        registry.reset_in(app, USER_A, "t.word", AT)
+
+    assert registry.get(app, USER_A, "t.count") == 9
+    assert registry.get(app, USER_A, "t.word") == "hola"
+
+
+def test_an_exception_after_the_changes_undoes_both(registry, app):
+    registry.set_value(app, USER_A, "t.word", "chau", AT)
+
+    with pytest.raises(RuntimeError), as_user(app, USER_A):
+        registry.set_value_in(app, USER_A, "t.count", 9, AT)
+        registry.reset_in(app, USER_A, "t.word", AT)
+        raise RuntimeError
+
+    assert registry.get(app, USER_A, "t.count") == 3
+    assert registry.get(app, USER_A, "t.word") == "chau"
+
+
+@pytest.mark.parametrize("current", [None, USER_B], ids=["no transaction", "another user"])
+def test_a_change_without_the_users_transaction_raises(registry, app, current):
+    registry.set_value(app, USER_A, "t.count", 9, AT)
+
+    for change in (
+        lambda: registry.set_value_in(app, USER_A, "t.count", 11, AT),
+        lambda: registry.reset_in(app, USER_A, "t.count", AT),
+    ):
+        with pytest.raises(RuntimeError, match="as_user"):
+            with as_user(app, current) if current else nullcontext():
+                change()
+
+    assert registry.get(app, USER_A, "t.count") == 9
+    assert registry.get(app, USER_B, "t.count") == 3

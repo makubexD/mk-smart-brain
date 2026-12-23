@@ -32,7 +32,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | Phase | Plan file | Spec | Acceptance |
 |---|---|---|---|
 | 1 Foundation and accounts (done 2026-12-22) | `plan-r1-foundation.md` | `spec-accounts.md` | accounts A1-A7, A11-A13, A15-A17; operations B4, B12 |
-| 2 Items | `plan-r1-items.md` | `spec-items.md` | items B1-B6 (one-off), B8-B16, B18 |
+| 2 Items (done 2026-12-23) | `plan-r1-items.md` | `spec-items.md` | items B1-B6 (one-off), B8-B16, B18 |
 | 3 Ledger | `plan-r1-ledger.md` | `spec-ledger.md` | M1-M15, M17-M22 |
 | 4 Availability | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
 | 5 Follow-up | `plan-r1-follow-up.md` | `spec-follow-up.md` | N1-N21; items B6 (repeating), B7, B17; M16, M23 |
@@ -73,6 +73,13 @@ integration needs.
 
 ## Notes for later phase plans
 
+- Phases 3, 5 and 7, from phase 2: `complete_item` and `reopen_item` are replaced in place (same signature), and a
+  request key starting `ledger:` must be refused from anywhere but `ledger`. «Any edit is a response» hooks into
+  `items._changing`; write `follow_up` rows and move dates only when `Created.new` or `Done.new` is true. `capture`
+  adds parts only when `Created.new` is true, and reuses `lists.normalise`.
+- Phases 8 and 10, from the phase 2 review: turn ids from buttons and requests into `uuid.UUID` before calling an
+  operation, or PostgreSQL's error quotes the input. `views.get` leaves `overdue` empty. `views.listing` has no
+  default limit. A view's unlinked mentions read every open item: measure it, and index words if it is slow.
 - Phase 5: N4 and N5 need `delivered_at`, which only phase 6 writes; the tests set it directly.
 - Phase 6: E1, E17 and E19 need buttons; define a channel-neutral message structure that phase 8 words and lays out.
 - Phase 7: P25 is the time zone phrase.

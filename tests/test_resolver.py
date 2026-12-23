@@ -1,5 +1,6 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 
 import psycopg
 import pytest
@@ -122,3 +123,33 @@ def test_a_bad_value_is_refused(conn, admin, setter, value):
         setter(conn, USER_A, value)
 
     assert profile(admin, USER_A) == ("America/Lima", "Test")
+
+
+def test_zone_and_name_change_in_one_transaction(conn, admin):
+    with as_user(conn, USER_A):
+        accounts.set_timezone_in(conn, USER_A, "Europe/Madrid")
+        accounts.set_display_name_in(conn, USER_A, "Ana")
+
+    assert profile(admin, USER_A) == ("Europe/Madrid", "Ana")
+
+
+def test_an_exception_after_both_changes_undoes_them(conn, admin):
+    with pytest.raises(RuntimeError), as_user(conn, USER_A):
+        accounts.set_timezone_in(conn, USER_A, "Europe/Madrid")
+        accounts.set_display_name_in(conn, USER_A, "Ana")
+        raise RuntimeError
+
+    assert profile(admin, USER_A) == ("America/Lima", "Test")
+
+
+@pytest.mark.parametrize("current", [None, USER_B], ids=["no transaction", "another user"])
+@pytest.mark.parametrize(
+    "setter, value", [(accounts.set_timezone_in, "Europe/Madrid"), (accounts.set_display_name_in, "Ana")]
+)
+def test_a_profile_change_without_the_users_transaction_raises(conn, admin, current, setter, value):
+    with pytest.raises(RuntimeError, match="as_user"):
+        with as_user(conn, current) if current else nullcontext():
+            setter(conn, USER_A, value)
+
+    assert profile(admin, USER_A) == ("America/Lima", "Test")
+    assert profile(admin, USER_B) == ("America/Lima", "Test")

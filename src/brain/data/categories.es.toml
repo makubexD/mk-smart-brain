@@ -1,0 +1,33 @@
+# The categories a new user starts with. Read every time, so an edit applies to the next user.
+
+[[category]]
+name = "salud"
+words = ["cita", "médico", "doctor", "clínica", "seguro", "análisis", "gastro", "pastillas"]
+
+[[category]]
+name = "casa"
+words = ["departamento", "foco", "remodelación", "limpiar", "reparar"]
+
+[[category]]
+name = "trabajo"
+words = ["oficina", "reunión", "informe", "objetivos"]
+
+[[category]]
+name = "dinero"
+words = ["pagar", "deuda", "debo", "factura", "recibo", "banco"]
+
+[[category]]
+name = "familia"
+words = ["mamá", "papá", "hermano", "hermana"]
+
+[[category]]
+name = "mascota"
+words = ["gato", "perro", "arena", "veterinario"]
+
+[[category]]
+name = "compras"
+words = ["comprar"]
+
+[[category]]
+name = "trámites"
+words = ["trámite", "documento", "DNI", "pasaporte"]

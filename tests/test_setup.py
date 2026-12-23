@@ -5,6 +5,7 @@ import pytest
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from brain.__main__ import main
+from brain.db.migrate import MIGRATIONS
 from brain.db.roles import create_roles
 from conftest import PASSWORDS
 
@@ -52,7 +53,8 @@ def test_the_two_commands_set_up_a_database(database, capsys, caplog):
             "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public'"
         ).fetchone()[0]
         assert owner == "owner"
-        assert conn.execute("SELECT count(*) FROM schema_migration").fetchone()[0] == 2
+        applied = conn.execute("SELECT count(*) FROM schema_migration").fetchone()[0]
+        assert applied == len(list(MIGRATIONS.glob("*.sql")))
     app = make_conninfo(database, user="app", password=NEW["app"])
     with psycopg.connect(app) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("CREATE TEMPORARY TABLE t ()")

@@ -1,4 +1,5 @@
 import logging
+import tomllib
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -7,7 +8,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, admin
+from brain import accounts, admin, lists
 from brain.__main__ import main
 from brain.clock import FixedClock
 from brain.db.session import connect
@@ -59,6 +60,16 @@ def test_create_owner_makes_one_user_with_its_identity(database):
     assert users(database) == [(user_id, NAME, True, "active")]
     assert identities(database) == [(user_id, "telegram", TELEGRAM, None)]
     assert forced(database)
+
+
+def test_create_owner_gives_the_starting_categories(database):
+    assert main(CREATE) == 0
+
+    stored = dict(rows(database, "SELECT name, also_called FROM category"))
+    written = tomllib.loads(lists.CATEGORIES.read_text("utf-8"))["category"]
+    assert stored == {category["name"]: category["words"] for category in written}
+    assert "gastro" in stored["salud"]
+    assert rows(database, "SELECT DISTINCT user_id FROM category") == [(owner_id(database),)]
 
 
 def test_a_second_create_owner_is_refused_and_changes_nothing(database, capsys):
