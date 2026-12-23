@@ -12,7 +12,9 @@ from psycopg.conninfo import make_conninfo
 
 from brain.db.migrate import migrate
 from brain.db.roles import create_roles, prepare_database
+from seed import seed
 
+USER_A, USER_B = uuid.UUID(int=1), uuid.UUID(int=2)
 PASSWORDS = {role: f"{role}-test" for role in ("owner", "app", "ticker", "backup")}
 
 
@@ -80,3 +82,12 @@ def fresh_database(empty_database):
     """An empty database with the migrations applied."""
     _migrate(empty_database)
     return empty_database
+
+
+@pytest.fixture
+def seeded_database(fresh_database):
+    """Users A and B, each with a row in every table."""
+    with psycopg.connect(fresh_database) as conn:
+        seed(conn, USER_A)
+        seed(conn, USER_B)
+    return fresh_database
