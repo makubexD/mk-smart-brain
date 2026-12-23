@@ -5,6 +5,7 @@ Changing an item's state is not here: see `states`.
 """
 
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -17,6 +18,8 @@ from brain.lists import clean_name, clean_optional, clean_words
 DATE_ROLES = ("start", "due", "on")
 PERSON_ROLES = ("counterparty", "from", "for", "with")
 PROOFS = ("none", "ask", "required")
+# What `edit` accepts: not the state, and not the source.
+_CONTENT = ("title", "note", "category_id", "project_id", "is_private", "urgent", "proof", "also_called")
 
 
 @dataclass(frozen=True)
@@ -73,10 +76,16 @@ def create_in(
     people=(),
 ):
     """`dates` is {role: Day or At}; `people` is (person_id, role) pairs. A blank title takes `source_text`."""
-    title = clean_name((title or "").strip() or source_text)
-    note, also_called = clean_optional(note), clean_words(also_called)
-    if proof not in PROOFS:
-        raise ValueError("unknown proof")
+    content = _clean(
+        title=(title or "").strip() or source_text,
+        note=note,
+        category_id=category_id,
+        project_id=project_id,
+        is_private=is_private,
+        urgent=urgent,
+        proof=proof,
+        also_called=also_called,
+    )
     date_rows = [(_date_role(role), *_date_columns(value)) for role, value in (dates or {}).items()]
     people = list(dict.fromkeys((person_id, _person_role(role)) for person_id, role in people))
     require_user(conn, user_id)
@@ -89,8 +98,7 @@ def create_in(
                 " also_called, source_text, source_key, created_at, updated_at)"
                 " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
                 " ON CONFLICT (user_id, source_key) DO NOTHING",
-                [item_id, user_id, title, note, category_id, project_id, is_private, urgent, proof,
-                 also_called, source_text, source_key, at, at],
+                [item_id, user_id, *(content[column] for column in _CONTENT), source_text, source_key, at, at],
             )  # fmt: skip
             if not inserted.rowcount:
                 query = "SELECT id FROM item WHERE user_id = %s AND source_key = %s"
@@ -102,6 +110,129 @@ def create_in(
     except psycopg.errors.ForeignKeyViolation:
         raise NotFound from None
     return Created(item_id, True)
+
+
+def edit(conn, user_id, item_id, at, **fields):
+    with as_user(conn, user_id):
+        edit_in(conn, user_id, item_id, at, **fields)
+
+
+def edit_in(conn, user_id, item_id, at, **fields):
+    """Change the content fields given."""
+    if not fields or set(fields) - set(_CONTENT):
+        raise ValueError(f"only these can be edited: {', '.join(_CONTENT)}")
+    fields = _clean(**fields)
+    with _changing(conn, user_id, at, item_id):
+        changes = ", ".join(f"{column} = %s" for column in fields)
+        query = f"UPDATE item SET {changes} WHERE user_id = %s AND id = %s"
+        conn.execute(query, [*fields.values(), user_id, item_id])
+
+
+def set_date(conn, user_id, item_id, at, role, value):
+    with as_user(conn, user_id):
+        set_date_in(conn, user_id, item_id, at, role, value)
+
+
+def set_date_in(conn, user_id, item_id, at, role, value):
+    """Set the date of a role to a Day or an At; None removes it."""
+    role = _date_role(role)
+    columns = None if value is None else _date_columns(value)
+    with _changing(conn, user_id, at, item_id):
+        query = "DELETE FROM item_date WHERE user_id = %s AND item_id = %s AND role = %s"
+        conn.execute(query, [user_id, item_id, role])
+        if columns:
+            _insert_date(conn, user_id, item_id, role, *columns)
+
+
+def add_person(conn, user_id, item_id, at, person_id, role):
+    with as_user(conn, user_id):
+        add_person_in(conn, user_id, item_id, at, person_id, role)
+
+
+def add_person_in(conn, user_id, item_id, at, person_id, role):
+    role = _person_role(role)
+    with _changing(conn, user_id, at, item_id):
+        _insert_person(conn, user_id, item_id, person_id, role)
+
+
+def remove_person(conn, user_id, item_id, at, person_id, role):
+    with as_user(conn, user_id):
+        remove_person_in(conn, user_id, item_id, at, person_id, role)
+
+
+def remove_person_in(conn, user_id, item_id, at, person_id, role):
+    role = _person_role(role)
+    with _changing(conn, user_id, at, item_id):
+        conn.execute(
+            "DELETE FROM item_person WHERE user_id = %s AND item_id = %s AND person_id = %s AND role = %s",
+            [user_id, item_id, person_id, role],
+        )
+
+
+def link(conn, user_id, item_id, at, other_id):
+    with as_user(conn, user_id):
+        link_in(conn, user_id, item_id, at, other_id)
+
+
+def link_in(conn, user_id, item_id, at, other_id):
+    """Relate two items. The pair is stored once and shown on both."""
+    if item_id == other_id:
+        raise ValueError("an item is not linked to itself")
+    with _changing(conn, user_id, at, item_id, other_id):
+        conn.execute(
+            "INSERT INTO item_link (id, user_id, item_a, item_b) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (user_id, item_a, item_b) DO NOTHING",
+            [uuid.uuid4(), user_id, *sorted([item_id, other_id])],
+        )
+
+
+def unlink(conn, user_id, item_id, at, other_id):
+    with as_user(conn, user_id):
+        unlink_in(conn, user_id, item_id, at, other_id)
+
+
+def unlink_in(conn, user_id, item_id, at, other_id):
+    with _changing(conn, user_id, at, item_id, other_id):
+        conn.execute(
+            "DELETE FROM item_link WHERE user_id = %s AND item_a = %s AND item_b = %s",
+            [user_id, *sorted([item_id, other_id])],
+        )
+
+
+@contextmanager
+def _changing(conn, user_id, at, *item_ids):
+    """Every change to an existing item goes through here, in a savepoint of its own.
+
+    Updating the items first locks them, so two changes to one item take turns, and finds out
+    whether they are the user's before anything else is touched.
+    """
+    require_user(conn, user_id)
+    try:
+        with conn.transaction():
+            # In id order, so two changes to the same pair cannot deadlock.
+            for item_id in sorted(set(item_ids)):
+                query = "UPDATE item SET updated_at = %s WHERE user_id = %s AND id = %s"
+                if not conn.execute(query, [at, user_id, item_id]).rowcount:
+                    raise NotFound
+            yield
+    except psycopg.errors.ForeignKeyViolation:
+        raise NotFound from None
+
+
+def _clean(**fields):
+    """Content fields as they are stored."""
+    if "title" in fields:
+        fields["title"] = clean_name(fields["title"] or "")
+    if "note" in fields:
+        fields["note"] = clean_optional(fields["note"])
+    if "also_called" in fields:
+        fields["also_called"] = clean_words(fields["also_called"])
+    if "proof" in fields and fields["proof"] not in PROOFS:
+        raise ValueError("unknown proof")
+    for flag in ("is_private", "urgent"):
+        if flag in fields and type(fields[flag]) is not bool:
+            raise ValueError(f"{flag} is true or false")
+    return fields
 
 
 def _date_role(role):
@@ -138,6 +269,7 @@ def _insert_date(conn, user_id, item_id, role, first_day, last_day, instant):
 
 def _insert_person(conn, user_id, item_id, person_id, role):
     conn.execute(
-        "INSERT INTO item_person (id, user_id, item_id, person_id, role) VALUES (%s, %s, %s, %s, %s)",
+        "INSERT INTO item_person (id, user_id, item_id, person_id, role) VALUES (%s, %s, %s, %s, %s)"
+        " ON CONFLICT (user_id, item_id, person_id, role) DO NOTHING",
         [uuid.uuid4(), user_id, item_id, person_id, role],
     )
