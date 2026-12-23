@@ -54,15 +54,18 @@ What the specs leave open. Change any of them here before `/next`.
 | Current occurrence of a repeat | the date of its repeating role: `due`, else `on`, else `start` |
 | Its slot in a `date` repeat | the latest series date not after the item's date |
 | Which occurrences are closed | the `occurrence_on` of the live completions. Done and `owed` skip them |
-| What done closes, `date` repeat | `done_on` earlier than today: `slot(done_on)` if not closed. Else the later of `slot(done_on)` and `slot(item_date)`; if that is closed or none has arrived, the next open one |
+| What done closes, money repeat | the oldest open series date from `slot(item_date)`, else the next open one. A money item takes only a `date` repeat |
+| What done closes, any other `date` repeat | `done_on` earlier than today: `slot(done_on)` if not closed. Else the later of `slot(done_on)` and `slot(item_date)`; if that is closed or none has arrived, the next open one |
 | The date after done and undo, `date` repeat | done never moves it back; undo sets the earlier of the current date and `occurrence_on` |
 | The same, `done` repeat | done sets `done_on` plus the interval, earlier or later, unless a live completion has a later `done_on`. Undoing the latest live completion restores its `occurrence_on`; an older one leaves the date |
 | `completion.occurrence_on` | `date` repeat, money included: the slot closed, also when the date was moved; `done` repeat: the item's date before the move |
 | All dates of a repeating item | move by the same number of days, except a «2 o 3 días» repeat: `start` and `due` are set from `done_on`; an `at` keeps its wall-clock time in the user's zone |
 | A repeat on an item with no date | it gets `on` = today, which is the anchor |
-| «Otra fecha» on a repeating item | only within [slot, next slot). `items.set_date` refuses the repeating role of a repeating item |
+| «Otra fecha» on a repeating item | on a `date` repeat only within [slot, next slot); no bound on a `done` repeat. `items.set_date` refuses the repeating role of a repeating item |
 | Money repeats | only `owe` and `owed`, and only `occurrence_payment` entries. The item's date is the oldest unpaid occurrence; owed = open series dates from `slot(item_date)` up to today. No new table |
 | Which row of the section 3 table wins (**owner: confirm**) | a clock time on `on` or `start`: that instant. A `due` with a clock time: from `due_lead_days` before, as any `due`, and at the instant. Otherwise `start`, then `on`, then `due` |
+| What silences a snooze | a closed, `held` or `advance` item, a wait or the other person's turn. A pause earlier than the start of reminding the dates give (section 3) is ignored |
+| A repeated snooze tap | `follow_up.snooze_revision`, raised by every snooze and undo; a tap that saw another value does nothing |
 | A snooze and a repeat | done and skip on a repeating item clear `paused_until`; a one-off keeps it |
 | Kind and next instant | derived again when the row is claimed. The next instant is computed twice, with the new attempt counted as delivered and as not, and the earlier is stored |
 | When the morning check may go | within `MORNING_WINDOW` (3 hours) after the end of sleep; with no sleep block, after 09:00 |
@@ -79,7 +82,7 @@ What the specs leave open. Change any of them here before `/next`.
 
 ## Step 1: Follow-up and outbox tables `[inline: worker unavailable]`
 
-Files: `tests/test_availability_schema.py`, `src/brain/migrations/0010_follow_up.sql`, `tests/seed.py`, `tests/test_follow_up_schema.py`,
+Files: `docs/spec-follow-up.md`, `tests/test_availability_schema.py`, `src/brain/migrations/0010_follow_up.sql`, `tests/seed.py`, `tests/test_follow_up_schema.py`,
 `tests/test_isolation.py`.
 
 Create branch `feat/r1-follow-up` from `main` first, unless it already exists. Tables `follow_up`, `follow_up_attempt`,
@@ -103,6 +106,8 @@ Cases: the isolation and schema checks pass with the five tables; each check ref
 `test_ticker_still_reads_no_items` with a case that denies `title` and `note`. Add `created_at` to section 2 of
 `docs/spec-follow-up.md`, and in section 6 say that the lock that guards a repeat is the item's, not the `money` row.
 
+`follow_up` also has `snooze_revision integer`, 0 at first; add it to section 2 of the spec too.
+
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_schema.py tests/test_isolation.py tests/test_availability_schema.py`
 
 ## Step 2: Database functions for repeating items `[inline: worker unavailable]`
@@ -124,6 +129,10 @@ LG009; a one-off item still closes.
 Drop and recreate `record_entry` with an `occurrence_on date` argument, grants included; change its callers in
 `ledger.py` (passing null until Step 11) and in the schema tests. Also replace `set_money`: on a repeating item it refuses
 `held` and `advance`. Case for each.
+
+An `occurrence_payment` changes the balance by 0 in `record_entry`, as in `reverse_entry`, or it raises LG001. The
+null-`occurrence_on` fallback turns an `at` date into the user's day with `app_user.timezone`. `set_money` also refuses
+a money record on an item with a `done` repeat.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_states_schema.py tests/test_ledger_states_schema.py tests/test_ledger_entries_schema.py`
 
@@ -147,27 +156,32 @@ reversed, only January is owed and the next payment does not close February agai
 
 Case: a 2-day `done` repeat dated the 30th, done on the 22nd, goes to the 24th.
 
+`closed_by(item_date, done_on, today, closed, money)` follows the two «What done closes» rows. `slot` and `owed` are
+for `date` repeats only. Case: a bill unpaid in January and February, done in February, closes January.
+
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_repeats.py`
 
 ## Step 4: First reminder and pace `[inline: worker unavailable]`
 
 Files: `src/brain/schedule.py`, `src/brain/pacing.py`, `tests/test_pacing_dates.py`.
 
-`Facts` (item state, urgent, dates, money direction, follow-up fields, `schedule.ItemRules`, attempts, delivered
-instants) and `next_fire(facts, calendar, settings, now) -> Fire(at, kind, urgent) | None`, `ask` ignored for now.
-Spec section 3 (every row), paces in hours and days, `paused_until`, turns (one `turn` per turn; a pace or repeat adds
-reminders in the user's turns only), waiting (silent until a newer completion of the awaited item, except from
-`due_lead_days` before a `due`). A clock time is passed to the rules for the first message only.
+`Facts` (item state, urgent, dates, `created_at`, money direction, follow-up fields, `schedule.ItemRules`, attempts,
+delivered instants) and `next_fire(facts, calendar, settings, now) -> Fire(at, kind, urgent) | None`, `ask` ignored for
+now. Spec section 3 (every row), paces in hours and days, turns (one `turn` per turn; a pace or repeat adds reminders in
+the user's turns only), waiting (silent until a newer completion of the awaited item, except from `due_lead_days` before
+a `due`). A clock time is passed to the rules for the first message only.
 
-Cases: N1, N2, N3, N11, N12 (pure); each row of the section 3 table; a range starts on its first day; past `due` goes on;
-done or dropped gives none; `money` `held`/`advance` with no date gives none.
+Decided in this order: (1) closed, `held` or `advance` with no date, waiting or off-turn give silence; (2) a
+`paused_until` with no attempt fired at or after it, and not before the start of reminding the dates give, gives
+`next_allowed(paused_until)`, ahead or past, also when the pace is later; (3) else the pace.
 
-`Facts` includes `created_at`. A `paused_until` with no attempt fired at or after it gives `next_allowed(paused_until)`, whether it is ahead or past,
-also when the pace is later; once an attempt fires at or after it, the pace applies. Cost: `Calendar.next_allowed` takes about 11 ms per call; make it search the next days first and widen to
-`SEARCH` only when they give nothing, with the same answers. More cases: a `due` with a clock time; a `start` with an
-`on` at a clock time; «1 hora» on a daily item.
+Cost: `Calendar.next_allowed` takes about 11 ms per call; make it search the next days first and widen to `SEARCH` only
+when they give nothing, with the same answers.
 
-Case: the same snoozed item evaluated 20 seconds after `paused_until` still fires for the pause.
+Cases: N1, N2, N3, N11, N12 (pure); each row of the section 3 table; a range starts on its first day; past `due` goes
+on; done or dropped gives none; `money` `held`/`advance` with no date gives none; a `due` with a clock time; a `start`
+with an `on` at a clock time; «1 hora» on a daily item, also evaluated 20 seconds after `paused_until`; a snooze then a
+date moved to later (the date wins); snoozed and waiting; snoozed and off-turn.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_pacing_dates.py tests/test_schedule_next.py`
 
@@ -190,7 +204,7 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_pacing_ignored.py tests/te
 
 ## Step 6: Recompute, and new items `[inline: worker unavailable]`
 
-Files: `src/brain/calendar_store.py`, `src/brain/follow_up_store.py`, `src/brain/items.py`, `src/brain/availability.py`,
+Files: `tests/test_availability_calendar.py`, `src/brain/calendar_store.py`, `src/brain/follow_up_store.py`, `src/brain/items.py`, `src/brain/availability.py`,
 `tests/test_follow_up_recompute.py`.
 
 `recompute_in(conn, user_id, at, item_ids=None)`: locks the rows in id order, builds `Facts`, writes `next_fire_at`.
@@ -229,6 +243,12 @@ end; a dropped awaited item frees the waiter, which is reported; N10 for a one-o
 taking it again in the nested call is harmless. Case: a concurrent wait on an item and `ledger.drop` of it, no deadlock
 and no wait left on a dropped item.
 
+Three ledger paths write outside `items.changing` and return before `states.*_in`: `done_in` with `rest`,
+`drop_in` with `forgive`, and `undo_done_in` of a `ledger:` completion. Each recomputes (waiters included) and sets
+`last_response_at`. Done also resets `snooze_count`. Cases: `ledger.done(rest="paid")` empties `next_fire_at`;
+`ledger.undo_done` of it restores it; a forgiving drop that closes empties it and recomputes waiters; done resets the
+count.
+
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_close.py tests/test_ledger_close.py tests/test_states.py`
 
 ## Step 8: Changes of the schedule `[inline: worker unavailable]`
@@ -259,8 +279,9 @@ or none. `recompute` is exposed as an operation.
 Cases: each set and cleared; bad values refused; a wait cycle of two and three items refused; another user's item is
 `NotFound`; N11 end to end.
 
-`set_wait` takes the user's wait lock, locks both items in id order, refuses an awaited item that is not `open`,
-and sets `last_response_at` on the waiting item only. Dropping takes the same lock (Step 7).
+`set_wait` takes the user's wait lock and locks both items in id order: only the waiting one goes through
+`items.changing` (so only it gets `last_response_at`), the awaited one takes a plain row lock. It refuses an awaited
+item that is not `open`. Case: the awaited item's `updated_at` and `last_response_at` do not change. Dropping takes the same lock (Step 7).
 `swap_turn` takes the `turn_anchor` the user saw and does nothing if it changed.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_operations.py tests/test_operations.py`
@@ -270,23 +291,25 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_operations.py te
 Files: `tests/test_operations.py`, `src/brain/follow_up.py`, `src/brain/states.py`, `src/brain/items.py`, `tests/test_follow_up_repeats.py`.
 
 `set_repeat` and clearing it: anchor as in the decisions table. Under the item lock of `items.changing` (`app` cannot
-lock `money`) it refuses a live `principal`, a balance above zero, and `held` or `advance` money.
-`states.done_in`, only when `Done.new`, computes the slot, passes it as `occurrence_on` and moves all dates;
-`undo_done_in`, only when it changed, moves them back to the completion's `occurrence_on`. `skip_once` moves to the next
-occurrence with no completion. `reschedule` within its bound. `items.set_date` refuses the repeating role. «Todos los
-días» is a daily repeat.
+lock `money`) it refuses a live `principal`, a balance above zero, `held` or `advance` money, and a `done` repeat on a
+money item.
 
-Cases: N7, N8, N10, N13, N21 (the done half), B6, B7, B17; a month-end series over three dones; skip; reschedule out of
-bound refused; `set_repeat` on a debt with a balance refused.
+`states.done_in` computes what is closed before calling `complete_item` (by the money rule when the item has money),
+passes it as `occurrence_on` (`done` repeat: the item's date), and moves the dates only when `Done.new`.
+`undo_done_in`, only when it changed, moves them as the decisions table says for the kind of repeat. Done and skip clear
+`paused_until`.
 
-Done and undo move the date as in the decisions table, by kind of repeat; done and skip clear `paused_until`. For a «2 o 3 días» repeat, slack is
-`repeat_up_to` - `repeat_every`: `set_repeat`, from `on` or `start` D, writes `start` D and `due` D + slack and removes
-`on`; from a `due` D it keeps it and writes `start` D - slack, so calling it twice changes nothing (case). Done sets both
+For a «2 o 3 días» repeat, slack is `repeat_up_to` - `repeat_every`: `set_repeat`, from `on` or `start` D, writes
+`start` D and `due` D + slack and removes `on`; from a `due` D it keeps it and writes `start` D - slack. Done sets both
 from `done_on`; undo sets `due` to `occurrence_on` and `start` slack before.
-`items.set_date` also refuses adding a role that ranks above the repeating one. `skip_once` takes the occurrence date
-the user saw and does nothing if it changed. More cases: the same tap twice; two dones undone oldest first.
 
-Case: that early done, undone, is back on the 30th.
+`skip_once` moves to the next occurrence with no completion; it takes the occurrence date the user saw and does nothing
+if it changed. `reschedule` within its bound. `items.set_date` refuses the repeating role, and adding a role that ranks
+above it. «Todos los días» is a daily repeat.
+
+Cases: N7, N8, N10, N13, N21 (the done half), B6, B7, B17; a month-end series over three dones; skip, tapped twice;
+reschedule out of bound refused; `set_repeat` on a debt with a balance refused; `set_repeat` of «2 o 3 días» twice
+changes nothing; the early `done` repeat undone is back on the 30th; two dones undone oldest first.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_repeats.py tests/test_states.py tests/test_items_edit.py tests/test_operations.py`
 
@@ -295,7 +318,8 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_repeats.py tests
 Files: `tests/test_operations.py`, `src/brain/ledger.py`, `src/brain/follow_up.py`, `tests/test_follow_up_bills.py`.
 
 `ledger.record_in` accepts `occurrence_payment` and, only for a new entry, moves the dates to the next occurrence;
-reversing it moves them back. `ledger.done_in` on a repeating item closes the oldest occurrence. `owed(user, item)` lists
+reversing it moves them back. `ledger.done_in` on a repeating item closes the oldest occurrence, through the
+money rule of `states.done_in`. `owed(user, item)` lists
 the unpaid dates. Nothing skips an unpaid month.
 
 Cases: M16, M23 through `ledger`; N9; the same payment key twice moves the date once; a reversal restores the date; an
@@ -314,17 +338,16 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_bills.py tests/t
 
 Files: `src/brain/follow_up.py`, `tests/test_follow_up_snooze.py`, `tests/test_operations.py`.
 
-`snooze(user, item, at, choice, day=None)` with the four choices of spec section 5; `next_free` gives «Más tarde», hidden
-when it is not later today (`snooze_choices`). It returns the old `paused_until` and count for `undo_snooze`, and
-`ask` when the count reaches `snooze_limit` (never for `never`). `keep` resets the count and is a response. «Otra fecha»
-of the question is `reschedule`, now also for one-off items (`due`, else `on`, else `start`), returning the old date.
+`snooze(user, item, at, choice, seen_revision, day=None)` with the four choices of spec section 5; `next_free` gives
+«Más tarde», hidden when it is not later today (`snooze_choices`). It returns `Snoozed(previous_paused_until,
+previous_count, revision, ask)`, `ask` true when the count reaches `snooze_limit` (never for `never`).
+`undo_snooze(user, item, at, snoozed)` restores the two values. Both return None and write nothing, `last_response_at`
+included, when `snooze_revision` is not the one given: they compare under the item lock before `items.changing`.
+`keep` resets the count and is a response. «Otra fecha» of the question is `reschedule`, now also for one-off items
+(`due`, else `on`, else `start`), returning the old date.
 
-Cases: each choice; N6; no due date ever moves; undo restores both values, twice is harmless; keep resets; done resets
-the count.
-
-`snooze` takes the `last_response_at` the user saw, and `undo_snooze` the `paused_until` and
-`snooze_count`; each does nothing if it changed. Case: each
-tapped twice.
+Cases: each choice; N6; no due date ever moves; undo restores both values; snooze and undo each tapped twice; an edit
+between showing the button and the tap still snoozes; keep resets.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_snooze.py tests/test_operations.py`
 
@@ -352,7 +375,7 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_ticker.py`
 
 ## Step 14: The morning check `[inline: worker unavailable]`
 
-Files: `tests/test_operations.py`, `src/brain/ticker.py`, `src/brain/follow_up.py`, `tests/test_morning_check.py`.
+Files: `src/brain/follow_up_store.py`, `tests/test_operations.py`, `src/brain/ticker.py`, `src/brain/follow_up.py`, `tests/test_morning_check.py`.
 
 At the end of sleep (`next_wake`), with `morning_check` on: when an item delivered a `reminder` or `ask` yesterday is
 still open with no completion dated yesterday, insert the `daily_check` row and one `outbox` row of kind `check`, once a
@@ -364,6 +387,8 @@ turn messages left out.
 
 It lists active users with a delivery yesterday, whether or not they have due rows, and sends only inside the
 window of the decisions table. Cases: no check after the window, so an undo at noon sends none.
+
+The query of what is still open from yesterday lives in `follow_up_store`: it filters by `user_id` and reads no title.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_morning_check.py tests/test_operations.py`
 
@@ -384,6 +409,10 @@ missing or with a wrong key says which, never the value; the command cannot conn
 The process uses the real clock, so these tests seed users with no week blocks and items with moment `any`. To
 hold the process for a kill, lock `outbox` (before commit) and the second user's `app_user` row (after the first
 commit).
+
+Lock `outbox` in `EXCLUSIVE` mode, which lets the ticker read it, and assert the blocked statement is the
+`INSERT INTO outbox`. Users are processed in id order; the second hold works through the `user_id` foreign key of
+`follow_up_attempt`.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_ticker_process.py tests/test_config.py`
 
