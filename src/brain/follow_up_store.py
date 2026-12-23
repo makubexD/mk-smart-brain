@@ -6,7 +6,8 @@
 import functools
 import logging
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import date, datetime
 
 import psycopg
@@ -43,6 +44,17 @@ for _key, _default in (("snooze_short_minutes", 60), ("snooze_limit", 3)):
 settings.registry.declare(settings.Setting("morning_check", "bool", True, "follow_up"))
 
 
+def _reschedule(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> None:
+    with changing_schedule(conn, user_id, at):
+        pass  # the setting is written already
+
+
+# Every setting that the next reminder, or what goes with it, is read from.
+_FOLLOW_UP_KEYS = tuple(setting.key for setting in settings.registry.settings() if setting.module == "follow_up")
+for _key in ("lunch_is_personal", "urgent_at_lunch", *_FOLLOW_UP_KEYS):
+    settings.registry.on_change(_key, _reschedule)
+
+
 @functools.cache
 def _holidays() -> Mapping[date, str]:
     """The holiday file, read once. Tests replace this function."""
@@ -62,6 +74,25 @@ def lock_waits(conn: psycopg.Connection, user_id: uuid.UUID) -> None:
     """Who waits for whom changes one at a time. Take it before any item lock; held to the end of the transaction."""
     require_user(conn, user_id)
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"wait:{user_id}"])
+
+
+def schedule_lock(conn: psycopg.Connection, user_id: uuid.UUID) -> None:
+    """Changes of one user's schedule take turns: held to the end of the transaction."""
+    require_user(conn, user_id)
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"schedule:{user_id}"])
+
+
+@contextmanager
+def changing_schedule(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> Iterator[None]:
+    """Every change to the week, a day off, a trip, the zone or a setting goes through here, in a savepoint
+    of its own. It moves the next reminder of every open item.
+    """
+    require_aware(at)
+    require_user(conn, user_id)
+    with conn.transaction():
+        schedule_lock(conn, user_id)
+        yield
+        recompute_in(conn, user_id, at)
 
 
 def recompute_in(

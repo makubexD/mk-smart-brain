@@ -1,6 +1,7 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from functools import partial
 
 import psycopg
 import pytest
@@ -101,7 +102,7 @@ def profile(admin, user_id):
 
 
 def test_a_valid_zone_and_name_are_stored(conn, admin):
-    accounts.set_timezone(conn, USER_A, "Europe/Madrid")
+    accounts.set_timezone(conn, USER_A, "Europe/Madrid", AT)
     accounts.set_display_name(conn, USER_A, "Ana")
 
     assert profile(admin, USER_A) == ("Europe/Madrid", "Ana")
@@ -111,9 +112,9 @@ def test_a_valid_zone_and_name_are_stored(conn, admin):
 @pytest.mark.parametrize(
     "setter, value",
     [
-        (accounts.set_timezone, "Mars/Olympus"),
-        (accounts.set_timezone, "localtime"),
-        (accounts.set_timezone, "Factory"),
+        (partial(accounts.set_timezone, at=AT), "Mars/Olympus"),
+        (partial(accounts.set_timezone, at=AT), "localtime"),
+        (partial(accounts.set_timezone, at=AT), "Factory"),
         (accounts.set_display_name, ""),
         (accounts.set_display_name, "   "),
     ],
@@ -127,7 +128,7 @@ def test_a_bad_value_is_refused(conn, admin, setter, value):
 
 def test_zone_and_name_change_in_one_transaction(conn, admin):
     with as_user(conn, USER_A):
-        accounts.set_timezone_in(conn, USER_A, "Europe/Madrid")
+        accounts.set_timezone_in(conn, USER_A, "Europe/Madrid", AT)
         accounts.set_display_name_in(conn, USER_A, "Ana")
 
     assert profile(admin, USER_A) == ("Europe/Madrid", "Ana")
@@ -135,7 +136,7 @@ def test_zone_and_name_change_in_one_transaction(conn, admin):
 
 def test_an_exception_after_both_changes_undoes_them(conn, admin):
     with pytest.raises(RuntimeError), as_user(conn, USER_A):
-        accounts.set_timezone_in(conn, USER_A, "Europe/Madrid")
+        accounts.set_timezone_in(conn, USER_A, "Europe/Madrid", AT)
         accounts.set_display_name_in(conn, USER_A, "Ana")
         raise RuntimeError
 
@@ -144,7 +145,7 @@ def test_an_exception_after_both_changes_undoes_them(conn, admin):
 
 @pytest.mark.parametrize("current", [None, USER_B], ids=["no transaction", "another user"])
 @pytest.mark.parametrize(
-    "setter, value", [(accounts.set_timezone_in, "Europe/Madrid"), (accounts.set_display_name_in, "Ana")]
+    "setter, value", [(partial(accounts.set_timezone_in, at=AT), "Europe/Madrid"), (accounts.set_display_name_in, "Ana")]
 )
 def test_a_profile_change_without_the_users_transaction_raises(conn, admin, current, setter, value):
     with pytest.raises(RuntimeError, match="as_user"):

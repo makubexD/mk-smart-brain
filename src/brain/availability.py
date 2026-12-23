@@ -4,18 +4,18 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 """
 
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 
 import psycopg
 
-from brain import items, schedule
+from brain import follow_up_store, items, schedule
 from brain.calendar_store import KINDS, blocks_of, due_days, due_of, item_rules_in, load_calendar_in, zone_of
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NeedsConfirmation, NotFound
+from brain.follow_up_store import changing_schedule
 from brain.holidays import missing_years
 from brain.lists import clean_optional
 
@@ -71,19 +71,6 @@ class Review:
     paused: list[ReviewEntry]
     due_inside: list[ReviewEntry]  # not paused, and listed apart
     continues: list[ReviewEntry]
-
-
-@contextmanager
-def changing_schedule(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> Iterator[None]:
-    """Every write to the week, a day off or a trip goes through here, in a savepoint of its own.
-
-    Two changes of one user take turns: the lock is held until the transaction ends.
-    """
-    require_aware(at)
-    require_user(conn, user_id)
-    with conn.transaction():
-        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"schedule:{user_id}"])
-        yield
 
 
 def set_blocks(
@@ -289,13 +276,11 @@ def set_needs_home_in(
 ) -> None:
     require_aware(at)
     require_user(conn, user_id)
-    if trip_id is None:
-        with items.changing(conn, user_id, at, item_id):
-            _save_needs_home(conn, user_id, at, item_id, value, trip_id, confirm)
-    else:
+    if trip_id is not None:
         # The schedule first, then the item: `remove_trip` must not wait for us while we wait for it.
-        with changing_schedule(conn, user_id, at), items.changing(conn, user_id, at, item_id):
-            _save_needs_home(conn, user_id, at, item_id, value, trip_id, confirm)
+        follow_up_store.schedule_lock(conn, user_id)
+    with items.changing(conn, user_id, at, item_id):
+        _save_needs_home(conn, user_id, at, item_id, value, trip_id, confirm)
 
 
 def _save_needs_home(

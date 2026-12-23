@@ -64,7 +64,7 @@ def allowed(conn: psycopg.Connection, item_id: uuid.UUID, instant: datetime) -> 
 
 @pytest.mark.parametrize("role", ["app", "ticker"])
 def test_v19_each_user_loads_only_their_own(conn: psycopg.Connection, database: str, role: str) -> None:
-    accounts.set_timezone(conn, USER_B, "Europe/Madrid")
+    accounts.set_timezone(conn, USER_B, "Europe/Madrid", AT)
     sleep = Block("sleep", EVERY_DAY, time(23), time(7))
     availability.set_blocks(conn, USER_B, AT, "sleep", [sleep])
     availability.set_blocks(conn, USER_B, AT, "lunch", [])
@@ -101,7 +101,7 @@ def test_v10_edited_sleep(conn: psycopg.Connection) -> None:
 
 
 def test_v11_the_same_hours_in_a_new_zone(conn: psycopg.Connection) -> None:
-    accounts.set_timezone(conn, USER_A, "Europe/Madrid")
+    accounts.set_timezone(conn, USER_A, "Europe/Madrid", AT)
 
     calendar = load(conn)
 

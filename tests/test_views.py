@@ -66,7 +66,7 @@ def test_an_item_is_viewed_with_everything_on_it(conn):
 def test_a_day_does_not_move_with_the_zone(conn):
     item_id = add(conn, "Viaje", dates={"on": day(3, 5)})
 
-    accounts.set_timezone(conn, USER_A, "Pacific/Auckland")
+    accounts.set_timezone(conn, USER_A, "Pacific/Auckland", AT)
 
     assert views.get(conn, USER_A, item_id).item.dates == {"on": day(3, 5)}
 

@@ -28,6 +28,7 @@ def conn(seeded_database):
 
 # Each `_in` operation, with arguments that would work inside user A's transaction.
 INSIDE = {
+    "accounts.set_timezone_in": lambda c: accounts.set_timezone_in(c, USER_A, "Europe/Madrid", AT),
     "lists.add_in": lambda c: lists.add_in(c, USER_A, "category", "x"),
     "lists.seed_categories_in": lambda c: lists.seed_categories_in(c, USER_A, AT),
     "lists.rename_in": lambda c: lists.rename_in(c, USER_A, "category", CATEGORY, "x"),
@@ -118,8 +119,9 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: availability.week(c, USER_A, NAIVE, {}),
         lambda c: availability.review(c, USER_A, NAIVE, TRIP),
         lambda c: availability.load_calendar(c, USER_A, NAIVE, {}),
+        lambda c: accounts.set_timezone(c, USER_A, "Europe/Madrid", NAIVE),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):
@@ -184,7 +186,7 @@ def test_punctuation_around_a_title_does_not_hide_a_mention(conn):
 @pytest.mark.parametrize("zone", ["CET", "EET", "MET", "WET"])
 def test_a_zone_the_database_reads_differently_is_refused(conn, zone):
     with pytest.raises(ValueError):
-        accounts.set_timezone(conn, USER_A, zone)
+        accounts.set_timezone(conn, USER_A, zone, AT)
 
 
 def test_logging_a_result_gives_away_no_text(conn):
