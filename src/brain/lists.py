@@ -1,0 +1,213 @@
+"""Categories, projects and people: the user's own lists (spec-items.md sections 2 and 6).
+
+`kind` is "category", "project" or "person". Every operation is a pair: `name` opens the user's
+transaction and `name_in` works inside one, so that operations can be combined.
+"""
+
+import unicodedata
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+
+import psycopg
+
+from brain.db.session import as_user, require_user
+from brain.errors import ArchivedName, NotFound
+
+_COLUMNS = {
+    "category": ("id", "name", "also_called"),
+    "project": ("id", "name", "also_called", "archived_at"),
+    "person": ("id", "name", "also_called", "archived_at", "phone", "telegram_username", "note"),
+}
+_ARCHIVABLE = ("project", "person")
+_DETAILS = ("phone", "telegram_username", "note")
+
+
+@dataclass(frozen=True)
+class Entry:
+    id: uuid.UUID
+    name: str
+    also_called: list[str]
+    archived_at: datetime | None = None
+    phone: str | None = None
+    telegram_username: str | None = None
+    note: str | None = None
+
+
+def normalise(text):
+    """What two spellings of a word have in common: case and accents are dropped, but not the ñ."""
+    kept = []
+    for char in unicodedata.normalize("NFD", text.casefold()):
+        enye = char == "\N{COMBINING TILDE}" and kept and kept[-1] == "n"
+        if enye or not unicodedata.combining(char):
+            kept.append(char)
+    return unicodedata.normalize("NFC", "".join(kept))
+
+
+def clean_name(text):
+    """A name or word as it is stored. Blank is refused."""
+    cleaned = unicodedata.normalize("NFC", text.strip())
+    if not cleaned:
+        raise ValueError("a name or word is blank")
+    return cleaned
+
+
+def clean_words(words):
+    """The words as they are stored, each one once."""
+    if isinstance(words, str):
+        raise ValueError("the words must be a list")
+    unique = {}
+    for word in map(clean_name, words):
+        unique.setdefault(word.casefold(), word)
+    return list(unique.values())
+
+
+def add(conn, user_id, kind, name, words=()):
+    with as_user(conn, user_id):
+        return add_in(conn, user_id, kind, name, words)
+
+
+def add_in(conn, user_id, kind, name, words=()):
+    """The id of the new entry."""
+    _COLUMNS[kind]  # KeyError for an unknown kind, before it reaches a query
+    name, words = clean_name(name), clean_words(words)
+    require_user(conn, user_id)
+    entry_id = uuid.uuid4()
+    query = f"INSERT INTO {kind} (id, user_id, name, also_called) VALUES (%s, %s, %s, %s)"
+    _write_name(conn, user_id, kind, name, query, [entry_id, user_id, name, words])
+    return entry_id
+
+
+def rename(conn, user_id, kind, entry_id, name):
+    with as_user(conn, user_id):
+        rename_in(conn, user_id, kind, entry_id, name)
+
+
+def rename_in(conn, user_id, kind, entry_id, name):
+    _COLUMNS[kind]
+    name = clean_name(name)
+    require_user(conn, user_id)
+    query = f"UPDATE {kind} SET name = %s WHERE user_id = %s AND id = %s"
+    _found(_write_name(conn, user_id, kind, name, query, [name, user_id, entry_id]))
+
+
+def set_words(conn, user_id, kind, entry_id, words):
+    with as_user(conn, user_id):
+        set_words_in(conn, user_id, kind, entry_id, words)
+
+
+def set_words_in(conn, user_id, kind, entry_id, words):
+    _COLUMNS[kind]
+    words = clean_words(words)
+    require_user(conn, user_id)
+    query = f"UPDATE {kind} SET also_called = %s WHERE user_id = %s AND id = %s"
+    _found(conn.execute(query, [words, user_id, entry_id]))
+
+
+def entries(conn, user_id, kind, archived=False):
+    with as_user(conn, user_id):
+        return entries_in(conn, user_id, kind, archived)
+
+
+def entries_in(conn, user_id, kind, archived=False):
+    """By name. Archived entries are left out unless asked for."""
+    columns = _COLUMNS[kind]
+    require_user(conn, user_id)
+    where = "user_id = %s"
+    if kind in _ARCHIVABLE and not archived:
+        where += " AND archived_at IS NULL"
+    query = f"SELECT {', '.join(columns)} FROM {kind} WHERE {where} ORDER BY lower(name), id"
+    return [Entry(**dict(zip(columns, row))) for row in conn.execute(query, [user_id])]
+
+
+def match(conn, user_id, kind, word, archived=False):
+    with as_user(conn, user_id):
+        return match_in(conn, user_id, kind, word, archived)
+
+
+def match_in(conn, user_id, kind, word, archived=False):
+    """The ids whose name or word is `word`. Link one only when there is exactly one."""
+    wanted = normalise(clean_name(word))
+    return [
+        entry.id
+        for entry in entries_in(conn, user_id, kind, archived)
+        if wanted in map(normalise, [entry.name, *entry.also_called])
+    ]
+
+
+def remove_category(conn, user_id, category_id):
+    with as_user(conn, user_id):
+        remove_category_in(conn, user_id, category_id)
+
+
+def remove_category_in(conn, user_id, category_id):
+    """Its items stay, uncategorised."""
+    require_user(conn, user_id)
+    _found(conn.execute("DELETE FROM category WHERE user_id = %s AND id = %s", [user_id, category_id]))
+
+
+def archive(conn, user_id, kind, entry_id, at):
+    with as_user(conn, user_id):
+        archive_in(conn, user_id, kind, entry_id, at)
+
+
+def archive_in(conn, user_id, kind, entry_id, at):
+    """A second time keeps the first date."""
+    _check_archivable(kind)
+    require_user(conn, user_id)
+    query = f"UPDATE {kind} SET archived_at = coalesce(archived_at, %s) WHERE user_id = %s AND id = %s"
+    _found(conn.execute(query, [at, user_id, entry_id]))
+
+
+def restore(conn, user_id, kind, entry_id):
+    with as_user(conn, user_id):
+        restore_in(conn, user_id, kind, entry_id)
+
+
+def restore_in(conn, user_id, kind, entry_id):
+    _check_archivable(kind)
+    require_user(conn, user_id)
+    query = f"UPDATE {kind} SET archived_at = NULL WHERE user_id = %s AND id = %s"
+    _found(conn.execute(query, [user_id, entry_id]))
+
+
+def edit_person(conn, user_id, person_id, **details):
+    with as_user(conn, user_id):
+        edit_person_in(conn, user_id, person_id, **details)
+
+
+def edit_person_in(conn, user_id, person_id, **details):
+    """Change `phone`, `telegram_username` or `note`; blank or None clears one."""
+    if not details or set(details) - set(_DETAILS):
+        raise ValueError("only phone, telegram_username and note can be edited")
+    values = [unicodedata.normalize("NFC", (value or "").strip()) or None for value in details.values()]
+    require_user(conn, user_id)
+    changes = ", ".join(f"{column} = %s" for column in details)
+    query = f"UPDATE person SET {changes} WHERE user_id = %s AND id = %s"
+    _found(conn.execute(query, [*values, user_id, person_id]))
+
+
+def _check_archivable(kind):
+    if kind not in _ARCHIVABLE:
+        raise ValueError("only projects and people are archived")
+
+
+def _found(cursor):
+    if not cursor.rowcount:
+        raise NotFound
+
+
+def _write_name(conn, user_id, kind, name, query, params):
+    """Run a query that stores a name, in a savepoint, so that a refusal leaves the transaction usable."""
+    try:
+        with conn.transaction():
+            return conn.execute(query, params)
+    except psycopg.errors.UniqueViolation:
+        if kind == "project":
+            held = conn.execute(
+                "SELECT id FROM project WHERE user_id = %s AND lower(name) = lower(%s) AND archived_at IS NOT NULL",
+                [user_id, name],
+            ).fetchone()
+            if held:
+                raise ArchivedName(held[0]) from None
+        raise ValueError(f"there is already a {kind} with that name") from None
