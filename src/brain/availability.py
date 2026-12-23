@@ -5,16 +5,27 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 
 import uuid
 from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import date, timedelta
 
 from brain import schedule, settings
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
+from brain.errors import NotFound
+from brain.lists import clean_optional
 
 KINDS = ("sleep", "work", "lunch")
+DAY_KINDS = ("off", "work")
 _MINUTES_A_DAY = 24 * 60
 
 settings.registry.declare(settings.Setting("lunch_is_personal", "bool", False, "availability"))
 settings.registry.declare(settings.Setting("urgent_at_lunch", "bool", True, "availability"))
+
+
+@dataclass(frozen=True)
+class Added:
+    id: uuid.UUID
+    new: bool  # False when the same was saved already, and nothing was written
 
 
 @contextmanager
@@ -51,6 +62,107 @@ def seed_week_in(conn, user_id, at):
     """The week a new user starts with."""
     for kind in KINDS:
         set_blocks_in(conn, user_id, at, kind, [block for block in schedule.PRESET if block.kind == kind])
+
+
+def add_day(conn, user_id, at, kind, first_day, last_day=None, note=None):
+    """A day off (`off`) or a work day (`work`), one day or a range."""
+    with as_user(conn, user_id):
+        return add_day_in(conn, user_id, at, kind, first_day, last_day, note)
+
+
+def add_day_in(conn, user_id, at, kind, first_day, last_day=None, note=None):
+    with changing_schedule(conn, user_id, at):
+        if kind not in DAY_KINDS:
+            raise ValueError("unknown kind of day")
+        last_day = first_day if last_day is None else last_day
+        _check_days(first_day, last_day)
+        note = clean_optional(note)
+        # The one that counts over any of these days.
+        newest = conn.execute(
+            "SELECT id, kind, first_day, last_day, created_at FROM day_change"
+            " WHERE user_id = %s AND first_day <= %s AND last_day >= %s ORDER BY created_at DESC, id DESC LIMIT 1",
+            [user_id, last_day, first_day],
+        ).fetchone()
+        if newest and newest[1:4] == (kind, first_day, last_day):
+            return Added(newest[0], False)
+        # Later than every change it overlaps, so that the one added last counts.
+        created_at = max(at, newest[4] + timedelta(microseconds=1)) if newest else at
+        change_id = uuid.uuid4()
+        conn.execute(
+            "INSERT INTO day_change (id, user_id, first_day, last_day, kind, note, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            [change_id, user_id, first_day, last_day, kind, note, created_at],
+        )
+        return Added(change_id, True)
+
+
+def remove_day(conn, user_id, at, change_id):
+    """Whether there was one."""
+    with as_user(conn, user_id):
+        return remove_day_in(conn, user_id, at, change_id)
+
+
+def remove_day_in(conn, user_id, at, change_id):
+    with changing_schedule(conn, user_id, at):
+        query = "DELETE FROM day_change WHERE user_id = %s AND id = %s"
+        return bool(conn.execute(query, [user_id, change_id]).rowcount)
+
+
+def add_trip(conn, user_id, at, first_day, last_day, name=None):
+    with as_user(conn, user_id):
+        return add_trip_in(conn, user_id, at, first_day, last_day, name)
+
+
+def add_trip_in(conn, user_id, at, first_day, last_day, name=None):
+    with changing_schedule(conn, user_id, at):
+        _check_days(first_day, last_day)
+        name = clean_optional(name)
+        same = conn.execute(
+            "SELECT id FROM trip WHERE user_id = %s AND first_day = %s AND last_day = %s LIMIT 1",
+            [user_id, first_day, last_day],
+        ).fetchone()
+        if same:
+            return Added(same[0], False)
+        trip_id = uuid.uuid4()
+        conn.execute(
+            "INSERT INTO trip (id, user_id, first_day, last_day, name) VALUES (%s, %s, %s, %s, %s)",
+            [trip_id, user_id, first_day, last_day, name],
+        )
+        return Added(trip_id, True)
+
+
+def edit_trip(conn, user_id, at, trip_id, first_day, last_day, name=None):
+    """Set every field of a trip."""
+    with as_user(conn, user_id):
+        edit_trip_in(conn, user_id, at, trip_id, first_day, last_day, name)
+
+
+def edit_trip_in(conn, user_id, at, trip_id, first_day, last_day, name=None):
+    with changing_schedule(conn, user_id, at):
+        _check_days(first_day, last_day)
+        query = "UPDATE trip SET first_day = %s, last_day = %s, name = %s WHERE user_id = %s AND id = %s"
+        if not conn.execute(query, [first_day, last_day, clean_optional(name), user_id, trip_id]).rowcount:
+            raise NotFound
+
+
+def remove_trip(conn, user_id, at, trip_id):
+    """Whether there was one."""
+    with as_user(conn, user_id):
+        return remove_trip_in(conn, user_id, at, trip_id)
+
+
+def remove_trip_in(conn, user_id, at, trip_id):
+    with changing_schedule(conn, user_id, at):
+        query = "DELETE FROM trip WHERE user_id = %s AND id = %s"
+        return bool(conn.execute(query, [user_id, trip_id]).rowcount)
+
+
+def _check_days(first_day, last_day):
+    # An exact type: datetime is a subclass of date.
+    if not (type(first_day) is date and type(last_day) is date):
+        raise ValueError("not a day")
+    if first_day > last_day:
+        raise ValueError("the range ends before it starts")
 
 
 def _check_blocks(kind, blocks):
