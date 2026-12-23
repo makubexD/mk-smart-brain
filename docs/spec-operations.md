@@ -240,7 +240,7 @@ The automated restore uses a test key. It does not prove the owner's key works: 
 | O1 | How do you learn that the app stopped? | A healthchecks.io ping, mail to you. B a second Telegram bot for alerts: silent when the machine is off. C only the notice when it comes back | **Decided:** A |
 | O2 | Where do backups go, and where is the private key? | A Google Drive; key in your password manager and on paper. B another disk or machine at home: lost with the house. C both | **Decided:** A |
 | O3 | How do you ask for an export? | A only on the server. B also `/exportar`, which sends the zip in the chat, never with locked items | B |
-| O4 | How often, and how long kept? | The owner picks the frequency in the chat. Default: daily; all copies for 7 days, then one a day up to 90 | Schedule in the chat **decided**; defaults proposed |
+| O4 | How often, and how long kept? | The owner picks the frequency in the chat. Default: daily; all copies for 7 days, then one a day up to 90 | **Decided** |
 
 O1 limits (read 2026-12-22): the free plan has 20 checks and 100 log entries per check. The pricing page meters only
 SMS, WhatsApp and calls, and does not say that mail is included; it is confirmed at sign-up.
