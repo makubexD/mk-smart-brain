@@ -435,3 +435,18 @@ def test_a_day_or_instant_python_cannot_read_is_refused(app, write, values):
         refused("22023", record, app, item_id=ITEM, **values)
     else:
         refused("22023", reverse, app, SEEDED, **values)
+
+
+@pytest.mark.parametrize("write", ["record", "reverse"])
+def test_the_day_may_be_one_ahead_of_utc(app, write):
+    """Zones east of UTC are already on the next day."""
+
+    def call(occurred_on):
+        if write == "record":
+            return record(app, item_id=ITEM, occurred_on=occurred_on)
+        return reverse(app, SEEDED, occurred_on=occurred_on)
+
+    today = LATER.date()
+
+    refused("22023", call, today + timedelta(days=2))
+    assert call(today + timedelta(days=1))
