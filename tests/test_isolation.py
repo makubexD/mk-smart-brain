@@ -76,6 +76,32 @@ def check_row_security(conn):
     return problems
 
 
+def check_composite_keys(conn):
+    """Foreign key checks bypass row security, so a key must not be able to reach another user's row."""
+    keys = conn.execute(
+        "SELECT t.relname, r.relname, c.confrelid = 'public.app_user'::regclass,"
+        " array_agg(a.attname::text ORDER BY k.i), array_agg(b.attname::text ORDER BY k.i),"
+        " bool_or(a.attname = 'user_id' AND a.attnotnull)"
+        " FROM pg_constraint c"
+        " JOIN pg_class t ON t.oid = c.conrelid"
+        " JOIN pg_class r ON r.oid = c.confrelid"
+        " CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k (source, target, i)"
+        " JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.source"
+        " JOIN pg_attribute b ON b.attrelid = c.confrelid AND b.attnum = k.target"
+        " WHERE c.contype = 'f' AND c.connamespace = 'public'::regnamespace"
+        " GROUP BY c.oid, t.relname, r.relname ORDER BY t.relname, c.conname"
+    ).fetchall()
+    problems = []
+    for table, target, to_app_user, sources, targets, user_is_not_null in keys:
+        key = f"{table}: key ({', '.join(sources)}) to {target}"
+        if to_app_user:
+            if (sources, targets) != (["user_id"], ["id"]):
+                problems.append(f"{key} is not user_id to id")
+        elif not (user_is_not_null and ("user_id", "user_id") in zip(sources, targets)):
+            problems.append(f"{key} does not pair a NOT NULL user_id with user_id")
+    return problems
+
+
 def check_backup_grants(conn):
     """Operations B4: `backup` reads everything and writes nothing."""
     tables = conn.execute(
@@ -166,7 +192,9 @@ def test_a_user_cannot_touch_another_users_rows(seeded_database):
             denied(conn, move, [USER_A, USER_B], ROW_SECURITY if may_move else "permission denied")
 
 
-@pytest.mark.parametrize("check", [check_row_security, check_backup_grants, check_definer_functions])
+@pytest.mark.parametrize(
+    "check", [check_row_security, check_composite_keys, check_backup_grants, check_definer_functions]
+)
 def test_the_schema_passes(database, check):
     with psycopg.connect(database) as conn:
         assert check(conn) == []
@@ -175,6 +203,11 @@ def test_the_schema_passes(database, check):
 TABLE = "CREATE TABLE loose (user_id uuid)"
 SECURE = "; ALTER TABLE loose ENABLE ROW LEVEL SECURITY; ALTER TABLE loose FORCE ROW LEVEL SECURITY"
 FUNCTION = "CREATE FUNCTION loose() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'"
+PARENT = (
+    "CREATE TABLE parent (id uuid PRIMARY KEY, user_id uuid NOT NULL, UNIQUE (id, user_id), UNIQUE (user_id, id)); "
+)
+CHILD = "CREATE TABLE loose (user_id uuid NOT NULL, parent_id uuid, FOREIGN KEY "
+UNPAIRED = " does not pair a NOT NULL user_id with user_id"
 
 
 @pytest.mark.parametrize(
@@ -184,6 +217,27 @@ FUNCTION = "CREATE FUNCTION loose() RETURNS int LANGUAGE sql SECURITY DEFINER AS
         (check_row_security, TABLE, "row security is not forced"),
         (check_row_security, TABLE + "; ALTER TABLE loose ENABLE ROW LEVEL SECURITY", "row security is not forced"),
         (check_row_security, "CREATE VIEW loose AS SELECT 1", "view without security_invoker"),
+        (
+            check_composite_keys,
+            PARENT + CHILD + "(parent_id) REFERENCES parent (id))",
+            "key (parent_id) to parent" + UNPAIRED,
+        ),
+        (
+            check_composite_keys,
+            PARENT + CHILD + "(user_id, parent_id) REFERENCES parent (id, user_id))",
+            "key (user_id, parent_id) to parent" + UNPAIRED,
+        ),
+        (
+            check_composite_keys,
+            PARENT + "CREATE TABLE loose (user_id uuid, parent_id uuid,"
+            " FOREIGN KEY (parent_id, user_id) REFERENCES parent (id, user_id))",
+            "key (parent_id, user_id) to parent" + UNPAIRED,
+        ),
+        (
+            check_composite_keys,
+            "CREATE TABLE loose (user_id uuid NOT NULL REFERENCES app_user (id), other uuid REFERENCES app_user (id))",
+            "key (other) to app_user is not user_id to id",
+        ),
         (check_backup_grants, TABLE, "backup cannot read it"),
         (check_backup_grants, TABLE + "; GRANT SELECT, INSERT ON loose TO backup", "backup can write it"),
         (check_definer_functions, FUNCTION + "; REVOKE EXECUTE ON FUNCTION loose() FROM PUBLIC", "no fixed search_path"),
@@ -197,3 +251,12 @@ def test_the_check_reports_each_fault(database, check, setup, problem):
         conn.rollback()
 
     assert problems == [f"loose: {problem}"]
+
+
+def test_a_key_that_starts_with_the_user_is_not_reported(database):
+    with psycopg.connect(database) as conn:
+        conn.execute(PARENT + CHILD + "(user_id, parent_id) REFERENCES parent (user_id, id))")
+        problems = check_composite_keys(conn)
+        conn.rollback()
+
+    assert problems == []
