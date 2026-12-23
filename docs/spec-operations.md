@@ -1,12 +1,12 @@
 # Spec: operations
 
-Module `operations` of `docs/spec-roadmap.md`, release R1. Status: **draft**. Section 9 lists the open decisions.
+Module `operations` of `docs/spec-roadmap.md`, release R1. Status: **written**. Section 9 records the decisions taken on 2026-12-22.
 Builds on `accounts`, ADR-01, ADR-02 and ADR-13.
 
 ## 1. Scope
 
 Running the app on an always-on machine at home: processes and configuration, backups and restore, knowing when it has
-stopped, and the export of the user's data.
+stopped. The export of the user's data is specified in section 6 and built later (O3).
 
 Not here: server commands about accounts (`accounts` section 4), retrying a failed message (`delivery`), a public
 address or tunnel (R2, `whatsapp`), proof files and their backup (R3, `proof`).
@@ -141,7 +141,9 @@ Si escribiste algo en ese tiempo, puede que no lo tenga: envíalo otra vez.
 This needs no outside service. A first start, with no earlier poll, says nothing. Late reminders already carry their
 own notice (`delivery` section 3).
 
-## 6. Export
+## 6. Export (later, not R1)
+
+None of this section, or B9 to B11, is part of R1. It is kept so that private items are handled right when it is built.
 
 The user's own data, read as `app` under row security, in one snapshot. It is for reading and for leaving; it is not
 the backup and cannot be restored.
@@ -166,7 +168,7 @@ follow-up, outbox rows, and a trip made from them. Also:
 No incluí 3 cosas privadas, ni sus fechas y montos.
 ```
 
-How it is asked for is O3. The command is `export [--with-locked]` on the server.
+How it is asked for is decided when it is built (O3).
 
 ## 7. Settings and contracts
 
@@ -196,8 +198,8 @@ The rest are server configuration, changed without code.
 | `telegram` | Texts in `text/es.toml`; the «Copia de seguridad» screen; reports a bad token; records each successful poll |
 | `delivery` | Reports «cannot send» and «blocked» as problem codes |
 | `follow-up` | `ticker` records each completed cycle |
-| `items`, `ledger`, `follow-up`, `availability`, `delivery` | Each reads its own records for the export, and omits those of a given set of items |
-| `proof` (R3) | Files join the backup and the export |
+| `items`, `ledger`, `follow-up`, `availability`, `delivery` | Later, with the export: each reads its own records, and omits those of a given set of items |
+| `proof` (R3) | Files join the backup, and the export once built |
 
 Logs and state files carry ids and codes only.
 
@@ -216,9 +218,9 @@ for the test, invented data.
 | B6 | each row of the checks in section 5 | that check fails, then recovers |
 | B7 | the ping requests | no body, no user data |
 | B8 | 30 hours without polling; then 2 hours | the notice once, after sleep; none |
-| B9 | an export with a locked item that has money, links, a follow-up, a person of its own and a title naming an included item | no trace of its title, note or ids; counts stated |
-| B10 | the same export asked with locked items | all there |
-| B11 | two users | an export holds only the asker's records |
+| B9 | (later) an export with a locked item that has money, links, a follow-up, a person of its own and a title naming an included item | no trace of its title, note or ids; counts stated |
+| B10 | (later) the same export asked with locked items | all there |
+| B11 | (later) two users | an export holds only the asker's records |
 | B12 | a missing secret | the process stops and names it; no value in the logs |
 | B13 | a backup that fails during sleep | the chat notice is held until waking and sent once |
 | B14 | the restore command | no process started, nothing sent |
@@ -239,7 +241,7 @@ The automated restore uses a test key. It does not prove the owner's key works: 
 |---|---|---|---|
 | O1 | How do you learn that the app stopped? | A healthchecks.io ping, mail to you. B a second Telegram bot for alerts: silent when the machine is off. C only the notice when it comes back | **Decided:** A |
 | O2 | Where do backups go, and where is the private key? | A Google Drive; key in your password manager and on paper. B another disk or machine at home: lost with the house. C both | **Decided:** A |
-| O3 | How do you ask for an export? | A only on the server. B also `/exportar`, which sends the zip in the chat, never with locked items | B |
+| O3 | How do you ask for an export? | A only on the server. B also `/exportar` in the chat. C not in R1: the lists and the backups are enough for now | **Decided:** C |
 | O4 | How often, and how long kept? | The owner picks the frequency in the chat. Default: daily; all copies for 7 days, then one a day up to 90 | **Decided** |
 
 O1 limits (read 2026-12-22): the free plan has 20 checks and 100 log entries per check. The pricing page meters only
