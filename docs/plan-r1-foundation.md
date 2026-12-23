@@ -61,7 +61,7 @@ builds `spec-accounts.md` section 3 point 4 (with no passwords it leaves them un
 schema `public`; revokes `CREATE` on
 `public` and `TEMPORARY` on the database from `PUBLIC`; grants `USAGE` on `public` to the other four; sets default
 privileges so tables and sequences `owner` creates are `SELECT` for `backup`. Passwords are passed in, never written in
-the file. Both database fixtures call both functions with test passwords, and `conftest.py` gains
+the file. `database` and `empty_database` call both functions with test passwords (`bare_database` never gets either), and `conftest.py` gains
 `connect(database, role)`.
 
 Cases (A5): no role is a superuser; only `ticker`, `resolver`, `backup` bypass RLS; `resolver` cannot log in; running
@@ -199,11 +199,13 @@ registry; tests make their own. `get(conn, user_id, key)` returns the user's row
 `set_value(conn, user_id, key, value, at)` validates and stores; `reset(conn, user_id, key, at)` deletes the row. All run inside
 `as_user` and also filter by `user_id`, because `ticker` bypasses row security. A later module
 subscribes with `registry.on_change(key, callback)`; `set_value` and `reset` call each `callback(conn, user_id, at)` in
-the same transaction.
+the same transaction. A stored value that no longer validates gives the default and logs the key. The list of declared
+settings is readable, for `/ajustes`.
 
 Cases, with test settings: no row gives the default; set then get for each kind; a wrong type is refused; an unknown key
 raises; reset returns the default; a second declaration of one key raises; a failing `validate` is refused; a callback registered after the declaration receives `at` on set and
-reset, and its failure undoes the change; user B, as `app` and as `ticker`, does not get user A's value.
+reset, and its failure undoes the change; user B, as `app` and as `ticker`, does not get user A's value; a stale stored value gives
+the default; the registry lists its declared settings.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_settings.py`
 
