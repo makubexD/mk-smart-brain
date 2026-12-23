@@ -74,6 +74,8 @@ INSIDE = {
     "availability.set_moment_in": lambda c: availability.set_moment_in(c, USER_A, AT, ITEM, None),
     "availability.set_needs_home_in": lambda c: availability.set_needs_home_in(c, USER_A, AT, ITEM, True),
     "availability.item_rules_in": lambda c: availability.item_rules_in(c, USER_A, ITEM),
+    "availability.week_in": lambda c: availability.week_in(c, USER_A, AT, {}),
+    "availability.review_in": lambda c: availability.review_in(c, USER_A, AT, TRIP),
 }
 
 
@@ -111,8 +113,10 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: availability.remove_trip(c, USER_A, NAIVE, TRIP),
         lambda c: availability.set_moment(c, USER_A, NAIVE, ITEM, None),
         lambda c: availability.set_needs_home(c, USER_A, NAIVE, ITEM, True),
+        lambda c: availability.week(c, USER_A, NAIVE, {}),
+        lambda c: availability.review(c, USER_A, NAIVE, TRIP),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):

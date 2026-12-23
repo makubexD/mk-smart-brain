@@ -5,7 +5,7 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
@@ -13,6 +13,7 @@ from brain import items, schedule, settings
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NeedsConfirmation, NotFound
+from brain.holidays import missing_years
 from brain.lists import clean_optional
 
 KINDS = ("sleep", "work", "lunch")
@@ -28,6 +29,49 @@ settings.registry.declare(settings.Setting("urgent_at_lunch", "bool", True, "ava
 class Added:
     id: uuid.UUID
     new: bool  # False when the same was saved already, and nothing was written
+
+
+@dataclass(frozen=True)
+class DayEntry:
+    id: uuid.UUID
+    kind: str
+    first_day: date
+    last_day: date
+    # What the user wrote stays out of `repr`, here and below, so that logging gives nothing away.
+    note: str | None = field(repr=False)
+
+
+@dataclass(frozen=True)
+class TripEntry:
+    id: uuid.UUID
+    first_day: date
+    last_day: date
+    name: str | None = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Week:
+    blocks: tuple[schedule.Block, ...]
+    days: list[DayEntry]  # not over yet, as are the trips
+    trips: list[TripEntry]
+    next_holiday: tuple[date, str] | None
+    missing_years: list[int]
+
+
+@dataclass(frozen=True)
+class ReviewEntry:
+    item_id: uuid.UUID
+    title: str = field(repr=False)
+    due: tuple[date, date] | None
+
+
+@dataclass(frozen=True)
+class Review:
+    """What a trip does to each open item."""
+
+    paused: list[ReviewEntry]
+    due_inside: list[ReviewEntry]  # not paused, and listed apart
+    continues: list[ReviewEntry]
 
 
 @contextmanager
@@ -242,17 +286,98 @@ def item_rules_in(conn, user_id, item_id):
     return schedule.ItemRules(moment, needs_home, _due(conn, user_id, item_id), confirmed_trip_id, confirmed_due)
 
 
+def week(conn, user_id, at, holidays):
+    """The week, and what is coming from the user's today on. `holidays` is `{date: name}`."""
+    with as_user(conn, user_id):
+        return week_in(conn, user_id, at, holidays)
+
+
+def week_in(conn, user_id, at, holidays):
+    require_aware(at)
+    require_user(conn, user_id)
+    today = at.astimezone(_zone(conn, user_id)).date()
+    days = conn.execute(
+        "SELECT id, kind, first_day, last_day, note FROM day_change WHERE user_id = %s AND last_day >= %s"
+        " ORDER BY first_day, created_at, id",
+        [user_id, today],
+    )
+    days = [DayEntry(*row) for row in days]
+    trips = conn.execute(
+        "SELECT id, first_day, last_day, name FROM trip WHERE user_id = %s AND last_day >= %s"
+        " ORDER BY first_day, last_day, id",
+        [user_id, today],
+    )
+    trips = [TripEntry(*row) for row in trips]
+    coming = min((day for day in holidays if day >= today), default=None)
+    return Week(
+        _blocks(conn, user_id),
+        days,
+        trips,
+        None if coming is None else (coming, holidays[coming]),
+        missing_years(holidays, today),
+    )
+
+
+def _blocks(conn, user_id):
+    """The user's blocks: sleep, work and lunch, each in the order of the week."""
+    rows = conn.execute(
+        "SELECT kind, weekdays, starts, ends FROM week_block WHERE user_id = %s"
+        " ORDER BY array_position(%s, kind), weekdays, starts",
+        [user_id, list(KINDS)],
+    )
+    return tuple(schedule.Block(kind, tuple(weekdays), starts, ends) for kind, weekdays, starts, ends in rows)
+
+
+def review(conn, user_id, at, trip_id):
+    """The open items in three lists: what the trip pauses, what falls due in it, and what goes on."""
+    with as_user(conn, user_id):
+        return review_in(conn, user_id, at, trip_id)
+
+
+def review_in(conn, user_id, at, trip_id):
+    require_aware(at)
+    require_user(conn, user_id)
+    query = "SELECT first_day, last_day FROM trip WHERE user_id = %s AND id = %s"
+    row = conn.execute(query, [user_id, trip_id]).fetchone()
+    if row is None:
+        raise NotFound
+    trip = schedule.Trip(trip_id, *row)
+    zone = _zone(conn, user_id)
+    rows = conn.execute(
+        "SELECT i.id, i.title, a.moment, a.needs_home, a.confirmed_trip_id, a.confirmed_due,"
+        " d.first_day, d.last_day, d.at FROM item AS i"
+        " LEFT JOIN item_availability AS a ON a.user_id = i.user_id AND a.item_id = i.id"
+        " LEFT JOIN item_date AS d ON d.user_id = i.user_id AND d.item_id = i.id AND d.role = 'due'"
+        " WHERE i.user_id = %s AND i.state = 'open' ORDER BY i.created_at, i.id",
+        [user_id],
+    )
+    found = Review([], [], [])
+    for item_id, title, moment, needs_home, confirmed_trip_id, confirmed_due, *date_columns in rows:
+        due = _due_days(*date_columns, zone)
+        rules = schedule.ItemRules(moment, needs_home, due, confirmed_trip_id, confirmed_due)
+        if schedule.pauses(trip, rules):
+            part = found.paused
+        elif due and due[0] <= trip.last_day and due[1] >= trip.first_day:
+            part = found.due_inside
+        else:
+            part = found.continues
+        part.append(ReviewEntry(item_id, title, due))
+    return found
+
+
 def _due(conn, user_id, item_id):
     """The `(first_day, last_day)` of the item's `due`, or None. A clock time is the user's day of it."""
     query = "SELECT first_day, last_day, at FROM item_date WHERE user_id = %s AND item_id = %s AND role = 'due'"
     row = conn.execute(query, [user_id, item_id]).fetchone()
-    if row is None:
-        return None
-    first_day, last_day, instant = row
-    if instant is None:
-        return first_day, last_day
-    day = instant.astimezone(_zone(conn, user_id)).date()
-    return day, day
+    return None if row is None else _due_days(*row, _zone(conn, user_id))
+
+
+def _due_days(first_day, last_day, instant, zone):
+    """The `(first_day, last_day)` of a `due` row's columns, or None where there is no row."""
+    if instant is not None:
+        day = instant.astimezone(zone).date()
+        return day, day
+    return None if first_day is None else (first_day, last_day)
 
 
 def _zone(conn, user_id):
