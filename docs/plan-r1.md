@@ -1,0 +1,72 @@
+# Plan: R1 roadmap
+
+R1 of `docs/spec-roadmap.md`: enter things in plain Spanish or with buttons, and be reminded until done, in Telegram,
+with no AI. The specs are the requirements; this file only orders the work. Each phase gets its own step plan,
+`docs/plan-r1-<phase>.md`, written when the phase starts.
+
+## Scope of R1
+
+- **One operations layer in Python.** Every operation is a function that commands and buttons call. There is **no HTTP
+  API, no MCP server or AI tool interface, and no API keys** in R1; they call the same functions when the first outside
+  client arrives (`spec-accounts.md` section 5). This narrows "command, button, API and tool" for R1.
+- Owner only. No export, WhatsApp, proof files, search or screens.
+
+## Engineering choices
+
+| Choice | Value |
+|---|---|
+| Language | Python 3.14, `uv`, package `brain` under `src/` |
+| Database | PostgreSQL 17, `psycopg` 3, synchronous, no ORM |
+| Migrations | numbered SQL files in `src/brain/migrations/`, our own runner, applied as `owner` |
+| Telegram | plain Bot API calls with `httpx`, so an update is confirmed only after it is handled |
+| Dates | `dateparser` with our rules on top (`capture`) |
+| Time | no code outside `brain/clock.py` asks for the current time; SQL never calls `now()` |
+| Tests | `bash scripts/pg.sh uv run pytest -q <paths>`: a disposable PostgreSQL per run |
+| CI | GitHub Actions runs the same command on every pull request |
+
+## Phases
+
+Order follows the module dependencies. Acceptance IDs are those of each module's spec; a phase is finished when its
+IDs pass. `items` and `operations` both use B numbers, so they are named with the module.
+
+| Phase | Plan file | Spec | Acceptance |
+|---|---|---|---|
+| 1 Foundation and accounts | `plan-r1-foundation.md` | `spec-accounts.md` | accounts A1-A7, A11-A13, A15-A17; operations B4, B12 |
+| 2 Items | `plan-r1-items.md` | `spec-items.md` | items B1-B6 (one-off), B8-B16, B18 |
+| 3 Ledger | `plan-r1-ledger.md` | `spec-ledger.md` | M1-M15, M17-M22 |
+| 4 Availability | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
+| 5 Follow-up | `plan-r1-follow-up.md` | `spec-follow-up.md` | N1-N21; items B6 (repeating), B7, B17; M16, M23 |
+| 6 Delivery | `plan-r1-delivery.md` | `spec-delivery.md` | E1-E19, against a fake channel |
+| 7 Capture | `plan-r1-capture.md` | `spec-capture.md` | P1-P24 |
+| 8 Telegram | `plan-r1-telegram.md` | `spec-telegram.md` | G1-G16; accounts A10, A14 |
+| 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
+
+Not in R1: accounts A8 and A9 (R2), operations B9-B11 (export).
+
+## Work that crosses phases
+
+| Added in | What it changes in earlier code |
+|---|---|
+| Every phase with a table | adds its rows to `tests/seed.py`, so the isolation tests cover it |
+| 2 | creating a user writes the starting categories |
+| 3 | `complete_item` and `reopen_item` refuse some calls on money items |
+| 4 | creating a user writes the preset week; adds `data/holidays/PE.csv` |
+| 5 | creating an item writes its `follow_up` row; done moves repeating dates; repeating items reach `ledger`; creates the `outbox` and `sent_message` tables; adds the `ticker` process |
+| 6 | done, drop and snooze void queued messages; adds the `sender` process |
+| 8 | adds the `bot` process and the real Telegram channel |
+| 9 | adds the `jobs` process, Docker Compose, backups and restore |
+
+## What the owner does
+
+| Needed by | Task |
+|---|---|
+| Phase 4 finish | Check the 2026 and 2027 national holiday rows against El Peruano |
+| Phase 8 | Create the bot with BotFather and put the token in the configuration directory |
+| Phase 8 finish | On a real phone: do the bottom buttons survive a question, and does `group_max_items` work |
+| Phase 9 | healthchecks.io with three checks; a Google OAuth client published "In production"; an `age` keypair (private key in the password manager and on paper); the home machine set as in `spec-operations.md` section 2 |
+| Before real data | Run `create-owner`, then one restore drill with your own key |
+
+## Delivery
+
+Each phase is one branch, `feat/r1-<phase>`, and one pull request. The work is done on Claude only (owner,
+2026-12-22), so every step is `[inline: worker unavailable]`.
