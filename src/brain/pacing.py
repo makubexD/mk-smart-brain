@@ -275,8 +275,17 @@ class _Pacing:
         if in_hours:
             scheduled = self.last.scheduled_for.astimezone(UTC)
             # The first of the series after it went, so an outage is not followed by a burst.
-            return scheduled + step * max((self.last.fired_at - scheduled) // step + 1, 1)
+            following = scheduled + step * max((self.last.fired_at - scheduled) // step + 1, 1)
+            return max(following, self._escalation_start()) if self.stage == "escalate" else following
         return self._midnight(self._local_day(self.last.fired_at) + (step or timedelta(days=1)))
+
+    def _escalation_start(self):
+        """The midnight that escalation began at: no message of it is scheduled for earlier, where it would be late."""
+        needed = self.settings.escalate_after_days - 1
+        if not needed:
+            return self.facts.created_at
+        days = sorted({self._local_day(attempt.delivered_at) for attempt in self._unanswered()})
+        return self._midnight(days[needed - 1] + timedelta(days=1))
 
     def _step(self):
         """(the time between two messages in this stage, whether it counts in hours).

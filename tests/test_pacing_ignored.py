@@ -153,6 +153,13 @@ def test_n20_escalates_from_day_3_also_at_lunch():
     assert [fire.urgent for fire in fires] == [False, False, True, True, True, True]
 
 
+def test_a_pass_on_the_day_escalation_begins_schedules_nothing_before_it():
+    attempts = (sent(march(2)), sent(march(3)))
+    item = facts(dates={"on": day(2)}, on_ignore="escalate", attempts=attempts)
+
+    assert next_fire(item, CALENDAR, Settings(), march(4, 13)).at == march(4, 13)
+
+
 def test_n20_asks_on_day_8_is_not_urgent_after_and_keep_starts_over():
     item, fires = run(facts(dates={"on": day(2)}, on_ignore="escalate"), 40)
     asked = next(number for number, fire in enumerate(fires) if fire.kind == "ask")
