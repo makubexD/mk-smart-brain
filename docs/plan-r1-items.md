@@ -16,10 +16,11 @@ operations.
 - Every operation is a pair, as `Registry.get` and `value` are: `name(conn, user_id, ...)` opens `as_user` and calls
   `name_in(conn, user_id, ...)`, which calls `require_user` and does the work, so operations can be combined.
 - Something the user cannot see or does not exist raises `NotFound`; a value that cannot be accepted raises
-  `ValueError` (`brain/errors.py`). An `_in` function that turns a database error into one of these runs the statement
-  in a savepoint (`with conn.transaction()`) and raises `from None`, so the caller's transaction stays usable.
+  `ValueError` (`brain/errors.py`). An `_in` function that turns a database error into one of these runs all its writes in one savepoint
+  (`with conn.transaction()`), catches the error outside that block and raises `from None`: a failed operation writes
+  nothing and the caller's transaction stays usable.
 - A two-connection case holds the first transaction open and commits only once `pg_locks` shows the second one waiting
-  (`NOT granted`), as `test_two_concurrent_unlinks_leave_one_channel` does.
+  (`NOT granted`), as `test_two_concurrent_unlinks_leave_one_channel` does, without its `locktype = 'advisory'` filter.
 
 ## Decisions made in this plan
 
@@ -29,7 +30,7 @@ The spec does not settle these. Change any of them here before `/next`.
 |---|---|
 | `complete_item` with a new key on an item that is not open | changes nothing, returns nothing |
 | `occurrence_on` | `complete_item` takes and stores it now; phase 2 always passes null |
-| Order of the open list | nearest date first (none last), then `created_at`, then `id`; done and dropped: latest closed first |
+| Order of the open list | earliest first, past ones included, none last, then `created_at`, then `id`. An item's date is its `due`, else `on`, else `start`; a range counts from `first_day`, `at` as its day in the user's zone. Done and dropped: `closed_at` descending, then `id` |
 | Several categories match a message (phase 7) | the word that comes first in the message wins; categories have no order |
 | At most one `counterparty` on a money item | phase 3, when money exists |
 | Matching a word to a name | in Python; ignores case and accents, but keeps «ñ» |
@@ -111,7 +112,7 @@ refused dates: all empty, only `first_day`, only `last_day`, `at` with a day, a 
 duplicate-name, duplicate-source-key, blank and null-word constraints each refuse a bad row; two items with no source
 key are accepted.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_items_schema.py tests/test_isolation.py`
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_items_schema.py tests/test_isolation.py tests/test_setup.py`
 
 ## Step 4: State functions `[inline: worker unavailable]`
 
@@ -142,7 +143,8 @@ Add, rename, set the words of, list; remove a category; archive and restore a pr
 phone, Telegram username and note. Ids are made in Python. `match(conn, user_id, kind, word)` returns the ids whose
 name or `also_called` word equals `word`, ignoring case and accents except «ñ»; the caller links only when there is
 exactly one. The comparison is a pure `normalise(text)` over one load of names and words, which steps 10 and phase 7
-reuse. Words are cleaned by one helper, also used by items: strip, NFC, no duplicates, blanks refused. A name held by an
+reuse. Names and words are cleaned by
+one helper, also used by items: strip and NFC, blanks refused, no duplicate words. A name held by an
 archived project says so and carries its id.
 
 Cases: a blank name and a second category or project with the same name in another case raise `ValueError`; two people
@@ -190,8 +192,8 @@ returns that item with `new` false and writes nothing.
 
 Cases: every field is stored; B8 (the same source message twice, also from two connections at once: one item, `new` true
 then false, and the dates and people are not doubled); B9; B12 at storage (no date is accepted); another user's person,
-category or project raises `NotFound` and leaves no item; a bad role or a backwards range raises `ValueError` and leaves
-no item.
+category or project raises `NotFound` and leaves no item; a bad role or a backwards range raises `ValueError` and leaves no item; the same
+failures of `create_in`, caught inside one `as_user` that then commits, leave no item.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_items_create.py`
 
@@ -207,7 +209,8 @@ an item with itself is refused.
 
 Cases: B13; B15 (`source_text` unchanged after every edit; `edit` refuses `state`, `source_text` and unknown names); a
 done item can be edited; replacing a date keeps one per role, also from two connections at once; another user's item
-raises `NotFound`, also with a role, person or link that already exists there.
+raises `NotFound`, also with a role, person or link that already exists there; after a backwards range given to
+`set_date_in` is caught and the transaction commits, the old date and `updated_at` are unchanged.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_items_edit.py`
 
@@ -242,7 +245,8 @@ its `due` passed (`last_day` before today in that zone, or the instant passed).
 Cases: B10 (the zone changes, the days do not); B11 (in Lima, 23:30 on the last day is not overdue, 00:00 the next day
 is); B12 (never overdue); B13 from both sides; B14; a done or dropped
 item is listed only when asked and is never overdue; each filter, alone and together; an instant near midnight falls on
-the user's day in `between`; two pages neither repeat nor skip an item; a mention appears, and disappears once linked or
+the user's day in `between`; two pages neither repeat nor skip an item, also with two closed at
+the same instant; the order holds across an overdue item, several roles, a range and an instant; a mention appears, and disappears once linked or
 closed; a title of only «?» matches nothing; another user sees nothing.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_views.py`
