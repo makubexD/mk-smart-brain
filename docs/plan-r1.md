@@ -34,7 +34,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 1 Foundation and accounts (done 2026-12-22) | `plan-r1-foundation.md` | `spec-accounts.md` | accounts A1-A7, A11-A13, A15-A17; operations B4, B12 |
 | 2 Items (done 2026-12-23) | `plan-r1-items.md` | `spec-items.md` | items B1-B6 (one-off), B8-B16, B18 |
 | 3 Ledger (done 2026-12-23) | `plan-r1-ledger.md` | `spec-ledger.md` | M1-M15, M17-M22 |
-| 4 Availability | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
+| 4 Availability (done 2026-12-23) | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
 | 5 Follow-up | `plan-r1-follow-up.md` | `spec-follow-up.md` | N1-N21; items B6 (repeating), B7, B17; M16, M23 |
 | 6 Delivery | `plan-r1-delivery.md` | `spec-delivery.md` | E1-E19, against a fake channel |
 | 7 Capture | `plan-r1-capture.md` | `spec-capture.md` | P1-P25 |
