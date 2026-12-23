@@ -104,14 +104,14 @@ def recompute_in(
     """Write when the items remind next, and those that wait for them. None means every open item."""
     require_aware(at)
     require_user(conn, user_id)
-    _write(conn, user_id, at, _lock(conn, user_id, item_ids))
+    _write(conn, user_id, at, lock_rows(conn, user_id, item_ids))
 
 
 def respond_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_ids: Collection[uuid.UUID]) -> None:
     """The user answered about these items: note it and recompute them."""
     require_aware(at)
     require_user(conn, user_id)
-    locked = _lock(conn, user_id, item_ids)
+    locked = lock_rows(conn, user_id, item_ids)
     conn.execute(
         "UPDATE follow_up SET last_response_at = %s WHERE user_id = %s AND item_id = ANY(%s)",
         [at, user_id, list(item_ids)],
@@ -129,7 +129,7 @@ def release_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_
     """The item was dropped: end the waits on it and return the items that waited. The caller holds `lock_waits`."""
     require_aware(at)
     require_user(conn, user_id)
-    locked = _lock(conn, user_id, [item_id])
+    locked = lock_rows(conn, user_id, [item_id])
     released = conn.execute(
         "UPDATE follow_up SET waits_for_item_id = NULL, waits_since = NULL"
         " WHERE user_id = %s AND waits_for_item_id = %s RETURNING item_id",
@@ -142,7 +142,9 @@ def release_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_
     return tuple(sorted(row[0] for row in released))
 
 
-def _lock(conn: psycopg.Connection, user_id: uuid.UUID, item_ids: Collection[uuid.UUID] | None) -> list[uuid.UUID]:
+def lock_rows(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_ids: Collection[uuid.UUID] | None
+) -> list[uuid.UUID]:
     """Lock, in one query and in item order, every row about to be written. Returns their item ids."""
     if item_ids is None:
         rows = conn.execute(

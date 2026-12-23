@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, availability, follow_up_store, items, ledger, lists, states, views
+from brain import accounts, availability, follow_up, follow_up_store, items, ledger, lists, states, views
 from brain.db.session import as_user, connect
 from conftest import PASSWORDS, USER_A, USER_B
 from seed import AT, row_id
@@ -29,6 +29,12 @@ def conn(seeded_database):
 # Each `_in` operation, with arguments that would work inside user A's transaction.
 INSIDE = {
     "accounts.set_timezone_in": lambda c: accounts.set_timezone_in(c, USER_A, "Europe/Madrid", AT),
+    "follow_up.set_pace_in": lambda c: follow_up.set_pace_in(c, USER_A, ITEM, AT, 1, "day"),
+    "follow_up.set_on_ignore_in": lambda c: follow_up.set_on_ignore_in(c, USER_A, ITEM, AT, "never"),
+    "follow_up.set_turn_in": lambda c: follow_up.set_turn_in(c, USER_A, ITEM, AT, 7),
+    "follow_up.swap_turn_in": lambda c: follow_up.swap_turn_in(c, USER_A, ITEM, AT, AT.date()),
+    "follow_up.set_wait_in": lambda c: follow_up.set_wait_in(c, USER_A, ITEM, AT, OTHER),
+    "follow_up.next_reminder_in": lambda c: follow_up.next_reminder_in(c, USER_A, ITEM),
     "lists.add_in": lambda c: lists.add_in(c, USER_A, "category", "x"),
     "lists.seed_categories_in": lambda c: lists.seed_categories_in(c, USER_A, AT),
     "lists.rename_in": lambda c: lists.rename_in(c, USER_A, "category", CATEGORY, "x"),
@@ -120,8 +126,14 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: availability.review(c, USER_A, NAIVE, TRIP),
         lambda c: availability.load_calendar(c, USER_A, NAIVE, {}),
         lambda c: accounts.set_timezone(c, USER_A, "Europe/Madrid", NAIVE),
+        lambda c: follow_up.set_pace(c, USER_A, ITEM, NAIVE, 1, "day"),
+        lambda c: follow_up.set_on_ignore(c, USER_A, ITEM, NAIVE, "never"),
+        lambda c: follow_up.set_turn(c, USER_A, ITEM, NAIVE, 7),
+        lambda c: follow_up.swap_turn(c, USER_A, ITEM, NAIVE, AT.date()),
+        lambda c: follow_up.set_wait(c, USER_A, ITEM, NAIVE, OTHER),
+        lambda c: follow_up.recompute(c, USER_A, NAIVE),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):
