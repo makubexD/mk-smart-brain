@@ -71,7 +71,8 @@ The ledger and state functions raise these; Python turns each into an exception 
 `AboveBalance`, `HasBalance` and `HeldOpen` are subclasses of `ValueError`.
 
 No SQL error carries an amount, in its message or `DETAIL`: the server logs both. The functions check amounts
-(`LG013`) before any insert, so a table constraint never prints a row. Python fills `left` and `currency` by reading
+(`LG013`, a null one included) and refuse any other null argument they write, before any insert, so a table constraint
+never prints a row. Python fills `left` and `currency` by reading
 `item_balance` after the savepoint rolls back; the item lock taken before the savepoint still holds. `LG004` carries
 the other item's id in `DETAIL`, for `HeldOpen(item_id)`.
 
@@ -180,16 +181,16 @@ Cases: M1-M10, M15, M22; the retry of the settling payment after it closed the i
 each `-` of the section 3 table is refused; an item closed by hand is neither reopened by `adjustment_up` nor completed
 again; a payment with no `principal` does not close; a reversal that leaves zero does not close; reversing a principal
 that has payments is refused; a key used on another item, or with another amount, raises; each bad amount of `LG013`;
-no `psycopg` error holds an amount in its message or detail; `advance` never closes.
+a null amount, day, key or instant is refused with no row in the error; no `psycopg` error holds an amount in its message or detail; `advance` never closes.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_ledger_entries_schema.py tests/test_isolation.py`
 
 ## Step 5: Set and remove money in Python `[inline: worker unavailable]`
 
 Files: `src/brain/ledger.py`, `src/brain/errors.py`, `src/brain/items.py`, `tests/test_ledger_money.py`,
-`tests/test_operations.py`.
+`tests/test_operations.py`, `docs/plan-r1.md`.
 
-Rename `items._changing` to `changing`, also where `docs/plan-r1.md` names it (add that file to this step). `ledger.py` declares the setting `default_currency` (`str`, default `PEN`,
+Rename `items._changing` to `changing`, also where `docs/plan-r1.md` names it. `ledger.py` declares the setting `default_currency` (`str`, default `PEN`,
 three capital letters) in `settings.registry`. `add_person_in` of `items.py` goes through the same error helper as
 below, since the trigger of step 2 fires there (`create_in` cannot reach it: a new item has no money). `set_money(conn, user_id, item_id, at, direction, currency=None,
 agreed_total=None)`: with no currency a new record takes the setting and an existing one keeps its own. It sets every
@@ -246,7 +247,8 @@ The entry that `rest` or `"forgive"` writes has the key `rest:` plus the request
 lock and in this order (section 5 of the spec):
 
 1. Look up that entry, then (`done` only) the completion with the request key. Found on this item: a retry, which
-   returns what the first call did. Found on another item: `ValueError`.
+   returns what the first call did. Found on another item, or written by the other operation (`done` finds an entry but
+   no completion; `drop` finds a `repayment`): `ValueError`.
 2. The item is not open: return None.
 3. Only now validate `rest` or `balance`, and check the balance.
 
@@ -260,7 +262,8 @@ lock and in this order (section 5 of the spec):
 «No cerrar» is the caller not calling again.
 
 Cases: each row of section 4 about done, drop and undo; `rest` and `balance` values that do not apply raise on an open
-item; `drop` twice and two `done` with `rest` and different keys return None; a late retry of a plain `done`, after a
+item; `drop` twice and two `done` with `rest` and different keys return None; one key for a forgiving drop and then a
+`done`, and for a `done` with `rest="paid"` and then a `drop`, raises; a late retry of a plain `done`, after a
 balance was added, returns the same completion; a `rest:` key or completion key of another item raises; a `ledger:` key
 is refused by `states.done` and `ledger.done`, with and without `rest`; undo of `done` with `rest` on a `held` item and
 on a debt without `principal`, and undo of a forgiving drop, bring the balance back, and undoing that `done` twice
