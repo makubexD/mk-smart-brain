@@ -1,14 +1,19 @@
 """The commands the owner runs on the server."""
 
+import uuid
+
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
 from brain.config import ConfigError, load
 from brain.db.migrate import migrate
 from brain.db.roles import create_roles, prepare_database
-from brain.db.session import connect
+from brain.db.session import as_user, connect
 
 _LOGIN_ROLES = ("owner", "app", "ticker", "backup")
+
+# Each is called as `seed(conn, user_id, at)`, inside the transaction that creates a user.
+NEW_USER_SEEDS = []
 
 
 class AdminError(Exception):
@@ -49,3 +54,73 @@ def migrate_database(clock):
     with _connect("owner_dsn") as conn:
         done = migrate(conn, None, clock.now())
     return f"migrations applied: {len(done)}"
+
+
+def _check_telegram_id(telegram_id):
+    # The sender's numeric id: a @username would be stored and never match.
+    if not (telegram_id.isascii() and telegram_id.isdigit()):
+        raise AdminError("the Telegram id must be the number, not the @username")
+
+
+def _existing_user(conn, user_id):
+    if not conn.execute("SELECT 1 FROM app_user WHERE id = %s", [user_id]).fetchone():
+        raise AdminError("no such user")
+
+
+def _user_id(text):
+    try:
+        return uuid.UUID(text)
+    except ValueError:
+        raise AdminError("no such user") from None
+
+
+def create_owner(telegram_id, name, clock):
+    _check_telegram_id(telegram_id)
+    if not name.strip():
+        raise AdminError("the name is empty")
+    user_id, at = uuid.uuid4(), clock.now()
+    with _connect("owner_dsn") as conn, as_user(conn, user_id):
+        # Without FORCE the owner sees every user. The lock it takes also makes a second call wait.
+        conn.execute("ALTER TABLE app_user NO FORCE ROW LEVEL SECURITY")
+        if conn.execute("SELECT 1 FROM app_user LIMIT 1").fetchone():
+            raise AdminError("a user already exists")
+        conn.execute(
+            "INSERT INTO app_user (id, display_name, is_owner, created_at) VALUES (%s, %s, true, %s)",
+            [user_id, name.strip(), at],
+        )
+        conn.execute("ALTER TABLE app_user FORCE ROW LEVEL SECURITY")
+        conn.execute(
+            "INSERT INTO user_identity (user_id, channel, external_id, linked_at) VALUES (%s, 'telegram', %s, %s)",
+            [user_id, telegram_id, at],
+        )
+        for seed in NEW_USER_SEEDS:
+            seed(conn, user_id, at)
+    return f"owner created: {user_id}"
+
+
+def relink(user, telegram_id, clock):
+    """Replace a user's Telegram account."""
+    _check_telegram_id(telegram_id)
+    user_id = _user_id(user)
+    with _connect("owner_dsn") as conn:
+        try:
+            with as_user(conn, user_id):
+                _existing_user(conn, user_id)
+                conn.execute(
+                    "INSERT INTO user_identity (user_id, channel, external_id, linked_at)"
+                    " VALUES (%s, 'telegram', %s, %s)"
+                    " ON CONFLICT (user_id, channel) DO UPDATE"
+                    " SET external_id = EXCLUDED.external_id, linked_at = EXCLUDED.linked_at, blocked_at = NULL",
+                    [user_id, telegram_id, clock.now()],
+                )
+        except psycopg.errors.UniqueViolation:
+            raise AdminError("that Telegram id is linked to another user") from None
+    return f"relinked user {user_id}"
+
+
+def disable(user):
+    user_id = _user_id(user)
+    with _connect("owner_dsn") as conn, as_user(conn, user_id):
+        _existing_user(conn, user_id)
+        conn.execute("UPDATE app_user SET status = 'disabled' WHERE id = %s", [user_id])
+    return f"disabled user {user_id}"
