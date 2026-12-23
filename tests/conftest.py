@@ -9,6 +9,21 @@ import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
+from brain.db.roles import create_roles, prepare_database
+
+PASSWORDS = {role: f"{role}-test" for role in ("owner", "app", "ticker", "backup")}
+
+
+def connect(database, role):
+    """A connection to `database` as one of the application roles."""
+    return psycopg.connect(make_conninfo(database, user=role, password=PASSWORDS[role]), autocommit=True)
+
+
+def _set_up(dsn):
+    with psycopg.connect(dsn) as conn:
+        create_roles(conn, PASSWORDS)
+        prepare_database(conn)
+
 
 def _server_dsn():
     dsn = os.environ.get("TEST_DSN")
@@ -34,6 +49,7 @@ def _created_database(name):
 def database():
     """Shared by the whole run."""
     with _created_database("brain_test") as dsn:
+        _set_up(dsn)
         yield dsn
 
 
@@ -46,5 +62,6 @@ def bare_database():
 
 @pytest.fixture
 def empty_database(bare_database):
-    """A new database with no tables."""
+    """A new database with its roles and grants, and no tables."""
+    _set_up(bare_database)
     return bare_database
