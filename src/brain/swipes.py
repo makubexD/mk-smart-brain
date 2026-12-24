@@ -14,7 +14,9 @@ from datetime import UTC, date, datetime
 import psycopg
 from psycopg.rows import namedtuple_row
 
-from brain import answers, callbacks, follow_up, item_taps, items, layout, messages, prompts, read_answers
+from brain import (
+    answers, callbacks, follow_up, follow_up_store, item_taps, items, layout, messages, prompts, read_answers,
+)  # fmt: skip
 from brain.channel import Line
 from brain.db.session import as_user
 from brain.outgoing import Call, Outgoing, say
@@ -178,7 +180,7 @@ def _refused(swipe: _Swipe, item_id: uuid.UUID, outbox_id: uuid.UUID) -> str | N
     # Not the line's state: `below` hides `done`.
     with conn.cursor(row_factory=namedtuple_row) as cursor:
         row = cursor.execute(
-            "SELECT o.item_id, o.scheduled_for, a.fired_at, f.skipped_at FROM outbox AS o"
+            "SELECT o.item_id, o.scheduled_for, o.delivered_at, a.fired_at, f.skipped_at FROM outbox AS o"
             " JOIN follow_up_attempt AS a ON a.user_id = o.user_id AND a.id = o.attempt_id"
             " JOIN follow_up AS f ON f.user_id = o.user_id AND f.item_id = o.item_id"
             " WHERE o.user_id = %s AND o.id = %s",
@@ -186,7 +188,11 @@ def _refused(swipe: _Swipe, item_id: uuid.UUID, outbox_id: uuid.UUID) -> str | N
         ).fetchone()
     if messages.done_by(conn, user_id, row, row.fired_at):
         return "already"
-    return "gone" if row.skipped_at and row.skipped_at >= row.fired_at else None
+    if row.skipped_at and row.skipped_at >= row.fired_at:
+        return "gone"
+    # A repeating item may have moved on with nothing recorded: the later reminder is the one to answer.
+    repeats = follow_up_store.repeat_of(conn, user_id, item_id)
+    return "gone" if repeats and messages.superseded(conn, user_id, item_id, row.delivered_at) else None
 
 
 def _state(swipe: _Swipe, item_id: uuid.UUID) -> str:

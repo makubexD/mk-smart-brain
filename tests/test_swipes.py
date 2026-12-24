@@ -101,6 +101,50 @@ def test_an_old_reminder_leaves_the_next_occurrence_open(chat, conn, admin, user
     assert (completions(admin, item_id), paused(admin, item_id)) == ((1, 1), None)
 
 
+@pytest.mark.parametrize("text", ["listo", "mañana", "hoy"])
+def test_a_superseded_reminder_of_a_repeating_item_is_gone(chat, conn, admin, user, queue, remind, text):
+    item_id = repeating(conn, user)
+    remind(item_id)
+    queue.send(queue.row(item_id), delivered_at=LATER)
+
+    chat.write(text, to=REMINDER)
+
+    assert chat.said() == [GONE]
+    assert (completions(admin, item_id), paused(admin, item_id)) == ((0, 0), None)
+    assert prompts_of(admin, user) == []
+
+
+def test_a_superseded_reminder_of_a_one_off_item_still_closes_it(chat, conn, admin, user, queue, remind):
+    item_id = create(conn, user)
+    remind(item_id)
+    queue.send(queue.row(item_id), delivered_at=LATER)
+
+    chat.write("listo", to=REMINDER)
+
+    assert state(admin, item_id) == "done"
+
+
+def test_a_superseded_reminder_of_a_repeating_item_takes_a_note(chat, conn, admin, user, queue, remind):
+    item_id = repeating(conn, user)
+    remind(item_id)
+    queue.send(queue.row(item_id), delivered_at=LATER)
+
+    chat.write("llegó tarde", to=REMINDER)
+
+    assert note(admin, item_id) == "llegó tarde"
+
+
+def test_a_pick_on_a_superseded_line_of_a_group_is_gone(chat, conn, admin, user, queue, group):
+    foco, _ = group(repeating_titled)
+    queue.send(queue.row(foco), delivered_at=LATER)
+    asked, replied = ask_which(chat, "listo")
+
+    pick(chat, asked["Foco"], replied)
+
+    assert edited(chat) == [GONE]
+    assert completions(admin, foco) == (0, 0)
+
+
 def test_a_tick_of_yesterday_does_not_block_today(chat, conn, admin, user, remind):
     item_id = create(conn, user, on=SUNDAY)
     follow_up.set_repeat(conn, user, item_id, NOW, 1, "day")

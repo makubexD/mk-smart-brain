@@ -101,6 +101,9 @@ Each has undo; undoing a note removes the line shown. If the message holds sever
 replying to the user's message so the tap carries the text and nothing is stored. A reply to a question (section 2) is
 its answer. A reply to anything else, the morning check included, is captured as usual.
 
+On a repeating item, a done word or a date replied to a reminder with a newer one below it says `bot.gone` and changes
+nothing: the item may have moved on with nothing recorded. Other words still go to the note.
+
 ## 5. Commands
 
 Four buttons stay under the text box (T1): «Hoy», «Pendientes», «Dinero» and «Ajustes», which run `/hoy`,

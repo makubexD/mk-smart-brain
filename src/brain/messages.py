@@ -155,10 +155,7 @@ def _links(
 
 def _state(conn: psycopg.Connection, user_id: uuid.UUID, row, now: datetime) -> str:
     """What became of the item since this row was sent; nothing of it is stored."""
-    below = (
-        "SELECT 1 FROM outbox WHERE user_id = %s AND item_id = %s AND status = 'sent' AND delivered_at > %s"
-    )
-    if conn.execute(below, [user_id, row.item_id, row.delivered_at]).fetchone():
+    if superseded(conn, user_id, row.item_id, row.delivered_at):
         return "below"
     state, fired_at, skipped_at, paused_until = conn.execute(
         "SELECT i.state, a.fired_at, f.skipped_at, f.paused_until FROM item AS i"
@@ -174,6 +171,12 @@ def _state(conn: psycopg.Connection, user_id: uuid.UUID, row, now: datetime) -> 
     if skipped_at and skipped_at >= fired_at:
         return "skipped"
     return "snoozed" if paused_until and paused_until > now else "live"
+
+
+def superseded(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, delivered_at: datetime) -> bool:
+    """Whether a later reminder of the item was sent than the one delivered at `delivered_at`."""
+    query = "SELECT 1 FROM outbox WHERE user_id = %s AND item_id = %s AND status = 'sent' AND delivered_at > %s"
+    return conn.execute(query, [user_id, item_id, delivered_at]).fetchone() is not None
 
 
 def done_by(conn: psycopg.Connection, user_id: uuid.UUID, row, fired_at: datetime) -> list[tuple[uuid.UUID, str]]:
