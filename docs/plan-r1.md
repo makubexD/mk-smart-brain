@@ -90,7 +90,9 @@ integration needs.
 - Phase 8b, from the 8a plan: `bot_prompt` (with a part id, for a trip's return day and a day of the month) and every
   question: «Otra fecha», «Editar», the amount of a repeating bill, which has no ✓ until then (nothing sets
   `usual_amount` yet). Swipe-replies, commands, lists, the bottom buttons, settings, the week, money screens, the offer
-  of a money record when a payment matches nothing, and the replay of the 17 examples (anonymised rows only).
+  of a money record when a payment matches nothing, and the replay of the 17 examples (anonymised rows only). Also: recording what is left when a payment is above the
+  balance; the real-phone try of `group_max_items` and of the bottom buttons after a question; and, now that «Saltar
+  esta vez» is a button, the phase 6 `skip_once` gap below. The phase 7 capture limits below stay unfixed.
 
 - Phases 3, 5 and 7, from phase 2: `complete_item` and `reopen_item` are replaced in place (same signature), and a
   request key starting `ledger:` must be refused from anywhere but `ledger`. «Any edit is a response» hooks into

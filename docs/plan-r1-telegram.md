@@ -51,13 +51,16 @@ What the specs leave open. Change any of them here before `/next`.
 | An edit after a tap | the tap's transaction marks the message (`outbox.stale_at`) and the bot then runs `delivery.edit_next` at once; the sender covers what fails |
 | Undo of a snooze | stays on the line, built from `follow_up`: the previous pause is taken as none, so undoing a second snooze leaves the item not snoozed |
 | Undo of a skip | none, as the specs name done, snooze and drop only |
-| Morning check | never rebuilt: a tick changes its button to «Deshacer» in the keyboard the tap came with |
-| Old morning check | each tick carries the item's occurrence day; if it moved, «Ya estaba hecho» and nothing is written |
-| Done with money left | the bot asks «Pagado» / «Me lo perdonaron»; the balance written is the one at that second tap, and the reply shows it |
+| Morning check | its text is never rebuilt. Its items are those of the keyboard the tap came with; each button is drawn again from the database: «☐ title», or «Deshacer: title» once ticked |
+| Old morning check | each tick carries the day it would close (a one-off: the item's own date). If that moved, `bot.gone` and nothing is written. A done of today does not move it |
+| Done with money left | the bot asks «Pagado» / «Me lo perdonaron»; the balance written is the one at that second tap, and the reply shows it. **Owner: confirm** (or refuse the tap when it changed) |
 | A repeating bill | no ✓ until 8b can ask the amount (nothing sets `usual_amount` yet) |
 | «Otra fecha», «Editar» | 8b, with the questions |
 | A trip's return, a day of the month | 8b; until then the part has no button |
 | A typed command | `/start`, `/ayuda` and any other `/…` show the help; a command is never captured |
+| When a message is read | dates are read from `message.date`, so «mañana» sent while the machine was off keeps its day; writes and taps use `clock.now()` |
+| Refusals on a tap | `ValueError` and `NotFound` answer `bot.gone`, remove or redraw the buttons, and are never counted as a failed update |
+| A reply that Telegram refuses | logged and the update confirmed: what was saved is never reported as not saved |
 | A reply to a reminder | captured as a new item until 8b |
 | Repeated `update_id` | skipped while the process runs; after a crash the operations' own keys give one effect |
 | Undated items after a wait; an edit after an old question | unchanged (remind as soon as the wait ends; remind at once). **Owner: confirm** |
@@ -70,7 +73,15 @@ What the specs leave open. Change any of them here before `/next`.
 | `bot.hour` / `bot.later` / `bot.tomorrow` | `1 hora` / `Más tarde` / `Mañana` |
 | `bot.more` / `bot.back` / `bot.undo` | `Más` / `Volver` / `Deshacer` |
 | `bot.drop` / `bot.keep` / `bot.skip` / `bot.swap` | `Dejar` / `Mantener` / `Saltar esta vez` / `Cambiar turno` |
-| `bot.snooze_all` / `bot.write` | `Posponer todo` / `Escribirle` |
+| `bot.snooze_all` | `Posponer todo` |
+| `bot.write_whatsapp` / `bot.write_telegram` | `Escribirle (WhatsApp)` / `Escribirle (Telegram)` |
+| `bot.undo_named` | `Deshacer: {title}` |
+| `bot.not_close` / `bot.forgave` / `bot.returned` | `No cerrar` / `Lo perdoné` / `Devolví` |
+| `bot.kept` / `bot.swapped` | `Se mantiene` / `Turno cambiado` |
+| `bot.settled` | `Con ese pago queda cerrado: {title}` |
+| `bot.released` | `Ya no esperan a «{title}»: {titles}` |
+| `bot.above_balance` | `El pago es mayor que el saldo: quedan {amount} {currency}` |
+| `bot.tap_failed` | `No pude hacer eso. Inténtalo otra vez.` |
 | `bot.done_one` / `bot.done_group` / `bot.more_group` | `✓ {title}` / `✓ {title}` / `⏰ {title}` |
 | `bot.late` | `(atrasado: era para las {time})` |
 | `bot.late_many` | `(atrasado: era para las {time}; se juntaron {count} avisos)` |
@@ -89,7 +100,7 @@ What the specs leave open. Change any of them here before `/next`.
 | `bot.no_files` | `Todavía no guardo archivos` |
 | `bot.help` | `Escribe lo que quieras recordar, por ejemplo: «pagar la luz el viernes», «llamar a mamá cada 3 días», «Ana me debe 50 soles».` |
 
-Step 9 adds the texts of the capture reply in the same manner; they are listed in that step.
+Step 3 declares every `bot.*` key above; later steps only use them. Step 9 adds the `reply.*` texts, listed there.
 
 ## Step 1: The Bot API client `[inline: worker unavailable]`
 
@@ -120,8 +131,8 @@ message does not quote the input.
 
 The codes, one per action, are constants here with the parts of each:
 `d` item count · `dp` `df` item count (done, paid or forgiven) · `du` item completion · `s` item `h|l|t` revision ·
-`su` item revision · `sa` (show «Posponer todo») · `sA` `h|l|t` · `m` item · `b` · `x` item · `xk` `xf` item · `xu`
-item · `k` item · `sk` item day · `w` item day · `t` outbox item count day · `pr` part · `pc` part choice.
+`su` item revision · `n` item (do not close) · `tu` outbox item · `sa` (show «Posponer todo») · `sA` `h|l|t` · `m` item · `b` · `x` item · `xk` `xf` item · `xu`
+item · `k` item revision · `sk` item day · `w` item day · `t` outbox item count day · `pr` part · `pc` part choice.
 
 Cases: each code round-trips; the longest of each is at most 64 bytes with a count of 999999 and a day of 3000000
 (G8); 65 bytes raises; a short, long or non-base64 id raises; a non-number raises.
@@ -132,21 +143,20 @@ Test: `uv run pytest -q tests/test_callbacks.py`
 
 Files: `src/brain/layout.py`, `src/brain/text/es.toml`, `src/brain/texts.py`, `tests/test_layout.py`.
 
-Pure. `Facts(count, revision, day, repeats, bill, turn_anchor, completion_id)` (`day` is 0 and `turn_anchor` None when
-there is none) and `render(message: channel.Message, facts: Mapping[uuid.UUID, Facts], tick_counts, zone) ->
+Pure. `Facts(count, revision, day, repeats, bill, turn_anchor, completion_id, closing, ticked)` (`day` is 0, `turn_anchor`
+and `closing` None when there is none) and `render(message: channel.Message, facts: Mapping[uuid.UUID, Facts], tick_counts, zone) ->
 tuple[str, list[list[dict]]]`. A button is `{"text", "callback_data"}` or `{"text", "url"}`. No `parse_mode`: text is
 sent as it is.
 
 - A line is its title, then the late notice (`late_since` shown as `HH:MM` in `zone`, with `count` when above 1), then
-  `owed` dates, then its state.
+  `owed` dates, then its state. An `ask` line adds `bot.ask`.
 - `live`, message of one line: `[✓ Hecho] [1 hora] [Mañana] [Más]`; of several: `[✓ title] [⏰ title]` per line, the
   title cut to 20 characters, and `[Posponer todo]` when `snooze_all`. A `bill` has no ✓.
 - `ask`: `[Mantener] [Dejar]`. `turn`: `[✓ Hecho] [Cambiar turno]`.
-- `done` and `dropped`: `[Deshacer]` (`du` with `completion_id`, or `xu`). A `done` line with no `completion_id`,
-  `snoozed` and the rest: `snoozed` gets `[Deshacer]` (`su`), `below` and `skipped` none. A dropped line with a
-  `completion_id` (a forgiving drop) gets `du`.
-- Contact links: one row of `url` buttons per line that is `live`, labelled `Escribirle`.
-- `check`: the two check texts around the titles, one button `☐ title` (`t`) per line, no links.
+- `done`: `[Deshacer]` (`du`), none without a `completion_id`. `dropped`: always `xu`, which also reverses a
+  write-off made by the drop. `snoozed`: `[Deshacer]` (`su`). `below` and `skipped`: none.
+- Contact links: one row of `url` buttons per line that is `live`, labelled by `Link.kind`.
+- `check`: the two check texts around the titles, one button per line, no links: `☐ title` (`t`), or `Deshacer: title` (`tu`) when `ticked`. A `bill` has no button.
 - `options(line, facts)`: the «Más» keyboard: `[1 hora] [Más tarde] [Mañana]`, then `[Dejar] [Saltar esta vez if
   repeats and not bill] [Volver]`.
 - `fits(text) -> bool`: at most 4096 UTF-16 code units.
@@ -163,15 +173,21 @@ Files: `src/brain/line_facts.py`, `tests/test_line_facts.py`.
 `facts(conn, user_id, message) -> tuple[dict[uuid.UUID, Facts], dict]` under the caller's `as_user`, reading only:
 
 - `count`: completions of the item whose `request_key` does not hold `tg:tick:`, undone ones included.
-- the tick count: all completions of the item.
+- the tick count: all completions of the item (`render`'s `tick_counts`).
 - `revision`: `follow_up.snooze_revision`. `day`: the occurrence day's ordinal
   (`occurrences.occurrence_of`), else 0. `repeats`; `bill`: repeats and has a `money` row.
-- `turn_anchor`; `completion_id`: the latest completion not undone.
+- `turn_anchor`.
+- `completion_id`: of the completions not undone that make the line's `outbox` row done (the rule of
+  `messages._was_done`), the latest one that is not a tick, else the latest.
+- For a check row only: `closing`, the day a tick would close (`states.closing_of` with `done_on` the day before the
+  check; a one-off: its own date), and `ticked`, a completion not undone with key `tg:tick:<outbox>:<item>:…`.
 
 Every query filters by `user_id`. No lock is taken.
 
 Cases: a new item gives zeros; after a done and its undo `count` is 1 and `completion_id` None; a tick key counts for
-ticks only; a repeating item with money is a `bill`; a turn item gives its anchor; another user's item is not read.
+ticks only; after today's done and yesterday's tick the reminder's `completion_id` is today's; `closing` is the same
+before and after today's done; a repeating item with money is a `bill`; a turn item gives its anchor; another user's
+item is not read.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_line_facts.py`
 
@@ -217,8 +233,10 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_sender.py`
 
 Files: `src/brain/bot.py`, `tests/test_bot_updates.py`.
 
-`Bot(api, conn, clock, chat, holidays, settings, handlers)` with `poll_once(offset) -> offset` and `run()`.
-`handlers.message(user_id, message)` and `handlers.tap(user_id, callback) -> str | None` (the toast) are injected.
+`Bot(api, connect, clock, chat, holidays, settings, handlers)` with `poll_once(offset) -> offset` and `run()`;
+`connect()` opens the `app` connection, again after it breaks. `handlers.message(conn, user_id, message)` and
+`handlers.tap(conn, user_id, callback)` are injected. They commit, then return what to send (messages, edits, the
+toast), which the bot sends.
 
 - `getUpdates` with `offset`, `timeout=long_poll`, `allowed_updates=["message", "callback_query"]`, HTTP timeout ten
   seconds above it.
@@ -227,16 +245,20 @@ Files: `src/brain/bot.py`, `tests/test_bot_updates.py`.
 - An update of a known user sets `blocked_at` to NULL for `telegram`.
 - A tap is always answered with `answerCallbackQuery`; an error from that call alone is ignored.
 - Confirmed (`offset = update_id + 1`) only after it is handled. A repeated `update_id` of this process is skipped.
-- `psycopg.OperationalError`, a broken connection, `Unreachable`, 401 or 404: nothing is confirmed; `run` reconnects
-  and backs off (1 s doubling to 60 s). `Refused(429)`: wait `retry_after`, not counted.
+- A connection that is broken or cannot be opened, `Unreachable`, 401 or 404: nothing is confirmed; `run` reconnects
+  and backs off (1 s doubling to 60 s). `Refused(429)`: wait `retry_after`, not counted. Another
+  `psycopg.OperationalError` on a live connection (deadlock, cancelled query) is counted as below.
+- Any refusal of `getUpdates` itself (400, 409 for a second bot or a webhook): back off and log the code.
+- A `Refused` of a send or edit after the handler committed (other than 429): logged by code, the update confirmed.
 - `Refused(403)`: confirmed.
 - Any other exception: counted by `update_id`; on the `update_tries`th it is confirmed, logged by id and error type,
-  and the user gets `bot.not_saved`. Later updates carry on. Under the limit, the loop stops at that update and tries
+  and the user gets `bot.not_saved` for a message, `bot.tap_failed` for a tap. Later updates carry on. Under the limit, the loop stops at that update and tries
   it again next poll.
 
 Cases: G5 (three tries, told once, the next update handled), G6 and A10 (stranger, group, disabled user: no API call
-but `getUpdates`), G10 (`blocked_at` cleared), G13 (the handler raises `OperationalError`: offset unchanged, then each
-update handled once), G4 (a new `Bot` with the same offset handles it again), a repeated `update_id` handled once,
+but `getUpdates`), G10 (`blocked_at` cleared), G13 (the connection broken or refused: offset unchanged, then each
+update handled once), a handler that always raises `QueryCanceled` is given up after three tries, 409 backs off, a
+refused reply confirms the update and sends no `bot.not_saved`, G4 (a new `Bot` with the same offset handles it again), a repeated `update_id` handled once,
 429 not counted, logs hold no message text.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_bot_updates.py`
@@ -247,11 +269,12 @@ Files: `src/brain/bot.py`, `src/brain/__main__.py`, `bot.example.toml`, `tests/t
 
 `bot.load_config()` reads `bot.toml` only: `app_dsn`, the token as in step 6, and the numbers `long_poll_seconds` (30),
 `update_tries` (3, a whole number), `send_timeout_seconds` (10). `python -m brain bot [--once]` checks the DSN with
-`check_dsn` and `connect_as(..., "app", ...)`, silences `psycopg`, and runs. Until steps 10 and 13 the handlers do
+`check_dsn` and `connect_as(..., "app", ...)`, silences `psycopg`, and runs. `--once` and a clean stop end
+with `getUpdates(offset, timeout=0)`, or the last update is delivered again. Until steps 10 and 11 the handlers do
 nothing but `bot.help`.
 
 Cases: a missing token or DSN is a `ConfigError` without values; `bot.toml` with `superuser_dsn` does not have it
-read; `update_tries = 2.5` is refused; `--once` handles the fake's updates and exits.
+read; `update_tries = 2.5` is refused; `--once` handles the fake's updates, confirms them with a last `getUpdates` and exits.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_bot_config.py`
 
@@ -260,14 +283,15 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_bot_config.py`
 Files: `src/brain/replies.py`, `src/brain/text/es.toml`, `src/brain/texts.py`, `tests/test_replies.py`.
 
 `reply(conn, user_id, result) -> tuple[str, keyboard]` for `Captured`, `Proposed` and `Answer`, and
-`of_source(conn, user_id, source_key)`, which renders the same from the stored item and parts, so an edited reply and
-the first one come from one function. Under the caller's `as_user`; reads only.
+`of_source(conn, user_id, source_key)`, which renders `Captured` and `Proposed` from the stored item and parts, so an
+edited reply and the first one come from one function. Titles are cut at `line_max_chars`, and lines that would not
+`layout.fits` are left off. Under the caller's `as_user`; reads only.
 
 - `Captured`: `Guardado: {title}`, one line per part not removed, then a `[✕ …]` (`pr`) button per `applied` part and
   the confirm buttons (`pc`) of each `offered` one.
 - Lines and remove labels by kind: date `📅 {role} {day}` («vence», «aviso», «es el», «desde»), person `👤 {name}`,
   category `🏷 {name}`, project `📁 {name}`, urgent `❗ urgente`, lock `🔒 privado`, repeat `🔁 {words}`, pace
-  `⏱ {words}`, on_ignore, turn `🔄 por turnos`, moment `🕒 {words}`, money `💰 {direction}`, amount
+  `⏱ {words}`, on_ignore («insistir», «no preguntar»), turn `🔄 por turnos`, moment `🕒 {words}`, money `💰 {direction}`, amount
   `💰 {amount} {currency} ({direction}), sin confirmar`, wait `⏳ espera a {title}`. Days are written `vie 15 ene`,
   with the year when it is not the current one.
 - Offered: amount `[Confirmar monto] [Cambiar moneda]` (the choice is a currency of `[currencies]`); direction
@@ -275,7 +299,9 @@ the first one come from one function. Under the caller's `as_user`; reads only.
   one button per pay item and none without one; payment, one per offered item title; deposit, week, day_off and
   timezone, `[Confirmar]`; trip, no button.
 - `day_off` applied with an `id`: `[✕ Día libre]`; with none, no button.
-- A `date` with `other` adds `[Era {other time}]` (`pc`).
+- A `date` with `other` adds `[Era {other time}]` (`pc`, its choice the other time as `HHMM`).
+- `{words}` of repeat, pace and moment are keys too: «cada {n} días|semanas|meses|años», «cada {n} horas», «cuando
+  esté libre» and the like, one key per stored value (**owner: check the wording**).
 - `Answer`: `balance` and `totals` as one line per currency, `missing amount` items by title; `no_one`: `No tengo a
   nadie con ese nombre`; `which_one`: the names, one per line.
 - Not understood (`understood` False): `Guardado: {title}` with no buttons.
@@ -283,22 +309,26 @@ the first one come from one function. Under the caller's `as_user`; reads only.
 Every label is a key in `es.toml` (`reply.*`), written as above (**owner: check the wording**).
 
 Cases: a golden text and keyboard for the example of the spec, section 4; one per part kind and per `Answer` kind,
-with invented names; `of_source` equals `reply` for each; a removed part has no line; all `callback_data` within 64
+with invented names; `of_source` equals `reply` for `Captured` and `Proposed`; a title of 10,000 characters still
+fits; a removed part has no line; all `callback_data` within 64
 bytes; `tests/test_texts.py` passes.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_replies.py tests/test_texts.py`
 
 ## Step 10: Typed messages `[inline: worker unavailable]`
 
-Files: `src/brain/bot.py`, `tests/test_bot_messages.py`.
+Files: `src/brain/bot.py`, `src/brain/capture.py`, `tests/test_bot_messages.py`.
 
 `handlers.message`: text starting `/` sends `bot.help`. A photo, voice, audio, video, sticker or document sends
-`bot.no_files`, then its caption, if any, is captured. Anything else with text, forwarded or a reply included, goes to
-`capture.capture(conn, user_id, clock.now(), text, "telegram", f"{chat_id}:{message_id}")` and `replies.reply` is sent.
+`bot.no_files`; its caption, if any, is captured before that is sent. Anything else with text, forwarded or a reply included, goes to
+`capture.capture(conn, user_id, clock.now(), text, "telegram", f"{chat_id}:{message_id}", said_at=message.date)` and
+`replies.reply` is sent. `capture` gains `said_at` (default `at`): the rules read days and times from it, in
+`parse.read` and the day off; every write keeps `at`.
 Nothing about a forward's origin is read. A message with no text and no file (a contact, a location) sends
 `bot.no_files`.
 
-Cases: G1 and A14 (the same update twice in one process: one item, one reply; to a new `Bot`: one item, and the same
+Cases: «pagar mañana» sent on one day and handled the next is due on the day after it was sent, and a time already
+past raises nothing; G1 and A14 (the same update twice in one process: one item, one reply; to a new `Bot`: one item, and the same
 reply again); a forwarded message captured; a photo with and without caption; `/x` not captured; a question («¿cuánto
 me debe …?») answered and nothing stored.
 
@@ -306,17 +336,21 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_bot_messages.py`
 
 ## Step 11: Taps on a reply `[inline: worker unavailable]`
 
-Files: `src/brain/replies.py`, `src/brain/bot.py`, `tests/test_part_taps.py`.
+Files: `src/brain/replies.py`, `src/brain/bot.py`, `src/brain/capture.py`, `tests/test_part_taps.py`.
 
 `tap(conn, user_id, at, code, parts) -> str | None`: `pr` calls `capture.remove_part`; `pc` calls
 `capture.confirm_part` with the choice read by the part's kind (the `amount` currency, the `direction`, the `payment`
 item, the `person`, the `new_person` none or a person, the `pay_item` item). «Cambiar moneda» only changes the
-keyboard to the currencies. Then the message is edited with `of_source` for the part's `source_key`. `SeveralPeople`
+keyboard to the currencies. A `date` swap passes the button's `HHMM`: `confirm_part_in` swaps only while the stored other time is that one, so a
+repeated tap changes nothing. A `payment` or amount that closed the item (a completion with key
+`ledger:capture:<part id>`) sends `bot.settled` with `[Deshacer]` (`du`). `AboveBalance` answers `bot.above_balance`;
+recording what is left is 8b. Then the message is edited with `of_source` for the part's `source_key`. `SeveralPeople`
 shows a button per person. Another `ValueError` or `NotFound` answers `bot.gone` and redraws; the part stays offered.
 A bad `callback_data` answers `bot.gone`.
 
 Cases: remove a date, the title gets its words back; confirm an amount, one entry; the same tap twice, one entry;
-confirm in another currency; a `date` with `other` swaps and swaps back; a `day_off` removed; a refused tap leaves the
+confirm in another currency; a `date` with `other` swaps, the same tap again changes nothing, and the new button swaps back; a settling payment
+sends the notice; a payment above the balance says what is left; a `day_off` removed; a refused tap leaves the
 part offered; another user's part id answers `bot.gone` and writes nothing.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_part_taps.py`
@@ -331,14 +365,18 @@ under `as_user`.
 - `d`: `states.lock_item`; if the count of step 4 differs from the button's, or a completion with key
   `tg:done:<item>:<count>` exists, `bot.already`; else `ledger.done_in` with that key. An item that is not open:
   `bot.already` if done, `bot.gone` if dropped.
-- `HasBalance`: a new message `bot.money_left` with `[Pagado] [Me lo perdonaron]` (`dp`, `df`; no forgive for `held`);
-  those run `done_in` with `rest`, and answer `bot.recorded`.
+- A repeating item with money (a bill) is refused with `bot.gone`, in `d` and `dp` alike.
+- `HasBalance`: a new message `bot.money_left` with `[Pagado] [Me lo perdonaron] [No cerrar]` (`dp`, `df`, `n`); for
+  `owed` the second is `Lo perdoné`; for `held` the first is `Devolví` and there is no forgive. `dp` and `df` run
+  `done_in` with `rest` and answer `bot.recorded`; `n` writes nothing. Each removes that message's buttons.
+- Every tap follows the refusal rule of the decisions table.
 - `du`: `ledger.undo_done_in`.
 - After either, when nothing changed or something did: `outbox_store.mark_stale` for the item in the same transaction,
   then the bot runs `delivery.edit_next` until it returns no answer or one that is not `Sent` or `Rejected`.
 
 Cases: G2 (two taps, one completion; undo; done again, one new completion); G3 (an old button on a repeating item:
-`bot.already`, the next occurrence open); a money item asks, `dp` writes one repayment and closes, twice is one; `du`
+`bot.already`, the next occurrence open); a bill is refused; `dp` after the balance reached zero answers `bot.gone`;
+a money item asks, `dp` writes one repayment and closes, twice is one; `du`
 of another user's completion writes nothing; after `d` the edit holds `[Deshacer]`.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_tap_done.py`
@@ -349,13 +387,15 @@ Files: `src/brain/item_taps.py`, `src/brain/layout.py`, `tests/test_tap_snooze.p
 
 `s`: `follow_up.snooze_in` with `hour`, `later` or `tomorrow` and the revision; None answers `bot.gone`. `later` when
 `snooze_choices_in` no longer offers it answers `bot.gone`, and «Más» and «Posponer todo» show only the choices
-offered then. `su`: if `snooze_revision` is the button's, `undo_snooze_in(Snoozed(None, max(count - 1, 0), revision,
-False))`. `Snoozed.ask` sends `bot.ask` with `[Mantener] [Dejar]`. `sa` changes the keyboard to the choices; `sA`
-snoozes every open item of the tapped message (the `outbox` rows of the `sent_message` with that
-`provider_message_id`), each at its current revision, skipping those closed or already snoozed.
+offered then. A repeat of a done snooze (the item is snoozed already) answers `bot.state_snoozed`, and sends `bot.ask` again if
+the count has reached `snooze_limit` and `on_ignore` is not `never`. `su`: if `snooze_revision` is the button's, `undo_snooze_in(Snoozed(None, max(count - 1, 0), revision,
+False))`. `Snoozed.ask` sends `bot.ask` with `[Mantener] [Dejar]` (`k` with the revision). `sa` changes the keyboard to the choices; `sA`
+snoozes the items whose line is `live` in `messages.of_sent` of the tapped message (the `sent_message` with that
+`provider_message_id`), each at its current revision and in a transaction of its own, as `edit_next` locks the same
+`outbox` rows.
 
 Cases: one tap, `paused_until` set and the edit shows `⏰ Pospuesto` and `[Deshacer]`; the same tap twice, one snooze;
-undo restores no pause; the third snooze asks; «Posponer todo» on three lines, one done, snoozes two.
+undo restores no pause; the third snooze asks; «Posponer todo» on three lines, one a repeating item done there, snoozes the other two.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_tap_snooze.py tests/test_layout.py`
 
@@ -364,13 +404,16 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_tap_snooze.py tests/test_l
 Files: `src/brain/item_taps.py`, `tests/test_tap_more.py`.
 
 `m`: `editMessageReplyMarkup` with `layout.options`. `b`: redraw with `messages.of_sent` for that message. `x`:
-`ledger.drop_in` with key `tg:drop:<item>:<count>`; `HasBalance` sends `bot.money_left` with `[Dejar y mantener
-saldo] [Me lo perdonaron]` (`xk`, `xf`). `xu`: `ledger.undo_drop_in`. `k`: `follow_up.keep_in`. `sk`:
+`ledger.drop_in` with key `tg:drop:<item>:<count>`, after `follow_up_store.lock_waits` and then `states.lock_item`
+(that order, as `drop_in` and `set_wait_in` take them); `released` items send `bot.released`; `HasBalance` sends `bot.money_left` with `[Dejar y mantener
+saldo] [Me lo perdonaron]` (`xk`, `xf`). `xu`: `ledger.undo_drop_in`. `k`: under the item's lock, `follow_up.keep_in` only if `snooze_revision` is still the button's, else
+`bot.gone`; answers `bot.kept` and removes the question's buttons. `sk`:
 `follow_up.skip_once_in` with the day; False answers `bot.gone`. `w`: `follow_up.swap_turn_in` with the anchor; False
-answers `bot.gone`. A tap on an item that is not open answers `bot.gone` (or `bot.already` for done) and redraws.
+answers `bot.gone`, True `bot.swapped`. A tap on an item that is not open answers `bot.gone` (or `bot.already` for done) and redraws.
 
 Cases: G9 (done, snooze, «Más» and drop on a dropped item: said, nothing written); drop and undo; a forgiving drop
-undone owes again; skip twice moves once; swap twice swaps once; keep resets `snooze_count`; «Más» then «Volver»
+undone owes again; skip twice moves once; swap twice swaps once; keep resets `snooze_count`; an old «Mantener» after a later snooze changes nothing; dropping an
+awaited item tells; «Más» then «Volver»
 restores the buttons.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_tap_more.py`
@@ -380,14 +423,21 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_tap_more.py`
 Files: `src/brain/item_taps.py`, `tests/test_tap_check.py`.
 
 `t`: read the check's `day` from the tapped `outbox` row and its `daily_check`; `done_on` is the day before. Under the
-item's lock: the item open, its occurrence day still the button's, and the count of all completions still the button's,
-else `bot.already`. Then `ledger.done_in` with key `tg:tick:<outbox>:<item>:<count>`; `HasBalance` as in step 12, with
-the same `done_on` (the `dp` and `df` buttons gain an optional fifth part, the `outbox` id). The tapped button becomes
-`[Deshacer]` (`du`) in the keyboard the tap came with, by `editMessageReplyMarkup`.
+item's lock, in this order: a bill is `bot.gone`; a completion with this button's key is `bot.already`; an item not open,
+or whose `closing` (step 4) is not the button's day, is `bot.gone`. Else `ledger.done_in` with key
+`tg:tick:<outbox>:<item>:<count>`. The count only makes the key: today's done changes it and must not refuse the tick.
+`HasBalance` as in step 12, with the same `done_on` (`dp` and `df` gain an optional third part, the `outbox` id).
+
+`tu`: undo (`ledger.undo_done_in`) the completion not undone whose key starts `tg:tick:<outbox>:<item>:`.
+
+After `t` or `tu`, the items of the keyboard the tap came with are drawn again from the database (`layout`'s check
+buttons with fresh facts) and sent with `editMessageReplyMarkup`. A tap with no `reply_markup` (a message Telegram no
+longer gives) only toasts.
 
 Cases: G11 (tick then today's done on a daily item: two completions, yesterday and today) and G12 (the other order);
-the same tick twice, one; a tick after the date moved writes nothing; undo of a tick; another user's `outbox` id
-writes nothing.
+the same tick twice, one; a tick after the date of a one-off or a repeating item moved writes nothing; two ticks both
+sent with the first keyboard leave both ticked; undo of a tick brings `☐` back and it ticks again; another user's
+`outbox` id writes nothing.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_tap_check.py`
 
