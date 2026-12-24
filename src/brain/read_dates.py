@@ -133,9 +133,13 @@ def _rules(spanish, today):
 
     rules = [
         (rf"{words.any_of(date_words['morning'])} {words.any_of(relative)}", lambda match: None),
-        (f"(?P<relative>{words.any_of(relative)})", lambda match: _single(today + timedelta(days=relative[match["relative"]]))),
         (
-            rf"{words.any_of(date_words['in'])} (?P<count>\d{{1,9}}|{words.any_of(numbers)}) (?P<unit>{words.any_of(units)})",
+            f"(?P<relative>{words.any_of(relative)})",
+            lambda match: _single(today + timedelta(days=relative[match["relative"]])),
+        ),
+        (
+            rf"{words.any_of(date_words['in'])} (?P<count>\d{{1,9}}|{words.any_of(numbers)}) "
+            rf"(?P<unit>{words.any_of(units)})",
             in_units,
         ),
         (
@@ -221,7 +225,8 @@ def _times(folded, spanish, role_before):
     )
     # What may follow a number and make it not a time, or one only partly understood.
     spoils = re.compile(
-        rf"[.,:h-]\d| {words.any_of(clock['unread'])} (?:\d|(?:{words.any_of(spanish['numbers'])}|{words.any_of(clock['vague'])})(?!\w))"
+        rf"[.,:h-]\d| {words.any_of(clock['unread'])} "
+        rf"(?:\d|(?:{words.any_of(spanish['numbers'])}|{words.any_of(clock['vague'])})(?!\w))"
         rf"| ?{words.any_of(currencies)}(?!\w)"
     )
 
