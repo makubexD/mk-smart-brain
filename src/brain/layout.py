@@ -109,7 +109,7 @@ def _snooze(name: str, line: Line, facts: Facts, choice: str) -> Button:
     return _button(say(name), callbacks.SNOOZE, line.item_id, choice, facts.revision)
 
 
-def _short(title: str) -> str:
+def short(title: str) -> str:
     return title if len(title) <= BUTTON_TITLE_CHARS else title[: BUTTON_TITLE_CHARS - 1] + "…"
 
 
@@ -136,7 +136,7 @@ def _line_buttons(line: Line, facts: Facts, alone: bool) -> list[Button]:
     """`alone`: the only line of its message, so its buttons need no title."""
     item = line.item_id
     if line.state != "live":
-        undo = say("undo") if alone else say("undo_named", title=_short(line.title))
+        undo = say("undo") if alone else say("undo_named", title=short(line.title))
         if line.state == "done" and facts.completion_id:
             return [_button(undo, callbacks.UNDO_DONE, item, facts.completion_id)]
         if line.state == "dropped":
@@ -149,14 +149,14 @@ def _line_buttons(line: Line, facts: Facts, alone: bool) -> list[Button]:
             _button(say("keep"), callbacks.KEEP, item, facts.revision),
             _button(say("drop"), callbacks.DROP, item),
         ]
-    done_text = say("done") if alone else say("done_group", title=_short(line.title))
+    done_text = say("done") if alone else say("done_group", title=short(line.title))
     done = [] if facts.bill else [_button(done_text, callbacks.DONE, item, facts.count)]
     if line.kind == "turn":
         anchor = facts.turn_anchor
         swap = [_button(say("swap"), callbacks.SWAP_TURN, item, anchor.toordinal())] if anchor else []
         return done + swap
     if not alone:
-        return [*done, _button(say("more_group", title=_short(line.title)), callbacks.MORE, item)]
+        return [*done, _button(say("more_group", title=short(line.title)), callbacks.MORE, item)]
     return [
         *done,
         _snooze("hour", line, facts, callbacks.SNOOZE_HOUR),
