@@ -73,11 +73,34 @@ def test_changing_the_currency_offers_them_first(send, tap, admin, user):
 
     assert entries(admin, user) == []
     assert asked.edit[0] == text
-    assert all_labels(asked.edit[1]) == ["Soles", "Dólares"]
+    assert all_labels(asked.edit[1]) == ["Soles", "Dólares", "Volver"]
 
     tap(asked.edit[1], "Dólares")
 
     assert entries(admin, user) == [(120, "USD")]
+
+
+def test_volver_brings_the_buttons_back_and_writes_nothing(send, tap, conn, admin, user):
+    _, (text, keyboard), _ = send(EXAMPLE)
+    asked = tap(keyboard, "Cambiar moneda")
+    [button] = asked.edit[1][-1]
+    callback = {"data": button["callback_data"], "message": {"message_id": 1, "chat": {"id": 5}}}
+
+    out = bot.ChatHandlers(FixedClock(AT)).tap(conn, user, callback)
+
+    [call] = out.calls
+    assert call.method == "editMessageText"
+    assert (call.params["text"], call.params["reply_markup"]["inline_keyboard"]) == (text, keyboard)
+    assert out.toast is None
+    assert entries(admin, user) == []
+
+
+def test_volver_of_an_unknown_part_is_gone(conn, user):
+    data = callbacks.pack(callbacks.REDRAW_REPLY, uuid.uuid4())
+
+    tapped = replies.tap(conn, user, AT, *callbacks.unpack(data))
+
+    assert (tapped.toast, tapped.edit) == (GONE, None)
 
 
 def test_the_other_time_is_a_target_not_a_toggle(send, tap, admin, user):

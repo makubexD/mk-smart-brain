@@ -38,7 +38,7 @@ _CONFIRMS_PER_ROW, _REMOVES_PER_ROW = 2, 3
 # The choice of «Cambiar moneda»: it asks which one, and no currency code looks like it.
 _ASK_CURRENCY = "?"
 # How many parts follow the code of each tap on a reply.
-_PART_TAPS = {callbacks.REMOVE_PART: 1, callbacks.CHOOSE_PART: 2}
+_PART_TAPS = {callbacks.REMOVE_PART: 1, callbacks.CHOOSE_PART: 2, callbacks.REDRAW_REPLY: 1}
 # The kinds whose choice is the id of a person or an item.
 _ID_CHOICES = ("person", "new_person", "payment", "pay_item")
 
@@ -150,9 +150,12 @@ def tap(conn: Connection, user_id: uuid.UUID, at: datetime, code: str, parts: Se
             # A part that could not be undone stays as it was.
             if after.status in (capture.APPLIED, capture.OFFERED):
                 toast = gone
+        elif code == callbacks.REDRAW_REPLY:
+            pass  # «Volver»: it writes nothing, and the reply is redrawn below.
         elif part.kind == "amount" and parts[1] == _ASK_CURRENCY:
             if part.status == capture.OFFERED:
-                keyboard = [_currency_buttons(part)]
+                back = _button(layout.say("back"), callbacks.REDRAW_REPLY, part.id)
+                keyboard = [_currency_buttons(part), [back]]
         else:
             after = capture.confirm_part(conn, user_id, part.id, at, _choice(part.kind, parts[1]))
             # Also on a repeated tap: a send that failed after the confirm would otherwise lose the notice.
