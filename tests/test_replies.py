@@ -48,9 +48,10 @@ def test_the_example_of_the_spec(send):
     result, (text, keyboard), _ = send(EXAMPLE)
 
     assert text == "Guardado: Pagar la luz\n📅 vence vie 15 ene\n💰 120 soles (debo), sin confirmar"
-    assert labels(keyboard) == [["Confirmar monto", "Cambiar moneda"], ["✕ Fecha", "✕ Monto"]]
+    assert labels(keyboard) == [["Confirmar monto", "Cambiar moneda"], ["✕ Fecha", "✕ Monto", "Editar"]]
     amount = next(part for part in result.parts if part.kind == "amount")
-    (confirm, change, _, remove) = codes(keyboard)
+    (confirm, change, _, remove, edit) = codes(keyboard)
+    assert (edit[0], callbacks.to_id(edit[1][0])) == (callbacks.ASK_TITLE, result.item_id)
     assert confirm[0] == change[0] == callbacks.CHOOSE_PART
     assert (callbacks.to_id(confirm[1][0]), confirm[1][1], change[1][1]) == (amount.id, "", "?")
     assert (remove[0], callbacks.to_id(remove[1][0])) == (callbacks.REMOVE_PART, amount.id)
@@ -65,7 +66,7 @@ def test_a_removed_amount_leaves_the_record(conn, user, send):
         text, keyboard = replies.of_source(conn, user, key)
 
     assert text.endswith("📅 vence vie 15 ene\n💰 debo")
-    assert all_labels(keyboard) == ["✕ Fecha", "✕ Dinero"]
+    assert all_labels(keyboard) == ["✕ Fecha", "✕ Dinero", "Editar"]
 
 
 def test_a_confirmed_amount_is_no_longer_asked(conn, user, send):
@@ -77,7 +78,7 @@ def test_a_confirmed_amount_is_no_longer_asked(conn, user, send):
         text, keyboard = replies.of_source(conn, user, key)
 
     assert text.endswith("💰 120 dólares (debo)")
-    assert all_labels(keyboard) == ["✕ Fecha"]
+    assert all_labels(keyboard) == ["✕ Fecha", "Editar"]
 
 
 @pytest.mark.parametrize(
@@ -101,7 +102,7 @@ def test_an_unknown_message_key_is_not_found(conn, user):
 def test_a_message_with_nothing_to_read(send):
     _, (text, keyboard), _ = send("comprar pan")
 
-    assert (text, keyboard) == ("Guardado: comprar pan", [])
+    assert (text, labels(keyboard)) == ("Guardado: comprar pan", [["Editar"]])
 
 
 @pytest.mark.parametrize(
@@ -262,7 +263,7 @@ def test_a_removed_part_has_no_line(conn, user, send):
     with as_user(conn, user):
         text, keyboard = replies.of_source(conn, user, key)
 
-    assert (text, keyboard) == ("Guardado: llamar al banco urgente", [])
+    assert (text, labels(keyboard)) == ("Guardado: llamar al banco urgente", [["Editar"]])
 
 
 def test_every_button_fits_in_the_limit_of_telegram(conn, user, send):

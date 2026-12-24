@@ -155,10 +155,7 @@ def _links(
 
 def _state(conn: psycopg.Connection, user_id: uuid.UUID, row, now: datetime) -> str:
     """What became of the item since this row was sent; nothing of it is stored."""
-    below = (
-        "SELECT 1 FROM outbox WHERE user_id = %s AND item_id = %s AND status = 'sent' AND delivered_at > %s"
-    )
-    if conn.execute(below, [user_id, row.item_id, row.delivered_at]).fetchone():
+    if superseded(conn, user_id, row.item_id, row.delivered_at):
         return "below"
     state, fired_at, skipped_at, paused_until = conn.execute(
         "SELECT i.state, a.fired_at, f.skipped_at, f.paused_until FROM item AS i"
@@ -176,22 +173,35 @@ def _state(conn: psycopg.Connection, user_id: uuid.UUID, row, now: datetime) -> 
     return "snoozed" if paused_until and paused_until > now else "live"
 
 
+def superseded(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, delivered_at: datetime) -> bool:
+    """Whether a later reminder of the item was sent than the one delivered at `delivered_at`."""
+    query = "SELECT 1 FROM outbox WHERE user_id = %s AND item_id = %s AND status = 'sent' AND delivered_at > %s"
+    return conn.execute(query, [user_id, item_id, delivered_at]).fetchone() is not None
+
+
 def done_by(conn: psycopg.Connection, user_id: uuid.UUID, row, fired_at: datetime) -> list[tuple[uuid.UUID, str]]:
     """The completions, by id and request key, recorded since the row fired that are of what it was about.
     Oldest first. A row with any is done.
 
     A done of an occurrence says nothing about a row scheduled from the day the next one began.
     """
+    return done_since(conn, user_id, row.item_id, row.scheduled_for, fired_at)
+
+
+def done_since(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, about: datetime, since: datetime
+) -> list[tuple[uuid.UUID, str]]:
+    """As `done_by`, of what was about the instant `about`."""
     query = (
         "SELECT id, request_key, occurrence_on, done_on FROM completion"
         " WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND recorded_at >= %s"
         " ORDER BY recorded_at, id"
     )
-    completions = conn.execute(query, [user_id, row.item_id, fired_at]).fetchall()
-    repeat = follow_up_store.repeat_of(conn, user_id, row.item_id)
-    day = row.scheduled_for.astimezone(zone_of(conn, user_id)).date()
+    completions = conn.execute(query, [user_id, item_id, since]).fetchall()
+    repeat = follow_up_store.repeat_of(conn, user_id, item_id)
+    day = about.astimezone(zone_of(conn, user_id)).date()
     # The dates already closed are jumped over, as the move after a done does.
-    closed = follow_up_store.closed_of(conn, user_id, row.item_id)
+    closed = follow_up_store.closed_of(conn, user_id, item_id)
     return [
         (completion_id, request_key)
         for completion_id, request_key, closed_on, done_on in completions

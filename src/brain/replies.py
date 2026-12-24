@@ -38,7 +38,7 @@ _CONFIRMS_PER_ROW, _REMOVES_PER_ROW = 2, 3
 # The choice of «Cambiar moneda»: it asks which one, and no currency code looks like it.
 _ASK_CURRENCY = "?"
 # How many parts follow the code of each tap on a reply.
-_PART_TAPS = {callbacks.REMOVE_PART: 1, callbacks.CHOOSE_PART: 2}
+_PART_TAPS = {callbacks.REMOVE_PART: 1, callbacks.CHOOSE_PART: 2, callbacks.REDRAW_REPLY: 1}
 # The kinds whose choice is the id of a person or an item.
 _ID_CHOICES = ("person", "new_person", "payment", "pay_item")
 
@@ -114,7 +114,11 @@ def reply(
             if removal := _remove_button(ctx, part, of_kind[part.kind] > 1):
                 removes.append(removal)
     text = _fitted(head + lines) or say("removed")
-    return text, confirms + _rows(removes, _REMOVES_PER_ROW)
+    last_rows = _rows(removes, _REMOVES_PER_ROW)
+    if isinstance(result, capture.Captured):
+        edit = _button(layout.say("edit"), callbacks.ASK_TITLE, result.item_id)
+        last_rows[-1:] = [[*(last_rows[-1] if last_rows else []), edit]]
+    return text, confirms + last_rows
 
 
 def of_source(conn: Connection, user_id: uuid.UUID, source_key: str) -> tuple[str, Keyboard]:
@@ -146,9 +150,12 @@ def tap(conn: Connection, user_id: uuid.UUID, at: datetime, code: str, parts: Se
             # A part that could not be undone stays as it was.
             if after.status in (capture.APPLIED, capture.OFFERED):
                 toast = gone
+        elif code == callbacks.REDRAW_REPLY:
+            pass  # «Volver»: it writes nothing, and the reply is redrawn below.
         elif part.kind == "amount" and parts[1] == _ASK_CURRENCY:
             if part.status == capture.OFFERED:
-                keyboard = [_currency_buttons(part)]
+                back = _button(layout.say("back"), callbacks.REDRAW_REPLY, part.id)
+                keyboard = [_currency_buttons(part), [back]]
         else:
             after = capture.confirm_part(conn, user_id, part.id, at, _choice(part.kind, parts[1]))
             # Also on a repeated tap: a send that failed after the confirm would otherwise lose the notice.
@@ -426,13 +433,16 @@ def _confirm_buttons(ctx: _Context, part: Stored) -> list[Button]:
             return [_choose(say("add_person", name=short(part.value["name"])), part)]
         case "pay_item":
             pay_items = capture_store.known_in(ctx.conn, ctx.user_id).pay_items
-            return [_choose(short(_name(ctx, "item", each)), part, each) for each in pay_items]
+            buttons = [_choose(short(_name(ctx, "item", each)), part, each) for each in pay_items]
+            return [*buttons, _button(layout.say("pay_day"), callbacks.ASK_PART, part.id)]
         case "payment":
             offered = [uuid.UUID(each["item_id"]) for each in part.value["items"]]
             return [_choose(short(_name(ctx, "item", each)), part, each) for each in offered]
         case "deposit" | "week" | "day_off" | "timezone":
             return [_choose(say("confirm"), part)]
-        case _:  # A trip waits for the day of the return, which is asked in words.
+        case "trip":  # The day of the return is asked in words.
+            return [_button(layout.say("trip_return"), callbacks.ASK_PART, part.id)]
+        case _:
             return []
 
 

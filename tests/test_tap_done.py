@@ -76,13 +76,27 @@ def test_an_old_button_on_a_repeating_item_leaves_the_next_time_open(conn, admin
     assert (state(admin, item_id), completions(admin, item_id)) == ("open", (1, 1))
 
 
-@pytest.mark.parametrize("code", [callbacks.DONE, callbacks.DONE_PAID])
-def test_a_repeating_bill_is_refused(conn, admin, user, code):
+def bill(conn, user):
     item_id = create(conn, user)
     follow_up.set_repeat(conn, user, item_id, NOW, 1, "month")
     ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+    return item_id
 
-    assert done(conn, user, item_id, code=code).toast == GONE
+
+def test_done_on_a_repeating_bill_asks_the_amount_and_writes_nothing(conn, admin, user):
+    item_id = bill(conn, user)
+
+    [question] = done(conn, user, item_id).asks
+
+    assert (question.kind, question.item_id, question.seen) == ("amount", item_id, 0)
+    assert question.text == "¿Cuánto fue? Foco"
+    assert completions(admin, item_id) == (0, 0)
+
+
+def test_the_money_buttons_on_a_repeating_bill_are_refused(conn, admin, user):
+    item_id = bill(conn, user)
+
+    assert done(conn, user, item_id, code=callbacks.DONE_PAID).toast == GONE
     assert completions(admin, item_id) == (0, 0)
 
 

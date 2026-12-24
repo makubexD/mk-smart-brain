@@ -15,10 +15,13 @@ from typing import Protocol
 
 import psycopg
 
-from brain import accounts, callbacks, capture, channel, config, delivery, item_taps, layout, replies
+from brain import (
+    accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, prompts, replies, swipes,
+)  # fmt: skip
 from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable
 from brain.clock import Clock
 from brain.db.session import as_user
+from brain.outgoing import Call, Outgoing, say
 
 log = logging.getLogger(__name__)
 
@@ -52,21 +55,6 @@ def load_config() -> Config:
     return Config(**numbers, app_dsn=app_dsn, bot_token=config.load_secret("bot_token", _TOKEN_VARIABLE, _FILE))
 
 
-@dataclass(frozen=True)
-class Call:
-    """One call to the Bot API."""
-
-    method: str
-    params: dict = field(repr=False)  # the chat and the words
-
-
-@dataclass(frozen=True)
-class Outgoing:
-    calls: tuple[Call, ...] = ()
-    toast: str | None = field(default=None, repr=False)  # the answer to a tap
-    redraw: bool = False  # messages were marked for editing
-
-
 class _SavedNotShown(Exception):
     """An item was saved and its reply could not be written."""
 
@@ -88,9 +76,15 @@ class ChatHandlers:
         text = message.get("text")
         if text is not None:
             if text.startswith("/"):
-                return Outgoing((_say(chat_id, layout.say("help")),))
+                return Outgoing((say(chat_id, layout.say("help")),))
+            if "reply_to_message" in message:
+                # None: a reply to anything that is not a question, which is captured.
+                if answered := answers.reply(conn, user_id, self._clock.now(), message):
+                    return answered
+                if acted := swipes.reply(conn, user_id, self._clock.now(), message):
+                    return acted
             return Outgoing((self._capture(conn, user_id, message, text),))
-        calls = [_say(chat_id, layout.say("no_files"))]
+        calls = [say(chat_id, layout.say("no_files"))]
         if caption := message.get("caption"):
             calls.append(self._capture(conn, user_id, message, caption))
         return Outgoing(tuple(calls))
@@ -99,7 +93,11 @@ class ChatHandlers:
         code, parts = callbacks.unpack(callback.get("data", ""))
         if code in item_taps.CODES:
             return self._item_tap(conn, user_id, callback["message"], code, parts)
-        if code not in (callbacks.REMOVE_PART, callbacks.CHOOSE_PART):
+        if code == callbacks.ASK_PART:
+            return answers.ask_part(conn, user_id, parts)
+        if code == callbacks.PICK_ITEM:
+            return swipes.pick(conn, user_id, self._clock.now(), callback["message"], parts)
+        if code not in (callbacks.REMOVE_PART, callbacks.CHOOSE_PART, callbacks.REDRAW_REPLY):
             return Outgoing(toast=layout.say("gone"))
         tapped = replies.tap(conn, user_id, self._clock.now(), code, parts)
         message = callback["message"]
@@ -110,7 +108,7 @@ class ChatHandlers:
             params = {"chat_id": chat_id, "message_id": message["message_id"], "text": text}
             calls.append(Call("editMessageText", params | {"reply_markup": {"inline_keyboard": keyboard}}))
         if tapped.notice:
-            calls.append(_say(chat_id, *tapped.notice))
+            calls.append(say(chat_id, *tapped.notice))
         return Outgoing(tuple(calls), tapped.toast)
 
     def _item_tap(
@@ -119,14 +117,15 @@ class ChatHandlers:
         message_id = message["message_id"]
         # Telegram leaves the buttons out of a message it no longer gives.
         shown = message.get("reply_markup", {}).get("inline_keyboard")
-        done = item_taps.tap(conn, user_id, self._clock.now(), code, parts, str(message_id), shown)
+        sent_at = datetime.fromtimestamp(message["date"], UTC) if message.get("date") else None
+        done = item_taps.tap(conn, user_id, self._clock.now(), code, parts, str(message_id), shown, sent_at)
         chat_id = message["chat"]["id"]
         calls = []
         if done.keyboard is not None:
             params = {"chat_id": chat_id, "message_id": message_id}
             calls.append(Call("editMessageReplyMarkup", params | {"reply_markup": {"inline_keyboard": done.keyboard}}))
-        calls += [_say(chat_id, *each) for each in done.follow_ups]
-        return Outgoing(tuple(calls), done.toast, done.redraw is not None)
+        calls += [say(chat_id, *each) for each in done.follow_ups]
+        return Outgoing(tuple(calls), done.toast, done.redraw is not None, done.asks)
 
     def _capture(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict, text: str) -> Call:
         """Save it, then render the reply: a failure to render keeps what was saved."""
@@ -148,14 +147,7 @@ class ChatHandlers:
             if conn.closed or not isinstance(result, capture.Captured):
                 raise
             raise _SavedNotShown from error
-        return _say(chat_id, said, keyboard)
-
-
-def _say(chat_id: int, text: str, keyboard: layout.Keyboard | None = None) -> Call:
-    params = {"chat_id": chat_id, "text": text}
-    if keyboard:
-        params["reply_markup"] = {"inline_keyboard": keyboard}
-    return Call("sendMessage", params)
+        return say(chat_id, said, keyboard)
 
 
 class Bot:
@@ -295,6 +287,10 @@ class Bot:
             self._answer(body["id"], outgoing.toast)
         for call in outgoing.calls:
             self._send(call)
+        if outgoing.asks:
+            chat_id = (body if kind == "message" else body["message"])["chat"]["id"]
+            for question in outgoing.asks:
+                self._ask(conn, user_id, chat_id, question)
         if outgoing.redraw:
             self._redraw(conn, user_id)
 
@@ -316,14 +312,37 @@ class Bot:
         else:
             self._answer(body["id"], layout.say("tap_failed"))
 
-    def _send(self, call: Call) -> None:
-        """A refusal that would come again is logged and dropped: what was saved stays saved."""
+    def _ask(self, conn: psycopg.Connection, user_id: uuid.UUID, chat_id: int, question: prompts.Question) -> None:
+        """Send a question and keep it under the id it was sent as, so that a reply to it is known."""
+        params = {"chat_id": chat_id, "text": question.text, "reply_markup": {"force_reply": True}}
+        sent = self._send(Call("sendMessage", params))
+        if sent is None:
+            return
+        with as_user(conn, user_id):
+            prompts.add_in(
+                conn,
+                user_id,
+                self.clock.now(),
+                str(sent["message_id"]),
+                question.kind,
+                item_id=question.item_id,
+                part_id=question.part_id,
+                sent_message_id=question.sent_message_id,
+                outbox_id=question.outbox_id,
+                seen=question.seen,
+            )
+
+    def _send(self, call: Call) -> dict | bool | None:
+        """What Telegram returned. A refusal that would come again is logged and dropped, and returns None: what was
+        saved stays saved.
+        """
         try:
-            self.api.call(call.method, call.params, timeout=self._settings.send_timeout_seconds)
+            return self.api.call(call.method, call.params, timeout=self._settings.send_timeout_seconds)
         except Refused as error:
             if error.code in (*BAD_TOKEN_CODES, _TOO_MANY):
                 raise
             log.warning("reply refused, method=%s code=%s", call.method, error.code)
+            return None
 
     def _answer(self, callback_id: str, toast: str | None) -> None:
         params = {"callback_query_id": callback_id}

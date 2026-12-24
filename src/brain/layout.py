@@ -29,7 +29,8 @@ _KEYS = {
     "drop": (), "keep": (), "skip": (), "swap": (), "snooze_all": (), "write_whatsapp": (), "write_telegram": (),
     "undo_named": ("title",), "not_close": (), "forgave": (), "returned": (), "kept": (), "swapped": (),
     "settled": ("title",), "released": ("title", "titles"), "above_balance": ("amount", "currency"),
-    "tap_failed": (), "undone": (), "saved": (), "done_group": ("title",), "more_group": ("title",), "late": ("time",),
+    "tap_failed": (), "undone": (), "edit": (), "other_date": (), "trip_return": (),
+    "pay_day": (), "saved": (), "done_group": ("title",), "more_group": ("title",), "late": ("time",),
     "late_many": ("time", "count"), "below": (), "state_done": (), "state_dropped": (), "state_snoozed": (),
     "state_skipped": (), "owed": ("dates",), "ask": (), "check_top": (), "check_bottom": (), "turn": ("title",),
     "already": (), "gone": (), "money_left": ("amount", "currency"), "paid": (), "forgiven": (), "keep_money": (),
@@ -82,7 +83,11 @@ def options(line: Line, facts: Facts, offered: Collection[str] = tuple(_SNOOZES)
     snoozes = [
         _snooze(name, line, facts, code) for name, code in _SNOOZES.items() if name in offered
     ]
-    others = [_button(say("drop"), callbacks.DROP, line.item_id)]
+    snoozes.append(_button(say("other_date"), callbacks.ASK_SNOOZE_DATE, line.item_id, facts.revision))
+    others = [
+        _button(say("edit"), callbacks.ASK_TITLE, line.item_id),
+        _button(say("drop"), callbacks.DROP, line.item_id),
+    ]
     if facts.repeats and not facts.bill:
         others.append(_button(say("skip"), callbacks.SKIP, line.item_id, facts.day))
     others.append(_button(say("back"), callbacks.BACK))
@@ -92,6 +97,7 @@ def options(line: Line, facts: Facts, offered: Collection[str] = tuple(_SNOOZES)
 def snooze_all_options(offered: Collection[str]) -> Keyboard:
     """What «Posponer todo» turns into."""
     row = [_button(say(name), callbacks.SNOOZE_ALL, code) for name, code in _SNOOZES.items() if name in offered]
+    row.append(_button(say("other_date"), callbacks.ASK_SNOOZE_ALL_DATE))
     return [row, [_button(say("back"), callbacks.BACK)]]
 
 
@@ -155,10 +161,11 @@ def _line_buttons(line: Line, facts: Facts, alone: bool) -> list[Button]:
     if line.kind == "ask":
         return [
             _button(say("keep"), callbacks.KEEP, item, facts.revision),
+            _button(say("other_date"), callbacks.ASK_NEW_DATE, item, facts.revision),
             _button(say("drop"), callbacks.DROP, item),
         ]
     done_text = say("done") if alone else say("done_group", title=short(line.title))
-    done = [] if facts.bill else [_button(done_text, callbacks.DONE, item, facts.count)]
+    done = [_button(done_text, callbacks.DONE, item, facts.count)]
     if line.kind == "turn":
         anchor = facts.turn_anchor
         swap = [_button(say("swap"), callbacks.SWAP_TURN, item, anchor.toordinal())] if anchor else []
@@ -184,8 +191,6 @@ def _check(
     keyboard = []
     for line in message.lines:
         of_item = facts[line.item_id]
-        if of_item.bill:
-            continue
         day = check_days.get(line.item_id, of_item.closing)
         if day is None:
             raise ValueError("a check line has no closing day")

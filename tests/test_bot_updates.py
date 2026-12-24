@@ -7,7 +7,7 @@ import httpx
 import psycopg
 import pytest
 
-from brain import bot
+from brain import bot, prompts
 from brain.bot_api import BotApi, Unreachable
 from brain.clock import FixedClock
 from conftest import connect
@@ -316,3 +316,40 @@ def test_the_logs_hold_no_message_text(fake, make, sender_id, caplog):
 
     assert SECRET not in caplog.text
     assert "400" in caplog.text
+
+
+def question_of(admin, user):
+    """A question about a new item of the user."""
+    item_id = uuid.uuid4()
+    admin.execute(
+        "INSERT INTO item (id, user_id, title, created_at, updated_at) VALUES (%s, %s, 'Pagar', %s, %s)",
+        [item_id, user, EVENING, EVENING],
+    )
+    return prompts.Question("title", "¿Título?", item_id=item_id, seen=4)
+
+
+def prompts_of(admin, user):
+    query = "SELECT provider_message_id, kind, item_id, seen FROM bot_prompt WHERE user_id = %s"
+    return admin.execute(query, [user]).fetchall()
+
+
+def test_a_question_is_sent_after_the_tap_is_answered_and_kept(fake, make, handlers, admin, user, sender_id):
+    question = question_of(admin, user)
+    handlers.outgoing = bot.Outgoing(toast="listo", asks=(question,))
+    fake.updates = [tap(1, sender_id)]
+
+    make().poll_once(0)
+
+    assert methods(fake) == ["answerCallbackQuery", "sendMessage"]
+    assert fake.calls[-1][1] == {"chat_id": sender_id, "text": "¿Título?", "reply_markup": {"force_reply": True}}
+    # The fake numbers every call, so the answer of the tap took 1.
+    assert prompts_of(admin, user) == [("2", "title", question.item_id, 4)]
+
+
+def test_a_refused_question_is_not_kept(fake, make, handlers, admin, user, sender_id):
+    handlers.outgoing = bot.Outgoing(asks=(question_of(admin, user),))
+    fake.replies = [updates(message(1, sender_id)), refusal(400)]
+
+    assert make().poll_once(0) == 2
+
+    assert prompts_of(admin, user) == []

@@ -123,10 +123,10 @@ def test_one_live_line():
     assert keyboard == [ONE_LIVE]
 
 
-def test_one_live_bill_has_no_done():
+def test_one_live_bill_has_its_done():
     _, keyboard = render(line(), facts=replace(FACTS, repeats=True, bill=True))
 
-    assert keyboard == [ONE_LIVE[1:]]
+    assert keyboard == [ONE_LIVE]
 
 
 def test_several_live_lines_have_titled_rows_and_snooze_all():
@@ -140,19 +140,25 @@ def test_several_live_lines_have_titled_rows_and_snooze_all():
     ]
 
 
-def test_a_bill_among_several_has_no_done():
+def test_a_bill_among_several_has_its_done():
     _, keyboard = render(line(), line(OTHER, "Luz"), facts=replace(FACTS, repeats=True, bill=True))
 
     assert keyboard == [
-        [button("⏰ Arreglar el foco", callbacks.MORE, ITEM)],
-        [button("⏰ Luz", callbacks.MORE, OTHER)],
+        [done("✓ Arreglar el foco"), button("⏰ Arreglar el foco", callbacks.MORE, ITEM)],
+        [button("✓ Luz", callbacks.DONE, OTHER, 2), button("⏰ Luz", callbacks.MORE, OTHER)],
     ]
 
 
 def test_an_ask():
     _, keyboard = render(line(kind="ask"), kind="ask")
 
-    assert keyboard == [[button("Mantener", callbacks.KEEP, ITEM, 5), button("Dejar", callbacks.DROP, ITEM)]]
+    assert keyboard == [
+        [
+            button("Mantener", callbacks.KEEP, ITEM, 5),
+            button("Otra fecha", callbacks.ASK_NEW_DATE, ITEM, 5),
+            button("Dejar", callbacks.DROP, ITEM),
+        ]
+    ]
 
 
 def test_a_turn():
@@ -245,10 +251,10 @@ def test_the_day_the_check_was_sent_with_wins(ticked, expected):
     assert keyboard == [[expected]]
 
 
-def test_a_bill_in_a_check_has_no_button():
-    _, keyboard = render(check_line(), kind="check", facts=replace(FACTS, bill=True, closing=1))
+def test_a_bill_in_a_check_has_its_tick():
+    _, keyboard = render(check_line(), kind="check", facts=replace(FACTS, bill=True, closing=739001))
 
-    assert keyboard == []
+    assert keyboard == [[button("☐ Escribir a mamá", callbacks.TICK, OUTBOX, ITEM, 7, 739001)]]
 
 
 def test_a_check_line_without_a_closing_day_raises():
@@ -270,8 +276,27 @@ def test_more_options(repeats, bill, skip):
             button("1 hora", callbacks.SNOOZE, ITEM, "h", 5),
             button("Más tarde", callbacks.SNOOZE, ITEM, "l", 5),
             button("Mañana", callbacks.SNOOZE, ITEM, "t", 5),
+            button("Otra fecha", callbacks.ASK_SNOOZE_DATE, ITEM, 5),
         ],
-        [button("Dejar", callbacks.DROP, ITEM), *skip_button, button("Volver", callbacks.BACK)],
+        [
+            button("Editar", callbacks.ASK_TITLE, ITEM),
+            button("Dejar", callbacks.DROP, ITEM),
+            *skip_button,
+            button("Volver", callbacks.BACK),
+        ],
+    ]
+
+
+def test_snooze_all_options():
+    keyboard = layout.snooze_all_options(("hour", "tomorrow"))
+
+    assert keyboard == [
+        [
+            button("1 hora", callbacks.SNOOZE_ALL, "h"),
+            button("Mañana", callbacks.SNOOZE_ALL, "t"),
+            button("Otra fecha", callbacks.ASK_SNOOZE_ALL_DATE),
+        ],
+        [button("Volver", callbacks.BACK)],
     ]
 
 

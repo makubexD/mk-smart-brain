@@ -512,6 +512,15 @@ def _later_today(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> 
     return None
 
 
+def date_snooze_until(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, day: date
+) -> datetime:
+    """The instant a snooze to `day` holds the item until."""
+    query = "SELECT urgent FROM item WHERE user_id = %s AND id = %s"
+    (urgent,) = conn.execute(query, [user_id, item_id]).fetchone()
+    return _snoozed_until(conn, user_id, item_id, at, "date", day, urgent)
+
+
 def _snoozed_until(
     conn: psycopg.Connection,
     user_id: uuid.UUID,

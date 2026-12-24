@@ -182,6 +182,14 @@ def _capture_part(conn, user_id):
     )
 
 
+def _bot_prompt(conn, user_id):
+    conn.execute(
+        "INSERT INTO bot_prompt (id, user_id, provider_message_id, kind, item_id, created_at)"
+        " VALUES (%s, %s, '2', 'title', %s, %s)",
+        [row_id(user_id, "bot_prompt"), user_id, row_id(user_id, "item"), AT],
+    )
+
+
 # In dependency order.
 SEEDS = {
     "app_user": _app_user,
@@ -207,6 +215,7 @@ SEEDS = {
     "sent_message": _sent_message,
     "outbox": _outbox,
     "capture_part": _capture_part,
+    "bot_prompt": _bot_prompt,
 }
 
 
