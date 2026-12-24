@@ -28,6 +28,8 @@ Every table has `id` and `user_id`, left out below. References between them are 
 | | `on_ignore` | `ask` (default), `never` (never give up) or `escalate` |
 | | `paused_until` | set by snooze; never moves a date |
 | | `snooze_count`, `last_response_at` | |
+| | `snooze_revision` | 0 at first; an undo or a second tap that saw an older one changes nothing |
+| | `created_at` | the undated pace counts from it |
 | | `repeat_every`, `repeat_unit` | `day`, `week`, `month`, `year`; empty means one-off |
 | | `repeat_up_to` | `done` repeats with slack («cada 2 o 3 días»): the second number; else empty |
 | | `repeat_from` | `date` or `done` |
@@ -114,14 +116,18 @@ done on Tuesday closes Tuesday, and a morning-check tick closes Monday and leave
 - Missed occurrences do not pile up, **except money** (F5): each unpaid month of a bill stays owed, a payment closes the
   oldest, and the message names them all. The `due` of each new month counts as a `due` for section 4.
 - Undo moves the date back to the occurrence that completion closed.
+- A clock time of a `date` repeat is the day's message on each occurrence, as many days from the repeat's date (`due`,
+  else `on`, else `start`) as it was given. It is the question on the day the question is due,
+  keeps to the user's turns, and unless the pace is hourly adds nothing to a day that already had a message since the last
+  response.
 - «Saltar esta vez» moves to the next occurrence with no completion. Drop ends the whole series.
 - An interval of months or years keeps the anchor's day, or the month's last day if shorter.
 - «Cada 2 o 3 días» is a `done` repeat of 2 days that sets `start` to `done_on` plus `repeat_every` and `due` to
   `done_on` plus `repeat_up_to` (F6): it reminds from day 2 and is overdue after day 3.
 - «Otra fecha» on a repeating item moves this occurrence only, not past the next one. The series changes only by editing
   the repeat.
-- Setting a repeat on an item with a live `principal` is refused (`spec-ledger.md`), checked under a lock on its `money`
-  row.
+- Setting a repeat on an item with a live `principal` is refused (`spec-ledger.md`), checked under the item's lock, not one on
+  its `money` row.
 
 **Turns.** Turns alternate between the user and the item's `with` person, `turn_days` each, from `turn_anchor`. The item
 reminds only in the user's turns, with one `turn` message at the first allowed instant of each (F7). Nothing more follows unless a pace or repeat is set
@@ -148,7 +154,8 @@ Many missed firings (sleep, an outage) become **one**, with `skipped` set. A cha
 time zone, a setting or the item recomputes `next_fire_at` for what it affects, in the same transaction.
 
 **Morning check.** At the end of sleep, if any item was reminded yesterday and is still open with no completion dated
-yesterday, one message lists them; a tick completes with `done_on` yesterday. Setting `morning_check`, default on. It is
+yesterday, one message lists them; an item whose reminder was answered since, by done or «Saltar esta vez», is left
+out. A tick completes with `done_on` yesterday. Setting `morning_check`, default on. It is
 not a response and adds no ignored day.
 
 **`ticker` grants** (F9):
@@ -158,10 +165,13 @@ not a response and adds no ignored day.
 | `follow_up` | read; update `next_fire_at` |
 | `follow_up_attempt`, `daily_check` | read and insert |
 | `item` | read `id`, `user_id`, `state`, `urgent` only |
-| `item_date`, `completion`, `money` | read |
+| `item_date` | read |
+| `completion` | read, without `note` or `request_key` |
+| `money` | read `id`, `user_id`, `item_id`, `direction` only |
 | outbox | insert, and read what was delivered |
 
-Every ticker query filters by `user_id`. It cannot read titles or names, or change an item. Message text is built by
+Every ticker query filters by `user_id`. These grants give it no title or name and no way to change an item. Older
+grants still let it read trip names, day change notes and channel ids; phase 9 narrows them. Message text is built by
 `delivery`, which reads each user's items as `app`, with `app.user_id` set.
 
 ## 8. Operations and settings

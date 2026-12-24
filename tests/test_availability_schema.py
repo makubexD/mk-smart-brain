@@ -143,8 +143,8 @@ def test_ticker_writes_nothing(seeded_database, table, query):
             ticker.execute(query.format(table))
 
 
-@pytest.mark.parametrize("table", ["item", "item_date"])
-def test_ticker_still_reads_no_items(seeded_database, table):
+@pytest.mark.parametrize("column", ["title", "note", "created_at", "*"])
+def test_ticker_reads_no_item_text(seeded_database, column):
     with connect(seeded_database, "ticker") as ticker:
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
-            ticker.execute(f"SELECT 1 FROM {table}")
+            ticker.execute(f"SELECT {column} FROM item")

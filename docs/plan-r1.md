@@ -35,7 +35,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 2 Items (done 2026-12-23) | `plan-r1-items.md` | `spec-items.md` | items B1-B6 (one-off), B8-B16, B18 |
 | 3 Ledger (done 2026-12-23) | `plan-r1-ledger.md` | `spec-ledger.md` | M1-M15, M17-M22 |
 | 4 Availability (done 2026-12-23) | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
-| 5 Follow-up | `plan-r1-follow-up.md` | `spec-follow-up.md` | N1-N21; items B6 (repeating), B7, B17; M16, M23 |
+| 5 Follow-up (done 2026-12-23) | `plan-r1-follow-up.md` | `spec-follow-up.md` | N1-N21; items B6 (repeating), B7, B17; M16, M23 |
 | 6 Delivery | `plan-r1-delivery.md` | `spec-delivery.md` | E1-E19, against a fake channel |
 | 7 Capture | `plan-r1-capture.md` | `spec-capture.md` | P1-P25 |
 | 8 Telegram | `plan-r1-telegram.md` | `spec-telegram.md` | G1-G16; accounts A10, A14 |
@@ -99,6 +99,14 @@ integration needs.
   from the one `HasBalance` showed. Ask the owner whether the tap should be refused when it changed.
 - Phase 9, from the phase 3 audit: set `log_parameter_max_length` and `log_parameter_max_length_on_error` to 0 for
   `app`, so that turning on statement logging does not log amounts.
+- Phase 7, from the phase 5 review: an item dated 9999-12-31, or due 0001-01-01, raises `OverflowError` from the
+  recompute. Refuse extreme days with the extreme instants.
+- Phase 8, from the phase 5 review: a tick on an old morning check must do nothing if the item's date moved since the
+  list was shown. Ask the owner: should an undated item remind as soon as its wait ends (now after a week), and should
+  an edit after an old question remind at once (it does)?
+- Phase 9, from the phase 5 audit: `ticker` can still read `trip.name`, `day_change.note` (0009) and
+  `user_identity.external_id` (0001): narrow those grants to columns. Give the ticker connection `connect_timeout`,
+  `statement_timeout` and `lock_timeout`. Mount only `ticker.toml` for it, apart from `config.toml`.
 
 ## Delivery
 

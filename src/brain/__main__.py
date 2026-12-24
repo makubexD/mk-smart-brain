@@ -1,13 +1,14 @@
 """`python -m brain <command>`."""
 
 import argparse
+import logging
 import sys
 
 import psycopg
 
-from brain import admin
+from brain import admin, holidays, ticker
 from brain.clock import SystemClock
-from brain.config import ConfigError
+from brain.config import ConfigError, load
 from brain.db.migrate import MigrationError
 from brain.db.roles import RoleError
 
@@ -25,7 +26,17 @@ def _parser():
     relink.add_argument("--telegram-id", required=True)
     disable = commands.add_parser("disable", help="stop answering a user")
     disable.add_argument("--user", required=True)
+    tick = commands.add_parser("ticker", help="queue the reminders that are due, until stopped")
+    tick.add_argument("--once", action="store_true", help="one pass, then exit")
     return parser
+
+
+def _run_ticker(once, clock):
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # Its warnings quote the server's messages, which may quote values.
+    logging.getLogger("psycopg").setLevel(logging.CRITICAL)
+    dsn = load(["ticker_dsn"], "ticker.toml")["ticker_dsn"]
+    return f"queued: {ticker.run(dsn, clock, holidays.load(), once)}"
 
 
 def _run(arguments, clock):
@@ -40,6 +51,8 @@ def _run(arguments, clock):
             return admin.relink(arguments.user, arguments.telegram_id, clock)
         case "disable":
             return admin.disable(arguments.user)
+        case "ticker":
+            return _run_ticker(arguments.once, clock)
 
 
 def main(argv=None):

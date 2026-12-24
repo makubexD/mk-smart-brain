@@ -128,6 +128,52 @@ def _item_availability(conn, user_id):
     )
 
 
+def _follow_up(conn, user_id):
+    conn.execute(
+        "INSERT INTO follow_up (id, user_id, item_id, created_at) VALUES (%s, %s, %s, %s)",
+        [row_id(user_id, "follow_up"), user_id, row_id(user_id, "item"), AT],
+    )
+
+
+def _follow_up_attempt(conn, user_id):
+    conn.execute(
+        "INSERT INTO follow_up_attempt (id, user_id, follow_up_id, scheduled_for, kind, fired_at)"
+        " VALUES (%s, %s, %s, %s, 'reminder', %s)",
+        [row_id(user_id, "follow_up_attempt"), user_id, row_id(user_id, "follow_up"), AT, AT],
+    )
+
+
+def _daily_check(conn, user_id):
+    conn.execute(
+        "INSERT INTO daily_check (id, user_id, day) VALUES (%s, %s, %s)",
+        [row_id(user_id, "daily_check"), user_id, date(2000, 1, 3)],
+    )
+
+
+def _sent_message(conn, user_id):
+    conn.execute(
+        "INSERT INTO sent_message (id, user_id, channel, provider_message_id, sent_at)"
+        " VALUES (%s, %s, 'telegram', '1', %s)",
+        [row_id(user_id, "sent_message"), user_id, AT],
+    )
+
+
+# Already sent, so it is nothing to send or to count in a test of its own.
+def _outbox(conn, user_id):
+    conn.execute(
+        "INSERT INTO outbox (id, user_id, attempt_id, item_id, kind, scheduled_for, status, message_id)"
+        " VALUES (%s, %s, %s, %s, 'reminder', %s, 'sent', %s)",
+        [
+            row_id(user_id, "outbox"),
+            user_id,
+            row_id(user_id, "follow_up_attempt"),
+            row_id(user_id, "item"),
+            AT,
+            row_id(user_id, "sent_message"),
+        ],
+    )
+
+
 # In dependency order.
 SEEDS = {
     "app_user": _app_user,
@@ -147,6 +193,11 @@ SEEDS = {
     "day_change": _day_change,
     "trip": _trip,
     "item_availability": _item_availability,
+    "follow_up": _follow_up,
+    "follow_up_attempt": _follow_up_attempt,
+    "daily_check": _daily_check,
+    "sent_message": _sent_message,
+    "outbox": _outbox,
 }
 
 

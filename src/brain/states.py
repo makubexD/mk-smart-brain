@@ -5,9 +5,12 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+import psycopg
+
+from brain import follow_up_store, occurrences
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound, refusals
@@ -18,6 +21,11 @@ from brain.lists import MAX_NAME, check_text, clean_optional
 class Done:
     completion_id: uuid.UUID
     new: bool  # False when the same request had already been made
+
+
+@dataclass(frozen=True)
+class Dropped:
+    released: tuple[uuid.UUID, ...]  # the items that waited for the dropped one
 
 
 def done(conn, user_id, item_id, request_key, at, done_on=None):
@@ -43,10 +51,14 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None):
     # An exact type: datetime is a subclass of date.
     if type(done_on) is not date or done_on > today:
         raise ValueError("the day it was done is a day, not after today")
+    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+    closing = None if occurrence is None else closing_of(conn, user_id, item_id, occurrence, done_on, today)
     new_id = uuid.uuid4()
-    query = "SELECT complete_item(%s, %s, %s, %s, %s, NULL)"
+    query = "SELECT complete_item(%s, %s, %s, %s, %s, %s)"
     with refusals(conn, user_id, item_id):
-        completion_id = conn.execute(query, [item_id, new_id, request_key, done_on, at]).fetchone()[0]
+        completion_id = conn.execute(query, [item_id, new_id, request_key, done_on, at, closing]).fetchone()[0]
+    if completion_id == new_id:
+        note_done(conn, user_id, at, item_id, occurrence, closing, done_on)
     return Done(completion_id, completion_id == new_id) if completion_id else None
 
 
@@ -56,11 +68,14 @@ def drop(conn, user_id, item_id, at):
 
 
 def drop_in(conn, user_id, item_id, at):
-    """Whether it changed: only an open item is dropped."""
+    """None if nothing changed: only an open item is dropped."""
     require_aware(at)
     require_user(conn, user_id)
+    follow_up_store.lock_waits(conn, user_id)
     _check_item(conn, user_id, item_id)
-    return conn.execute("SELECT drop_item(%s, %s)", [item_id, at]).fetchone()[0]
+    if not conn.execute("SELECT drop_item(%s, %s)", [item_id, at]).fetchone()[0]:
+        return None
+    return Dropped(follow_up_store.release_in(conn, user_id, at, item_id))
 
 
 def undo_done(conn, user_id, item_id, completion_id, at):
@@ -112,11 +127,104 @@ def _check_item(conn, user_id, item_id):
 
 def lock_item(conn, user_id, item_id):
     """Held to the end of the transaction, so it outlives the savepoint of a refused call."""
-    query = "SELECT 1 FROM item WHERE user_id = %s AND id = %s FOR UPDATE"
+    query = "SELECT 1 FROM item WHERE user_id = %s AND id = %s FOR NO KEY UPDATE"
     if not conn.execute(query, [user_id, item_id]).fetchone():
         raise NotFound
 
 
 def _reopen(conn, user_id, item_id, completion_id, at):
     with refusals(conn, user_id, item_id):
-        return conn.execute("SELECT reopen_item(%s, %s, %s)", [item_id, completion_id, at]).fetchone()[0]
+        changed = conn.execute("SELECT reopen_item(%s, %s, %s)", [item_id, completion_id, at]).fetchone()[0]
+    if changed:
+        occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+        if occurrence and completion_id:
+            move_after_undo(conn, user_id, item_id, occurrence, completion_id)
+        follow_up_store.recompute_in(conn, user_id, at, [item_id])
+    return changed
+
+
+def note_done(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    occurrence: occurrences.Occurrence | None,
+    closing: date | None,
+    done_on: date,
+) -> None:
+    """What follows a new completion: a repeating item goes on to its next date."""
+    if occurrence:
+        follow_up_store.lock_rows(conn, user_id, [item_id])
+        follow_up_store.clear_pause(conn, user_id, item_id)
+        _move_after_done(conn, user_id, item_id, occurrence, closing, done_on)
+    follow_up_store.complete_in(conn, user_id, at, item_id)
+
+
+def closing_of(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    occurrence: occurrences.Occurrence,
+    done_on: date,
+    today: date,
+) -> date:
+    """The occurrence that a done of `done_on` closes."""
+    if occurrence.repeat.repeat_from == "done":
+        return occurrence.day
+    money = conn.execute("SELECT 1 FROM money WHERE user_id = %s AND item_id = %s", [user_id, item_id]).fetchone()
+    closed = follow_up_store.closed_of(conn, user_id, item_id)
+    return occurrence.repeat.closed_by(occurrence.day, done_on, today, closed, bool(money))
+
+
+def _move_after_done(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    occurrence: occurrences.Occurrence,
+    closing: date,
+    done_on: date,
+) -> None:
+    repeat = occurrence.repeat
+    if repeat.repeat_from == "date":
+        following = repeat.next_date(closing, done_on, follow_up_store.closed_of(conn, user_id, item_id))
+        # Done never moves the date back.
+        occurrences.move_all(conn, user_id, item_id, occurrence, max(occurrence.day, following))
+        return
+    query = "SELECT 1 FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND done_on > %s"
+    if conn.execute(query, [user_id, item_id, done_on]).fetchone():
+        return
+    following = repeat.next_date(closing, done_on)
+    if repeat.up_to is None:
+        occurrences.move_all(conn, user_id, item_id, occurrence, following)
+    else:
+        due = repeat.due_after(done_on)
+        occurrences.move_slack(conn, user_id, item_id, occurrence.dates, occurrence.zone, following, due)
+
+
+def move_after_undo(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    occurrence: occurrences.Occurrence,
+    completion_id: uuid.UUID,
+) -> None:
+    query = "SELECT done_on, recorded_at, occurrence_on FROM completion WHERE user_id = %s AND id = %s"
+    done_on, recorded_at, closed_on = conn.execute(query, [user_id, completion_id]).fetchone()
+    repeat = occurrence.repeat
+    # A completion from before the item repeated closed no occurrence.
+    if closed_on is None:
+        return
+    if repeat.repeat_from == "date":
+        occurrences.move_all(conn, user_id, item_id, occurrence, min(occurrence.day, closed_on))
+        return
+    query = (
+        "SELECT 1 FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL"
+        " AND (done_on, recorded_at) > (%s, %s)"
+    )
+    if conn.execute(query, [user_id, item_id, done_on, recorded_at]).fetchone():
+        return
+    if repeat.up_to is None:
+        occurrences.move_all(conn, user_id, item_id, occurrence, closed_on)
+    else:
+        start = closed_on - occurrences.slack(repeat)
+        occurrences.move_slack(conn, user_id, item_id, occurrence.dates, occurrence.zone, start, closed_on)

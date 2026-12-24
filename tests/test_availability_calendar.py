@@ -3,13 +3,13 @@
 import logging
 import uuid
 from collections.abc import Iterator, Mapping
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
 
-from brain import accounts, availability, items, settings
+from brain import accounts, availability, calendar_store, items, settings
 from brain.db.session import as_user
 from brain.errors import NeedsConfirmation
 from brain.schedule import PRESET, Block, Calendar, DayChange, ItemRules, Trip
@@ -48,9 +48,7 @@ def local(day: date, hour: int, minute: int = 0, zone: ZoneInfo = LIMA) -> datet
     return datetime.combine(day, time(hour, minute), zone)
 
 
-def load(
-    conn: psycopg.Connection, user_id: uuid.UUID = USER_A, holidays: Mapping[date, str] = HOLIDAYS
-) -> Calendar:
+def load(conn: psycopg.Connection, user_id: uuid.UUID = USER_A, holidays: Mapping[date, str] = HOLIDAYS) -> Calendar:
     return availability.load_calendar(conn, user_id, AT, holidays)
 
 
@@ -66,7 +64,7 @@ def allowed(conn: psycopg.Connection, item_id: uuid.UUID, instant: datetime) -> 
 
 @pytest.mark.parametrize("role", ["app", "ticker"])
 def test_v19_each_user_loads_only_their_own(conn: psycopg.Connection, database: str, role: str) -> None:
-    accounts.set_timezone(conn, USER_B, "Europe/Madrid")
+    accounts.set_timezone(conn, USER_B, "Europe/Madrid", AT)
     sleep = Block("sleep", EVERY_DAY, time(23), time(7))
     availability.set_blocks(conn, USER_B, AT, "sleep", [sleep])
     availability.set_blocks(conn, USER_B, AT, "lunch", [])
@@ -103,7 +101,7 @@ def test_v10_edited_sleep(conn: psycopg.Connection) -> None:
 
 
 def test_v11_the_same_hours_in_a_new_zone(conn: psycopg.Connection) -> None:
-    accounts.set_timezone(conn, USER_A, "Europe/Madrid")
+    accounts.set_timezone(conn, USER_A, "Europe/Madrid", AT)
 
     calendar = load(conn)
 
@@ -171,12 +169,28 @@ def test_v15_a_missing_year_is_logged(
 ) -> None:
     # The years are those of the user's day: in UTC it is already 2026.
     holidays = {date(year, 1, 1): "Invented" for year in years}
+    calendar_store.forget_missing_years()
 
-    with caplog.at_level(logging.WARNING, logger="brain.availability"):
+    with caplog.at_level(logging.WARNING, logger="brain.calendar_store"):
         load(conn, holidays=holidays)
+        load(conn, holidays=holidays)  # once per process
 
     assert [record.args for record in caplog.records] == [(year,) for year in missing]
     assert all(record.levelno == logging.WARNING for record in caplog.records)
+
+
+def test_what_ended_before_yesterday_is_not_loaded(conn: psycopg.Connection) -> None:
+    # The user's today is 31 December 2025.
+    today = date(2025, 12, 31)
+    yesterday, before = today - timedelta(days=1), today - timedelta(days=2)
+    for day in (before, yesterday):
+        availability.add_day(conn, USER_A, AT, "off", day)
+        availability.add_trip(conn, USER_A, AT, day, day)
+
+    calendar = load(conn)
+
+    assert [change.first_day for change in calendar.day_changes] == [yesterday]
+    assert [trip.first_day for trip in calendar.trips] == [yesterday]
 
 
 # A working Wednesday at work, at lunch, in the evening and in sleep, then a Saturday.

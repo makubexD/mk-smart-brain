@@ -53,9 +53,10 @@ def record(conn, entry_type="principal", amount="500", item_id=OTHER, key=None, 
         "occurred_on": DAY,
         "request_key": key or str(uuid.uuid4()),
         "at": LATER,
+        "occurrence_on": None,
         **override,
     }
-    query = "SELECT record_entry(%s, %s, %s, %s, %s::numeric, %s, %s, %s, %s)"
+    query = "SELECT record_entry(%s, %s, %s, %s, %s::numeric, %s, %s, %s, %s, %s)"
     return conn.execute(query, list(values.values())).fetchone()[0]
 
 

@@ -23,7 +23,7 @@ BEFORE = AT - timedelta(hours=1)
 @pytest.fixture
 def conn(seeded_database):
     with connect(seeded_database, "app") as conn:
-        accounts.set_timezone(conn, USER_A, "America/Lima")
+        accounts.set_timezone(conn, USER_A, "America/Lima", AT)
         yield conn
 
 

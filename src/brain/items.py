@@ -11,6 +11,7 @@ from datetime import date, datetime
 
 import psycopg
 
+from brain import follow_up_store, occurrences
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound, refusals
@@ -112,6 +113,8 @@ def create_in(
                 _insert_date(conn, user_id, item_id, *row)
             for person_id, role in people:
                 _insert_person(conn, user_id, item_id, person_id, role)
+            follow_up_store.create_in(conn, user_id, at, item_id)
+            follow_up_store.recompute_in(conn, user_id, at, [item_id])
     except psycopg.errors.ForeignKeyViolation:
         raise NotFound from None
     return Created(item_id, True)
@@ -143,10 +146,21 @@ def set_date_in(conn, user_id, item_id, at, role, value):
     role = _date_role(role)
     columns = None if value is None else _date_columns(value)
     with changing(conn, user_id, at, item_id):
+        _check_not_repeating(conn, user_id, item_id, role, columns)
         query = "DELETE FROM item_date WHERE user_id = %s AND item_id = %s AND role = %s"
         conn.execute(query, [user_id, item_id, role])
         if columns:
             _insert_date(conn, user_id, item_id, role, *columns)
+
+
+def _check_not_repeating(conn, user_id, item_id, role, columns):
+    """The date that repeats is moved by done and by `follow_up`, and no other date takes its place."""
+    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+    if not occurrence:
+        return
+    ranks_above = occurrences.ROLES.index(role) < occurrences.ROLES.index(occurrence.role)
+    if role == occurrence.role or (columns and ranks_above):
+        raise ValueError("the date of a repeating item changes with its repeat")
 
 
 def add_person(conn, user_id, item_id, at, person_id, role):
@@ -209,7 +223,8 @@ def changing(conn, user_id, at, *item_ids):
     """Every change to an existing item goes through here, in a savepoint of its own.
 
     Updating the items first locks them, so two changes to one item take turns, and finds out
-    whether they are the user's before anything else is touched.
+    whether they are the user's before anything else is touched. A change is a response to the item's
+    reminders, and moves the next one.
     """
     require_aware(at)
     require_user(conn, user_id)
@@ -221,6 +236,7 @@ def changing(conn, user_id, at, *item_ids):
                 if not conn.execute(query, [at, user_id, item_id]).rowcount:
                     raise NotFound
             yield
+            follow_up_store.respond_in(conn, user_id, at, set(item_ids))
     except psycopg.errors.ForeignKeyViolation:
         raise NotFound from None
 

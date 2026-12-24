@@ -7,12 +7,13 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 
 import re
 import uuid
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from brain import settings, states
+from brain import follow_up_store, occurrences, settings, states
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import HasBalance, NotFound, refusals
@@ -52,6 +53,7 @@ class Entry:
 class Dropped:
     state: str  # "dropped", or "done" when forgiving the balance closed the item
     completion_id: uuid.UUID | None  # for the undo notice of a "done"
+    released: tuple[uuid.UUID, ...] = ()  # the items that waited for a dropped one
 
 
 @dataclass(frozen=True)
@@ -142,10 +144,18 @@ def record_in(conn, user_id, item_id, at, entry_type, amount, request_key, curre
     # An exact type: datetime is a subclass of date.
     if type(occurred_on) is not date or occurred_on > today:
         raise ValueError("the day it happened is a day, not after today")
-    with changing(conn, user_id, at, item_id):
+    with _responding(conn, user_id, at, item_id, request_key):
         record_currency = _record_currency(conn, user_id, item_id)
         currency = currency or record_currency
-        return _record(conn, user_id, item_id, at, entry_type, amount, request_key, currency, occurred_on)
+        occurrence = closing = None
+        if entry_type == "occurrence_payment":
+            occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+        if occurrence:
+            closing = states.closing_of(conn, user_id, item_id, occurrence, occurred_on, today)
+        recorded = _record(conn, user_id, item_id, at, entry_type, amount, request_key, currency, occurred_on, closing)
+        if occurrence and recorded.new:
+            states.note_done(conn, user_id, at, item_id, occurrence, closing, occurred_on)
+        return recorded
 
 
 def reverse(conn, user_id, entry_id, at, request_key):
@@ -161,8 +171,17 @@ def reverse_in(conn, user_id, entry_id, at, request_key):
     row = conn.execute(query, [user_id, entry_id]).fetchone()
     if not row:
         raise NotFound
-    with changing(conn, user_id, at, row[0]):
+    with _responding(conn, user_id, at, row[0], request_key):
         return _reverse(conn, user_id, row[0], entry_id, at, request_key, _today(conn, user_id, at))
+
+
+@contextmanager
+def _responding(conn, user_id, at, item_id, request_key):
+    """`items.changing` for a new entry. A repeated request is no new response to the item's reminders."""
+    with conn.transaction():
+        states.lock_item(conn, user_id, item_id)
+        with nullcontext() if _entry_by_key(conn, user_id, request_key) else changing(conn, user_id, at, item_id):
+            yield
 
 
 def done(conn, user_id, item_id, request_key, at, done_on=None, rest=None):
@@ -208,6 +227,7 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None):
         else:
             recorded = _record(conn, user_id, item_id, at, _REST[rest], left, key, currency, done_on)
             if recorded.completion_id:
+                follow_up_store.complete_in(conn, user_id, at, item_id)
                 return states.Done(recorded.completion_id, True)
         return states.done_in(conn, user_id, item_id, request_key, at, done_on)
 
@@ -223,6 +243,7 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None):
     _check_key(request_key)
     require_user(conn, user_id)
     with conn.transaction():
+        follow_up_store.lock_waits(conn, user_id)
         states.lock_item(conn, user_id, item_id)
         key = f"rest:{request_key}"
         entry = _entry_by_key(conn, user_id, key)
@@ -251,9 +272,10 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None):
             today = _today(conn, user_id, at)
             recorded = _record(conn, user_id, item_id, at, "write_off", left, key, currency, today)
             if recorded.completion_id:
+                follow_up_store.respond_in(conn, user_id, at, [item_id])
                 return Dropped("done", recorded.completion_id)
-        states.drop_in(conn, user_id, item_id, at)
-        return Dropped("dropped", None)
+        dropped = states.drop_in(conn, user_id, item_id, at)
+        return Dropped("dropped", None, dropped.released)
 
 
 def undo_done(conn, user_id, item_id, completion_id, at):
@@ -277,6 +299,7 @@ def undo_done_in(conn, user_id, item_id, completion_id, at):
             if entry and not entry[3]:
                 # Reversing it reopens the item.
                 _reverse(conn, user_id, item_id, entry[0], at, f"undo:{completion_id}", _today(conn, user_id, at))
+                follow_up_store.respond_in(conn, user_id, at, [item_id])
                 return True
         if not states.undo_done_in(conn, user_id, item_id, completion_id, at):
             return False
@@ -362,10 +385,12 @@ def totals(conn, user_id, person_id=None, project_id=None):
 
 
 def totals_in(conn, user_id, person_id=None, project_id=None):
-    """The open money items by direction and currency. A person is the counterparty."""
+    """The open money items by direction and currency, repeating ones left out. A person is the counterparty."""
     require_user(conn, user_id)
     sums, missing = {}, []
-    for item_id, direction, currency, outstanding, unknown in _open_money(conn, user_id, person_id, project_id):
+    # A repeating bill has no balance: each payment closes one month of it.
+    found = _open_money(conn, user_id, person_id, project_id, repeating=False)
+    for item_id, direction, currency, outstanding, unknown in found:
         if unknown:
             missing.append(item_id)
         else:
@@ -394,7 +419,7 @@ def open_with_in(conn, user_id, person_id, direction, currency=None):
     ]
 
 
-def _open_money(conn, user_id, person_id=None, project_id=None):
+def _open_money(conn, user_id, person_id=None, project_id=None, repeating=True):
     """(item, direction, currency, outstanding, missing) of the open money items, the oldest first."""
     where, params = ["b.user_id = %(user)s", "i.state = 'open'"], {"user": user_id}
     if person_id is not None:
@@ -406,6 +431,11 @@ def _open_money(conn, user_id, person_id=None, project_id=None):
     if project_id is not None:
         where.append("i.project_id = %(project)s")
         params["project"] = project_id
+    if not repeating:
+        where.append(
+            "NOT EXISTS (SELECT FROM follow_up AS f WHERE f.user_id = i.user_id AND f.item_id = i.id"
+            " AND f.repeat_every IS NOT NULL)"
+        )
     query = (
         "SELECT b.item_id, b.direction, b.currency, b.outstanding, b.missing"
         " FROM item_balance AS b JOIN item AS i ON i.user_id = b.user_id AND i.id = b.item_id"
@@ -414,13 +444,13 @@ def _open_money(conn, user_id, person_id=None, project_id=None):
     return conn.execute(query, params).fetchall()
 
 
-def _record(conn, user_id, item_id, at, entry_type, amount, key, currency, occurred_on):
-    """Inside `changing`, with every value checked."""
+def _record(conn, user_id, item_id, at, entry_type, amount, key, currency, occurred_on, occurrence_on=None):
+    """Inside `changing`, with every value checked. `occurrence_on` is the date an `occurrence_payment` closes."""
     state = _state(conn, user_id, item_id)
     new_id = uuid.uuid4()
     with refusals(conn, user_id, item_id):
-        query = "SELECT record_entry(%s, %s, %s, %s, %s::numeric, %s, %s, %s, %s)"
-        params = [item_id, new_id, uuid.uuid4(), entry_type, amount, currency, occurred_on, key, at]
+        query = "SELECT record_entry(%s, %s, %s, %s, %s::numeric, %s, %s, %s, %s, %s)"
+        params = [item_id, new_id, uuid.uuid4(), entry_type, amount, currency, occurred_on, key, at, occurrence_on]
         entry_id = conn.execute(query, params).fetchone()[0]
     query = "SELECT id FROM completion WHERE user_id = %s AND item_id = %s AND request_key = %s"
     completion = conn.execute(query, [user_id, item_id, "ledger:" + key]).fetchone()
@@ -431,10 +461,20 @@ def _record(conn, user_id, item_id, at, entry_type, amount, key, currency, occur
 def _reverse(conn, user_id, item_id, entry_id, at, key, occurred_on):
     """Inside `changing`."""
     state = _state(conn, user_id, item_id)
+    # A live completion of a payment, which the reversal is about to undo. None after it was reversed.
+    query = (
+        "SELECT c.id FROM completion AS c JOIN ledger_entry AS e"
+        " ON e.user_id = c.user_id AND e.item_id = c.item_id AND c.request_key = 'ledger:' || e.request_key"
+        " WHERE e.user_id = %s AND e.id = %s AND e.entry_type = 'occurrence_payment' AND c.undone_at IS NULL"
+    )
+    payment = conn.execute(query, [user_id, entry_id]).fetchone()
     new_id = uuid.uuid4()
     with refusals(conn, user_id, item_id):
         query = "SELECT reverse_entry(%s, %s, %s, %s, %s)"
         reversal_id = conn.execute(query, [entry_id, new_id, key, occurred_on, at]).fetchone()[0]
+    occurrence = occurrences.occurrence_of(conn, user_id, item_id) if payment else None
+    if occurrence:
+        states.move_after_undo(conn, user_id, item_id, occurrence, payment[0])
     reopened = state == "done" and _state(conn, user_id, item_id) == "open"
     return Recorded(reversal_id, reversal_id == new_id, None, reopened)
 
