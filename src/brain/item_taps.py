@@ -1,22 +1,31 @@
-"""The buttons of reminders: done, snooze and their undo. Each calls an operation of its module and holds no rule
-of its own.
-"""
+"""The buttons of reminders. Each calls an operation of its module and holds no rule of its own."""
 
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 import psycopg
 
 from brain import (
-    callbacks, follow_up, layout, ledger, line_facts, messages, outbox_store, replies, settings, states,
+    callbacks, follow_up, follow_up_store, layout, ledger, line_facts, messages, outbox_store, replies, settings, states,
 )  # fmt: skip
+from brain.calendar_store import zone_of
+from brain.channel import Message
 from brain.db.session import as_user
 from brain.errors import HasBalance, NotFound
 
 _REST = {callbacks.DONE_PAID: "paid", callbacks.DONE_FORGIVEN: "forgive"}
 _CHOICES = {callbacks.SNOOZE_HOUR: "hour", callbacks.SNOOZE_LATER: "later", callbacks.SNOOZE_TOMORROW: "tomorrow"}
+_DROPS = {callbacks.DROP: None, callbacks.DROP_KEEPING_BALANCE: "keep", callbacks.DROP_FORGIVING: "forgive"}
+# The buttons that only work on an open item.
+_NEED_OPEN = frozenset({*_DROPS, callbacks.MORE, callbacks.KEEP, callbacks.SKIP, callbacks.SWAP_TURN})
+
+
+def _to_day(text: str) -> date:
+    return date.fromordinal(callbacks.to_int(text))
+
+
 # What each part of a code is read with.
 _PARTS = {
     callbacks.DONE: (callbacks.to_id, callbacks.to_int),
@@ -28,10 +37,19 @@ _PARTS = {
     callbacks.UNDO_SNOOZE: (callbacks.to_id, callbacks.to_int),
     callbacks.SHOW_SNOOZE_ALL: (),
     callbacks.SNOOZE_ALL: (_CHOICES.__getitem__,),
+    callbacks.MORE: (callbacks.to_id,),
+    callbacks.BACK: (),
+    callbacks.DROP: (callbacks.to_id,),
+    callbacks.DROP_KEEPING_BALANCE: (callbacks.to_id,),
+    callbacks.DROP_FORGIVING: (callbacks.to_id,),
+    callbacks.UNDO_DROP: (callbacks.to_id,),
+    callbacks.KEEP: (callbacks.to_id, callbacks.to_int),
+    callbacks.SKIP: (callbacks.to_id, _to_day),
+    callbacks.SWAP_TURN: (callbacks.to_id, _to_day),
 }
 CODES = frozenset(_PARTS)
 # The buttons of the question about money left: a tap on one takes them all off their message.
-_MONEY_CODES = frozenset({*_REST, callbacks.KEEP_OPEN})
+_MONEY_CODES = frozenset({*_REST, callbacks.KEEP_OPEN, callbacks.DROP_KEEPING_BALANCE, callbacks.DROP_FORGIVING})
 
 
 @dataclass(frozen=True)
@@ -56,7 +74,7 @@ def tap(
     gone = Result(layout.say("gone"))
     try:
         values = [read(part) for read, part in zip(_PARTS[code], parts, strict=True)]
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, OverflowError):
         return gone
     match code:
         case callbacks.SHOW_SNOOZE_ALL:
@@ -67,10 +85,14 @@ def tap(
             return _snooze_all(conn, user_id, at, values[0], message_id)
         case callbacks.KEEP_OPEN:
             return Result(keyboard=[])
+        case callbacks.BACK:
+            return _back(conn, user_id, at, message_id)
 
     item_id = values[0]
 
     def act() -> Result:
+        if code in _NEED_OPEN and (refused := _not_open(conn, user_id, item_id)):
+            return refused
         match code:
             case callbacks.UNDO_DONE:
                 ledger.undo_done_in(conn, user_id, item_id, values[1], at)
@@ -79,29 +101,130 @@ def tap(
                 return _snooze(conn, user_id, item_id, at, values[1], values[2])
             case callbacks.UNDO_SNOOZE:
                 return _undo_snooze(conn, user_id, item_id, at, values[1])
+            case callbacks.MORE:
+                return _more(conn, user_id, item_id, at, message_id)
+            case callbacks.DROP | callbacks.DROP_KEEPING_BALANCE | callbacks.DROP_FORGIVING:
+                return _drop(conn, user_id, item_id, at, _DROPS[code])
+            case callbacks.UNDO_DROP:
+                return Result() if ledger.undo_drop_in(conn, user_id, item_id, at) else gone
+            case callbacks.KEEP:
+                return _keep(conn, user_id, item_id, at, values[1])
+            case callbacks.SKIP:
+                return Result() if follow_up.skip_once_in(conn, user_id, item_id, at, values[1]) else gone
+            case callbacks.SWAP_TURN:
+                if not follow_up.swap_turn_in(conn, user_id, item_id, at, values[1]):
+                    return gone
+                return Result(layout.say("swapped"))
             case _:
                 return _done(conn, user_id, item_id, values[1], at, _REST.get(code))
 
-    result = _on_item(conn, user_id, item_id, at, act)
+    # Who waits for whom is locked before the item, as a drop takes the two.
+    result = _on_item(conn, user_id, item_id, at, act, waits=code in _DROPS)
     if code in _MONEY_CODES:
         return Result(result.toast, result.redraw, result.follow_ups, [])
     return result
 
 
 def _on_item(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, act: Callable[[], Result]
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    act: Callable[[], Result],
+    waits: bool = False,
 ) -> Result:
-    """One transaction: `act` under the item's lock, then its message marked for editing."""
+    """One transaction: `act` under the item's lock, then its message marked for editing, unless the tap sets the
+    buttons itself.
+    """
     with as_user(conn, user_id):
+        if waits:
+            follow_up_store.lock_waits(conn, user_id)
         try:
             # Before anything is read of the item, and outside the savepoint of a refused call.
             states.lock_item(conn, user_id, item_id)
             result = act()
         except (ValueError, NotFound):
             result = Result(layout.say("gone"))
+        if result.keyboard is not None:
+            return result
         # Last, as `outbox` rows are locked last. It finds nothing for another user's item.
         outbox_store.mark_stale(conn, user_id, [item_id], at)
     return Result(result.toast, item_id, result.follow_ups)
+
+
+def _not_open(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Result | None:
+    state = _state(conn, user_id, item_id)
+    if state == "open":
+        return None
+    return Result(layout.say("already" if state == "done" else "gone"))
+
+
+def _state(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str:
+    return conn.execute("SELECT state FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone()[0]
+
+
+def _title(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str:
+    """Cut as a line's title is."""
+    query = "SELECT title FROM item WHERE user_id = %s AND id = %s"
+    (title,) = conn.execute(query, [user_id, item_id]).fetchone()
+    limit = settings.registry.value(conn, user_id, "line_max_chars")
+    return title if len(title) <= limit else title[: limit - 1] + "…"
+
+
+def _sent_message(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message_id: str
+) -> Message | None:
+    """The tapped message as it should read now, if it is one the sender sent."""
+    query = "SELECT id FROM sent_message WHERE user_id = %s AND channel = 'telegram' AND provider_message_id = %s"
+    sent = conn.execute(query, [user_id, message_id]).fetchone()
+    return messages.of_sent(conn, user_id, sent[0], at) if sent else None
+
+
+def _more(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, message_id: str
+) -> Result:
+    message = _sent_message(conn, user_id, at, message_id)
+    line = next((line for line in message.lines if line.item_id == item_id), None) if message else None
+    if not line:
+        return Result(layout.say("gone"))
+    facts, _ = line_facts.facts(conn, user_id, message)
+    offered = follow_up.snooze_choices_in(conn, user_id, at)
+    return Result(keyboard=layout.options(line, facts[item_id], offered))
+
+
+def _back(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message_id: str) -> Result:
+    with as_user(conn, user_id):
+        message = _sent_message(conn, user_id, at, message_id)
+        if not message or not message.lines:
+            return Result(layout.say("gone"))
+        facts, tick_counts = line_facts.facts(conn, user_id, message)
+        _, keyboard = layout.render(message, facts, tick_counts, zone_of(conn, user_id))
+    return Result(keyboard=keyboard)
+
+
+def _drop(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, balance: str | None
+) -> Result:
+    count = line_facts.done_count(conn, user_id, item_id)
+    try:
+        dropped = ledger.drop_in(conn, user_id, item_id, f"tg:drop:{item_id}:{count}", at, balance)
+    except HasBalance as error:
+        return Result(follow_ups=(_drop_question(conn, user_id, item_id, error),))
+    if not dropped.released:
+        return Result()
+    titles = ", ".join(_title(conn, user_id, each) for each in dropped.released)
+    said = layout.say("released", title=_title(conn, user_id, item_id), titles=titles)
+    return Result(follow_ups=((said, []),))
+
+
+def _keep(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, revision: int) -> Result:
+    query = "SELECT snooze_revision FROM follow_up WHERE user_id = %s AND item_id = %s"
+    row = conn.execute(query, [user_id, item_id]).fetchone()
+    # A snooze since the question was asked has answered it.
+    if not row or row[0] != revision:
+        return Result(layout.say("gone"))
+    follow_up.keep_in(conn, user_id, item_id, at)
+    return Result(layout.say("kept"), keyboard=[])
 
 
 def _done(
@@ -120,8 +243,7 @@ def _done(
     except HasBalance as error:
         return Result(follow_ups=(_money_question(conn, user_id, item_id, count, error),))
     if done is None:
-        state = conn.execute("SELECT state FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone()
-        return already if state[0] == "done" else Result(layout.say("gone"))
+        return already if _state(conn, user_id, item_id) == "done" else Result(layout.say("gone"))
     if not done.new:
         return already
     if not left:
@@ -172,14 +294,12 @@ def _snooze_all(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, choi
     with as_user(conn, user_id):
         if choice not in follow_up.snooze_choices_in(conn, user_id, at):
             return gone
-        query = "SELECT id FROM sent_message WHERE user_id = %s AND channel = 'telegram' AND provider_message_id = %s"
-        sent = conn.execute(query, [user_id, message_id]).fetchone()
-        if not sent:
+        message = _sent_message(conn, user_id, at, message_id)
+        if not message:
             return gone
-        lines = messages.of_sent(conn, user_id, sent[0], at).lines
     query = "SELECT snooze_revision FROM follow_up WHERE user_id = %s AND item_id = %s"
     done = []
-    for item_id in [line.item_id for line in lines if line.state == "live"]:
+    for item_id in [line.item_id for line in message.lines if line.state == "live"]:
 
         def act() -> Result:
             (revision,) = conn.execute(query, [user_id, item_id]).fetchone()
@@ -195,11 +315,7 @@ def _question(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, revision: int
 ) -> tuple[str, layout.Keyboard]:
     """Keep or drop, as the line of a question reads."""
-    query = "SELECT title FROM item WHERE user_id = %s AND id = %s"
-    (title,) = conn.execute(query, [user_id, item_id]).fetchone()
-    limit = settings.registry.value(conn, user_id, "line_max_chars")
-    if len(title) > limit:
-        title = title[: limit - 1] + "…"
+    title = _title(conn, user_id, item_id)
     buttons = [_button("keep", callbacks.KEEP, item_id, revision), _button("drop", callbacks.DROP, item_id)]
     return f"{title}\n{layout.say('ask')}", [buttons]
 
@@ -207,16 +323,34 @@ def _question(
 def _money_question(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, count: int, error: HasBalance
 ) -> tuple[str, layout.Keyboard]:
+    """What happens to the money of an item being done."""
     direction = ledger.balance_in(conn, user_id, item_id).direction
-    held = direction == "held"
-    buttons = [_button("returned" if held else "paid", callbacks.DONE_PAID, item_id, count)]
-    # Money held for someone is not forgiven.
-    if not held:
-        forgiven = "forgave" if direction == "owed" else "forgiven"
-        buttons.append(_button(forgiven, callbacks.DONE_FORGIVEN, item_id, count))
+    buttons = [_button("returned" if direction == "held" else "paid", callbacks.DONE_PAID, item_id, count)]
+    buttons += _forgive_button(direction, callbacks.DONE_FORGIVEN, item_id, count)
     buttons.append(_button("not_close", callbacks.KEEP_OPEN, item_id))
+    return _money_left(error), [buttons]
+
+
+def _drop_question(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, error: HasBalance
+) -> tuple[str, layout.Keyboard]:
+    """What happens to the money of an item being dropped."""
+    direction = ledger.balance_in(conn, user_id, item_id).direction
+    buttons = [_button("keep_money", callbacks.DROP_KEEPING_BALANCE, item_id)]
+    buttons += _forgive_button(direction, callbacks.DROP_FORGIVING, item_id)
+    return _money_left(error), [buttons]
+
+
+def _forgive_button(direction: str, code: str, *parts: uuid.UUID | int) -> list[layout.Button]:
+    # Money held for someone is not forgiven.
+    if direction == "held":
+        return []
+    return [_button("forgave" if direction == "owed" else "forgiven", code, *parts)]
+
+
+def _money_left(error: HasBalance) -> str:
     number, name = replies.money_words(error.left, error.currency)
-    return layout.say("money_left", amount=number, currency=name), [buttons]
+    return layout.say("money_left", amount=number, currency=name)
 
 
 def _button(name: str, code: str, *parts: uuid.UUID | int) -> layout.Button:

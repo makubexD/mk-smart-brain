@@ -74,7 +74,7 @@ class Handlers(Protocol):
 
 
 class ChatHandlers:
-    """What a message and a tap get back. Some buttons of reminders have no handler yet."""
+    """What a message and a tap get back. The morning check's buttons have no handler yet."""
 
     def __init__(self, clock: Clock) -> None:
         self._clock = clock
