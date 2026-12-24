@@ -99,6 +99,14 @@ integration needs.
   from the one `HasBalance` showed. Ask the owner whether the tap should be refused when it changed.
 - Phase 9, from the phase 3 audit: set `log_parameter_max_length` and `log_parameter_max_length_on_error` to 0 for
   `app`, so that turning on statement logging does not log amounts.
+- Phase 7, from the phase 5 review: an item dated 9999-12-31, or due 0001-01-01, raises `OverflowError` from the
+  recompute. Refuse extreme days with the extreme instants.
+- Phase 8, from the phase 5 review: a tick on an old morning check must do nothing if the item's date moved since the
+  list was shown. Ask the owner: should an undated item remind as soon as its wait ends (now after a week), and should
+  an edit after an old question remind at once (it does)?
+- Phase 9, from the phase 5 audit: `ticker` can still read `trip.name`, `day_change.note` (0009) and
+  `user_identity.external_id` (0001): narrow those grants to columns. Give the ticker connection `connect_timeout`,
+  `statement_timeout` and `lock_timeout`. Mount only `ticker.toml` for it, apart from `config.toml`.
 
 ## Delivery
 

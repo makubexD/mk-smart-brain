@@ -166,7 +166,8 @@ not a response and adds no ignored day.
 | `money` | read `id`, `user_id`, `item_id`, `direction` only |
 | outbox | insert, and read what was delivered |
 
-Every ticker query filters by `user_id`. It cannot read titles or names, or change an item. Message text is built by
+Every ticker query filters by `user_id`. These grants give it no title or name and no way to change an item. Older
+grants still let it read trip names, day change notes and channel ids; phase 9 narrows them. Message text is built by
 `delivery`, which reads each user's items as `app`, with `app.user_id` set.
 
 ## 8. Operations and settings

@@ -121,7 +121,11 @@ CREATE POLICY per_user ON outbox
 GRANT SELECT, INSERT, UPDATE ON follow_up, follow_up_attempt, daily_check, sent_message TO app;
 GRANT SELECT, UPDATE ON outbox TO app;
 
--- spec-follow-up.md section 7. `ticker` reads no title, note, name or amount. The update of one column is also what
+-- What `ticker` asks on every pass.
+CREATE INDEX follow_up_due ON follow_up (next_fire_at);
+CREATE INDEX outbox_delivered ON outbox (user_id, delivered_at);
+
+-- spec-follow-up.md section 7. These grants give `ticker` no title, note, name or amount. The update of one column is also what
 -- lets it lock a `follow_up` row.
 GRANT SELECT ON follow_up TO ticker;
 GRANT UPDATE (next_fire_at) ON follow_up TO ticker;

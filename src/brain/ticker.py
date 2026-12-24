@@ -62,7 +62,8 @@ def run(dsn: str, clock: Clock, holidays: Mapping[date, str], once: bool = False
 
 def _connect(dsn: str) -> psycopg.Connection:
     conn = connect(dsn)
-    if conn.execute("SELECT current_user").fetchone()[0] != ROLE:
+    # The session user too: a superuser that only set the role could reset it.
+    if conn.execute("SELECT current_user, session_user").fetchone() != (ROLE, ROLE):
         conn.close()
         raise ConfigError(f"ticker_dsn does not connect as {ROLE}")
     return conn

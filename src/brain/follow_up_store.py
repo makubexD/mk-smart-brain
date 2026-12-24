@@ -34,14 +34,30 @@ _PACING_KEYS = (
 )
 
 
-def _is_positive(value: object) -> bool:
-    return value > 0
+# The largest value of each setting: far beyond any use, and small enough for the date maths.
+_MAX_VALUES = {
+    "due_lead_days": 365,
+    "undated_every_days": 365,
+    "ask_after_days": 365,
+    "ask_again_days": 365,
+    "escalate_after_days": 365,
+    "escalate_every_hours": 168,
+    "snooze_short_minutes": 10080,
+    "snooze_limit": 100,
+}
+
+
+def _declare_count(key: str, default: int) -> None:
+    def is_in_range(value: object) -> bool:
+        return 0 < value <= _MAX_VALUES[key]
+
+    settings.registry.declare(settings.Setting(key, "int", default, "follow_up", is_in_range))
 
 
 for _key in _PACING_KEYS:
-    settings.registry.declare(settings.Setting(_key, "int", getattr(_DEFAULTS, _key), "follow_up", _is_positive))
+    _declare_count(_key, getattr(_DEFAULTS, _key))
 for _key, _default in (("snooze_short_minutes", 60), ("snooze_limit", 3)):
-    settings.registry.declare(settings.Setting(_key, "int", _default, "follow_up", _is_positive))
+    _declare_count(_key, _default)
 settings.registry.declare(settings.Setting("morning_check", "bool", True, "follow_up"))
 
 

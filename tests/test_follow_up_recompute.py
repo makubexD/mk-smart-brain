@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 
-from brain import availability, follow_up_store, items
+from brain import availability, follow_up_store, items, settings
 from brain.db.session import as_user
 from conftest import USER_A, USER_B, connect
 from seed import SEEDS
@@ -150,3 +150,8 @@ def test_an_item_with_no_row_is_left_alone(conn: psycopg.Connection, database: s
     items.edit(conn, USER_A, item_id, LATER, urgent=True)
 
     assert stored(database, item_id) == []
+
+
+def test_a_pacing_setting_has_an_upper_limit(conn: psycopg.Connection) -> None:
+    with pytest.raises(ValueError):
+        settings.registry.set_value(conn, USER_A, "due_lead_days", 1_000_000, NOW)

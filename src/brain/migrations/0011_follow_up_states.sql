@@ -29,6 +29,10 @@ BEGIN
     IF found_item.state <> 'open' THEN
         RETURN NULL;
     END IF;
+    -- Python reads it back, so it stays within what a date there can hold. A null passes.
+    IF closed_on NOT BETWEEN DATE '0001-01-01' AND DATE '9999-12-31' THEN
+        RAISE invalid_parameter_value USING MESSAGE = 'not a valid day';
+    END IF;
     repeating := EXISTS (
         SELECT FROM public.follow_up AS f
         WHERE f.user_id = found_item.user_id AND f.item_id = found_item.id AND f.repeat_every IS NOT NULL
@@ -96,6 +100,8 @@ BEGIN
     IF record_entry.at NOT BETWEEN TIMESTAMPTZ '0001-01-02 00:00Z' AND TIMESTAMPTZ '9999-12-30 00:00Z'
         -- A day ahead of UTC is today in zones east of it.
         OR record_entry.occurred_on NOT BETWEEN DATE '0001-01-01' AND (record_entry.at AT TIME ZONE 'UTC')::date + 1
+        -- A null passes.
+        OR record_entry.occurrence_on NOT BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'
     THEN
         RAISE invalid_parameter_value USING MESSAGE = 'not a valid day or instant';
     END IF;

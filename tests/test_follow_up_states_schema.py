@@ -7,8 +7,9 @@ from datetime import UTC, date, datetime
 import psycopg
 import pytest
 
+from brain.db.session import as_user
 from conftest import USER_A, connect
-from seed import AT, row_id
+from seed import AT, SEEDS, row_id
 
 # OTHER has no money, date or follow-up until a test gives it them.
 OTHER = row_id(USER_A, "other item")
@@ -230,3 +231,16 @@ def test_an_item_that_repeats_from_done_takes_no_money(app, direction):
     repeats(app, "done")
 
     refused("LG014", money, app, direction)
+
+
+def test_an_occurrence_that_python_cannot_read_is_refused(fresh_database: str) -> None:
+    with psycopg.connect(fresh_database) as admin:
+        SEEDS["app_user"](admin, USER_A)
+        SEEDS["category"](admin, USER_A)
+        SEEDS["item"](admin, USER_A)
+        item_id = admin.execute("SELECT id FROM item").fetchone()[0]
+
+    query = "SELECT complete_item(%s, %s, 'k', date '2026-01-01', now(), date 'infinity')"
+    with connect(fresh_database, "app") as conn, pytest.raises(psycopg.errors.InvalidParameterValue):
+        with as_user(conn, USER_A):
+            conn.execute(query, [item_id, uuid.uuid4()])
