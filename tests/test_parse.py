@@ -226,3 +226,34 @@ def test_no_time_when_its_day_or_repeat_was_refused(message):
 )
 def test_a_time_with_no_refused_day_is_read(message, when):
     assert [shown(part) for part in reading(message).parts if part.kind == "date"] == [when]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "reunión el lunes 15/03 a las 8 pm",
+        "reunión el viernes 15-03 a las 8 pm",
+        "reunión 15/3/2027 a las 8 pm",
+        "reunión 15-03-2027 a las 8 pm",
+        "cada día 1 de cada mes a las 9 am pagar",
+        "cada día 1 a las 9 am pagar",
+    ],
+)
+def test_no_time_when_a_day_written_another_way_was_refused(message):
+    found = reading(message)
+
+    assert not [part for part in found.parts if part.kind in ("date", "repeat")]
+    assert found.title == message
+
+
+@pytest.mark.parametrize("message", ["tomar el 45 a las 8 pm", "ver el 2-45 a las 8 pm"])
+def test_a_number_that_is_no_day_leaves_the_time(message):
+    assert [shown(part) for part in reading(message).parts if part.kind == "date"] == ["on 12-22T20:00"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["tomar cada día 1 pastilla a las 8 pm", "todos los días 1 pastilla a las 8 pm"],
+)
+def test_one_thing_a_day_is_a_daily_repeat(message):
+    assert {shown(part) for part in reading(message).parts} >= {"repeat date 1 day", "on 12-22T20:00"}

@@ -12,7 +12,9 @@ from brain import words
 _YEARS = range(2000, 2101)
 _MOST_UNITS = 1000
 # A day number, not the start of a longer number, a decimal, a clock time, «15/03» or a percentage.
-_DAY_NUMBER = r"\d{1,2}(?![.,:/-]?\d)(?! ?%)"
+_DAY_OF_MONTH = r"(?:3[01]|[12]\d|0?[1-9])"
+_DAY_NUMBER = _DAY_OF_MONTH + r"(?![.,:/-]?\d)(?! ?%)"
+_MONTH_NUMBER = r"(?:1[0-2]|0?[1-9])"
 # «1°» is no day of the month unless the month follows.
 _DAY = _DAY_NUMBER + r"(?![°º])"
 # shortcut: only plurals in -as and -os make «a las 3 hermanas» a count; «a las 3 mujeres» is still a time.
@@ -186,16 +188,19 @@ def _rules(spanish, today):
             rf"{article} (?:{words.any_of(weekdays)} )?(?P<day>{_DAY})",
             lambda match: _single(_next_day_of_month(int(match["day"]), today)),
         ),
+        # Days written in figures are not read. Before the weekday rule, which would take «el lunes 15/03».
+        # shortcut: «cuota 3/12» and «el 2-1» can't be told from a date by their digits, and «15/3» with no
+        # article or year is left as words, so that «24/7» stays.
+        (
+            rf"(?:{article} (?:{any_weekday} )?{_DAY_OF_MONTH}[/-]{_MONTH_NUMBER}(?:[/-]\d{{2,4}})?"
+            rf"|\d{{1,2}}/(?:0[1-9]|1[0-2])(?:/\d{{2,4}})?"
+            rf"|{_DAY_OF_MONTH}[/-]{_MONTH_NUMBER}[/-]\d{{4}})(?![/-]?\d)",
+            lambda match: None,
+        ),
         (f"{article} {weekday}", next_weekday),
         (
             f"{words.any_of(date_words['month_leads'])} {month}{year}",
             lambda match: _part_of_month(1, 31, months[match["month"]], match["year"], today),
-        ),
-        # «el 15/03» and «15/03» are days not read; «1/2» and «24/7» are not days.
-        (
-            rf"(?:{article} (?:{any_weekday} )?\d{{1,2}}[/-]\d{{1,2}}|\d{{1,2}}/(?:0[1-9]|1[0-2]))"
-            r"(?:[/-]\d{2,4})?(?![/-]?\d)",
-            lambda match: None,
         ),
     ]
     return rules

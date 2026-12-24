@@ -94,6 +94,8 @@ every = ["cada"]
 all = ["todos los", "todas las"]
 weekly = ["los"]
 daily = ["a diario"]
+# After «cada día 1», these make the 1 a day of the month and no count of things.
+before_a_day = ["de", "a", "al"]
 at_least = ["al menos"]
 # «cada 2 o 3 días».
 or = ["o"]
