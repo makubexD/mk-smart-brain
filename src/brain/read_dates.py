@@ -1,9 +1,10 @@
-"""The days and ranges a message names (spec section 3). The words are in rules/es.toml."""
+"""The days, ranges and clock times a message names (spec section 3). The words are in rules/es.toml."""
 
 import re
+import unicodedata
 from calendar import monthrange
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from brain import words
 
@@ -21,10 +22,27 @@ _ROLE_REACH = 60
 
 @dataclass(frozen=True)
 class Day:
-    """A day, or a range of days, and where its words are in the text."""
+    """A day, or a range of days, and where its words are in the text.
+
+    With a clock time, `at` is the instant, `time` where its words are, and `other` the instant for the
+    other half of the day, when none was said.
+    """
 
     first: date
     last: date
+    start: int
+    end: int
+    at: datetime | None = None
+    other: datetime | None = None
+    time: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True)
+class _Time:
+    """The hours a clock time may mean, two when no period word says which, and where its words are."""
+
+    hours: tuple[int, ...]
+    minute: int
     start: int
     end: int
 
@@ -182,12 +200,92 @@ def days(text, today):
     return sorted(found, key=lambda day: day.start)
 
 
-def dates(text, today):
-    """{role: Day} of the dates read: `due`, `start`, `on`. A span includes the role words."""
-    date_words = words.load()["date"]
-    units = _folded(words.load()["date"]["units"])
-    numbers = _folded(words.load()["numbers"])
+def _hours(hour, period):
+    """The hours of a 24-hour day the number may mean, or nothing."""
+    if period is None:
+        if hour > 23:
+            return ()
+        return (hour % 12, hour % 12 + 12) if 1 <= hour <= 12 else (hour,)
+    if not 1 <= hour <= (12 if period == "morning" else 23):
+        return ()
+    if period == "morning":
+        return (hour % 12,)
+    if hour > 12:
+        return (hour,)
+    if period == "night":
+        # «12 de la noche» is midnight, and «1 de la noche» the small hours.
+        return (hour % 12,) if hour < 6 or hour == 12 else (hour + 12,)
+    return (hour % 12 + 12,)
+
+
+def _times(folded, spanish, role_before):
+    """The clock times in the text, in its order."""
+    clock = spanish["clock"]
+    periods = {words.fold(word): period for period, group in clock["periods"].items() for word in group}
+    past = _folded(clock["past"])
+    currencies = [word for group in spanish["currencies"].values() for word in group]
+    said = (
+        r"(?<![\w.,:/$])(?:(?P<at>(?:a )?(?:las|la)) )?(?P<hour>\d{1,2})"
+        rf"(?::(?P<minute>\d{{2}})| y (?P<past>{_any(past)}))?"
+        rf"(?: ?(?P<period>{_any(periods)}))?(?!\w)"
+    )
+    # What may follow a number and make it not a time, or one only partly understood.
+    spoils = re.compile(
+        rf"[.,:h-]\d| {_any(clock['unread'])} (?:\d|(?:{_any(spanish['numbers'])}|{_any(clock['vague'])})(?!\w))"
+        rf"| ?{_any(currencies)}(?!\w)"
+    )
+
+    found = []
+    for match in re.finditer(said, folded):
+        at, period = match["at"], match["period"]
+        if not (at and at.startswith("a ")):
+            # Without «a las», «en la mañana» is too loose, and «las 3» needs a role word: «antes de las 3».
+            if period:
+                if period.startswith(("en ", "por ")) and not at:
+                    continue
+            elif not (at and role_before(match.start())[0]):
+                continue
+        if spoils.match(folded, match.end()):
+            continue
+        minute = past[match["past"]] if match["past"] else int(match["minute"] or 0)
+        hours = _hours(int(match["hour"]), periods.get(period))
+        if hours and minute < 60:
+            found.append(_Time(hours, minute, *match.span()))
+    for match in re.finditer(rf"(?<!\w){_any(clock['noon'])}(?!\w)", folded):
+        found.append(_Time((12,), 0, *match.span()))
+    return sorted(found, key=lambda time: time.start)
+
+
+def _instants(time, day, now, zone, asleep):
+    """(at, other) of a clock time, on `day` or the next such time. None when that day's time is past."""
+    today = now.astimezone(zone).date()
+    on = [day] if day else [today, today + timedelta(days=1)]
+    ahead = sorted(
+        instant
+        for each in on
+        for hour in time.hours
+        if (instant := datetime(each.year, each.month, each.day, hour, time.minute, tzinfo=zone)) > now
+    )
+    if not ahead:
+        return None
+    if len(time.hours) == 1:
+        return ahead[0], None
+    at = next((instant for instant in ahead if not asleep(instant)), ahead[0])
+    return at, next((instant for instant in ahead if instant.hour != at.hour), None)
+
+
+def dates(text, now, zone, asleep):
+    """{role: Day} of the dates read: `due`, `start`, `on`. A span includes the role words.
+
+    `now` is an instant, `zone` the user's, and `asleep(instant)` says whether they sleep then.
+    """
+    spanish = words.load()
+    date_words = spanish["date"]
+    units = _folded(date_words["units"])
+    numbers = _folded(spanish["numbers"])
+    text = unicodedata.normalize("NFC", text)
     folded = words.fold(text)
+    today = now.astimezone(zone).date()
 
     remind = rf"(?:{_any(date_words['remind'])}\s+)?"
     offset = (
@@ -195,29 +293,37 @@ def dates(text, today):
         rf"{_any(date_words['before'])}(?!\w)"
     )
     anchored_offset = re.compile(rf"(?P<words>{offset})\s+$")
-    roles_before = {
+    before = {
         role: re.compile(rf"(?<!\w){remind}{_any(date_words[role])}\s+$") for role in ("due", "start", "on")
     }
     remind_before = re.compile(rf"(?<!\w){_any(date_words['remind'])}\s+$")
 
+    def reach(start):
+        return max(0, start - _ROLE_REACH)
+
+    def role_before(start):
+        """(role, where its words start) of the words just before; no role words: (None, start)."""
+        for role, pattern in before.items():
+            if match := pattern.search(folded, reach(start), start):
+                return role, match.start()
+        match = remind_before.search(folded, reach(start), start)
+        return None, match.start() if match else start
+
+    times = _times(folded, spanish, role_before)
+    for time in times:
+        text = text[: time.start] + " " * (time.end - time.start) + text[time.end :]
+
     found, on_days, offsets = {}, [], []
     for day in days(text, today):
-        reach = max(0, day.start - _ROLE_REACH)
-        if match := anchored_offset.search(folded, reach, day.start):
+        if match := anchored_offset.search(folded, reach(day.start), day.start):
             offsets.append((match, match.end("words"), day))
             continue
-        for role, pattern in roles_before.items():
-            if match := pattern.search(folded, reach, day.start):
-                day = replace(day, start=match.start())
-                break
-        else:
-            role = "on"
-            if match := remind_before.search(folded, reach, day.start):
-                day = replace(day, start=match.start())
-        if role == "on":
-            on_days.append(day)
-        else:
+        role, start = role_before(day.start)
+        day = replace(day, start=start)
+        if role in ("due", "start"):
             found.setdefault(role, day)
+        else:
+            on_days.append(day)
 
     anchored = {match.start() for match, _, _ in offsets}
     offsets += [
@@ -236,4 +342,25 @@ def dates(text, today):
         if event and count <= _MOST_UNITS:
             start = event.first - timedelta(days=count * units[match["unit"]])
             found.setdefault("start", Day(start, start, match.start(), end))
+
+    for time in times:
+        role, start = role_before(time.start)
+        if role in (None, "on"):
+            # The day written nearest to the time, else the time is `on`.
+            role = min(
+                found,
+                key=lambda name: max(found[name].start - time.end, time.start - found[name].end, 0),
+                default="on",
+            )
+        elif role not in found and "on" in found:
+            found[role] = found.pop("on")
+        day = found.get(role)
+        if day and day.at:
+            continue
+        if not (instants := _instants(time, day and day.first, now, zone, asleep)):
+            continue
+        at, other = instants
+        span = (start, time.end)
+        day = day or Day(at.date(), at.date(), *span)
+        found[role] = replace(day, first=at.date(), last=at.date(), at=at, other=other, time=span)
     return found

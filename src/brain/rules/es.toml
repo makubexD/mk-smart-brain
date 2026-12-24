@@ -60,6 +60,24 @@ diciembre = 12
 "semana" = 7
 "semanas" = 7
 
+# Clock times (spec section 3).
+[clock]
+noon = ["al mediodía", "a mediodía"]
+# «a las 8 y media», minutes past the hour.
+past = { "media" = 30, "cuarto" = 15 }
+# After «a las 8», these leave the time not wholly understood, so none of it is read.
+unread = ["menos", "y", "o"]
+vague = ["pico", "tantos", "cuarto", "media"]
+
+[clock.periods]
+morning = ["am", "a.m.", "de la mañana", "por la mañana", "en la mañana"]
+afternoon = ["pm", "p.m.", "de la tarde", "por la tarde", "en la tarde"]
+night = ["de la noche", "por la noche", "en la noche"]
+
+[currencies]
+PEN = ["sol", "soles"]
+USD = ["dólar", "dólares"]
+
 [numbers]
 un = 1
 una = 1

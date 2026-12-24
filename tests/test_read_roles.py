@@ -1,14 +1,20 @@
-from datetime import date
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from brain.read_dates import dates
 
-TODAY = date(2026, 12, 22)
+LIMA = ZoneInfo("America/Lima")
+NOW = datetime(2026, 12, 22, 12, 0, tzinfo=LIMA)
+
+
+def read_all(text):
+    return dates(text, NOW, LIMA, lambda instant: False)
 
 
 def read(text):
-    return {role: str(day.first) for role, day in dates(text, TODAY).items()}
+    return {role: str(day.first) for role, day in read_all(text).items()}
 
 
 @pytest.mark.parametrize(
@@ -50,11 +56,11 @@ def test_roles(text, expected):
     ],
 )
 def test_the_spans_hold_the_role_words(text, left):
-    for day in sorted(dates(text, TODAY).values(), key=lambda day: day.start, reverse=True):
+    for day in sorted(read_all(text).values(), key=lambda day: day.start, reverse=True):
         text = text[: day.start] + text[day.end :]
 
     assert text == left
 
 
 def test_many_dates_are_read_in_time():
-    assert dates("antes del 7 " * 850, TODAY)
+    assert read_all("antes del 7 " * 850)
