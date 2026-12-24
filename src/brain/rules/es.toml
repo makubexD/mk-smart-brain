@@ -121,6 +121,30 @@ words = ["viajo"]
 PEN = ["sol", "soles"]
 USD = ["dólar", "dólares"]
 
+# Money (spec section 5). The names of the currencies are in [currencies].
+[money]
+owe = ["debo", "pagarle", "enviar", "mandar"]
+# `owe` only when the amount says its currency.
+owe_with_currency = ["pagar"]
+owed = ["me debe", "me deben"]
+held = ["guardé", "guardar"]
+# `held` when followed by «de» and a person.
+held_of = ["tengo"]
+advance = ["adelanté"]
+# Before «adelante», these make it another word: «más adelante».
+not_advance = ["más", "en"]
+# After these a bare number is an amount; after `held` too, when «de» and a person follow.
+bare = ["debo", "pagarle", "me debe", "me deben"]
+# Something else is owed, not money.
+no_money = ["me debe devolver", "me deben devolver"]
+# What may follow a bare amount, besides the end, punctuation or a person: the start of a date.
+before_date = [
+    "el", "antes", "hasta", "desde", "para", "vence", "hoy", "mañana", "pasado mañana",
+    "a más tardar", "a partir", "a fin", "a fines", "a finales", "a mediados", "a principios",
+]
+# Written before the number.
+symbols = { PEN = ["s/.", "s/"], USD = ["us$", "$"] }
+
 [numbers]
 un = 1
 una = 1
