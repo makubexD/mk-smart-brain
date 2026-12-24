@@ -38,10 +38,11 @@ def _moment(folded, moment, work_words):
     return Found("moment", value, match.start(), match.start()) if match else None
 
 
-def read(text, today, work_words=()):
+def read(text, today, work_words=(), refused=None):
     """What the message says about follow-up, in its order; the first of a kind takes it.
 
-    `work_words` are those of the user's category «trabajo».
+    `work_words` are those of the user's category «trabajo». `refused`, a list, takes the start of each
+    repeat that is recognised and not read.
     """
     spanish = words.load()
     repeat = spanish["repeat"]
@@ -89,6 +90,9 @@ def read(text, today, work_words=()):
         rf"(?: de {every_or_weekly} \w+)?"
     )
 
+    def no_repeat(match):
+        return None
+
     # (pattern, reading) in order of precedence; a reading gives (kind, value, first day), or None.
     rules = [
         (rf"(?:{daily} )?{every} (?:(?P<count>{count}) )?{words.any_of(repeat['hours'])}", pace),
@@ -105,7 +109,7 @@ def read(text, today, work_words=()):
         (daily, lambda match: ("repeat", {"every": 1, "unit": "day", "repeat_from": "date", "up_to": None}, None)),
         (words.any_of(repeat["escalate"]), lambda match: ("on_ignore", "escalate", None)),
         (words.any_of(repeat["never"]), lambda match: ("on_ignore", "never", None)),
-        (f"{words.any_of(repeat['not_urgent'])} {words.any_of(repeat['urgent'])}", lambda match: None),
+        (f"{words.any_of(repeat['not_urgent'])} {words.any_of(repeat['urgent'])}", no_repeat),
         (words.any_of(repeat["urgent"]), lambda match: ("urgent", True, None)),
         (words.any_of(spanish["moment"]["free"]), lambda match: ("moment", "free", None)),
         (words.any_of(spanish["wait"]["pay"]), lambda match: ("wait", "pay", None)),
@@ -122,6 +126,8 @@ def read(text, today, work_words=()):
                 kind, value, on = read_as
                 if kind not in found or start < found[kind].start:
                     found[kind] = Found(kind, value, start, end, on)
+            elif reading is not no_repeat and refused is not None:
+                refused.append(start)
     if turn := _turn(folded, spanish, today):
         found["turn"] = turn
     if "moment" not in found and (moment := _moment(folded, spanish["moment"], work_words)):

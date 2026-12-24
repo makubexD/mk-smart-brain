@@ -100,6 +100,11 @@ def _single(day):
     return (day, day) if day else None
 
 
+def _no_day(match):
+    """For words that name no day at all, so nothing was refused."""
+    return None
+
+
 def _rules(spanish, today):
     """(pattern, reading) in order of precedence. A reading gives (first, last), or None for words that are no date."""
     date_words = spanish["date"]
@@ -138,7 +143,7 @@ def _rules(spanish, today):
 
     any_weekday = words.any_of(weekdays)
     rules = [
-        (rf"{words.any_of(date_words['morning'])} {words.any_of(relative)}", lambda match: None),
+        (rf"{words.any_of(date_words['morning'])} {words.any_of(relative)}", _no_day),
         # «del lunes al viernes» is neither of the two.
         (
             f"{words.any_of(date_words['range_from'])} {any_weekday} "
@@ -186,12 +191,23 @@ def _rules(spanish, today):
             f"{words.any_of(date_words['month_leads'])} {month}{year}",
             lambda match: _part_of_month(1, 31, months[match["month"]], match["year"], today),
         ),
+        # «el 15/03» and «15/03» are days not read; «1/2» and «24/7» are not days.
+        (
+            rf"(?:{article} (?:{any_weekday} )?\d{{1,2}}[/-]\d{{1,2}}|\d{{1,2}}/(?:0[1-9]|1[0-2]))"
+            r"(?:[/-]\d{2,4})?(?![/-]?\d)",
+            lambda match: None,
+        ),
     ]
     return rules
 
 
 def days(text, today):
     """The days and ranges in the text, in its order. Quotes and amounts are masked before this."""
+    return _days(text, today)[0]
+
+
+def _days(text, today):
+    """(days, where the words of each refused day start)."""
     folded = words.fold(text)
     spanish = words.load()
     date_words = spanish["date"]
@@ -201,7 +217,7 @@ def days(text, today):
         r"|,? (?:19|20)\d\d(?![\w.,:/])"
         rf"| {words.any_of(date_words['range_to'])} \d{{1,2}}[/-]\d"
     )
-    taken, found = [], []
+    taken, found, refused = [], [], []
     for pattern, reading in _rules(spanish, today):
         for match in re.finditer(rf"(?<!\w){pattern}(?!\w)", folded):
             start, end = match.span()
@@ -211,7 +227,9 @@ def days(text, today):
             taken.append((start, end))
             if not spoils.match(folded, end) and (value := reading(match)):
                 found.append(Day(*value, start, end))
-    return sorted(found, key=lambda day: day.start)
+            elif reading is not _no_day:
+                refused.append(start)
+    return sorted(found, key=lambda day: day.start), refused
 
 
 def _hours(hour, period):
@@ -301,11 +319,12 @@ def _instants(time, day, now, zone, asleep):
     return at, next((instant for instant in ahead if instant.hour != at.hour), None)
 
 
-def dates(text, now, zone, asleep, default_day=None, repeats=False):
+def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refused=False):
     """{role: Day} of the dates read: `due`, `start`, `on`. A span includes the role words.
 
     `now` is an instant, `zone` the user's, and `asleep(instant)` says whether they sleep then. A time with
     no day written is on `default_day`, when given. With `repeats`, «hasta …» is no date of the item.
+    When a day, or a repeat (`repeat_refused`), was refused, a time with no other day is not read.
     """
     spanish = words.load()
     date_words = spanish["date"]
@@ -347,7 +366,8 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False):
         text = text[: time.start] + " " * (time.end - time.start) + text[time.end :]
 
     found, on_days, offsets = {}, [], []
-    for day in days(text, today):
+    read_days, refused = _days(text, today)
+    for day in read_days:
         if ends_the_series(day.start):
             continue
         if match := anchored_offset.search(folded, reach(day.start), day.start):
@@ -378,6 +398,9 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False):
             start = event.first - timedelta(days=count * units[match["unit"]])
             found.setdefault("start", Day(start, start, match.start(), end))
 
+    day_refused = any(not ends_the_series(start) for start in refused)
+    if (day_refused or repeat_refused) and not found and not default_day:
+        return found
     for time in times:
         if ends_the_series(time.start):
             continue

@@ -192,3 +192,37 @@ def test_a_long_message_is_read_in_time():
     reading(message)
 
     assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "reunión el 15/03 a las 8 pm",
+        "reunión 15/03 a las 8 pm",
+        "reunión el viernes de la próxima semana a las 8 pm",
+        "reunión el 28 del próximo mes a las 10 am",
+        "reunión el 15 de marzo 2028 a las 10 am",
+        "del lunes al viernes a las 8 trabajar",
+        "cada lunes y miércoles a las 7 pm gimnasio",
+        "cada día 5 a las 9 am pagar",
+    ],
+)
+def test_no_time_when_its_day_or_repeat_was_refused(message):
+    found = reading(message)
+
+    assert not [part for part in found.parts if part.kind in ("date", "repeat")]
+    assert found.title == message
+
+
+@pytest.mark.parametrize(
+    ("message", "when"),
+    [
+        ("reunión a las 8 pm", "on 12-22T20:00"),
+        ("reunión mañana a las 8 pm", "on 12-23T20:00"),
+        ("en la mañana reunión a las 8 pm", "on 12-22T20:00"),
+        ("comprar 1/2 kilo a las 8 pm", "on 12-22T20:00"),
+        ("atención 24/7 a las 8 pm", "on 12-22T20:00"),
+    ],
+)
+def test_a_time_with_no_refused_day_is_read(message, when):
+    assert [shown(part) for part in reading(message).parts if part.kind == "date"] == [when]
