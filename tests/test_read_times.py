@@ -48,8 +48,30 @@ def test_a_time_today_or_next(text, at):
 
 
 @pytest.mark.parametrize(
+    ("text", "at", "left"),
+    [
+        ("reunión a las 15 horas", "22 15:00", "reunión "),
+        ("reunión mañana a las 15 horas", "23 15:00", "reunión  "),
+        ("reunión a las 15:30 horas", "22 15:30", "reunión "),
+        ("reunión a la 1 hora", "22 13:00", "reunión "),
+    ],
+)
+def test_an_hour_word_is_part_of_the_time(text, at, left):
+    found = read(text)
+    [day] = found.values()
+    spans = {(day.start, day.end), day.time}
+    for start, end in sorted(spans, reverse=True):
+        text = text[:start] + text[end:]
+
+    assert (shown(day.at), text) == (at, left)
+
+
+@pytest.mark.parametrize(
     "text",
     [
+        "invitar a las 3 hermanas",
+        "tomar la pastilla cada 8 horas",
+        "trabajé 3 horas de la tarde",
         "a las 25",
         "a las 8:75",
         "a las 8 soles",

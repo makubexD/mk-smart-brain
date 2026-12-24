@@ -73,6 +73,8 @@ diciembre = 12
 noon = ["al mediodía", "a mediodía"]
 # «a las 8 y media», minutes past the hour.
 past = { "media" = 30, "cuarto" = 15 }
+# «a las 15 horas»: part of the time, only after «a las».
+hour_words = ["horas", "hora"]
 # After «a las 8», these leave the time not wholly understood, so none of it is read.
 unread = ["menos", "y", "o"]
 vague = ["pico", "tantos", "cuarto", "media"]

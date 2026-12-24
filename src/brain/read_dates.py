@@ -241,6 +241,7 @@ def _times(folded, spanish, role_before):
     said = (
         r"(?<![\w.,:/$])(?:(?P<at>(?:a )?(?:las|la)) )?(?P<hour>\d{1,2})"
         rf"(?::(?P<minute>\d{{2}})| y (?P<past>{words.any_of(past)}))?"
+        rf"(?(at)(?: {words.any_of(clock['hour_words'])}(?!\w))?)"
         rf"(?: ?(?P<period>{words.any_of(periods)}))?(?!\w)"
     )
     # What may follow a number and make it not a time, or one only partly understood.
