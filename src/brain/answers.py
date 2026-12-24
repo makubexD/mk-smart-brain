@@ -374,17 +374,19 @@ def _snooze_all_apply(answer: _Answer) -> Outgoing:
 
 
 def _snooze_all_said(answer: _Answer) -> Outgoing:
-    """From the lines held to the answered day or later, so that a repeat says the same, and which live ones are not.
+    """From the lines held to the answered day, so that a repeat says the same, and which live ones are not.
     Keep or drop is asked again for those due it.
     """
     conn, user_id = answer.conn, answer.user_id
     day, today = _day(answer)
-    zone = zone_of(conn, user_id)
     query = "SELECT paused_until FROM follow_up WHERE user_id = %s AND item_id = %s"
     held, missed = [], []
     for line in _lines(answer):
         standing = follow_up.standing_snooze_in(conn, user_id, line.item_id, answer.at)
-        if standing and conn.execute(query, [user_id, line.item_id]).fetchone()[0].astimezone(zone).date() >= day:
+        # Not one held longer by an earlier snooze. From `said_at`, so that a repeat a day later finds the same.
+        if standing and conn.execute(query, [user_id, line.item_id]).fetchone()[0] == follow_up.date_snooze_until(
+            conn, user_id, line.item_id, answer.said_at, day
+        ):
             held.append((line.item_id, standing))
         elif line.state == "live":
             missed.append(line.title)

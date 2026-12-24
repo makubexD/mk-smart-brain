@@ -1,10 +1,11 @@
 """«Otra fecha»: the question it asks and the day that answers it, through the bot."""
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 
-from brain import callbacks, follow_up, items, states
+from brain import callbacks, follow_up, items, ledger, states
 from brain.bot_api import Unreachable
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
@@ -135,6 +136,44 @@ def test_a_refused_line_does_not_hide_the_one_snoozed(chat, conn, admin, user, q
 
     assert chat.said() == [SNOOZED, "No pude posponer: Pan"]
     assert prompts_of(admin, user) == [(question, True)]
+
+
+def test_a_date_for_all_says_gone_when_the_lines_are_held_for_longer(chat, conn, admin, user, queue):
+    items_, question = grouped(chat, conn, admin, user, queue)
+    for item_id in items_:
+        follow_up.snooze(conn, user, item_id, LATER, "date", 0, MON + timedelta(days=4))
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [GONE]
+    assert prompts_of(admin, user) == [(question, False)]
+
+
+def test_an_old_payment_of_an_overdue_bill_closes_the_date_question(chat, conn, admin, user):
+    item_id = create(conn, user, on=MON - timedelta(days=60))
+    follow_up.set_repeat(conn, user, item_id, NOW, 1, "month")
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+    question = ask_date(chat, admin, user, item_id)
+    ledger.record(
+        conn, user, item_id, LATER + timedelta(minutes=2), "occurrence_payment", Decimal(80), "tg:paid:other", "PEN"
+    )
+    before = dated(admin, item_id)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [ALREADY]
+    assert dated(admin, item_id) == before
+
+
+def test_other_date_on_a_message_with_no_date_is_refused_when_repeating(chat, conn, admin, user):
+    item_id = repeating(conn, user)
+    message = {"message_id": 7, "date": 0, "chat": {"id": chat.sender_id, "type": "private"}}
+    data = callbacks.pack(callbacks.ASK_NEW_DATE, item_id, 0)
+
+    chat._deliver("callback_query", {"id": "cb", "from": {"id": chat.sender_id}, "message": message, "data": data})
+
+    assert chat.said() == []
+    assert prompts_of(admin, user) == []
 
 
 @pytest.mark.parametrize("code", [callbacks.ASK_SNOOZE_DATE, callbacks.ASK_NEW_DATE])

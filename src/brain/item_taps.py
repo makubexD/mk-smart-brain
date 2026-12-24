@@ -147,6 +147,9 @@ def tap(
                 if _revision(conn, user_id, item_id) != values[1]:
                     return gone
                 # A done or a skip leaves the revision, and the question would move the next occurrence.
+                # Telegram gives no date of a message it can no longer read: then a repeating item is refused.
+                if not sent_at and follow_up_store.repeat_of(conn, user_id, item_id):
+                    return gone
                 if sent_at and (refused := closed_since(conn, user_id, item_id, sent_at)):
                     return Result(layout.say(refused), keyboard=[])
                 asked = prompts.say("ask.new_date", title=item_title(conn, user_id, item_id))
@@ -273,7 +276,15 @@ def _state(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> 
 
 def closed_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime) -> str | None:
     """The text that refuses what was asked at `since`, if a done or a skip has closed that occurrence."""
-    if messages.done_since(conn, user_id, item_id, since, since):
+    if line_facts.is_bill(conn, user_id, item_id):
+        # A payment closes the oldest date owed, which can be long past: any one since counts.
+        query = (
+            "SELECT 1 FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND recorded_at >= %s"
+        )
+        closed = conn.execute(query, [user_id, item_id, since]).fetchone()
+    else:
+        closed = messages.done_since(conn, user_id, item_id, since, since)
+    if closed:
         return "already"
     return "gone" if skipped_since(conn, user_id, item_id, since) else None
 

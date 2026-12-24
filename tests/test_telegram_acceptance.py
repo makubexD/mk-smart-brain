@@ -112,7 +112,8 @@ class World:
 
     def tapped(self, data, message_id, shown=None, sender_id=CHAT, replied=None):
         self._updates += 1
-        message = {"message_id": message_id, "chat": {"id": sender_id, "type": "private"}}
+        chat = {"id": sender_id, "type": "private"}
+        message = {"message_id": message_id, "date": int(self.clock.now().timestamp()), "chat": chat}
         if shown:
             message["reply_markup"] = {"inline_keyboard": shown}
         if replied:

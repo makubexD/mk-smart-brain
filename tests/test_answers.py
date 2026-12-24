@@ -48,7 +48,7 @@ class Chat:
 
     def tap(self, data):
         chat = {"id": self.sender_id, "type": "private"}
-        message = {"message_id": 7, "chat": chat}
+        message = {"message_id": 7, "date": int(LATER.timestamp()), "chat": chat}
         self._deliver("callback_query", {"id": "cb", "from": {"id": self.sender_id}, "message": message, "data": data})
 
     def write(self, text, to=None):
