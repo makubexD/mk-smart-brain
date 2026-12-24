@@ -1,1 +1,7 @@
 # The words the bot says, in Spanish. A table [module] gives the keys module.name.
+
+[contact_links]
+counterparty = "Hola, te escribo por: {title}"
+from = "Hola, ¿alguna novedad sobre «{title}»?"
+for = "Hola, ¿cómo estás?"
+with = "Hola, sobre «{title}»: ¿cuándo te viene bien?"
