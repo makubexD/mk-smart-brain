@@ -8,7 +8,7 @@ from pathlib import Path
 ES = Path(__file__).parent / "text" / "es.toml"
 
 # The modules that declare texts. A module with text adds its name, so that `check` sees it.
-MODULES = ["brain.contact_links"]
+MODULES = ["brain.contact_links", "brain.layout", "brain.replies"]
 
 
 def import_modules():

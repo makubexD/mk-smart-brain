@@ -56,6 +56,11 @@ def load(required, name="config.toml"):
     return {key: values[key] for key in required}
 
 
+def load_secret(key: str, variable: str, name: str) -> str:
+    """The environment variable `variable`, else the key of the file `name`."""
+    return os.environ.get(variable) or load([key], name)[key]
+
+
 def load_numbers(defaults: Mapping[str, float], name: str) -> dict[str, float]:
     """The keys of `defaults` from the file `name`: each a number in range, its default when not written."""
     values = _read(name)

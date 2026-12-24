@@ -32,7 +32,7 @@ from brain import (
     states,
     words,
 )
-from brain.calendar_store import load_calendar_in
+from brain.calendar_store import load_calendar_in, zone_of
 from brain.capture_store import Stored
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
@@ -106,13 +106,15 @@ def capture(
     channel: str,
     message_id: int | str,
     position: int = 0,
+    said_at: datetime | None = None,
 ) -> Captured | Proposed | Answer:
     """Make the item of a message, or answer it when it is about what exists.
 
-    The same channel, message and position give the first result again.
+    The same channel, message and position give the first result again. Days and times are read from `said_at`,
+    for a message handled after it was sent; every write is made `at`.
     """
     with as_user(conn, user_id):
-        return capture_in(conn, user_id, at, message, channel, message_id, position)
+        return capture_in(conn, user_id, at, message, channel, message_id, position, said_at)
 
 
 def capture_in(
@@ -123,8 +125,11 @@ def capture_in(
     channel: str,
     message_id: int | str,
     position: int = 0,
+    said_at: datetime | None = None,
 ) -> Captured | Proposed | Answer:
     require_aware(at)
+    said_at = said_at or at
+    require_aware(said_at)
     require_user(conn, user_id)
     text = check_text(unicodedata.normalize("NFC", message))
     key = check_text(items.source_key(channel, message_id, position), MAX_NAME)
@@ -135,11 +140,11 @@ def capture_in(
     about = _read_about(text)
     if isinstance(about, read_about.Question):
         return _answer(conn, user_id, about)
-    if about and (proposed := _propose(conn, user_id, at, key, about)):
+    if about and (proposed := _propose(conn, user_id, at, said_at, key, about)):
         return proposed
 
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
-    reading, known, failure = _read(conn, user_id, at, text, calendar)
+    reading, known, failure = _read(conn, user_id, said_at, text, calendar)
     deposit = _deposit(reading, known)
     if deposit and deposit.is_whole_line:
         offered = [(deposit.part, OFFERED)]
@@ -222,7 +227,7 @@ def _people_named(conn: Connection, user_id: uuid.UUID, name: str) -> list[uuid.
 
 
 def _propose(
-    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, about: read_about.About
+    conn: Connection, user_id: uuid.UUID, at: datetime, said_at: datetime, key: str, about: read_about.About
 ) -> Proposed | None:
     """What a message that makes no item asks to do, or None when it turns out to be an item."""
     if isinstance(about, read_about.Payment):
@@ -232,7 +237,7 @@ def _propose(
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
     if isinstance(about, read_about.Week):
         return _offer_week(conn, user_id, at, key, about, calendar)
-    return _day_off(conn, user_id, at, key, about, calendar)
+    return _day_off(conn, user_id, at, said_at, key, about, calendar)
 
 
 def _proposed(conn: Connection, user_id: uuid.UUID, at: datetime, key: str, part: Part, status: str) -> Proposed:
@@ -254,18 +259,24 @@ def _offer_week(
 
 
 def _day_off(
-    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, day_off: read_about.DayOff, calendar: Calendar
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    said_at: datetime,
+    key: str,
+    day_off: read_about.DayOff,
+    calendar: Calendar,
 ) -> Proposed | None:
     """Today is taken off at once; other days are offered."""
     if day_off.days is None:
-        today = at.astimezone(calendar.zone).date()
+        today = said_at.astimezone(calendar.zone).date()
         added = availability.add_day_in(conn, user_id, at, "off", today)
         value = {"first": today.isoformat(), "last": today.isoformat()}
         if added.new:  # Only what this message added can be removed with it.
             value["id"] = str(added.id)
         return _proposed(conn, user_id, at, key, Part("day_off", value), APPLIED)
     try:
-        found = read_dates.dates(day_off.days, at, calendar.zone, calendar.is_asleep)
+        found = read_dates.dates(day_off.days, said_at, calendar.zone, calendar.is_asleep)
     except Exception as error:  # Whatever a rule raises, the message must not be lost.
         log.warning("the date rules failed: %s", type(error).__name__)
         return None
@@ -492,7 +503,7 @@ def confirm_part(
     """Apply an offered part, or swap an applied time for its other one.
 
     `choice` is what the tap picked: a currency, a direction, an item, a person, a day of the month or the day of
-    return from a trip.
+    return from a trip. For a swap it is the time wanted, as `HHMM` in the user's zone; with none it toggles.
 
     A refusal is raised as the module that refuses raises it, and the part stays offered.
     """
@@ -507,7 +518,7 @@ def confirm_part_in(
     require_user(conn, user_id)
     part, _ = _locked(conn, user_id, part_id)
     if part.kind == "date" and part.status == APPLIED and part.value["other"]:
-        _swap_time(conn, user_id, at, part)
+        _swap_time(conn, user_id, at, part, choice)
         return part
     if part.status != OFFERED:
         return part
@@ -653,8 +664,11 @@ def _take_turns_adding(conn: Connection, user_id: uuid.UUID) -> None:
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"capture-add:{user_id}"])
 
 
-def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
-    """Give the date whichever of the part's two times it does not have. With neither, it was changed since."""
+def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, wanted: str | None) -> None:
+    """Give the date whichever of the part's two times it does not have, when that one is `wanted` or none is.
+
+    With neither time, it was changed since.
+    """
     states.lock_item(conn, user_id, part.item_id)
     role = part.value["role"]
     first, other = (items.At(datetime.fromisoformat(part.value[key])) for key in ("at", "other"))
@@ -662,6 +676,8 @@ def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored)
     if current not in (first, other):
         return
     swapped = other if current == first else first
+    if wanted and f"{swapped.instant.astimezone(zone_of(conn, user_id)):%H%M}" != wanted:
+        return
     # The date of a repeating item changes only with its repeat.
     with conn.transaction():
         columns = "repeat_every, repeat_unit, repeat_from, repeat_up_to"

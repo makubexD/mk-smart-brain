@@ -2,15 +2,20 @@
 
 import argparse
 import logging
+import signal
 import sys
 
+import httpx
 import psycopg
 
-from brain import admin, holidays, ticker
-from brain.clock import SystemClock
+from brain import admin, bot, holidays, sender, ticker
+from brain.bot_api import BotApi
+from brain.clock import Clock, SystemClock
 from brain.config import ConfigError, load
 from brain.db.migrate import MigrationError
 from brain.db.roles import RoleError
+from brain.db.session import check_dsn, connect_as
+from brain.telegram_channel import TelegramChannel
 
 
 def _parser():
@@ -28,15 +33,56 @@ def _parser():
     disable.add_argument("--user", required=True)
     tick = commands.add_parser("ticker", help="queue the reminders that are due, until stopped")
     tick.add_argument("--once", action="store_true", help="one pass, then exit")
+    send = commands.add_parser("sender", help="send what is queued, until stopped")
+    send.add_argument("--once", action="store_true", help="one pass, then exit")
+    listen = commands.add_parser("bot", help="answer what is written and tapped in Telegram, until stopped")
+    listen.add_argument("--once", action="store_true", help="one poll, then exit")
     return parser
 
 
-def _run_ticker(once, clock):
+def _set_up_logging() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     # Its warnings quote the server's messages, which may quote values.
     logging.getLogger("psycopg").setLevel(logging.CRITICAL)
+
+
+def _run_ticker(once, clock):
+    _set_up_logging()
     dsn = load(["ticker_dsn"], "ticker.toml")["ticker_dsn"]
     return f"queued: {ticker.run(dsn, clock, holidays.load(), once)}"
+
+
+def _run_sender(once: bool, clock: Clock) -> str:
+    _set_up_logging()
+    settings = sender.load_config()
+    with httpx.Client() as client:
+        chat = TelegramChannel(
+            BotApi(settings.bot_token, client),
+            lambda: connect_as(settings.app_dsn, "app", "app_dsn"),
+            settings.send_timeout.total_seconds(),
+        )
+        return f"sent: {sender.run(settings, chat, clock, holidays.load(), once)}"
+
+
+def _run_bot(once: bool, clock: Clock) -> str:
+    _set_up_logging()
+    settings = bot.load_config()
+    check_dsn(settings.app_dsn, "app_dsn")
+
+    def connect():
+        return connect_as(settings.app_dsn, "app", "app_dsn")
+
+    if not once:
+        # So that stopping the service confirms the last update, as Ctrl+C does.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+    with httpx.Client() as client:
+        api = BotApi(settings.bot_token, client)
+        chat = TelegramChannel(api, connect, settings.send_timeout_seconds)
+        listener = bot.Bot(api, connect, clock, chat, holidays.load(), settings, bot.ChatHandlers(clock))
+        try:
+            return f"handled: {listener.run(once)}"
+        finally:
+            listener.close()
 
 
 def _run(arguments, clock):
@@ -53,6 +99,10 @@ def _run(arguments, clock):
             return admin.disable(arguments.user)
         case "ticker":
             return _run_ticker(arguments.once, clock)
+        case "sender":
+            return _run_sender(arguments.once, clock)
+        case "bot":
+            return _run_bot(arguments.once, clock)
 
 
 def main(argv=None):

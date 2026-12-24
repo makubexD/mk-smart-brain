@@ -4,6 +4,7 @@ __pycache__/
 config.toml
 ticker.toml
 sender.toml
+bot.toml
 *.dump
 *.age
 .claude/settings.local.json

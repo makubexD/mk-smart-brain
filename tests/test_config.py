@@ -140,7 +140,7 @@ def test_the_ticker_example_file_holds_only_its_own_empty_value():
     assert example == {"ticker_dsn": ""}
 
 
-SENDER = f'ticker_dsn = "{SECRET}"\napp_dsn = "{SECRET}-app"\n'
+SENDER = f'ticker_dsn = "{SECRET}"\napp_dsn = "{SECRET}-app"\nbot_token = "{SECRET}-token"\n'
 
 
 def write_sender(directory, content):
@@ -191,4 +191,4 @@ def test_a_missing_dsn_of_the_sender_is_named(directory, key):
 def test_the_sender_example_file_holds_only_its_own_empty_values():
     example = tomllib.loads((Path(__file__).parent.parent / "sender.example.toml").read_text(encoding="utf-8"))
 
-    assert example == {"ticker_dsn": "", "app_dsn": ""}
+    assert example == {"ticker_dsn": "", "app_dsn": "", "bot_token": ""}
