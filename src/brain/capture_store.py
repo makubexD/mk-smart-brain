@@ -31,14 +31,17 @@ def _stored(row):
     return Stored(*row[:6], tuple(tuple(span) for span in row[6]), row[7])
 
 
-def add_in(conn, user_id, at, source_key, item_id, parts):
-    """Save the (part, status) pairs of one message, in their order, and return them as saved."""
+def add_in(conn, user_id, at, source_key, item_id, parts, first_ordinal=0):
+    """Save the (part, status) pairs of one message, in their order, and return them as saved.
+
+    `first_ordinal` is for a second call on the same message.
+    """
     added = []
     query = (
         f"INSERT INTO capture_part (user_id, created_at, {_COLUMNS})"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     )
-    for ordinal, (part, status) in enumerate(parts):
+    for ordinal, (part, status) in enumerate(parts, first_ordinal):
         stored = Stored(uuid.uuid4(), source_key, item_id, ordinal, part.kind, part.value, part.spans, status)
         row = [stored.id, source_key, item_id, ordinal, part.kind, Jsonb(part.value), Jsonb(part.spans), status]
         conn.execute(query, [user_id, at, *row])

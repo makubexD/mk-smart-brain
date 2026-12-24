@@ -175,4 +175,8 @@ def read(text, people, projects, categories, has_money):
     if worded:
         start, category_id = min(worded, key=lambda each: each[0])
         found.append(Found("category", {"category": category_id}, start, start))
-    return found
+    # A name said again in the same role adds nothing: one part per kind, person or name and role.
+    once = {}
+    for each in found:
+        once.setdefault((each.kind, words.fold(str(each.value))), each)
+    return list(once.values())

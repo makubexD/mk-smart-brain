@@ -11,12 +11,15 @@ _MOST_UNITS = 1000
 _TURN_DAYS = 7
 
 
-def _turn(folded, turn, today):
+def _turn(folded, spanish, today):
     """The turn of «esta semana me toca …, la próxima a Ana», which needs both phrases."""
+    turn = spanish["turn"]
     first = re.search(rf"(?<!\w){words.any_of(turn['now'])}(?!\w)", folded)
     if not first:
         return None
-    second = re.compile(rf"(?<!\w){words.any_of(turn['next'])} (?P<name>\w+)").search(folded, first.end())
+    possessive = words.any_of(spanish["person"]["possessive"])
+    following = rf"(?<!\w){words.any_of(turn['next'])} (?:{possessive} )?(?P<name>\w+)"
+    second = re.compile(following).search(folded, first.end())
     if not second:
         return None
     value = {"days": _TURN_DAYS, "anchor": today - timedelta(days=today.weekday())}
@@ -119,7 +122,7 @@ def read(text, today, work_words=()):
                 kind, value, on = read_as
                 if kind not in found or start < found[kind].start:
                     found[kind] = Found(kind, value, start, end, on)
-    if turn := _turn(folded, spanish["turn"], today):
+    if turn := _turn(folded, spanish, today):
         found["turn"] = turn
     if "moment" not in found and (moment := _moment(folded, spanish["moment"], work_words)):
         found["moment"] = moment

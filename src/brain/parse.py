@@ -78,12 +78,13 @@ def _date_part(role, day):
     return Part("date", value, _spans(*sorted({(day.start, day.end), day.time or (day.start, day.end)})))
 
 
-def _follow_part(found, days):
+def _follow_part(found, days, text):
     spans = _spans((found.start, found.end), *found.also)
     if found.kind in ("repeat", "pace"):
         return Part(found.kind, found.value, spans)
     if found.kind == "turn":
-        return Part("turn", {**found.value, "anchor": found.value["anchor"].isoformat()}, spans)
+        value = {**found.value, "anchor": found.value["anchor"].isoformat(), "name": text[slice(*found.name)]}
+        return Part("turn", value, spans)
     if found.kind == "trip":
         # A trip with no day written is not offered.
         return Part("trip", {"day": days["on"].first.isoformat()}) if "on" in days else None
@@ -112,7 +113,7 @@ def read(message, now, zone, known, asleep):
     if weekday and "on" not in days:
         day = weekday.isoformat()
         parts.append(Part("date", {"role": "on", "first": day, "last": day, "at": None, "other": None}))
-    parts += [part for found in follow if (part := _follow_part(found, days))]
+    parts += [part for found in follow if (part := _follow_part(found, days, message))]
 
     if money:
         if money.direction:

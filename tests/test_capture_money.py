@@ -149,7 +149,7 @@ def test_money_for_someone_with_an_open_held_item_is_a_deposit(app: Connection) 
     assert isinstance(second, capture.Proposed)
     [deposit] = second.parts
     assert (deposit.kind, deposit.status, deposit.item_id) == ("deposit", "offered", first.item_id)
-    assert deposit.value == {"amount": "500", "currency": "PEN"}
+    assert deposit.value == {"amount": "500", "currency": "PEN", "direction": "held"}
     assert len(rows(app, "SELECT 1 FROM item")) == 1
     assert rows(app, "SELECT 1 FROM ledger_entry") == []
     assert send(app, "guardé 500 soles de mamá", 2) == second

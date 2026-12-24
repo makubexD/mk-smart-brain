@@ -39,8 +39,11 @@ def debt(conn: Connection, amount: int = 500, currency: str = "PEN", title: str 
     return item_id
 
 
-def payment(conn: Connection, amount: str, *item_ids: uuid.UUID, currency: str = "PEN") -> uuid.UUID:
-    value = {"amount": amount, "items": [{"item_id": str(each), "currency": currency} for each in item_ids]}
+def payment(
+    conn: Connection, amount: str, *item_ids: uuid.UUID, currency: str = "PEN", direction: str = "owe"
+) -> uuid.UUID:
+    items_offered = [{"item_id": str(each), "currency": currency} for each in item_ids]
+    value = {"amount": amount, "direction": direction, "items": items_offered}
     with as_user(conn, USER_A):
         [added] = capture_store.add_in(conn, USER_A, AT, "telegram:9:0", None, [(Part("payment", value), "offered")])
     return added.id

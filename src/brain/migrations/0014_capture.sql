@@ -25,4 +25,4 @@ CREATE POLICY per_user ON capture_part
     WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true), '')::uuid);
 
 GRANT SELECT, INSERT ON capture_part TO app;
-GRANT UPDATE (status, item_id) ON capture_part TO app;
+GRANT UPDATE (status) ON capture_part TO app;

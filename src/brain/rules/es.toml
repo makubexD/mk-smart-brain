@@ -207,6 +207,8 @@ settled = [
     "ya no me debe", "ya no me deben", "ya no le debo", "ya no debo", "ya pagué", "ya le pagué", "ya me pagó",
     "ya me pagaron", "ya devolví", "ya le devolví", "ya me devolvió",
 ]
+# A line of these words and the name only, besides the amount, adds to what is kept for the person.
+deposit_words = ["guardé", "guardar", "tengo", "de", "mi", "guardado", "guardados"]
 # Something else is owed, not money.
 no_money = ["me debe devolver", "me deben devolver"]
 # What may follow a bare amount, besides the end, punctuation or a person: the start of a date.

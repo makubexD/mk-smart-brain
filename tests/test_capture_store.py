@@ -44,7 +44,12 @@ def test_another_users_part_is_not_found(app):
 
 @pytest.mark.parametrize(
     "query",
-    ["DELETE FROM capture_part", "UPDATE capture_part SET value = '{}'", "UPDATE capture_part SET spans = '[]'"],
+    [
+        "DELETE FROM capture_part",
+        "UPDATE capture_part SET value = '{}'",
+        "UPDATE capture_part SET spans = '[]'",
+        "UPDATE capture_part SET item_id = NULL",
+    ],
 )
 def test_app_cannot_delete_or_change_a_part(app, query):
     with pytest.raises(psycopg.errors.InsufficientPrivilege), as_user(app, USER_A):
