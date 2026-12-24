@@ -3,11 +3,12 @@
 import uuid
 from contextlib import nullcontext
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, availability, follow_up, follow_up_store, items, ledger, lists, states, views
+from brain import accounts, availability, delivery, follow_up, follow_up_store, items, ledger, lists, schedule, states, views
 from brain.db.session import as_user, connect
 from conftest import PASSWORDS, USER_A, USER_B
 from seed import AT, row_id
@@ -24,6 +25,10 @@ NAIVE = datetime(2026, 1, 1)
 def conn(seeded_database):
     with connect(make_conninfo(seeded_database, user="app", password=PASSWORDS["app"])) as conn:
         yield conn
+
+
+# Read only by an operation that gets past its user check.
+CALENDAR = schedule.Calendar(ZoneInfo("America/Lima"), schedule.PRESET, (), (), {})
 
 
 # Each `_in` operation, with arguments that would work inside user A's transaction.
@@ -81,6 +86,7 @@ INSIDE = {
     "ledger.drop_in": lambda c: ledger.drop_in(c, USER_A, ITEM, "k1", AT),
     "ledger.undo_done_in": lambda c: ledger.undo_done_in(c, USER_A, ITEM, COMPLETION, AT),
     "ledger.undo_drop_in": lambda c: ledger.undo_drop_in(c, USER_A, ITEM, AT),
+    "delivery.next_group_in": lambda c: delivery.next_group_in(c, USER_A, AT, CALENDAR),
     "views.get_in": lambda c: views.get_in(c, USER_A, ITEM),
     "views.listing_in": lambda c: views.listing_in(c, USER_A, AT),
     "availability.set_blocks_in": lambda c: availability.set_blocks_in(c, USER_A, AT, "work", []),
@@ -152,8 +158,9 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: follow_up.set_repeat(c, USER_A, ITEM, NAIVE, 1, "day"),
         lambda c: follow_up.skip_once(c, USER_A, ITEM, NAIVE, AT.date()),
         lambda c: follow_up.reschedule(c, USER_A, ITEM, NAIVE, AT.date()),
+        lambda c: delivery.next_group(c, USER_A, NAIVE, CALENDAR),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "yesterday open", "snooze choices", "snooze", "undo snooze", "keep", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "yesterday open", "snooze choices", "snooze", "undo snooze", "keep", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule", "next group"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):
