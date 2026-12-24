@@ -85,8 +85,8 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
     weekly = words.any_of(repeat["weekly"])
     joined = rf"(?:,| {words.any_of(repeat['and'])}) (?:{weekly} )?{any_weekday}"
     # «cada día 5» and «los días 15 de cada mes» name a day of the month; «cada día 5 vasos» is daily.
-    # «cada día 1 pastilla» counts a thing; «cada día 1 de cada mes» and «cada día 1 pagar» name the day.
-    one_thing = rf"1 (?!{words.any_of(repeat['before_a_day'])}(?!\w))(?!\w+[aei]r(?!\w))[^\W\d]"
+    # «cada día 1 pastilla» counts a thing; «cada día 1 pago la renta» names the day.
+    one_thing = rf"1 {words.any_of(repeat['one_of'])}(?!\w)"
     day_of_month = (
         rf"{every_or_weekly} {one_day} (?!{one_thing})\d{{1,2}}(?![\w:])(?! ?(?:am|pm|\w+s)(?!\w))"
         rf"(?: de {every_or_weekly} \w+)?"

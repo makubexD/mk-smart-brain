@@ -253,6 +253,32 @@ def test_a_number_that_is_no_day_leaves_the_time(message):
 
 @pytest.mark.parametrize(
     "message",
+    [
+        "cada día 1 pago la renta",
+        "cada día 1 pagarle a Ana",
+        "cada día 1 sin falta",
+        "cada día 1 y 15 a las 9 am pagar",
+        "pagar cada día 1 del mes a las 9 am",
+    ],
+)
+def test_one_before_an_unlisted_word_is_no_daily_repeat(message):
+    assert not [part for part in reading(message).parts if part.kind == "repeat"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "pagar cada día 1 del mes a las 9 am",
+        "cada día 1 y 15 a las 9 am pagar",
+        "pagar los días 1 y 15 de cada mes a las 9 am",
+    ],
+)
+def test_days_of_the_month_give_no_date(message):
+    assert not [part for part in reading(message).parts if part.kind == "date"]
+
+
+@pytest.mark.parametrize(
+    "message",
     ["tomar cada día 1 pastilla a las 8 pm", "todos los días 1 pastilla a las 8 pm"],
 )
 def test_one_thing_a_day_is_a_daily_repeat(message):
