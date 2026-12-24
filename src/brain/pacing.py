@@ -121,6 +121,8 @@ class _Pacing:
 
     def next(self):
         begin, clock = self._start()
+        if clock:
+            clock = self._occurrence_clock(clock)
         waiting = _is_waiting(self.facts)
         if waiting:
             due = self.facts.dates["due"]
@@ -132,6 +134,7 @@ class _Pacing:
         elif self.facts.waits_since:
             begin = max(begin, self.facts.awaited_done_at)
 
+        self.starts_at = begin
         paused = self.facts.paused_until
         if paused and paused >= begin and not any(a.fired_at >= paused for a in self.facts.attempts):
             return self._fire(self._settle(paused))
@@ -224,7 +227,11 @@ class _Pacing:
             following = facts.repeat.after(today)
             while following in facts.closed:
                 following = facts.repeat.after(following)
-            return [*facts.repeat.owed(self._day_of(dated), today, facts.closed), following]
+            item_day = self._day_of(dated)
+            # The occurrence the item stands on is due on its own date, also when moved off the series.
+            stands_on = facts.repeat.slot(item_day) or facts.repeat.anchor
+            days = [*facts.repeat.owed(item_day, today, facts.closed), following]
+            return [item_day if day == stands_on else day for day in days]
         due = facts.dates.get("due")
         return [self._day_of(due)] if due else []
 
@@ -254,12 +261,21 @@ class _Pacing:
         """`_after_last`, but never earlier than an answer given since the last message: it would be called late."""
         at = self._after_last(begin)
         since = self.facts.last_response_at
-        if self.last and since and since > self.last.fired_at:
+        if since and (not self.last or since > self.last.fired_at):
             return max(at, since)
         return at
 
+    def _was_moved_later(self):
+        """Whether an answer moved the start past the day of the last message: its pace does not hold the item back."""
+        since = self.facts.last_response_at
+        if not self.last or not since or since <= self.last.fired_at:
+            return False
+        return self._local_day(self.starts_at) > self._local_day(self.last.fired_at)
+
     def _after_last(self, begin):
         """The earliest instant the pace allows, before the rules of moments and turns."""
+        if self._was_moved_later():
+            return begin
         paced = self._paced()
         if not self.facts.turn_days:
             return max(begin, paced) if self.last else begin
@@ -372,6 +388,25 @@ class _Pacing:
     def _turn_start(self, day):
         """The first day of the turn that `day` is in."""
         return day - timedelta(days=(day - self.facts.turn_anchor).days % self.facts.turn_days)
+
+    def _occurrence_clock(self, clock):
+        """A `date` repeat sends at its clock time on every occurrence, not only on the one the item stands on."""
+        repeat = self.facts.repeat
+        if not repeat or repeat.repeat_from != "date":
+            return clock
+        local = clock.astimezone(self.calendar.zone)
+        stands_on = repeat.slot(local.date()) or repeat.anchor
+        arrived = repeat.slot(self._local_day(self.now))
+        day = max(stands_on, arrived) if arrived else stands_on
+
+        def clock_on(occurrence):
+            if occurrence == stands_on:
+                return clock
+            return datetime.combine(occurrence, local.time(), self.calendar.zone)
+
+        if day in self.facts.closed or any(a.fired_at >= clock_on(day) for a in self.facts.attempts):
+            day = repeat.after(day)
+        return clock_on(day)
 
     def _day_of(self, dated):
         return self._local_day(dated.at) if dated.at else dated.first_day

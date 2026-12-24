@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from brain.pacing import Attempt, Dated, Facts, Settings, next_fire
+from brain.repeats import Repeat
 from brain.schedule import PRESET, Calendar, ItemRules
 
 LIMA = ZoneInfo("America/Lima")
@@ -239,3 +240,54 @@ def test_snoozed_into_the_other_persons_turn_waits_for_the_users():
 
 def test_the_instant_is_in_utc():
     assert when(facts(dates={"on": day(TUE)})).tzinfo == UTC
+
+
+def test_a_missed_repeat_with_a_clock_time_keeps_it_on_the_next_occurrence():
+    daily = facts(
+        dates={"on": Dated(at=at(TUE, 7))},
+        repeat=Repeat(1, "day", None, "date", TUE),
+        attempts=(sent(at(TUE, 7)),),
+    )
+
+    assert when(daily, at(TUE, 7, 1)) == at(WED, 7)
+
+    missed = replace(daily, attempts=(sent(at(TUE, 7)), sent(at(WED, 7))))
+
+    assert when(missed, at(WED, 7, 1)) == at(THU, 7)
+
+    next_monday = date(2026, 3, 9)
+    weekly = facts(
+        dates={"on": Dated(at=at(MON, 20))},
+        repeat=Repeat(1, "week", None, "date", MON),
+        attempts=(sent(at(MON, 20)), sent(at(next_monday, 18))),
+    )
+    assert when(weekly, at(next_monday, 18, 1)) == at(next_monday, 20)
+
+
+def test_a_date_moved_later_is_not_overshot_by_a_slow_pace():
+    item = facts(
+        dates={"on": day(THU)},
+        pace_every=7,
+        pace_unit="day",
+        attempts=(sent(at(TUE, 18)),),
+        last_response_at=at(TUE, 19),  # the change of the date
+    )
+
+    assert when(item, at(TUE, 19)) == at(THU, 18)
+
+
+def test_a_moved_bill_is_due_on_its_new_date():
+    bill = facts(
+        dates={"start": day(MON), "due": day(date(2026, 3, 23))},
+        money="owe",
+        repeat=Repeat(1, "month", None, "date", date(2026, 3, 15)),
+        attempts=(Attempt(at(date(2026, 3, 17), 18), at(date(2026, 3, 17), 18), "ask", at(date(2026, 3, 17), 18)),),
+    )
+
+    assert when(bill, at(date(2026, 3, 17), 19)) == at(date(2026, 3, 20), 18)
+
+
+def test_an_item_never_reminded_is_not_late_for_the_time_before_an_edit():
+    item = facts(urgent=True, last_response_at=at(FRI, 19))
+
+    assert when(item, at(FRI, 19)) == at(FRI, 19)
