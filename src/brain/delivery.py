@@ -8,7 +8,7 @@ sender's own: it commits each message by itself.
 
 import logging
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -24,6 +24,8 @@ from brain.db.session import as_user, require_user
 NO_INSTANT_DELAY = timedelta(minutes=30)
 # Past this many doublings any delay is over the cap, and the multiplication would overflow.
 MAX_DOUBLINGS = 20
+# A message that still cannot be edited after this long is left as it reads.
+EDIT_GIVE_UP = timedelta(hours=24)
 
 log = logging.getLogger(__name__)
 
@@ -41,9 +43,9 @@ class Retry:
 
 @dataclass(frozen=True)
 class Outcome:
-    """What one send did: the caller goes on after `Sent`."""
+    """What one send or edit did: the caller goes on after `Sent`."""
 
-    answer: channel.Answer | None = None  # None: nothing was sent
+    answer: channel.Answer | None = None  # None: the channel was not called
     retry_at: datetime | None = None  # after a `Wait`: nothing goes to the user before it
     rejected_lines: tuple[tuple[uuid.UUID, ...], ...] = ()  # the rows of each line of a rejected group
 
@@ -94,6 +96,72 @@ def send_single(
         return _send(conn, user_id, chat, [line], now, retry) if line else Outcome()
 
 
+def edit_next(conn: psycopg.Connection, user_id: uuid.UUID, clock: Clock, chat: channel.Channel) -> Outcome:
+    """Edit the user's message marked the longest, in one transaction. No row's `status` changes.
+
+    The caller goes on after `Sent` and `Rejected`. Any other answer keeps the mark, up to `EDIT_GIVE_UP`.
+    """
+    with as_user(conn, user_id):
+        if not _can_be_sent_to(conn, user_id, chat) or not _lock_sending(conn, user_id):
+            return Outcome()
+        now = clock.now()
+        marked = _lock_marked(conn, user_id, chat.name)
+        if not marked:
+            return Outcome()
+        message_id, provider_message_id, ids = marked
+        message = messages.of_sent(conn, user_id, message_id, now)
+        answer = _answer_of(lambda: chat.edit(user_id, provider_message_id, message))
+        retry_at = None
+        match answer:
+            case channel.Sent():
+                _unmark(conn, user_id, ids)
+            case channel.Rejected():
+                _unmark(conn, user_id, ids)
+                log.warning("edit rejected: user %s, rows %s, code %s", user_id, ids, answer.code)
+            case channel.Wait():
+                retry_at = _wait(conn, user_id, answer, now)
+            case channel.Blocked():
+                _block(conn, user_id, chat.name, now)
+            case channel.Transient() | channel.Misconfigured():
+                log.warning("edit failed: user %s, rows %s, code %s", user_id, ids, answer.code)
+        if not isinstance(answer, channel.Sent | channel.Rejected):
+            _give_up_old_marks(conn, user_id, ids, now)
+    return Outcome(answer, retry_at=retry_at)
+
+
+def _lock_marked(
+    conn: psycopg.Connection, user_id: uuid.UUID, channel_name: str
+) -> tuple[uuid.UUID, str, list[uuid.UUID]] | None:
+    """Lock the marked rows of one message: (message id, the channel's id of it, row ids)."""
+    found = conn.execute(
+        "SELECT s.id, s.provider_message_id FROM outbox AS o"
+        " JOIN sent_message AS s ON s.user_id = o.user_id AND s.id = o.message_id"
+        " WHERE o.user_id = %s AND o.stale_at IS NOT NULL AND s.channel = %s ORDER BY o.stale_at, o.id LIMIT 1",
+        [user_id, channel_name],
+    ).fetchone()
+    if not found:
+        return None
+    message_id, provider_message_id = found
+    rows = conn.execute(
+        "SELECT id FROM outbox WHERE user_id = %s AND message_id = %s AND stale_at IS NOT NULL ORDER BY id FOR UPDATE",
+        [user_id, message_id],
+    ).fetchall()
+    return message_id, provider_message_id, [row_id for (row_id,) in rows]
+
+
+def _unmark(conn: psycopg.Connection, user_id: uuid.UUID, ids: list[uuid.UUID]) -> None:
+    conn.execute("UPDATE outbox SET stale_at = NULL WHERE user_id = %s AND id = ANY(%s)", [user_id, ids])
+
+
+def _give_up_old_marks(conn: psycopg.Connection, user_id: uuid.UUID, ids: list[uuid.UUID], now: datetime) -> None:
+    given_up = conn.execute(
+        "UPDATE outbox SET stale_at = NULL WHERE user_id = %s AND id = ANY(%s) AND stale_at <= %s RETURNING id",
+        [user_id, ids, now - EDIT_GIVE_UP],
+    ).fetchall()
+    if given_up:
+        log.warning("edit given up: user %s, rows %s", user_id, [row_id for (row_id,) in given_up])
+
+
 def _send(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
@@ -106,15 +174,12 @@ def _send(
     group, message = _cut_to_fit(conn, user_id, group, now, chat)
     rows = [row for line in group for row in line]
     ids = [row.id for row in rows]
-    answer = _ask_channel(chat, user_id, message)
+    answer = _answer_of(lambda: chat.send(user_id, message))
     match answer:
         case channel.Sent():
             _record_sent(conn, user_id, group, chat.name, answer.provider_message_id, now)
         case channel.Wait():
-            retry_at = now + timedelta(seconds=answer.retry_after)
-            _hold_all(conn, user_id, retry_at)
-            log.warning("told to wait: user %s, %s seconds", user_id, answer.retry_after)
-            return Outcome(answer, retry_at=retry_at)
+            return Outcome(answer, retry_at=_wait(conn, user_id, answer, now))
         case channel.Transient():
             _back_off(conn, user_id, rows, now, retry)
             log.warning("send failed: user %s, rows %s, code %s", user_id, ids, answer.code)
@@ -123,9 +188,7 @@ def _send(
             conn.execute(query, [answer.code, user_id, ids])
             log.error("channel misconfigured: user %s, code %s", user_id, answer.code)
         case channel.Blocked():
-            query = "UPDATE user_identity SET blocked_at = %s WHERE user_id = %s AND channel = %s"
-            conn.execute(query, [now, user_id, chat.name])
-            log.warning("blocked by the user %s", user_id)
+            _block(conn, user_id, chat.name, now)
         case channel.Rejected():
             log.warning("rejected: user %s, rows %s, code %s", user_id, ids, answer.code)
             if len(group) > 1:
@@ -134,10 +197,24 @@ def _send(
     return Outcome(answer)
 
 
-def _ask_channel(chat: channel.Channel, user_id: uuid.UUID, message: channel.Message) -> channel.Answer:
+def _wait(conn: psycopg.Connection, user_id: uuid.UUID, answer: channel.Wait, now: datetime) -> datetime:
+    """Hold the user's rows for as long as the channel asked, and return the instant."""
+    retry_at = now + timedelta(seconds=answer.retry_after)
+    _hold_all(conn, user_id, retry_at)
+    log.warning("told to wait: user %s, %s seconds", user_id, answer.retry_after)
+    return retry_at
+
+
+def _block(conn: psycopg.Connection, user_id: uuid.UUID, channel_name: str, now: datetime) -> None:
+    query = "UPDATE user_identity SET blocked_at = %s WHERE user_id = %s AND channel = %s"
+    conn.execute(query, [now, user_id, channel_name])
+    log.warning("blocked by the user %s", user_id)
+
+
+def _answer_of(call: Callable[[], channel.Answer]) -> channel.Answer:
     """The channel's answer. An adapter that raises is tried again, as after a network failure."""
     try:
-        return chat.send(user_id, message)
+        return call()
     except Exception as err:  # noqa: BLE001 (the adapter is a boundary: whatever it raises keeps the rows)
         # The class name only: the text of the error may quote the message.
         return channel.Transient(type(err).__name__)
