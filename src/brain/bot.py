@@ -15,7 +15,7 @@ from typing import Protocol
 
 import psycopg
 
-from brain import accounts, callbacks, capture, channel, config, layout, replies
+from brain import accounts, callbacks, capture, channel, config, delivery, item_taps, layout, replies
 from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable
 from brain.clock import Clock
 from brain.db.session import as_user
@@ -64,6 +64,7 @@ class Call:
 class Outgoing:
     calls: tuple[Call, ...] = ()
     toast: str | None = None  # the answer to a tap
+    redraw: bool = False  # messages were marked for editing
 
 
 class Handlers(Protocol):
@@ -73,7 +74,7 @@ class Handlers(Protocol):
 
 
 class ChatHandlers:
-    """What a message and a tap on its reply get back. The buttons of reminders have no handler yet."""
+    """What a message and a tap get back. Some buttons of reminders have no handler yet."""
 
     def __init__(self, clock: Clock) -> None:
         self._clock = clock
@@ -92,6 +93,8 @@ class ChatHandlers:
 
     def tap(self, conn: psycopg.Connection, user_id: uuid.UUID, callback: dict) -> Outgoing:
         code, parts = callbacks.unpack(callback.get("data", ""))
+        if code in item_taps.CODES:
+            return self._item_tap(conn, user_id, callback["message"], code, parts)
         if code not in (callbacks.REMOVE_PART, callbacks.CHOOSE_PART):
             return Outgoing()
         tapped = replies.tap(conn, user_id, self._clock.now(), code, parts)
@@ -105,6 +108,20 @@ class ChatHandlers:
         if tapped.notice:
             calls.append(_say(chat_id, *tapped.notice))
         return Outgoing(tuple(calls), tapped.toast)
+
+    def _item_tap(
+        self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict, code: str, parts: list[str]
+    ) -> Outgoing:
+        done = item_taps.tap(conn, user_id, self._clock.now(), code, parts)
+        chat_id = message["chat"]["id"]
+        calls = []
+        if code in item_taps.MONEY_CODES:
+            # The question is in no `outbox` row, so nothing else edits it.
+            params = {"chat_id": chat_id, "message_id": message["message_id"]}
+            calls.append(Call("editMessageReplyMarkup", params | {"reply_markup": {"inline_keyboard": []}}))
+        if done.follow_up_message:
+            calls.append(_say(chat_id, *done.follow_up_message))
+        return Outgoing(tuple(calls), done.toast, done.redraw is not None)
 
     def _capture(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict, text: str) -> Call:
         """Save it, then render the reply: a failure to render keeps what was saved."""
@@ -266,6 +283,19 @@ class Bot:
             self._answer(body["id"], outgoing.toast)
         for call in outgoing.calls:
             self._send(call)
+        if outgoing.redraw:
+            self._redraw(conn, user_id)
+
+    def _redraw(self, conn: psycopg.Connection, user_id: uuid.UUID) -> None:
+        """Edit what a tap marked. What was written stands, and the sender edits what is left marked."""
+        try:
+            while True:
+                answer = delivery.edit_next(conn, user_id, self.clock, self.chat).answer
+                if not isinstance(answer, channel.Sent | channel.Rejected):
+                    return
+        except Exception as error:
+            # Never a failed update: the tap would be handled again and say it was already done.
+            log.warning("edit after a tap failed, error=%s", type(error).__name__)
 
     def _tell_failed(self, kind: str, body: dict) -> None:
         if kind == "message":

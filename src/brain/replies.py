@@ -155,7 +155,7 @@ def tap(conn: Connection, user_id: uuid.UUID, at: datetime, code: str, parts: Se
         with as_user(conn, user_id):
             keyboard = [[_choose(short(_person_name(conn, user_id, each)), part, each)] for each in error.people]
     except AboveBalance as error:
-        number, name = _money_words(error.left, error.currency)
+        number, name = money_words(error.left, error.currency)
         toast = layout.say("above_balance", amount=number, currency=name)
     except (ValueError, NotFound):
         toast = gone
@@ -170,11 +170,11 @@ def say(name: str, /, **values: object) -> str:
 
 def money_text(amount: Decimal, currency: str) -> str:
     """As «120 soles» or «12.50 dólares», with the names of the words file."""
-    number, name = _money_words(amount, currency)
+    number, name = money_words(amount, currency)
     return say("sum", amount=number, currency=name)
 
 
-def _money_words(amount: Decimal, currency: str) -> tuple[str, str]:
+def money_words(amount: Decimal, currency: str) -> tuple[str, str]:
     number = str(int(amount)) if amount == int(amount) else f"{amount:.2f}"
     names = words.load()["currencies"].get(currency, [currency])
     return number, names[0] if amount == 1 else names[-1]

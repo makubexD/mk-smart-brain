@@ -4,6 +4,7 @@ The caller holds the user's transaction (`as_user`).
 """
 
 import uuid
+from collections.abc import Iterable
 from datetime import date, timedelta
 
 import psycopg
@@ -39,6 +40,27 @@ def facts(
     return found, tick_counts
 
 
+def done_count(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> int:
+    """The count a done button names."""
+    query = "SELECT request_key FROM completion WHERE user_id = %s AND item_id = %s"
+    return _count(key for (key,) in conn.execute(query, [user_id, item_id]))
+
+
+def is_bill(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+    """A repeating item with money."""
+    return occurrences.occurrence_of(conn, user_id, item_id) is not None and _has_money(conn, user_id, item_id)
+
+
+def _count(keys: Iterable[str]) -> int:
+    """Completions, ticks left out and undone ones included."""
+    return sum(_TICK_PREFIX not in key for key in keys)
+
+
+def _has_money(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+    query = "SELECT 1 FROM money WHERE user_id = %s AND item_id = %s"
+    return conn.execute(query, [user_id, item_id]).fetchone() is not None
+
+
 def _facts(conn: psycopg.Connection, user_id: uuid.UUID, line: Line, completions: list[tuple]) -> Facts:
     item_id = line.item_id
     follow = conn.execute(
@@ -46,7 +68,6 @@ def _facts(conn: psycopg.Connection, user_id: uuid.UUID, line: Line, completions
     ).fetchone()
     revision, turn_anchor = follow or (0, None)
     occurrence = occurrences.occurrence_of(conn, user_id, item_id)
-    money = conn.execute("SELECT 1 FROM money WHERE user_id = %s AND item_id = %s", [user_id, item_id]).fetchone()
     with conn.cursor(row_factory=namedtuple_row) as cursor:
         row = cursor.execute(
             "SELECT o.*, a.fired_at, c.day AS check_day FROM outbox AS o"
@@ -61,11 +82,11 @@ def _facts(conn: psycopg.Connection, user_id: uuid.UUID, line: Line, completions
         prefixes = (_tick_prefix(row.id, item_id), _REST_PREFIX + _tick_prefix(row.id, item_id))
         ticked = any(key.startswith(prefixes) and not undone for key, undone in completions)
     return Facts(
-        count=sum(_TICK_PREFIX not in key for key, _ in completions),
+        count=_count(key for key, _ in completions),
         revision=revision,
         day=occurrence.day.toordinal() if occurrence else 0,
         repeats=occurrence is not None,
-        bill=occurrence is not None and money is not None,
+        bill=occurrence is not None and _has_money(conn, user_id, item_id),
         turn_anchor=turn_anchor,
         completion_id=_undoable(conn, user_id, row) if row and row.fired_at else None,
         closing=closing,
