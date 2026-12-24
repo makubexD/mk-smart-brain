@@ -118,6 +118,18 @@ integration needs.
   under `[about]` (so not «¿cuánto le debo a Ana?»), a day off other than «hoy no trabajo» and «vacaciones …» (not
   «mañana no trabajo»), working hours other than «ahora trabajo de 8 a 5», and cities not listed there.
 
+- Phase 8, from the phase 7 re-review, not fixed (owner, 2026-12-24):
+  - A time before a capitalised word or a word ending in -as or -os is lost («a las 3 Carlos va», «a las 9 mientras
+    cocino»), «a las 3 mujeres» is read as a time, and «antes de las 3 hermanas» still gives a `due`.
+  - `_swap_time` does nothing on «regar cada 2 o 3 días a las 8».
+  - «ya pagué la luz, debo 200 soles a Beto» drops all money: a `settled` phrase should only cancel its own clause.
+  - «cada día 1 pastilla», «cada día 10 min» and «cada día 2 km» give no repeat.
+  - «pagar el lunes 15 200 soles» offers 15200; «pagar 100 soles 12 cuotas» gives no money.
+  - A lower-case known name at the start of a money line is not linked («mamá me prestó 50 soles»).
+  - Still misread: «cada lunes y cada jueves», «el 28 del mes próximo», «el viernes 15/01», «no es muy urgente», and
+    «Ana María me debe» (offers «María» too). Removing «Ana María» from a turn also ends Ana's.
+  - «guardé 500 soles más de mamá» also makes an item; «debo ayer 200 soles» offers the direction.
+  - A local database that ran the first `0014` keeps the wider grant: recreate it.
 - Phase 8, from the phase 3 review: `ledger.done` and `drop` record the balance as it is at the tap, which may differ
   from the one `HasBalance` showed. Ask the owner whether the tap should be refused when it changed.
 - Phase 9, from the phase 3 audit: set `log_parameter_max_length` and `log_parameter_max_length_on_error` to 0 for
