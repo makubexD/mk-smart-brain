@@ -9,19 +9,22 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Protocol
 
 import psycopg
 
-from brain import accounts, channel, layout
+from brain import accounts, channel, config, layout
 from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable
 from brain.clock import Clock
 from brain.db.session import as_user
 
 log = logging.getLogger(__name__)
 
+_FILE = "bot.toml"
+_TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"
+_DEFAULT_NUMBERS = {"long_poll_seconds": 30, "update_tries": 3, "send_timeout_seconds": 10}
 _CHANNEL = "telegram"
 _TOO_MANY = 429
 _KINDS = ("message", "callback_query")
@@ -37,6 +40,16 @@ class Config:
     long_poll_seconds: float
     update_tries: int
     send_timeout_seconds: float
+    app_dsn: str = field(default="", repr=False)
+    bot_token: str = field(default="", repr=False)
+
+
+def load_config() -> Config:
+    app_dsn = config.load(["app_dsn"], _FILE)["app_dsn"]
+    numbers = config.load_numbers(_DEFAULT_NUMBERS, _FILE)
+    if not isinstance(numbers["update_tries"], int):
+        raise config.ConfigError(f"update_tries is not a whole number in {_FILE}")
+    return Config(**numbers, app_dsn=app_dsn, bot_token=config.load_secret("bot_token", _TOKEN_VARIABLE, _FILE))
 
 
 @dataclass(frozen=True)
@@ -57,6 +70,17 @@ class Handlers(Protocol):
     def message(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict) -> Outgoing: ...
 
     def tap(self, conn: psycopg.Connection, user_id: uuid.UUID, callback: dict) -> Outgoing: ...
+
+
+class HelpHandlers:
+    """Answers any message with the help, until captures and taps have their own handlers."""
+
+    def message(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict) -> Outgoing:
+        params = {"chat_id": message["chat"]["id"], "text": layout.say("help")}
+        return Outgoing((Call("sendMessage", params),))
+
+    def tap(self, conn: psycopg.Connection, user_id: uuid.UUID, callback: dict) -> Outgoing:
+        return Outgoing()
 
 
 class Bot:
@@ -80,13 +104,30 @@ class Bot:
         self._conn = None
         self._handled = deque(maxlen=_REMEMBERED_UPDATES)
         self._failures = {}  # by update id
+        self._offset = 0  # confirms what was handled
+        self._handled_count = 0
 
-    def run(self) -> None:
-        """Poll until the process ends, backing off while Telegram or the database cannot be used."""
-        offset, backoff = 0, _FIRST_BACKOFF_SECONDS
+    def run(self, once: bool = False) -> int:
+        """Poll until the process is stopped, then confirm what was handled; return how many updates that was.
+
+        With `once`, one poll, whose errors are the caller's.
+        """
+        try:
+            if once:
+                self.poll_once(self._offset)
+            else:
+                self._poll_until_stopped()
+        except KeyboardInterrupt:
+            log.info("stopping")
+        self._confirm()
+        return self._handled_count
+
+    def _poll_until_stopped(self) -> None:
+        """Back off while Telegram or the database cannot be used."""
+        backoff = _FIRST_BACKOFF_SECONDS
         while True:
             try:
-                offset = self.poll_once(offset)
+                self.poll_once(self._offset)
                 backoff = _FIRST_BACKOFF_SECONDS
                 continue
             except Refused as error:
@@ -103,6 +144,16 @@ class Bot:
             time.sleep(backoff)
             backoff = min(backoff * 2, _MAX_BACKOFF_SECONDS)
 
+    def _confirm(self) -> None:
+        """Without a last `getUpdates`, the last update handled is delivered again."""
+        if not self._offset:
+            return
+        try:
+            params = {"offset": self._offset, "timeout": 0}
+            self.api.call("getUpdates", params, timeout=self._settings.send_timeout_seconds)
+        except (Refused, Unreachable) as error:
+            log.warning("updates not confirmed, code=%s", error.code)
+
     def poll_once(self, offset: int) -> int:
         """Handle what there is from `offset`, and return the offset that confirms what was handled."""
         conn = self._connection()
@@ -115,7 +166,8 @@ class Bot:
                     break
                 self._handled.append(update_id)
                 self._failures.pop(update_id, None)
-            offset = update_id + 1
+                self._handled_count += 1
+            offset = self._offset = update_id + 1
         return offset
 
     def close(self) -> None:

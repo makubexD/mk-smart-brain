@@ -1,0 +1,8 @@
+# Copy to the private directory of config.toml, as bot.toml (chmod 600), and set BRAIN_CONFIG_DIR to that directory.
+# The bot reads this file only, so its process never holds another role's password.
+# Optional, with their defaults: long_poll_seconds = 30, update_tries = 3 (a whole number), send_timeout_seconds = 10.
+
+# `bot_token` is the one BotFather gives; the variable BRAIN_BOT_TOKEN, when set, is used instead.
+
+app_dsn = ""
+bot_token = ""

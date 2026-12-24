@@ -2,18 +2,19 @@
 
 import argparse
 import logging
+import signal
 import sys
 
 import httpx
 import psycopg
 
-from brain import admin, holidays, sender, ticker
+from brain import admin, bot, holidays, sender, ticker
 from brain.bot_api import BotApi
 from brain.clock import SystemClock
 from brain.config import ConfigError, load
 from brain.db.migrate import MigrationError
 from brain.db.roles import RoleError
-from brain.db.session import connect_as
+from brain.db.session import check_dsn, connect_as
 from brain.telegram_channel import TelegramChannel
 
 
@@ -34,6 +35,8 @@ def _parser():
     tick.add_argument("--once", action="store_true", help="one pass, then exit")
     send = commands.add_parser("sender", help="send what is queued, until stopped")
     send.add_argument("--once", action="store_true", help="one pass, then exit")
+    listen = commands.add_parser("bot", help="answer what is written and tapped in Telegram, until stopped")
+    listen.add_argument("--once", action="store_true", help="one poll, then exit")
     return parser
 
 
@@ -61,6 +64,27 @@ def _run_sender(once, clock):
         return f"sent: {sender.run(settings, chat, clock, holidays.load(), once)}"
 
 
+def _run_bot(once, clock):
+    _set_up_logging()
+    settings = bot.load_config()
+    check_dsn(settings.app_dsn, "app_dsn")
+
+    def connect():
+        return connect_as(settings.app_dsn, "app", "app_dsn")
+
+    if not once:
+        # So that stopping the service confirms the last update, as Ctrl+C does.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+    with httpx.Client() as client:
+        api = BotApi(settings.bot_token, client)
+        chat = TelegramChannel(api, connect, settings.send_timeout_seconds)
+        listener = bot.Bot(api, connect, clock, chat, holidays.load(), settings, bot.HelpHandlers())
+        try:
+            return f"handled: {listener.run(once)}"
+        finally:
+            listener.close()
+
+
 def _run(arguments, clock):
     match arguments.command:
         case "setup-database":
@@ -77,6 +101,8 @@ def _run(arguments, clock):
             return _run_ticker(arguments.once, clock)
         case "sender":
             return _run_sender(arguments.once, clock)
+        case "bot":
+            return _run_bot(arguments.once, clock)
 
 
 def main(argv=None):
