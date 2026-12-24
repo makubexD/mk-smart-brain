@@ -426,3 +426,44 @@ Name each test by its id and list in the file header which earlier test covers t
 module, in this step.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_follow_up_acceptance.py`
+
+## Step 17: A repeat's clock time on every occurrence `[inline: worker unavailable]`
+
+Owner decision (2026-12-23, option A): for a `date` repeat with a clock time, that time is **the day's message** on each
+occurrence, not an extra one. Files: `src/brain/pacing.py`, `tests/test_pacing_dates.py`, `docs/spec-follow-up.md`
+(a line in section 6).
+
+The change:
+
+- The clock time moves to the latest arrived open occurrence, else the next. Work out the occurrence from the repeating
+  role's date (`due`, else `on`, else `start`), and keep the clock's offset in days from it: the clock may sit on
+  another role.
+- On the day of an occurrence, the clock replaces the paced message. Days between occurrences keep their paced messages.
+- From the day the question is due, the clock message has kind `ask`. After the question there is no clock message
+  until `ask_again_days` have passed, except near a due.
+- `never` keeps the clock on every occurrence. `escalate`: from day 3 the day's first message is at the clock time,
+  then every `escalate_every_hours`; the question as above.
+- A one-off item with a clock time does not change.
+
+An earlier try (commit `9a98274`, `_occurrence_clock`, reverted in `498db88`) added the clock beside the paced message,
+so an ignored daily item never got the question. Start from it, not as it was.
+
+Cases, preset week, Monday 2 March 2026, every message delivered and none answered, simulated over 18 days:
+
+| Item | Expected |
+|---|---|
+| daily 07:00 from Tue 3, `ask` | one `reminder` a day at 07:00; `ask` at 07:00 on Tue 10; nothing until the `ask` of Tue 17 at 07:00 |
+| daily 20:00 from Tue 3, `ask` | the same at 20:00, never two messages in a day |
+| weekly Mon 2 20:00, `ask` | paced messages between Mondays as today; Mon 9 one message only, `ask` at 20:00 |
+| daily 07:00, `never` | one `reminder` a day at 07:00 |
+| daily 07:00, `escalate` | day 3 starts at 07:00, then every 3 hours; `ask` at 07:00 on day 8 |
+| monthly bill, `start` 1st 09:00, `due` 15th, March paid | next message 1 April 09:00 |
+| weekly `on` Mon 20:00, `due` Wed | no 20:00 message on the Wednesday |
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_pacing_dates.py tests/test_pacing_ignored.py`, then the whole
+suite.
+
+**Finish after this step:** the whole feature was already reviewed (full tier) and re-reviewed. Review only this step's
+diff, one `py-code-reviewer` at Opus medium. Then the full suite, the roadmap mark, the PR (`Review: full`) and the
+merge. Still open, all Low: the `outbox_delivered` index does not lead with `delivered_at`; `keep` and `reschedule`
+clear a snooze without bumping `snooze_revision`; `_current_slot` ignores closed occurrences. List them in the PR body.
