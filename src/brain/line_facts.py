@@ -1,0 +1,100 @@
+"""What the buttons of a message's lines need to know of their items. Reads only, and takes no lock.
+
+The caller holds the user's transaction (`as_user`).
+"""
+
+import uuid
+from datetime import date, timedelta
+
+import psycopg
+from psycopg.rows import namedtuple_row
+
+from brain import messages, occurrences, pacing, states
+from brain.calendar_store import zone_of
+from brain.channel import Line, Message
+from brain.layout import Facts
+
+_TICK_PREFIX = "tg:tick:"
+# A tick that also records the rest of the money is kept by `ledger` under this prefix.
+_REST_PREFIX = "ledger:rest:"
+
+
+def tick_key(outbox_id: uuid.UUID, item_id: uuid.UUID, count: int) -> str:
+    """The `request_key` of a morning-check tick."""
+    return f"{_tick_prefix(outbox_id, item_id)}{count}"
+
+
+def facts(
+    conn: psycopg.Connection, user_id: uuid.UUID, message: Message
+) -> tuple[dict[uuid.UUID, Facts], dict[uuid.UUID, int]]:
+    """By item: its facts, and the count of all its completions."""
+    found, tick_counts = {}, {}
+    for line in message.lines:
+        completions = conn.execute(
+            "SELECT request_key, undone_at FROM completion WHERE user_id = %s AND item_id = %s",
+            [user_id, line.item_id],
+        ).fetchall()
+        found[line.item_id] = _facts(conn, user_id, line, completions)
+        tick_counts[line.item_id] = len(completions)
+    return found, tick_counts
+
+
+def _facts(conn: psycopg.Connection, user_id: uuid.UUID, line: Line, completions: list[tuple]) -> Facts:
+    item_id = line.item_id
+    follow = conn.execute(
+        "SELECT snooze_revision, turn_anchor FROM follow_up WHERE user_id = %s AND item_id = %s", [user_id, item_id]
+    ).fetchone()
+    revision, turn_anchor = follow or (0, None)
+    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+    money = conn.execute("SELECT 1 FROM money WHERE user_id = %s AND item_id = %s", [user_id, item_id]).fetchone()
+    with conn.cursor(row_factory=namedtuple_row) as cursor:
+        row = cursor.execute(
+            "SELECT o.*, a.fired_at, c.day AS check_day FROM outbox AS o"
+            " LEFT JOIN follow_up_attempt AS a ON a.user_id = o.user_id AND a.id = o.attempt_id"
+            " LEFT JOIN daily_check AS c ON c.user_id = o.user_id AND c.id = o.daily_check_id"
+            " WHERE o.user_id = %s AND o.id = %s",
+            [user_id, line.outbox_id],
+        ).fetchone()
+    closing, ticked = None, False
+    if row and row.check_day:
+        closing = _closing(conn, user_id, item_id, occurrence, row.check_day)
+        prefixes = (_tick_prefix(row.id, item_id), _REST_PREFIX + _tick_prefix(row.id, item_id))
+        ticked = any(key.startswith(prefixes) and not undone for key, undone in completions)
+    return Facts(
+        count=sum(_TICK_PREFIX not in key for key, _ in completions),
+        revision=revision,
+        day=occurrence.day.toordinal() if occurrence else 0,
+        repeats=occurrence is not None,
+        bill=occurrence is not None and money is not None,
+        turn_anchor=turn_anchor,
+        completion_id=_undoable(conn, user_id, row) if row and row.fired_at else None,
+        closing=closing,
+        ticked=ticked,
+    )
+
+
+def _closing(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    occurrence: occurrences.Occurrence | None,
+    check_day: date,
+) -> int:
+    """The ordinal of the day a tick of the check of `check_day` closes; 0 for an item with no date."""
+    if occurrence:
+        yesterday = check_day - timedelta(days=1)
+        return states.closing_of(conn, user_id, item_id, occurrence, yesterday, check_day).toordinal()
+    dates = occurrences.dates_of(conn, user_id, item_id)
+    role = next((role for role in occurrences.ROLES if role in dates), None)
+    return pacing.day_of(dates[role], zone_of(conn, user_id)).toordinal() if role else 0
+
+
+def _undoable(conn: psycopg.Connection, user_id: uuid.UUID, row) -> uuid.UUID | None:
+    """The completion an undo takes back: the latest that made the row done, a tick only if there is no other."""
+    done_by = messages.done_by(conn, user_id, row, row.fired_at)
+    others = [completion for completion in done_by if _TICK_PREFIX not in completion[1]]
+    return (others or done_by)[-1][0] if done_by else None
+
+
+def _tick_prefix(outbox_id: uuid.UUID, item_id: uuid.UUID) -> str:
+    return f"{_TICK_PREFIX}{outbox_id}:{item_id}:"

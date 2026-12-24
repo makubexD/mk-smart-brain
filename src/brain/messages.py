@@ -169,28 +169,31 @@ def _state(conn: psycopg.Connection, user_id: uuid.UUID, row, now: datetime) -> 
     ).fetchone()
     if state == "dropped":
         return "dropped"
-    if state == "done" or _was_done(conn, user_id, row, fired_at):
+    if state == "done" or done_by(conn, user_id, row, fired_at):
         return "done"
     if skipped_at and skipped_at >= fired_at:
         return "skipped"
     return "snoozed" if paused_until and paused_until > now else "live"
 
 
-def _was_done(conn: psycopg.Connection, user_id: uuid.UUID, row, fired_at: datetime) -> bool:
-    """Whether a completion recorded since the row fired is of what the row was about.
+def done_by(conn: psycopg.Connection, user_id: uuid.UUID, row, fired_at: datetime) -> list[tuple[uuid.UUID, str]]:
+    """The completions, by id and request key, recorded since the row fired that are of what it was about.
+    Oldest first. A row with any is done.
 
     A done of an occurrence says nothing about a row scheduled from the day the next one began.
     """
     query = (
-        "SELECT occurrence_on, done_on FROM completion"
+        "SELECT id, request_key, occurrence_on, done_on FROM completion"
         " WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND recorded_at >= %s"
+        " ORDER BY recorded_at, id"
     )
     completions = conn.execute(query, [user_id, row.item_id, fired_at]).fetchall()
     repeat = follow_up_store.repeat_of(conn, user_id, row.item_id)
     day = row.scheduled_for.astimezone(zone_of(conn, user_id)).date()
     # The dates already closed are jumped over, as the move after a done does.
     closed = follow_up_store.closed_of(conn, user_id, row.item_id)
-    return any(
-        not repeat or not closed_on or repeat.next_date(closed_on, done_on, closed) > day
-        for closed_on, done_on in completions
-    )
+    return [
+        (completion_id, request_key)
+        for completion_id, request_key, closed_on, done_on in completions
+        if not repeat or not closed_on or repeat.next_date(closed_on, done_on, closed) > day
+    ]
