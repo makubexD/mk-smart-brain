@@ -346,3 +346,37 @@ def test_a_weekly_bill_done_late_is_silenced(conn, admin, user, status):
     else:
         assert stale_at == lima(MON, 9)
         assert line_state(conn, user, message_id, lima(MON, 9)) == "done"
+
+
+def moved(c, u, i):
+    follow_up.reschedule(c, u, i, THEN, date(2026, 3, 7))
+
+
+def kept(c, u, i):
+    follow_up.keep(c, u, i, THEN)
+
+
+@pytest.mark.parametrize("change", [kept, moved])
+@pytest.mark.parametrize("make", [create, repeating], ids=["a one-off", "a repeating item"])
+@pytest.mark.parametrize("snoozed", [True, False], ids=["snoozed", "not snoozed"])
+def test_ending_a_snooze_marks_the_sent_row(conn, admin, user, outbox, change, make, snoozed):
+    item_id = make(conn, user)
+    if snoozed:
+        snooze(conn, admin, user, item_id, NOW)
+    rows = outbox.queue(item_id)
+
+    change(conn, user, item_id)
+
+    assert outbox.read(rows) == ("pending", THEN if snoozed else None)
+
+
+@pytest.mark.parametrize("was_private", [False, True], ids=["locked now", "locked before"])
+def test_locking_an_item_marks_the_sent_row(conn, user, outbox, was_private):
+    item_id = create(conn, user)
+    if was_private:
+        items.edit(conn, user, item_id, NOW, is_private=True)
+    rows = outbox.queue(item_id)
+
+    items.edit(conn, user, item_id, THEN, is_private=True)
+
+    assert outbox.read(rows) == ("pending", None if was_private else THEN)

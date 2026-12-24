@@ -269,7 +269,15 @@ def keep(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: d
 def keep_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> None:
     with _changing(conn, user_id, at, item_id):
         conn.execute("UPDATE follow_up SET snooze_count = 0 WHERE user_id = %s AND item_id = %s", [user_id, item_id])
+        snoozed = _is_snoozed(conn, user_id, item_id, at)
         follow_up_store.clear_pause(conn, user_id, item_id)
+    if snoozed:
+        outbox_store.mark_stale(conn, user_id, [item_id], at)
+
+
+def _is_snoozed(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> bool:
+    query = "SELECT 1 FROM follow_up WHERE user_id = %s AND item_id = %s AND paused_until > %s"
+    return conn.execute(query, [user_id, item_id, at]).fetchone() is not None
 
 
 def reschedule(
@@ -290,17 +298,22 @@ def reschedule_in(
         # An exact type: datetime is a subclass of date.
         if type(day) is not date:
             raise ValueError("not a day")
+        snoozed = _is_snoozed(conn, user_id, item_id, at)
         follow_up_store.clear_pause(conn, user_id, item_id)
         occurrence = occurrences.occurrence_of(conn, user_id, item_id)
         if not occurrence:
-            return _move_one_off(conn, user_id, item_id, day)
-        repeat = occurrence.repeat
-        if repeat.repeat_from == "date":
-            current = _current_slot(conn, user_id, item_id, occurrence, at.astimezone(occurrence.zone).date())
-            if not current <= day < repeat.after(current):
-                raise ValueError("another date stays before the next occurrence")
-        occurrences.move_all(conn, user_id, item_id, occurrence, day)
-        return occurrence.day
+            previous = _move_one_off(conn, user_id, item_id, day)
+        else:
+            repeat = occurrence.repeat
+            if repeat.repeat_from == "date":
+                current = _current_slot(conn, user_id, item_id, occurrence, at.astimezone(occurrence.zone).date())
+                if not current <= day < repeat.after(current):
+                    raise ValueError("another date stays before the next occurrence")
+            occurrences.move_all(conn, user_id, item_id, occurrence, day)
+            previous = occurrence.day
+    if snoozed:
+        outbox_store.mark_stale(conn, user_id, [item_id], at)
+    return previous
 
 
 def set_turn(
