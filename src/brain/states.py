@@ -127,7 +127,7 @@ def _check_item(conn, user_id, item_id):
 
 def lock_item(conn, user_id, item_id):
     """Held to the end of the transaction, so it outlives the savepoint of a refused call."""
-    query = "SELECT 1 FROM item WHERE user_id = %s AND id = %s FOR UPDATE"
+    query = "SELECT 1 FROM item WHERE user_id = %s AND id = %s FOR NO KEY UPDATE"
     if not conn.execute(query, [user_id, item_id]).fetchone():
         raise NotFound
 

@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 
-from brain import availability, follow_up_store, items, ledger, states
+from brain import availability, follow_up, follow_up_store, items, ledger, states
 from brain.db.session import as_user
 from conftest import USER_A, connect
 from seed import SEEDS
@@ -205,3 +205,23 @@ def until_blocked(database: str, running) -> None:
     while not run(database, query, []):
         assert not running.done() and monotonic() < deadline, "the drop did not wait for the lock"
         sleep(0.05)
+
+
+def test_an_edit_of_a_waiter_does_not_deadlock_with_done_on_the_awaited_item(
+    conn: psycopg.Connection, database: str
+) -> None:
+    awaited, waiter = create(conn), create(conn)
+    follow_up.set_wait(conn, USER_A, waiter, NOW, awaited)
+
+    with connect(database, "app") as other, ThreadPoolExecutor(max_workers=1) as pool:
+        with as_user(conn, USER_A):
+            states.lock_item(conn, USER_A, awaited)
+            edit = pool.submit(follow_up.set_pace, other, USER_A, waiter, LATER, 2, "day")
+            # Long enough to finish, or to block on the awaited item.
+            deadline = monotonic() + 3
+            while not edit.done() and monotonic() < deadline:
+                sleep(0.05)
+            states.done_in(conn, USER_A, awaited, "k1", LAST)
+        edit.result(timeout=10)
+
+    assert stored(database, waiter, "pace_every") == 2

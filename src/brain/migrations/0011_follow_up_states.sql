@@ -14,7 +14,7 @@ DECLARE
     closed_on date := complete_item_unchecked.occurrence_on;
 BEGIN
     -- The lock makes a second call wait, so it sees the first one's completion.
-    SELECT * INTO found_item FROM public.item AS i WHERE i.id = complete_item_unchecked.item_id FOR UPDATE;
+    SELECT * INTO found_item FROM public.item AS i WHERE i.id = complete_item_unchecked.item_id FOR NO KEY UPDATE;
     IF NOT FOUND THEN
         RETURN NULL;
     END IF;
@@ -75,7 +75,7 @@ DECLARE
     repeating boolean;
 BEGIN
     PERFORM public.require_read_committed();
-    SELECT * INTO found_item FROM public.item AS i WHERE i.id = record_entry.item_id FOR UPDATE;
+    SELECT * INTO found_item FROM public.item AS i WHERE i.id = record_entry.item_id FOR NO KEY UPDATE;
     IF NOT FOUND THEN
         RETURN NULL;
     END IF;
@@ -195,7 +195,7 @@ BEGIN
     IF NOT FOUND THEN
         RETURN NULL;
     END IF;
-    SELECT * INTO found_item FROM public.item AS i WHERE i.id = original.item_id FOR UPDATE;
+    SELECT * INTO found_item FROM public.item AS i WHERE i.id = original.item_id FOR NO KEY UPDATE;
     SELECT * INTO record FROM public.money AS m
     WHERE m.user_id = original.user_id AND m.item_id = original.item_id FOR UPDATE;
 
@@ -273,7 +273,7 @@ DECLARE
     people uuid[];
 BEGIN
     PERFORM public.require_read_committed();
-    SELECT * INTO found_item FROM public.item AS i WHERE i.id = set_money.item_id FOR UPDATE;
+    SELECT * INTO found_item FROM public.item AS i WHERE i.id = set_money.item_id FOR NO KEY UPDATE;
     IF NOT FOUND THEN
         RETURN NULL;
     END IF;
