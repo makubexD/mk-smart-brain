@@ -78,6 +78,17 @@ def test_two_questions_and_two_answers_are_one_payment(chat, conn, admin, user):
     assert chat.said() == []  # the old button asks nothing
 
 
+def test_a_question_left_open_after_a_tick_paid_is_refused(chat, conn, admin, user):
+    item_id = bill(conn, user)
+    question = ask(chat, admin, user, item_id)
+    ledger.record(conn, user, item_id, LATER, "occurrence_payment", Decimal(80), "tg:tick:other", "PEN")
+
+    chat.write("80", to=question)
+
+    assert chat.said() == [ALREADY]
+    assert len(entries(admin, item_id)) == 1
+
+
 @pytest.mark.parametrize("text", ["mucho", "80 dólares"])
 def test_what_cannot_be_recorded_asks_again(chat, conn, admin, user, text):
     item_id = bill(conn, user)

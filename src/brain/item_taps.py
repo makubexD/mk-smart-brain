@@ -87,9 +87,10 @@ def tap(
     parts: Sequence[str],
     message_id: str = "",
     shown: layout.Keyboard | None = None,
+    sent_at: datetime | None = None,
 ) -> Result:
     """A tap that is refused writes nothing and still has the message drawn again. `message_id` is the chat's id of
-    the tapped message, and `shown` the buttons it has.
+    the tapped message, `shown` the buttons it has and `sent_at` when it was sent.
     """
     gone = Result(layout.say("gone"))
     try:
@@ -138,9 +139,16 @@ def tap(
                 asked = prompts.say("ask.title", title=item_title(conn, user_id, item_id))
                 return Result(asks=(prompts.Question("title", asked, item_id=item_id),))
             case callbacks.ASK_SNOOZE_DATE:
+                if _revision(conn, user_id, item_id) != values[1]:
+                    return gone
                 asked = prompts.say("ask.snooze_date", title=item_title(conn, user_id, item_id))
                 return Result(asks=(prompts.Question("snooze", asked, item_id=item_id, seen=values[1]),))
             case callbacks.ASK_NEW_DATE:
+                if _revision(conn, user_id, item_id) != values[1]:
+                    return gone
+                # A done or a skip leaves the revision, and the question would move the next occurrence.
+                if sent_at and (refused := closed_since(conn, user_id, item_id, sent_at)):
+                    return Result(layout.say(refused), keyboard=[])
                 asked = prompts.say("ask.new_date", title=item_title(conn, user_id, item_id))
                 question = prompts.Question("reschedule", asked, item_id=item_id, seen=values[1])
                 return Result(asks=(question,), keyboard=[])
@@ -263,6 +271,24 @@ def _state(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> 
     return conn.execute("SELECT state FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone()[0]
 
 
+def closed_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime) -> str | None:
+    """The text that refuses what was asked at `since`, if a done or a skip has closed that occurrence."""
+    if messages.done_since(conn, user_id, item_id, since, since):
+        return "already"
+    return "gone" if skipped_since(conn, user_id, item_id, since) else None
+
+
+def skipped_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime) -> bool:
+    query = "SELECT 1 FROM follow_up WHERE user_id = %s AND item_id = %s AND skipped_at >= %s"
+    return conn.execute(query, [user_id, item_id, since]).fetchone() is not None
+
+
+def _revision(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> int | None:
+    query = "SELECT snooze_revision FROM follow_up WHERE user_id = %s AND item_id = %s"
+    row = conn.execute(query, [user_id, item_id]).fetchone()
+    return row[0] if row else None
+
+
 def item_title(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str:
     """Cut as a line's title is."""
     query = "SELECT title FROM item WHERE user_id = %s AND id = %s"
@@ -352,14 +378,20 @@ def _done(
     if line_facts.done_count(conn, user_id, item_id) != count:
         return already
     if bill:
-        return _ask_amount(conn, user_id, item_id, count)
+        return _ask_amount(conn, user_id, item_id, line_facts.standing_count(conn, user_id, item_id))
     return _record_done(conn, user_id, item_id, at, f"tg:done:{item_id}:{count}", count, rest)
 
 
 def _ask_amount(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, seen: int, outbox_id: uuid.UUID | None = None
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    seen: int,
+    outbox_id: uuid.UUID | None = None,
 ) -> Result:
-    """The amount of this time of a bill is asked in words. `seen` is a count, or with a check the day it closes."""
+    """The amount of this time of a bill is asked in words. `seen` is the standing count, or with a check the day it
+    closes.
+    """
     asked = prompts.say("ask.amount", title=item_title(conn, user_id, item_id))
     question = prompts.Question("amount", asked, item_id=item_id, seen=seen, outbox_id=outbox_id)
     return Result(asks=(question,))
@@ -383,7 +415,7 @@ def done_by_words(
     """
     count = line_facts.done_count(conn, user_id, item_id)
     if line_facts.is_bill(conn, user_id, item_id):
-        return _ask_amount(conn, user_id, item_id, count)
+        return _ask_amount(conn, user_id, item_id, line_facts.standing_count(conn, user_id, item_id))
     return _record_done(conn, user_id, item_id, at, key, count, None)
 
 

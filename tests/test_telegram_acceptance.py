@@ -420,6 +420,26 @@ def test_g15_a_reply_to_a_grouped_reminder_asks_which_and_changes_that_one(world
     assert world.state_of(f"vender {SECRET}")[0] == "done"
 
 
+def test_other_date_on_an_old_keep_or_drop_leaves_the_next_occurrence(world):
+    world.write(f"regar {SECRET} cada semana")
+    message_id, _ = world.remind()
+    for day in ("12 marzo", "13 marzo"):
+        world.write(day, to=message_id)
+    calls = world.write("14 marzo", to=message_id)
+    [asked] = [params for method, params in calls if method == "sendMessage" and "Sigue" in params["text"]]
+    sent_at = world.clock.now()
+    world.clock.advance(timedelta(days=1))
+    world.write("listo", to=message_id)
+    update = world.tapped(button(keyboard_of(asked), "Otra fecha"), 5000)
+    update["callback_query"]["message"]["date"] = int(sent_at.timestamp())
+
+    calls = world.poll(update)
+
+    assert sent_texts(calls) == []
+    [answer] = [params for method, params in calls if method == "answerCallbackQuery"]
+    assert answer["text"] == ALREADY
+
+
 def test_g9_a_tap_on_a_dropped_item_says_so_and_changes_nothing(world):
     world.write(f"comprar {SECRET} mañana")
     message_id, reminder = world.remind()

@@ -66,6 +66,12 @@ def completion_count(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid
     return conn.execute(query, [user_id, item_id]).fetchone()[0]
 
 
+def standing_count(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> int:
+    """The completions not undone, ticks included: any payment of a bill adds one."""
+    query = "SELECT count(*) FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL"
+    return conn.execute(query, [user_id, item_id]).fetchone()[0]
+
+
 def ticked_completion(
     conn: psycopg.Connection, user_id: uuid.UUID, outbox_id: uuid.UUID, item_id: uuid.UUID
 ) -> uuid.UUID | None:

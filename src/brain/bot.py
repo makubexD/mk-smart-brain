@@ -117,7 +117,8 @@ class ChatHandlers:
         message_id = message["message_id"]
         # Telegram leaves the buttons out of a message it no longer gives.
         shown = message.get("reply_markup", {}).get("inline_keyboard")
-        done = item_taps.tap(conn, user_id, self._clock.now(), code, parts, str(message_id), shown)
+        sent_at = datetime.fromtimestamp(message["date"], UTC) if message.get("date") else None
+        done = item_taps.tap(conn, user_id, self._clock.now(), code, parts, str(message_id), shown, sent_at)
         chat_id = message["chat"]["id"]
         calls = []
         if done.keyboard is not None:

@@ -157,26 +157,15 @@ def read_day(
     return day, at.astimezone(calendar.zone).date()
 
 
-def _since(answer: _Answer, item_id: uuid.UUID) -> str | None:
-    """What a done or a skip since the question says. Neither changes the revision a snooze is checked by, so an old
-    question would move the next occurrence.
-    """
-    conn, user_id, asked_at = answer.conn, answer.user_id, answer.prompt.created_at
-    query = "SELECT 1 FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND recorded_at >= %s"
-    if conn.execute(query, [user_id, item_id, asked_at]).fetchone():
-        return "already"
-    query = "SELECT 1 FROM follow_up WHERE user_id = %s AND item_id = %s AND skipped_at >= %s"
-    return "gone" if conn.execute(query, [user_id, item_id, asked_at]).fetchone() else None
-
-
 def _snooze_apply(answer: _Answer) -> Outgoing | str:
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    states.lock_item(conn, user_id, item_id)
+    # Before the text is read: asked again, the question would be newer than what was closed.
+    if refused := item_taps.closed_since(conn, user_id, item_id, answer.prompt.created_at):
+        return refused
     day, _ = _day(answer)
     if day is None:
         raise ValueError("no day in the answer")
-    states.lock_item(conn, user_id, item_id)
-    if refused := _since(answer, item_id):
-        return refused
     if not follow_up.snooze_in(conn, user_id, item_id, answer.at, "date", answer.prompt.seen, day):
         return "gone"
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
@@ -215,9 +204,6 @@ def _snooze_said(answer: _Answer) -> Outgoing:
 
 def _reschedule_apply(answer: _Answer) -> Outgoing | str:
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
-    day, today = _day(answer)
-    if day is None:
-        raise ValueError("no day in the answer")
     states.lock_item(conn, user_id, item_id)
     # The move checks no state and no revision, so both are compared here.
     query = (
@@ -226,8 +212,12 @@ def _reschedule_apply(answer: _Answer) -> Outgoing | str:
     )
     if conn.execute(query, [user_id, item_id]).fetchone() != ("open", answer.prompt.seen):
         return "gone"
-    if refused := _since(answer, item_id):
+    # Before the text is read, as for a snooze.
+    if refused := item_taps.closed_since(conn, user_id, item_id, answer.prompt.created_at):
         return refused
+    day, today = _day(answer)
+    if day is None:
+        raise ValueError("no day in the answer")
     old = follow_up.reschedule_in(conn, user_id, item_id, answer.at, day)
     said = layout.day_text(day, today.year)
     if old is None:
@@ -282,10 +272,6 @@ def _part_said(answer: _Answer) -> Outgoing:
 def _amount_apply(answer: _Answer) -> Outgoing | str:
     """This time's payment of a repeating bill."""
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
-    found = read_answers.amount(answer.text)
-    if found is None:
-        raise ValueError("no amount in the answer")
-    value, currency = found
     states.lock_item(conn, user_id, item_id)
     query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
     state = conn.execute(query, [user_id, item_id]).fetchone()[0]
@@ -295,6 +281,10 @@ def _amount_apply(answer: _Answer) -> Outgoing | str:
     if isinstance(payment, str):
         return payment
     key, paid_on = payment
+    found = read_answers.amount(answer.text)
+    if found is None:
+        raise ValueError("no amount in the answer")
+    value, currency = found
     ledger.record_in(conn, user_id, item_id, answer.at, "occurrence_payment", value, key, currency, paid_on)
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
     return _amount_said(answer)
@@ -304,9 +294,11 @@ def _payment_of(answer: _Answer) -> tuple[str, date | None] | str:
     """The request key of the payment and its day, none for today; or the text that refuses it."""
     conn, user_id, item_id, prompt = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt
     if prompt.outbox_id is None:
-        # Paid since the question was asked.
-        if line_facts.done_count(conn, user_id, item_id) != prompt.seen:
+        # Any payment since the question, a tick's or one of an older date too, or a skip.
+        if line_facts.standing_count(conn, user_id, item_id) != prompt.seen:
             return "already"
+        if item_taps.skipped_since(conn, user_id, item_id, prompt.created_at):
+            return "gone"
         return _paid_key(answer), None
     if line_facts.ticked_completion(conn, user_id, prompt.outbox_id, item_id):
         return "already"
@@ -359,36 +351,48 @@ def _snooze_all_apply(answer: _Answer) -> Outgoing:
             return _again(answer)
         live = [line.item_id for line in _lines(answer) if line.state == "live"]
     query = "SELECT snooze_revision FROM follow_up WHERE user_id = %s AND item_id = %s"
-    try:
-        for item_id in live:
+    refused = False
+    for item_id in live:
+        try:
             with as_user(conn, user_id):
                 states.lock_item(conn, user_id, item_id)
-                if _since(answer, item_id):
+                if item_taps.closed_since(conn, user_id, item_id, answer.prompt.created_at):
                     continue
                 (revision,) = conn.execute(query, [user_id, item_id]).fetchone()
                 if follow_up.snooze_in(conn, user_id, item_id, answer.at, "date", revision, day):
                     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
-    except ValueError:
-        # No instant is allowed from that day.
-        with as_user(conn, user_id):
-            return _again(answer)
+        except ValueError:
+            # No instant is allowed from that day for this one; the others are still snoozed.
+            refused = True
     with as_user(conn, user_id):
         said = _snooze_all_said(answer)
         if said.redraw:
             _use(answer)
+        elif refused:
+            return _again(answer)
     return said
 
 
 def _snooze_all_said(answer: _Answer) -> Outgoing:
-    """From the lines held back now, so that a repeat says the same. Keep or drop is asked again for those due it."""
+    """From the lines held to the answered day or later, so that a repeat says the same, and which live ones are not.
+    Keep or drop is asked again for those due it.
+    """
     conn, user_id = answer.conn, answer.user_id
-    held = []
+    day, today = _day(answer)
+    zone = zone_of(conn, user_id)
+    query = "SELECT paused_until FROM follow_up WHERE user_id = %s AND item_id = %s"
+    held, missed = [], []
     for line in _lines(answer):
-        if standing := follow_up.standing_snooze_in(conn, user_id, line.item_id, answer.at):
+        standing = follow_up.standing_snooze_in(conn, user_id, line.item_id, answer.at)
+        if standing and conn.execute(query, [user_id, line.item_id]).fetchone()[0].astimezone(zone).date() >= day:
             held.append((line.item_id, standing))
+        elif line.state == "live":
+            missed.append(line.title)
     if not held:
         return _said(answer, layout.say("gone"))
-    calls = [say(answer.chat_id, _snoozed_text(*_day(answer)))]
+    calls = [say(answer.chat_id, _snoozed_text(day, today))]
+    if missed:
+        calls.append(say(answer.chat_id, prompts.say("answer.not_snoozed", titles=", ".join(missed))))
     calls += [
         say(answer.chat_id, *item_taps._question(conn, user_id, item_id, standing.revision))
         for item_id, standing in held

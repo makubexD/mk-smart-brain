@@ -182,16 +182,23 @@ def done_by(conn: psycopg.Connection, user_id: uuid.UUID, row, fired_at: datetim
 
     A done of an occurrence says nothing about a row scheduled from the day the next one began.
     """
+    return done_since(conn, user_id, row.item_id, row.scheduled_for, fired_at)
+
+
+def done_since(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, about: datetime, since: datetime
+) -> list[tuple[uuid.UUID, str]]:
+    """As `done_by`, of what was about the instant `about`."""
     query = (
         "SELECT id, request_key, occurrence_on, done_on FROM completion"
         " WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND recorded_at >= %s"
         " ORDER BY recorded_at, id"
     )
-    completions = conn.execute(query, [user_id, row.item_id, fired_at]).fetchall()
-    repeat = follow_up_store.repeat_of(conn, user_id, row.item_id)
-    day = row.scheduled_for.astimezone(zone_of(conn, user_id)).date()
+    completions = conn.execute(query, [user_id, item_id, since]).fetchall()
+    repeat = follow_up_store.repeat_of(conn, user_id, item_id)
+    day = about.astimezone(zone_of(conn, user_id)).date()
     # The dates already closed are jumped over, as the move after a done does.
-    closed = follow_up_store.closed_of(conn, user_id, row.item_id)
+    closed = follow_up_store.closed_of(conn, user_id, item_id)
     return [
         (completion_id, request_key)
         for completion_id, request_key, closed_on, done_on in completions

@@ -97,6 +97,56 @@ def test_a_skip_since_the_question_is_gone(chat, conn, admin, user):
     assert chat.said() == [GONE]
 
 
+@pytest.mark.parametrize("asked", ["snooze", "reschedule"])
+def test_words_that_cannot_be_read_do_not_forget_a_done(chat, conn, admin, user, asked):
+    item_id = repeating(conn, user)
+    question = (ask if asked == "snooze" else ask_date)(chat, admin, user, item_id)
+    states.done(conn, user, item_id, "other:1", LATER + timedelta(minutes=2))
+
+    chat.write("quizás", to=question)
+
+    assert chat.said() == [ALREADY]
+    assert len(prompts_of(admin, user)) == 1
+
+
+def test_a_date_for_all_says_gone_when_the_lines_are_held_for_less(chat, conn, admin, user, queue):
+    items_, question = grouped(chat, conn, admin, user, queue)
+    for item_id in items_:
+        follow_up.snooze(conn, user, item_id, LATER, "hour", 0)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [GONE]
+    assert prompts_of(admin, user) == [(question, False)]
+
+
+def test_a_refused_line_does_not_hide_the_one_snoozed(chat, conn, admin, user, queue, monkeypatch):
+    items_, question = grouped(chat, conn, admin, user, queue)
+    snooze_in = follow_up.snooze_in
+
+    def refuses_one(conn, user_id, item_id, *args):
+        if item_id == items_[1]:
+            raise ValueError("no instant")
+        return snooze_in(conn, user_id, item_id, *args)
+
+    monkeypatch.setattr(follow_up, "snooze_in", refuses_one)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [SNOOZED, "No pude posponer: Pan"]
+    assert prompts_of(admin, user) == [(question, True)]
+
+
+@pytest.mark.parametrize("code", [callbacks.ASK_SNOOZE_DATE, callbacks.ASK_NEW_DATE])
+def test_a_button_of_another_revision_asks_nothing(chat, conn, admin, user, code):
+    item_id = create(conn, user)
+
+    chat.tap(callbacks.pack(code, item_id, 99999999999))
+
+    assert chat.said() == []
+    assert prompts_of(admin, user) == []
+
+
 def test_after_the_limit_keep_or_drop_is_asked_also_on_a_repeat(chat, conn, admin, user):
     item_id = create(conn, user)
     for revision in range(2):

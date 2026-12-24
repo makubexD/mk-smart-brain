@@ -302,6 +302,18 @@ def test_a_full_note_is_unchanged(chat, conn, admin, user, remind):
     assert note(admin, item_id) == full
 
 
+def test_a_line_three_times_its_message_is_cut_at_once(chat, conn, admin, user, remind):
+    item_id = create(conn, user)
+    remind(item_id)
+
+    # U+FB2C is one unit as sent and three as stored.
+    chat.write("\ufb2c" * 3333, to=REMINDER)
+
+    [said] = chat.said()
+    assert layout.fits(said) and said.endswith("…")
+    assert len(note(admin, item_id)) == 9999
+
+
 def test_a_long_line_is_cut_in_the_reply_and_kept_whole(chat, conn, admin, user, remind, caplog):
     item_id = create(conn, user)
     remind(item_id)

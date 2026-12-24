@@ -7,6 +7,7 @@ effect. A refusal or a question writes nothing and leaves no mark: a repeat is j
 
 import unicodedata
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 
@@ -148,7 +149,9 @@ def _into(done: Outgoing, chat_id: int, question_id: int) -> Outgoing:
     return replace(done, calls=(Call("editMessageReplyMarkup", no_buttons),))
 
 
-def _act(swipe: _Swipe, item_id: uuid.UUID, outbox_id: uuid.UUID, operation) -> Outgoing:
+def _act(
+    swipe: _Swipe, item_id: uuid.UUID, outbox_id: uuid.UUID, operation: Callable[[], item_taps.Result]
+) -> Outgoing:
     """`operation` under the item's lock, unless the reminder no longer applies."""
 
     def act() -> item_taps.Result:
@@ -159,7 +162,7 @@ def _act(swipe: _Swipe, item_id: uuid.UUID, outbox_id: uuid.UUID, operation) -> 
     return _on_item(swipe, item_id, act)
 
 
-def _on_item(swipe: _Swipe, item_id: uuid.UUID, act) -> Outgoing:
+def _on_item(swipe: _Swipe, item_id: uuid.UUID, act: Callable[[], item_taps.Result]) -> Outgoing:
     done = item_taps.on_item(swipe.conn, swipe.user_id, item_id, swipe.at, act)
     calls = [say(swipe.chat_id, done.toast)] if done.toast else []
     calls += [say(swipe.chat_id, *each) for each in done.follow_ups]
@@ -245,10 +248,13 @@ def _noted_line(swipe: _Swipe, item_id: uuid.UUID, mark_id: uuid.UUID) -> tuple[
     line = _one_line(swipe.text)
     title = item_taps.item_title(swipe.conn, swipe.user_id, item_id)
     said = prompts.say("answer.noted", title=title, line=line)
-    kept = len(line)
-    while not layout.fits(said):
-        kept -= 1
-        said = prompts.say("answer.noted", title=title, line=line[:kept] + "…")
+    if not layout.fits(said):
+        # Cut in one step: the stored line can be three times what one message holds.
+        around = prompts.say("answer.noted", title=title, line="…")
+        room = layout.MAX_TEXT_UTF16_UNITS - len(around.encode("utf-16-le")) // 2
+        # `ignore` drops a half of a pair left at the end.
+        cut = line.encode("utf-16-le")[: 2 * room].decode("utf-16-le", "ignore")
+        said = prompts.say("answer.noted", title=title, line=cut + "…")
     data = callbacks.pack(callbacks.UNDO_NOTE, item_id, mark_id, item_taps.note_hash(line))
     return said, [[{"text": layout.say("undo"), "callback_data": data}]]
 
