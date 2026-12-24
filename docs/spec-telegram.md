@@ -27,8 +27,12 @@ The bot holds no rules of its own: every button and command calls the operation 
 
 | Table | Field | Rule |
 |---|---|---|
-| `bot_prompt` | `provider_message_id` | the question the bot asked, unique per user |
+| `bot_prompt` | `provider_message_id` | the question the bot asked, or a swipe-reply it acted on (`handled`), unique per user |
 | | `kind`, `item_id`, `used_at` | «Otra fecha», an amount, a new title |
+| | `part_id`, `sent_message_id`, `outbox_id`, `seen` | what the question is about, and what its button named |
+| | `answer_message_id` | the reply that answered it, so a repeat of its update gets its answer again |
+
+Only ids and numbers are stored, never message text.
 
 A question is sent with `ForceReply`, so the next message arrives as a reply to it. Only a reply to a question answers
 it; anything else is captured as usual. An answer that cannot be read is asked again. If the reply is closed and the

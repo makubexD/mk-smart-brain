@@ -1,0 +1,105 @@
+"""The `bot_prompt` table, and a question to be asked. Each function runs inside the caller's `as_user`."""
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+
+import psycopg
+from psycopg.rows import class_row
+
+# A swipe-reply or a picked item the bot acted on, so that a repeat of its update has one effect.
+_HANDLED = "handled"
+_COLUMNS = (
+    "id, kind, item_id, part_id, sent_message_id, outbox_id, seen, created_at, used_at, answer_message_id"
+)
+
+
+@dataclass(frozen=True)
+class Prompt:
+    """A row as it is saved."""
+
+    id: uuid.UUID
+    kind: str
+    item_id: uuid.UUID | None
+    part_id: uuid.UUID | None
+    sent_message_id: uuid.UUID | None
+    outbox_id: uuid.UUID | None
+    seen: int | None
+    created_at: datetime
+    used_at: datetime | None
+    answer_message_id: str | None
+
+
+@dataclass(frozen=True)
+class Question:
+    """A question to send: its text, and what its row will keep."""
+
+    kind: str
+    text: str = field(repr=False)
+    item_id: uuid.UUID | None = None
+    part_id: uuid.UUID | None = None
+    sent_message_id: uuid.UUID | None = None
+    outbox_id: uuid.UUID | None = None
+    seen: int | None = None
+
+
+def add_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    message_id: str,
+    kind: str,
+    *,
+    item_id: uuid.UUID | None = None,
+    part_id: uuid.UUID | None = None,
+    sent_message_id: uuid.UUID | None = None,
+    outbox_id: uuid.UUID | None = None,
+    seen: int | None = None,
+) -> None:
+    """Save the question sent as `message_id`."""
+    query = (
+        "INSERT INTO bot_prompt (id, user_id, provider_message_id, kind, item_id, part_id, sent_message_id,"
+        " outbox_id, seen, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    )
+    refs = [item_id, part_id, sent_message_id, outbox_id, seen]
+    conn.execute(query, [uuid.uuid4(), user_id, message_id, kind, *refs, at])
+
+
+def find_in(conn: psycopg.Connection, user_id: uuid.UUID, message_id: str) -> Prompt | None:
+    """The row of a chat message, locked for the transaction."""
+    return _one(conn, user_id, "provider_message_id", message_id)
+
+
+def get_in(conn: psycopg.Connection, user_id: uuid.UUID, prompt_id: uuid.UUID) -> Prompt | None:
+    """The row of an id, locked for the transaction."""
+    return _one(conn, user_id, "id", prompt_id)
+
+
+def use_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    prompt_id: uuid.UUID,
+    at: datetime,
+    answer_message_id: str | None = None,
+) -> None:
+    query = "UPDATE bot_prompt SET used_at = %s, answer_message_id = %s WHERE user_id = %s AND id = %s"
+    conn.execute(query, [at, answer_message_id, user_id, prompt_id])
+
+
+def claim_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message_id: str, item_id: uuid.UUID
+) -> uuid.UUID | None:
+    """Keep that `message_id` acted on `item_id`: the new row's id, or None if the message is already there."""
+    query = (
+        "INSERT INTO bot_prompt (id, user_id, provider_message_id, kind, item_id, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (user_id, provider_message_id) DO NOTHING RETURNING id"
+    )
+    row = conn.execute(query, [uuid.uuid4(), user_id, message_id, _HANDLED, item_id, at]).fetchone()
+    return row[0] if row else None
+
+
+def _one(conn: psycopg.Connection, user_id: uuid.UUID, column: str, value: str | uuid.UUID) -> Prompt | None:
+    """`column` is one of this module's own names, never a caller's."""
+    query = f"SELECT {_COLUMNS} FROM bot_prompt WHERE user_id = %s AND {column} = %s FOR UPDATE"
+    with conn.cursor(row_factory=class_row(Prompt)) as cursor:
+        return cursor.execute(query, [user_id, value]).fetchone()
