@@ -135,6 +135,38 @@ held = ["le devolví {amount} a {name}", "devolví {amount} a {name}"]
 owed = ["me pagó {amount} {name}", "{name} me pagó {amount}"]
 advance = ["me devolvió {amount} {name}", "{name} me devolvió {amount}"]
 
+# Messages about the schedule. {days} is read like a date; {from} and {to} are clock hours.
+[about.schedule]
+day_off_today = ["hoy no trabajo"]
+day_off = ["vacaciones {days}"]
+week = ["ahora trabajo de {from} a {to}"]
+timezone = ["estoy en {city}"]
+
+# The only places read as a time zone: «reunión» is a meeting, not an island.
+[about.cities]
+"Lima" = "America/Lima"
+"Cusco" = "America/Lima"
+"Arequipa" = "America/Lima"
+"Bogotá" = "America/Bogota"
+"Quito" = "America/Guayaquil"
+"Caracas" = "America/Caracas"
+"La Paz" = "America/La_Paz"
+"Santiago" = "America/Santiago"
+"Buenos Aires" = "America/Argentina/Buenos_Aires"
+"Montevideo" = "America/Montevideo"
+"São Paulo" = "America/Sao_Paulo"
+"Ciudad de México" = "America/Mexico_City"
+"Miami" = "America/New_York"
+"Nueva York" = "America/New_York"
+"Los Ángeles" = "America/Los_Angeles"
+"Londres" = "Europe/London"
+"Madrid" = "Europe/Madrid"
+"Barcelona" = "Europe/Madrid"
+"París" = "Europe/Paris"
+"Berlín" = "Europe/Berlin"
+"Roma" = "Europe/Rome"
+"Tokio" = "Asia/Tokyo"
+
 [currencies]
 PEN = ["sol", "soles"]
 USD = ["dólar", "dólares"]

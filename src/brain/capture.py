@@ -7,13 +7,14 @@ import logging
 import unicodedata
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import NoReturn
 
 from psycopg import Connection
 
 from brain import (
+    accounts,
     availability,
     capture_store,
     follow_up,
@@ -25,6 +26,8 @@ from brain import (
     occurrences,
     parse,
     read_about,
+    read_dates,
+    schedule,
     states,
     words,
 )
@@ -41,7 +44,7 @@ from brain.schedule import Calendar
 log = logging.getLogger(__name__)
 
 # What a tap picks.
-Choice = str | uuid.UUID | int | None
+Choice = str | uuid.UUID | int | date | None
 
 APPLIED, OFFERED, REMOVED, CONFIRMED = "applied", "offered", "removed", "confirmed"
 # What is set after the item exists, in the order it is set: a turn needs the people, a repeat the dates, and the
@@ -119,8 +122,8 @@ def capture_in(
     about = _read_about(text)
     if isinstance(about, read_about.Question):
         return _answer(conn, user_id, about)
-    if about and (offer := _offer_payment(conn, user_id, at, key, about)):
-        return offer
+    if about and (proposed := _propose(conn, user_id, at, key, about)):
+        return proposed
 
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
     reading, known, failure = _read(conn, user_id, at, text, calendar)
@@ -165,7 +168,7 @@ def _read(
         return Reading((), text), Known(), type(error).__name__
 
 
-def _read_about(text: str) -> read_about.Question | read_about.Payment | None:
+def _read_about(text: str) -> read_about.About | None:
     try:
         return read_about.read(text)
     except Exception as error:  # Whatever a rule raises, the message must not be lost.
@@ -191,6 +194,62 @@ def _answer(conn: Connection, user_id: uuid.UUID, question: read_about.Question)
     return Answer("balance" if person_id else "totals", person_id, tuple(rows))
 
 
+def _propose(
+    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, about: read_about.About
+) -> Proposed | None:
+    """What a message that makes no item asks to do, or None when it turns out to be an item."""
+    if isinstance(about, read_about.Payment):
+        return _offer_payment(conn, user_id, at, key, about)
+    if isinstance(about, read_about.Zone):
+        return _proposed(conn, user_id, at, key, Part("timezone", {"zone": about.zone}), OFFERED)
+    calendar = load_calendar_in(conn, user_id, at, holidays.load())
+    if isinstance(about, read_about.Week):
+        return _offer_week(conn, user_id, at, key, about, calendar)
+    return _day_off(conn, user_id, at, key, about, calendar)
+
+
+def _proposed(conn: Connection, user_id: uuid.UUID, at: datetime, key: str, part: Part, status: str) -> Proposed:
+    return Proposed(tuple(capture_store.add_in(conn, user_id, at, key, None, [(part, status)])))
+
+
+def _offer_week(
+    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, week: read_about.Week, calendar: Calendar
+) -> Proposed:
+    """The new hours on the days worked now."""
+    blocks = [block for block in calendar.blocks if block.kind == "work"]
+    blocks = blocks or [block for block in schedule.PRESET if block.kind == "work"]
+    value = {
+        "starts": week.starts.isoformat("minutes"),
+        "ends": week.ends.isoformat("minutes"),
+        "weekdays": sorted(day for block in blocks for day in block.weekdays),
+    }
+    return _proposed(conn, user_id, at, key, Part("week", value), OFFERED)
+
+
+def _day_off(
+    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, day_off: read_about.DayOff, calendar: Calendar
+) -> Proposed | None:
+    """Today is taken off at once; other days are offered."""
+    if day_off.days is None:
+        today = at.astimezone(calendar.zone).date()
+        added = availability.add_day_in(conn, user_id, at, "off", today)
+        value = {"first": today.isoformat(), "last": today.isoformat()}
+        if added.new:  # Only what this message added can be removed with it.
+            value["id"] = str(added.id)
+        return _proposed(conn, user_id, at, key, Part("day_off", value), APPLIED)
+    try:
+        found = read_dates.dates(day_off.days, at, calendar.zone, calendar.is_asleep)
+    except Exception as error:  # Whatever a rule raises, the message must not be lost.
+        log.warning("the date rules failed: %s", type(error).__name__)
+        return None
+    days = found.get("on")
+    # Every word must be the date: «vacaciones con Ana» is an item.
+    if not days or len(found) > 1 or (days.start, days.end) != (0, len(day_off.days)):
+        return None
+    value = {"first": days.first.isoformat(), "last": days.last.isoformat()}
+    return _proposed(conn, user_id, at, key, Part("day_off", value), OFFERED)
+
+
 def _offer_payment(
     conn: Connection, user_id: uuid.UUID, at: datetime, key: str, payment: read_about.Payment
 ) -> Proposed | None:
@@ -203,7 +262,7 @@ def _offer_payment(
     if not offered:
         return None
     part = Part("payment", {"amount": str(payment.amount), "items": offered})
-    return Proposed(tuple(capture_store.add_in(conn, user_id, at, key, None, [(part, OFFERED)])))
+    return _proposed(conn, user_id, at, key, part, OFFERED)
 
 
 def _deposit(reading: Reading, known: Known) -> tuple[uuid.UUID, Part] | None:
@@ -389,7 +448,8 @@ def confirm_part(
 ) -> Stored:
     """Apply an offered part, or swap an applied time for its other one.
 
-    `choice` is what the tap picked: a currency, a direction, an item, a person or a day of the month.
+    `choice` is what the tap picked: a currency, a direction, an item, a person, a day of the month or the day of
+    return from a trip.
 
     A refusal is raised as the module that refuses raises it, and the part stays offered.
     """
@@ -560,7 +620,37 @@ def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored)
             follow_up.set_repeat_in(conn, user_id, part.item_id, at, *rule)
 
 
+def _confirm_day_off(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
+    first, last = (date.fromisoformat(part.value[end]) for end in ("first", "last"))
+    availability.add_day_in(conn, user_id, at, "off", first, last)
+
+
+def _confirm_week(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
+    value = part.value
+    starts, ends = (time.fromisoformat(value[end]) for end in ("starts", "ends"))
+    block = schedule.Block("work", tuple(value["weekdays"]), starts, ends)
+    availability.set_blocks_in(conn, user_id, at, "work", [block])
+
+
+def _confirm_timezone(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
+    accounts.set_timezone_in(conn, user_id, part.value["zone"], at)
+
+
+def _confirm_trip(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | date | None
+) -> None:
+    """`choice` is the day of the return."""
+    if choice is None:
+        raise ValueError("pick the day of the return")
+    last = choice if isinstance(choice, date) else date.fromisoformat(str(choice))
+    availability.add_trip_in(conn, user_id, at, date.fromisoformat(part.value["day"]), last)
+
+
 _CONFIRM = {
+    "day_off": _confirm_day_off,
+    "week": _confirm_week,
+    "timezone": _confirm_timezone,
+    "trip": _confirm_trip,
     "person": _confirm_person,
     "new_person": _confirm_new_person,
     "pay_item": _confirm_pay_item,
@@ -637,6 +727,9 @@ def _undo(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, part
         awaited = _row(conn, user_id, item_id, "follow_up", "waits_for_item_id")
         _require(awaited == (uuid.UUID(value["item_id"]),))
         follow_up.set_wait_in(conn, user_id, item_id, at, None)
+    elif part.kind == "day_off":
+        # With no id the day was already off: there is nothing of this message's to remove.
+        _require("id" in value and availability.remove_day_in(conn, user_id, at, uuid.UUID(value["id"])))
     elif part.kind == "moment":
         _require(_row(conn, user_id, item_id, "item_availability", "moment") == (value["moment"],))
         availability.set_moment_in(conn, user_id, at, item_id, None)
