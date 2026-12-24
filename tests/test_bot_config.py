@@ -91,7 +91,7 @@ def test_once_handles_what_there_is_confirms_it_and_exits(
 
     assert capsys.readouterr().out == "handled: 2\n"
     assert methods(fake) == ["sendMessage", "answerCallbackQuery"]
-    assert sent_texts(fake)[0].startswith("Escribe lo que quieras recordar")
+    assert sent_texts(fake) == ["Guardado: Secreto"]
     assert fake.calls[-1] == ("getUpdates", {"offset": 9, "timeout": 0})
 
 

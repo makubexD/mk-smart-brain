@@ -78,7 +78,7 @@ def _run_bot(once, clock):
     with httpx.Client() as client:
         api = BotApi(settings.bot_token, client)
         chat = TelegramChannel(api, connect, settings.send_timeout_seconds)
-        listener = bot.Bot(api, connect, clock, chat, holidays.load(), settings, bot.HelpHandlers())
+        listener = bot.Bot(api, connect, clock, chat, holidays.load(), settings, bot.ChatHandlers(clock))
         try:
             return f"handled: {listener.run(once)}"
         finally:

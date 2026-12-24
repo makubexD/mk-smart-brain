@@ -106,13 +106,15 @@ def capture(
     channel: str,
     message_id: int | str,
     position: int = 0,
+    said_at: datetime | None = None,
 ) -> Captured | Proposed | Answer:
     """Make the item of a message, or answer it when it is about what exists.
 
-    The same channel, message and position give the first result again.
+    The same channel, message and position give the first result again. Days and times are read from `said_at`,
+    for a message handled after it was sent; every write is made `at`.
     """
     with as_user(conn, user_id):
-        return capture_in(conn, user_id, at, message, channel, message_id, position)
+        return capture_in(conn, user_id, at, message, channel, message_id, position, said_at)
 
 
 def capture_in(
@@ -123,8 +125,11 @@ def capture_in(
     channel: str,
     message_id: int | str,
     position: int = 0,
+    said_at: datetime | None = None,
 ) -> Captured | Proposed | Answer:
     require_aware(at)
+    said_at = said_at or at
+    require_aware(said_at)
     require_user(conn, user_id)
     text = check_text(unicodedata.normalize("NFC", message))
     key = check_text(items.source_key(channel, message_id, position), MAX_NAME)
@@ -135,11 +140,11 @@ def capture_in(
     about = _read_about(text)
     if isinstance(about, read_about.Question):
         return _answer(conn, user_id, about)
-    if about and (proposed := _propose(conn, user_id, at, key, about)):
+    if about and (proposed := _propose(conn, user_id, at, said_at, key, about)):
         return proposed
 
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
-    reading, known, failure = _read(conn, user_id, at, text, calendar)
+    reading, known, failure = _read(conn, user_id, said_at, text, calendar)
     deposit = _deposit(reading, known)
     if deposit and deposit.is_whole_line:
         offered = [(deposit.part, OFFERED)]
@@ -222,7 +227,7 @@ def _people_named(conn: Connection, user_id: uuid.UUID, name: str) -> list[uuid.
 
 
 def _propose(
-    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, about: read_about.About
+    conn: Connection, user_id: uuid.UUID, at: datetime, said_at: datetime, key: str, about: read_about.About
 ) -> Proposed | None:
     """What a message that makes no item asks to do, or None when it turns out to be an item."""
     if isinstance(about, read_about.Payment):
@@ -232,7 +237,7 @@ def _propose(
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
     if isinstance(about, read_about.Week):
         return _offer_week(conn, user_id, at, key, about, calendar)
-    return _day_off(conn, user_id, at, key, about, calendar)
+    return _day_off(conn, user_id, at, said_at, key, about, calendar)
 
 
 def _proposed(conn: Connection, user_id: uuid.UUID, at: datetime, key: str, part: Part, status: str) -> Proposed:
@@ -254,18 +259,24 @@ def _offer_week(
 
 
 def _day_off(
-    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, day_off: read_about.DayOff, calendar: Calendar
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    said_at: datetime,
+    key: str,
+    day_off: read_about.DayOff,
+    calendar: Calendar,
 ) -> Proposed | None:
     """Today is taken off at once; other days are offered."""
     if day_off.days is None:
-        today = at.astimezone(calendar.zone).date()
+        today = said_at.astimezone(calendar.zone).date()
         added = availability.add_day_in(conn, user_id, at, "off", today)
         value = {"first": today.isoformat(), "last": today.isoformat()}
         if added.new:  # Only what this message added can be removed with it.
             value["id"] = str(added.id)
         return _proposed(conn, user_id, at, key, Part("day_off", value), APPLIED)
     try:
-        found = read_dates.dates(day_off.days, at, calendar.zone, calendar.is_asleep)
+        found = read_dates.dates(day_off.days, said_at, calendar.zone, calendar.is_asleep)
     except Exception as error:  # Whatever a rule raises, the message must not be lost.
         log.warning("the date rules failed: %s", type(error).__name__)
         return None

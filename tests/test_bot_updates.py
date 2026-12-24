@@ -78,7 +78,8 @@ def sender_id(admin, user):
 
 def message(update_id, sender_id, chat_type="private", text=SECRET):
     chat = {"id": sender_id, "type": chat_type}
-    body = {"message_id": update_id * 10, "from": {"id": sender_id}, "chat": chat, "text": text}
+    sent = int(EVENING.timestamp())
+    body = {"message_id": update_id * 10, "date": sent, "from": {"id": sender_id}, "chat": chat, "text": text}
     return {"update_id": update_id, "message": body}
 
 

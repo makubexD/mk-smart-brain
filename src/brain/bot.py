@@ -10,12 +10,12 @@ import uuid
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Protocol
 
 import psycopg
 
-from brain import accounts, channel, config, layout
+from brain import accounts, capture, channel, config, layout, replies
 from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable
 from brain.clock import Clock
 from brain.db.session import as_user
@@ -72,15 +72,49 @@ class Handlers(Protocol):
     def tap(self, conn: psycopg.Connection, user_id: uuid.UUID, callback: dict) -> Outgoing: ...
 
 
-class HelpHandlers:
-    """Answers any message with the help, until captures and taps have their own handlers."""
+class ChatHandlers:
+    """What a message gets back. Taps have no handler yet."""
+
+    def __init__(self, clock: Clock) -> None:
+        self._clock = clock
 
     def message(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict) -> Outgoing:
-        params = {"chat_id": message["chat"]["id"], "text": layout.say("help")}
-        return Outgoing((Call("sendMessage", params),))
+        chat_id = message["chat"]["id"]
+        text = message.get("text")
+        if text is not None:
+            if text.startswith("/"):
+                return Outgoing((_say(chat_id, layout.say("help")),))
+            return Outgoing((self._capture(conn, user_id, message, text),))
+        calls = [_say(chat_id, layout.say("no_files"))]
+        if caption := message.get("caption"):
+            calls.append(self._capture(conn, user_id, message, caption))
+        return Outgoing(tuple(calls))
 
     def tap(self, conn: psycopg.Connection, user_id: uuid.UUID, callback: dict) -> Outgoing:
         return Outgoing()
+
+    def _capture(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict, text: str) -> Call:
+        """Save it, then render the reply: a failure to render keeps what was saved."""
+        chat_id = message["chat"]["id"]
+        result = capture.capture(
+            conn,
+            user_id,
+            self._clock.now(),
+            text,
+            _CHANNEL,
+            f"{chat_id}:{message['message_id']}",
+            said_at=datetime.fromtimestamp(message["date"], UTC),
+        )
+        with as_user(conn, user_id):
+            said, keyboard = replies.reply(conn, user_id, result)
+        return _say(chat_id, said, keyboard)
+
+
+def _say(chat_id: int, text: str, keyboard: layout.Keyboard | None = None) -> Call:
+    params = {"chat_id": chat_id, "text": text}
+    if keyboard:
+        params["reply_markup"] = {"inline_keyboard": keyboard}
+    return Call("sendMessage", params)
 
 
 class Bot:
