@@ -1,9 +1,11 @@
 import logging
 import tomllib
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
+from brain import sender
 from brain.config import ConfigError, load
 
 SECRET = "s3cret-value"
@@ -136,3 +138,57 @@ def test_the_ticker_example_file_holds_only_its_own_empty_value():
     example = tomllib.loads((Path(__file__).parent.parent / "ticker.example.toml").read_text(encoding="utf-8"))
 
     assert example == {"ticker_dsn": ""}
+
+
+SENDER = f'ticker_dsn = "{SECRET}"\napp_dsn = "{SECRET}-app"\n'
+
+
+def write_sender(directory, content):
+    path = directory / "sender.toml"
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o600)
+
+
+def test_the_sender_reads_its_numbers_or_their_defaults(directory):
+    write_sender(directory, SENDER + "poll_seconds = 2.5\nretry_cap_seconds = 90\n")
+
+    loaded = sender.load_config()
+
+    assert (loaded.ticker_dsn, loaded.app_dsn) == (SECRET, f"{SECRET}-app")
+    assert loaded.poll == timedelta(seconds=2.5)
+    assert (loaded.retry.first, loaded.retry.cap) == (timedelta(minutes=1), timedelta(seconds=90))
+    assert (loaded.send_gap, loaded.send_timeout) == (timedelta(seconds=1), timedelta(seconds=10))
+
+
+@pytest.mark.parametrize("value", ["0", "-1", '"10"', "true", "inf", "nan", "1e-9", "86401", "1e300"])
+@pytest.mark.parametrize(
+    "key",
+    ["poll_seconds", "retry_first_seconds", "retry_cap_seconds", "send_gap_seconds", "send_timeout_seconds"],
+)
+def test_a_number_of_the_sender_out_of_range_is_named(directory, key, value):
+    write_sender(directory, f"{SENDER}{key} = {value}\n")
+
+    with pytest.raises(ConfigError, match=f"{key} is not a number from") as error:
+        sender.load_config()
+    assert SECRET not in str(error.value)
+
+
+@pytest.mark.parametrize("value", [0.001, 86400])
+def test_a_number_of_the_sender_at_an_end_of_the_range_is_taken(directory, value):
+    write_sender(directory, f"{SENDER}poll_seconds = {value}\n")
+
+    assert sender.load_config().poll == timedelta(seconds=value)
+
+
+@pytest.mark.parametrize("key", ["ticker_dsn", "app_dsn"])
+def test_a_missing_dsn_of_the_sender_is_named(directory, key):
+    write_sender(directory, "".join(line for line in SENDER.splitlines(True) if not line.startswith(key)))
+
+    with pytest.raises(ConfigError, match=f"{key} is missing"):
+        sender.load_config()
+
+
+def test_the_sender_example_file_holds_only_its_own_empty_values():
+    example = tomllib.loads((Path(__file__).parent.parent / "sender.example.toml").read_text(encoding="utf-8"))
+
+    assert example == {"ticker_dsn": "", "app_dsn": ""}

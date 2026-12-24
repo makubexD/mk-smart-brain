@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from brain.repeats import Repeat, is_users_turn, next_turn_start
 from brain.schedule import Calendar, ItemRules
@@ -20,6 +21,11 @@ class Dated:
     first_day: date | None = None
     last_day: date | None = None
     at: datetime | None = None
+
+
+def day_of(dated: Dated, zone: ZoneInfo) -> date:
+    """The first day of a date, on the calendar of `zone`."""
+    return dated.at.astimezone(zone).date() if dated.at else dated.first_day
 
 
 @dataclass(frozen=True)
@@ -94,6 +100,26 @@ def next_after(
     return min(found, default=None)
 
 
+def is_mine(facts: Facts, day: date) -> bool:
+    """Whether `day` is the user's to be told: always, unless they take turns."""
+    return not facts.turn_days or is_users_turn(day, facts.turn_days, facts.turn_anchor)
+
+
+def is_urgent(facts: Facts, calendar: Calendar, settings: Settings, instant: datetime) -> bool:
+    """Whether a message at `instant` counts as urgent: the item is, or ignoring it has escalated."""
+    pacing = _Pacing(facts, calendar, settings, instant)
+    pacing._enter_stage(pacing._local_day(instant))
+    return pacing.urgent
+
+
+def is_wait_far_off(facts: Facts, calendar: Calendar, settings: Settings, now: datetime) -> bool:
+    """Whether a waiting item's deadline is still too far to be told in spite of the wait."""
+    if not _is_waiting(facts) or "due" not in facts.dates:
+        return False
+    pacing = _Pacing(facts, calendar, settings, now)
+    return now < pacing._wait_window()
+
+
 def is_silent(facts: Facts) -> bool:
     """Whether nothing is to be sent by design, whatever the calendar says."""
     if facts.state != "open" or (facts.money in ("held", "advance") and not facts.dates):
@@ -125,9 +151,8 @@ class _Pacing:
         window = None
         waiting = _is_waiting(self.facts)
         if waiting:
-            due = self.facts.dates["due"]
             # A deadline is not hidden by a wait.
-            window = self._midnight(self._day_of(due) - timedelta(days=self.settings.due_lead_days))
+            window = self._wait_window()
             begin = max(begin, window)
             if clock and clock < window and not repeats:
                 clock = None
@@ -151,6 +176,11 @@ class _Pacing:
         if clock and not any(a.fired_at >= clock for a in self.facts.attempts) and (at is None or at >= clock):
             return self._fire(self._settle(clock, clock), "reminder")
         return self._fire(at, kind)
+
+    def _wait_window(self) -> datetime:
+        """When a waiting item's deadline comes near enough to be told."""
+        due_day = self._day_of(self.facts.dates["due"])
+        return self._midnight(due_day - timedelta(days=self.settings.due_lead_days))
 
     def _fire_repeat(
         self, clock: datetime, window: datetime | None, at: datetime | None, kind: str | None
@@ -432,7 +462,7 @@ class _Pacing:
         return Fire(at.astimezone(UTC), kind, self.urgent)
 
     def _is_mine(self, day):
-        return is_users_turn(day, self.facts.turn_days, self.facts.turn_anchor)
+        return is_mine(self.facts, day)
 
     def _next_turn(self, day):
         return next_turn_start(day, self.facts.turn_days, self.facts.turn_anchor)
@@ -442,7 +472,7 @@ class _Pacing:
         return day - timedelta(days=(day - self.facts.turn_anchor).days % self.facts.turn_days)
 
     def _day_of(self, dated):
-        return self._local_day(dated.at) if dated.at else dated.first_day
+        return day_of(dated, self.calendar.zone)
 
     def _local_day(self, instant):
         return instant.astimezone(self.calendar.zone).date()

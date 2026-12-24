@@ -36,7 +36,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 3 Ledger (done 2026-12-23) | `plan-r1-ledger.md` | `spec-ledger.md` | M1-M15, M17-M22 |
 | 4 Availability (done 2026-12-23) | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
 | 5 Follow-up (done 2026-12-23) | `plan-r1-follow-up.md` | `spec-follow-up.md` | N1-N21; items B6 (repeating), B7, B17; M16, M23 |
-| 6 Delivery | `plan-r1-delivery.md` | `spec-delivery.md` | E1-E19, against a fake channel |
+| 6 Delivery (done 2026-12-24) | `plan-r1-delivery.md` | `spec-delivery.md` | E1-E19, against a fake channel |
 | 7 Capture | `plan-r1-capture.md` | `spec-capture.md` | P1-P25 |
 | 8 Telegram | `plan-r1-telegram.md` | `spec-telegram.md` | G1-G16; accounts A10, A14 |
 | 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
@@ -56,6 +56,19 @@ Not in R1: accounts A8 and A9 (R2), operations B9-B11 (export).
 | 6 | done, drop and snooze void queued messages; adds the `sender` process |
 | 8 | adds the `bot` process and the real Telegram channel |
 | 9 | adds the `jobs` process, Docker Compose, backups and restore |
+
+Left by phase 6:
+
+- Phase 8's adapter sets `send_timeout` on its calls (rows are locked meanwhile) and returns short codes only, never
+  provider text. The `sender` command silences the `psycopg` logger, as `ticker`'s does.
+- A changed phone or username does not update the links already sent.
+- `failed` lists the oldest 100, and nothing removes a failed row of a done item (phase 9 or 10).
+- Known gaps, read in the code and not yet tested, in the same family as «ticking yesterday» on a repeating item:
+  `skip_once` voids and edits also the messages of the occurrence that follows, and the morning check leaves out an item
+  whose reminder was delivered before an earlier occurrence was ticked. A pending question about the occurrence that
+  follows is voided as answered; send it as a reminder instead.
+- A morning check is never rebuilt, so locking an item does not take the title out of a link already on it: the phase 8
+  adapter shows no links on a check.
 
 Phase 10 starts by writing `docs/spec-api.md` for the owner to review: endpoints, keys, private items, and what the first
 integration needs.

@@ -11,7 +11,7 @@ from datetime import date, datetime
 
 import psycopg
 
-from brain import follow_up_store, occurrences
+from brain import follow_up_store, occurrences, outbox_store
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound, refusals
@@ -125,15 +125,22 @@ def edit(conn, user_id, item_id, at, **fields):
         edit_in(conn, user_id, item_id, at, **fields)
 
 
-def edit_in(conn, user_id, item_id, at, **fields):
+def edit_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, **fields: object
+) -> None:
     """Change the content fields given."""
     if not fields or set(fields) - set(_CONTENT):
         raise ValueError(f"only these can be edited: {', '.join(_CONTENT)}")
     fields = _clean(**fields)
     with changing(conn, user_id, at, item_id):
+        query = "SELECT is_private FROM item WHERE user_id = %s AND id = %s"
+        locking = fields.get("is_private", False) and not conn.execute(query, [user_id, item_id]).fetchone()[0]
         changes = ", ".join(f"{column} = %s" for column in fields)
         query = f"UPDATE item SET {changes} WHERE user_id = %s AND id = %s"
         conn.execute(query, [*fields.values(), user_id, item_id])
+    if locking:
+        # A button already sent may carry the title in its link.
+        outbox_store.mark_stale(conn, user_id, [item_id], at)
 
 
 def set_date(conn, user_id, item_id, at, role, value):

@@ -11,7 +11,7 @@ from datetime import date, datetime, time, timedelta
 
 import psycopg
 
-from brain import follow_up_store, items, occurrences, pacing, settings, states
+from brain import follow_up_store, items, occurrences, outbox_store, pacing, settings, states
 from brain.calendar_store import item_rules_in, zone_of
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
@@ -170,6 +170,7 @@ def skip_once_in(
         follow_up_store.clear_pause(conn, user_id, item_id)
         _skip(conn, user_id, item_id, occurrence, at.astimezone(occurrence.zone).date())
         conn.execute("UPDATE follow_up SET skipped_at = %s WHERE user_id = %s AND item_id = %s", [at, user_id, item_id])
+    follow_up_store.silence_messages(conn, user_id, at, [item_id])
     return True
 
 
@@ -255,6 +256,7 @@ def undo_snooze_in(
         _save_snooze(
             conn, user_id, item_id, snoozed.previous_paused_until, snoozed.previous_count, snoozed.revision + 1
         )
+    outbox_store.mark_stale(conn, user_id, [item_id], at)
     return True
 
 
@@ -267,7 +269,15 @@ def keep(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: d
 def keep_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> None:
     with _changing(conn, user_id, at, item_id):
         conn.execute("UPDATE follow_up SET snooze_count = 0 WHERE user_id = %s AND item_id = %s", [user_id, item_id])
+        snoozed = _is_snoozed(conn, user_id, item_id, at)
         follow_up_store.clear_pause(conn, user_id, item_id)
+    if snoozed:
+        outbox_store.mark_stale(conn, user_id, [item_id], at)
+
+
+def _is_snoozed(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> bool:
+    query = "SELECT 1 FROM follow_up WHERE user_id = %s AND item_id = %s AND paused_until > %s"
+    return conn.execute(query, [user_id, item_id, at]).fetchone() is not None
 
 
 def reschedule(
@@ -288,17 +298,22 @@ def reschedule_in(
         # An exact type: datetime is a subclass of date.
         if type(day) is not date:
             raise ValueError("not a day")
+        snoozed = _is_snoozed(conn, user_id, item_id, at)
         follow_up_store.clear_pause(conn, user_id, item_id)
         occurrence = occurrences.occurrence_of(conn, user_id, item_id)
         if not occurrence:
-            return _move_one_off(conn, user_id, item_id, day)
-        repeat = occurrence.repeat
-        if repeat.repeat_from == "date":
-            current = _current_slot(conn, user_id, item_id, occurrence, at.astimezone(occurrence.zone).date())
-            if not current <= day < repeat.after(current):
-                raise ValueError("another date stays before the next occurrence")
-        occurrences.move_all(conn, user_id, item_id, occurrence, day)
-        return occurrence.day
+            previous = _move_one_off(conn, user_id, item_id, day)
+        else:
+            repeat = occurrence.repeat
+            if repeat.repeat_from == "date":
+                current = _current_slot(conn, user_id, item_id, occurrence, at.astimezone(occurrence.zone).date())
+                if not current <= day < repeat.after(current):
+                    raise ValueError("another date stays before the next occurrence")
+            occurrences.move_all(conn, user_id, item_id, occurrence, day)
+            previous = occurrence.day
+    if snoozed:
+        outbox_store.mark_stale(conn, user_id, [item_id], at)
+    return previous
 
 
 def set_turn(
@@ -444,7 +459,7 @@ def _move_one_off(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UU
         occurrences.save_date(conn, user_id, item_id, "on", pacing.Dated(day, day))
         return None
     zone = zone_of(conn, user_id)
-    old = occurrences.day_of(dates[role], zone)
+    old = pacing.day_of(dates[role], zone)
     occurrences.save_date(conn, user_id, item_id, role, occurrences.shifted(dates[role], day - old, zone))
     return old
 
@@ -606,11 +621,11 @@ def _first_occurrence(
     role = next((role for role in occurrences.ROLES if role in dates), None)
     if up_to is None:
         if role:
-            return occurrences.day_of(dates[role], zone)
+            return pacing.day_of(dates[role], zone)
         occurrences.save_date(conn, user_id, item_id, "on", pacing.Dated(today, today))
         return today
     # «2 o 3 días»: a `start` and a `due`, and no `on`.
-    day = occurrences.day_of(dates[role], zone) if role else today
+    day = pacing.day_of(dates[role], zone) if role else today
     gap = occurrences.slack(Repeat(every, unit, up_to, "done", day))
     start, due = (day - gap, day) if role == "due" else (day, day + gap)
     # Both ends come from the date the item had.

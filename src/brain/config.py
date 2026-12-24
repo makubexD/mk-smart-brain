@@ -3,9 +3,13 @@
 import os
 import stat
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 DIRECTORY_VARIABLE = "BRAIN_CONFIG_DIR"
+# The range of a configured number. Less is a zero pause; far more overflows a `timedelta`.
+MIN_NUMBER, MAX_NUMBER = 0.001, 86400
 
 
 class ConfigError(Exception):
@@ -22,8 +26,7 @@ def _check_outside_repository(directory):
         raise ConfigError("the configuration is inside a git repository")
 
 
-def load(required, name="config.toml"):
-    """The keys in `required` from the file `name`, each a text that is not empty, and nothing else."""
+def _read(name: str) -> dict[str, Any]:
     directory = os.environ.get(DIRECTORY_VARIABLE)
     if not directory:
         raise ConfigError(f"{DIRECTORY_VARIABLE} is not set")
@@ -35,14 +38,30 @@ def load(required, name="config.toml"):
     try:
         _check_private(directory, "the configuration directory")
         _check_private(path, name)
-        values = tomllib.loads(path.read_text(encoding="utf-8"))
+        return tomllib.loads(path.read_text(encoding="utf-8"))
     except OSError:
         raise ConfigError(f"cannot read {name}") from None
     except ValueError:
         # The parser's own message may quote the file.
         raise ConfigError(f"{name} is not valid TOML") from None
+
+
+def load(required, name="config.toml"):
+    """The keys in `required` from the file `name`, each a text that is not empty, and nothing else."""
+    values = _read(name)
     for key in required:
         value = values.get(key)
         if not isinstance(value, str) or not value.strip():
             raise ConfigError(f"{key} is missing, empty or not a text in {name}")
     return {key: values[key] for key in required}
+
+
+def load_numbers(defaults: Mapping[str, float], name: str) -> dict[str, float]:
+    """The keys of `defaults` from the file `name`: each a number in range, its default when not written."""
+    values = _read(name)
+    numbers = {key: values.get(key, default) for key, default in defaults.items()}
+    for key, value in numbers.items():
+        # An exact type: bool is a subclass of int.
+        if type(value) not in (int, float) or not MIN_NUMBER <= value <= MAX_NUMBER:
+            raise ConfigError(f"{key} is not a number from {MIN_NUMBER} to {MAX_NUMBER} in {name}")
+    return numbers

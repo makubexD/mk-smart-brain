@@ -13,7 +13,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from brain import follow_up_store, occurrences, settings, states
+from brain import follow_up_store, occurrences, outbox_store, settings, states
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import HasBalance, NotFound, refusals
@@ -155,7 +155,9 @@ def record_in(conn, user_id, item_id, at, entry_type, amount, request_key, curre
         recorded = _record(conn, user_id, item_id, at, entry_type, amount, request_key, currency, occurred_on, closing)
         if occurrence and recorded.new:
             states.note_done(conn, user_id, at, item_id, occurrence, closing, occurred_on)
-        return recorded
+    if recorded.reopened:
+        outbox_store.mark_stale(conn, user_id, [item_id], at)
+    return recorded
 
 
 def reverse(conn, user_id, entry_id, at, request_key):
@@ -172,7 +174,11 @@ def reverse_in(conn, user_id, entry_id, at, request_key):
     if not row:
         raise NotFound
     with _responding(conn, user_id, at, row[0], request_key):
-        return _reverse(conn, user_id, row[0], entry_id, at, request_key, _today(conn, user_id, at))
+        payment = _live_payment(conn, user_id, entry_id)
+        recorded = _reverse(conn, user_id, row[0], entry_id, at, request_key, _today(conn, user_id, at))
+    if recorded.reopened or payment:
+        outbox_store.mark_stale(conn, user_id, [row[0]], at)
+    return recorded
 
 
 @contextmanager
@@ -300,6 +306,7 @@ def undo_done_in(conn, user_id, item_id, completion_id, at):
                 # Reversing it reopens the item.
                 _reverse(conn, user_id, item_id, entry[0], at, f"undo:{completion_id}", _today(conn, user_id, at))
                 follow_up_store.respond_in(conn, user_id, at, [item_id])
+                outbox_store.mark_stale(conn, user_id, [item_id], at)
                 return True
         if not states.undo_done_in(conn, user_id, item_id, completion_id, at):
             return False
@@ -461,13 +468,7 @@ def _record(conn, user_id, item_id, at, entry_type, amount, key, currency, occur
 def _reverse(conn, user_id, item_id, entry_id, at, key, occurred_on):
     """Inside `changing`."""
     state = _state(conn, user_id, item_id)
-    # A live completion of a payment, which the reversal is about to undo. None after it was reversed.
-    query = (
-        "SELECT c.id FROM completion AS c JOIN ledger_entry AS e"
-        " ON e.user_id = c.user_id AND e.item_id = c.item_id AND c.request_key = 'ledger:' || e.request_key"
-        " WHERE e.user_id = %s AND e.id = %s AND e.entry_type = 'occurrence_payment' AND c.undone_at IS NULL"
-    )
-    payment = conn.execute(query, [user_id, entry_id]).fetchone()
+    payment = _live_payment(conn, user_id, entry_id)
     new_id = uuid.uuid4()
     with refusals(conn, user_id, item_id):
         query = "SELECT reverse_entry(%s, %s, %s, %s, %s)"
@@ -477,6 +478,16 @@ def _reverse(conn, user_id, item_id, entry_id, at, key, occurred_on):
         states.move_after_undo(conn, user_id, item_id, occurrence, payment[0])
     reopened = state == "done" and _state(conn, user_id, item_id) == "open"
     return Recorded(reversal_id, reversal_id == new_id, None, reopened)
+
+
+def _live_payment(conn, user_id, entry_id):
+    """(id,) of the completion a payment made and that is not undone, which reversing it will undo. Otherwise None."""
+    query = (
+        "SELECT c.id FROM completion AS c JOIN ledger_entry AS e"
+        " ON e.user_id = c.user_id AND e.item_id = c.item_id AND c.request_key = 'ledger:' || e.request_key"
+        " WHERE e.user_id = %s AND e.id = %s AND e.entry_type = 'occurrence_payment' AND c.undone_at IS NULL"
+    )
+    return conn.execute(query, [user_id, entry_id]).fetchone()
 
 
 def _principal_to_rewrite(conn, user_id, item_id, direction, currency):

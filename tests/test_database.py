@@ -1,5 +1,6 @@
 import psycopg
 import pytest
+from conftest import connect
 
 
 def one(dsn, query):
@@ -30,3 +31,9 @@ def test_each_empty_database_is_new_and_empty(use, empty_database, seen):
     assert tables == 0
     assert name not in seen
     seen.append(name)
+
+
+def test_app_cannot_create_a_temporary_table_in_a_cloned_database(fresh_database):
+    with connect(fresh_database, "app") as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("CREATE TEMPORARY TABLE t ()")

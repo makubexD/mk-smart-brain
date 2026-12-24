@@ -1,0 +1,7 @@
+# Copy to the private directory of config.toml, as sender.toml (chmod 600), and set BRAIN_CONFIG_DIR to that directory.
+# The sender reads this file only: `ticker_dsn` lists the users with something to send, `app_dsn` does the rest.
+# Optional, with their defaults: poll_seconds = 10, retry_first_seconds = 60, retry_cap_seconds = 1800,
+# send_gap_seconds = 1, send_timeout_seconds = 10.
+
+ticker_dsn = ""
+app_dsn = ""
