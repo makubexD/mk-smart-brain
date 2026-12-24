@@ -31,6 +31,17 @@ def fold(text):
     return "".join(map(_fold_character, unicodedata.normalize("NFC", text)))
 
 
+def any_of(phrases):
+    """A pattern for one of the phrases, folded like the text, the longest first."""
+    folded = sorted(map(fold, phrases), key=len, reverse=True)
+    return "(?:" + "|".join(map(re.escape, folded)) + ")"
+
+
+def folded_keys(table):
+    """The table with its words folded like the text."""
+    return {fold(word): value for word, value in table.items()}
+
+
 def mask(text):
     """The text with quotes and web addresses as spaces, so they are never read. The length is kept."""
     return _HIDDEN.sub(lambda match: " " * len(match[0]), text)

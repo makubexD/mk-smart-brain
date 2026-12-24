@@ -47,16 +47,6 @@ class _Time:
     end: int
 
 
-def _any(phrases):
-    """One of the phrases, folded like the text, the longest first."""
-    folded = sorted(map(words.fold, phrases), key=len, reverse=True)
-    return "(?:" + "|".join(map(re.escape, folded)) + ")"
-
-
-def _folded(table):
-    return {words.fold(word): value for word, value in table.items()}
-
-
 def _date(year, month, day):
     try:
         return date(year, month, day)
@@ -108,17 +98,17 @@ def _single(day):
 def _rules(spanish, today):
     """(pattern, reading) in order of precedence. A reading gives (first, last), or None for words that are no date."""
     date_words = spanish["date"]
-    relative = _folded(date_words["relative"])
-    months = _folded(date_words["months"])
-    units = _folded(date_words["units"])
-    numbers = _folded(spanish["numbers"])
+    relative = words.folded_keys(date_words["relative"])
+    months = words.folded_keys(date_words["months"])
+    units = words.folded_keys(date_words["units"])
+    numbers = words.folded_keys(spanish["numbers"])
     weekdays = [words.fold(name) for name in date_words["weekdays"]]
 
-    month = f"(?P<month>{_any(months)})"
-    year = rf"(?: {_any(date_words['of_year'])} (?P<year>\d{{4}}))?"
-    article = _any(date_words["articles"])
-    weekday = f"(?P<weekday>{_any(weekdays)})"
-    lead = f"(?:{_any(date_words['leads'])} )?"
+    month = f"(?P<month>{words.any_of(months)})"
+    year = rf"(?: {words.any_of(date_words['of_year'])} (?P<year>\d{{4}}))?"
+    article = words.any_of(date_words["articles"])
+    weekday = f"(?P<weekday>{words.any_of(weekdays)})"
+    lead = f"(?:{words.any_of(date_words['leads'])} )?"
 
     def in_units(match):
         count = numbers.get(match["count"]) or int(match["count"])
@@ -142,42 +132,42 @@ def _rules(spanish, today):
         return _single(today + timedelta(days=ahead))
 
     rules = [
-        (rf"{_any(date_words['morning'])} {_any(relative)}", lambda match: None),
-        (f"(?P<relative>{_any(relative)})", lambda match: _single(today + timedelta(days=relative[match["relative"]]))),
+        (rf"{words.any_of(date_words['morning'])} {words.any_of(relative)}", lambda match: None),
+        (f"(?P<relative>{words.any_of(relative)})", lambda match: _single(today + timedelta(days=relative[match["relative"]]))),
         (
-            rf"{_any(date_words['in'])} (?P<count>\d{{1,9}}|{_any(numbers)}) (?P<unit>{_any(units)})",
+            rf"{words.any_of(date_words['in'])} (?P<count>\d{{1,9}}|{words.any_of(numbers)}) (?P<unit>{words.any_of(units)})",
             in_units,
         ),
         (
-            rf"{_any(date_words['range_from'])} (?P<first>{_DAY}) {_any(date_words['range_to'])} "
+            rf"{words.any_of(date_words['range_from'])} (?P<first>{_DAY}) {words.any_of(date_words['range_to'])} "
             rf"(?P<last>{_DAY})(?: de {month}{year})?",
             from_to,
         ),
     ]
     for part in spanish["ranges"].values():
         rules.append((
-            f"{lead}{_any(part['words'])} {month}{year}",
+            f"{lead}{words.any_of(part['words'])} {month}{year}",
             lambda match, part=part: _part_of_month(
                 part["first"], part["last"], months[match["month"]], match["year"], today
             ),
         ))
     rules += [
         (
-            lead + _any(date_words["month_end"]),
+            lead + words.any_of(date_words["month_end"]),
             lambda match: _single(date(today.year, today.month, monthrange(today.year, today.month)[1])),
         ),
-        (lead + _any(date_words["year_end"]), lambda match: _single(date(today.year, 12, 31))),
+        (lead + words.any_of(date_words["year_end"]), lambda match: _single(date(today.year, 12, 31))),
         (
-            rf"(?:{article} )?(?:{_any(weekdays)} )?(?P<day>{_DAY}) de {month}{year}",
+            rf"(?:{article} )?(?:{words.any_of(weekdays)} )?(?P<day>{_DAY}) de {month}{year}",
             lambda match: _single(_named_date(int(match["day"]), months[match["month"]], match["year"], today)),
         ),
         (
-            rf"{article} (?:{_any(weekdays)} )?(?P<day>{_DAY})",
+            rf"{article} (?:{words.any_of(weekdays)} )?(?P<day>{_DAY})",
             lambda match: _single(_next_day_of_month(int(match["day"]), today)),
         ),
         (f"{article} {weekday}", next_weekday),
         (
-            f"{_any(date_words['month_leads'])} {month}{year}",
+            f"{words.any_of(date_words['month_leads'])} {month}{year}",
             lambda match: _part_of_month(1, 31, months[match["month"]], match["year"], today),
         ),
     ]
@@ -222,17 +212,17 @@ def _times(folded, spanish, role_before):
     """The clock times in the text, in its order."""
     clock = spanish["clock"]
     periods = {words.fold(word): period for period, group in clock["periods"].items() for word in group}
-    past = _folded(clock["past"])
+    past = words.folded_keys(clock["past"])
     currencies = [word for group in spanish["currencies"].values() for word in group]
     said = (
         r"(?<![\w.,:/$])(?:(?P<at>(?:a )?(?:las|la)) )?(?P<hour>\d{1,2})"
-        rf"(?::(?P<minute>\d{{2}})| y (?P<past>{_any(past)}))?"
-        rf"(?: ?(?P<period>{_any(periods)}))?(?!\w)"
+        rf"(?::(?P<minute>\d{{2}})| y (?P<past>{words.any_of(past)}))?"
+        rf"(?: ?(?P<period>{words.any_of(periods)}))?(?!\w)"
     )
     # What may follow a number and make it not a time, or one only partly understood.
     spoils = re.compile(
-        rf"[.,:h-]\d| {_any(clock['unread'])} (?:\d|(?:{_any(spanish['numbers'])}|{_any(clock['vague'])})(?!\w))"
-        rf"| ?{_any(currencies)}(?!\w)"
+        rf"[.,:h-]\d| {words.any_of(clock['unread'])} (?:\d|(?:{words.any_of(spanish['numbers'])}|{words.any_of(clock['vague'])})(?!\w))"
+        rf"| ?{words.any_of(currencies)}(?!\w)"
     )
 
     found = []
@@ -251,7 +241,7 @@ def _times(folded, spanish, role_before):
         hours = _hours(int(match["hour"]), periods.get(period))
         if hours and minute < 60:
             found.append(_Time(hours, minute, *match.span()))
-    for match in re.finditer(rf"(?<!\w){_any(clock['noon'])}(?!\w)", folded):
+    for match in re.finditer(rf"(?<!\w){words.any_of(clock['noon'])}(?!\w)", folded):
         found.append(_Time((12,), 0, *match.span()))
     return sorted(found, key=lambda time: time.start)
 
@@ -281,22 +271,22 @@ def dates(text, now, zone, asleep):
     """
     spanish = words.load()
     date_words = spanish["date"]
-    units = _folded(date_words["units"])
-    numbers = _folded(spanish["numbers"])
+    units = words.folded_keys(date_words["units"])
+    numbers = words.folded_keys(spanish["numbers"])
     text = unicodedata.normalize("NFC", text)
     folded = words.fold(text)
     today = now.astimezone(zone).date()
 
-    remind = rf"(?:{_any(date_words['remind'])}\s+)?"
+    remind = rf"(?:{words.any_of(date_words['remind'])}\s+)?"
     offset = (
-        rf"(?<!\w){remind}(?P<count>\d{{1,9}}|{_any(numbers)}) (?P<unit>{_any(units)}) "
-        rf"{_any(date_words['before'])}(?!\w)"
+        rf"(?<!\w){remind}(?P<count>\d{{1,9}}|{words.any_of(numbers)}) (?P<unit>{words.any_of(units)}) "
+        rf"{words.any_of(date_words['before'])}(?!\w)"
     )
     anchored_offset = re.compile(rf"(?P<words>{offset})\s+$")
     before = {
-        role: re.compile(rf"(?<!\w){remind}{_any(date_words[role])}\s+$") for role in ("due", "start", "on")
+        role: re.compile(rf"(?<!\w){remind}{words.any_of(date_words[role])}\s+$") for role in ("due", "start", "on")
     }
-    remind_before = re.compile(rf"(?<!\w){_any(date_words['remind'])}\s+$")
+    remind_before = re.compile(rf"(?<!\w){words.any_of(date_words['remind'])}\s+$")
 
     def reach(start):
         return max(0, start - _ROLE_REACH)

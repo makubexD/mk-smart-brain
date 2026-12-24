@@ -74,6 +74,31 @@ morning = ["am", "a.m.", "de la mañana", "por la mañana", "en la mañana"]
 afternoon = ["pm", "p.m.", "de la tarde", "por la tarde", "en la tarde"]
 night = ["de la noche", "por la noche", "en la noche"]
 
+# Repeats, pace and what ignoring does (spec section 4).
+[repeat]
+every = ["cada"]
+# «todos los meses», «todas las semanas»; «los lunes» takes `weekly`.
+all = ["todos los", "todas las"]
+weekly = ["los"]
+daily = ["a diario"]
+at_least = ["al menos"]
+# «cada 2 o 3 días».
+or = ["o"]
+hours = ["hora", "horas"]
+escalate = ["insísteme"]
+never = ["hasta que lo haga"]
+urgent = ["lo antes posible", "cuanto antes", "urgente"]
+
+[repeat.units]
+"día" = "day"
+"días" = "day"
+"semana" = "week"
+"semanas" = "week"
+"mes" = "month"
+"meses" = "month"
+"año" = "year"
+"años" = "year"
+
 [currencies]
 PEN = ["sol", "soles"]
 USD = ["dólar", "dólares"]
