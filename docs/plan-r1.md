@@ -57,6 +57,16 @@ Not in R1: accounts A8 and A9 (R2), operations B9-B11 (export).
 | 8 | adds the `bot` process and the real Telegram channel |
 | 9 | adds the `jobs` process, Docker Compose, backups and restore |
 
+Left by phase 6:
+
+- Phase 8's adapter sets `send_timeout` on its calls (rows are locked meanwhile) and returns short codes only, never
+  provider text. The `sender` command silences the `psycopg` logger, as `ticker`'s does.
+- A changed phone or username does not update the links already sent.
+- `failed` lists the oldest 100, and nothing removes a failed row of a done item (phase 9 or 10).
+- Known gaps, read in the code and not yet tested, in the same family as «ticking yesterday» on a repeating item:
+  `skip_once` voids and edits also the messages of the occurrence that follows, and the morning check leaves out an item
+  whose reminder was delivered before an earlier occurrence was ticked.
+
 Phase 10 starts by writing `docs/spec-api.md` for the owner to review: endpoints, keys, private items, and what the first
 integration needs.
 
