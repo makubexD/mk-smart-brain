@@ -10,8 +10,6 @@ from brain import words
 _TOO_MUCH = Decimal(10) ** 14
 # The most characters read around an amount; looking no further keeps a long message quick.
 _REACH = 60
-# 1,400 and 1.400,50: three digits after a mark are thousands, one or two are decimals.
-_NUMBER = r"(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
 
 
 @dataclass(frozen=True)
@@ -23,18 +21,6 @@ class Money:
     direction: str | None
     start: int
     end: int
-
-
-def _number(said):
-    whole, decimals = re.fullmatch(r"(.*?)(?:[.,](\d{1,2}))?", said).groups()
-    whole = re.sub(r"[.,]", "", whole)
-    return Decimal(f"{whole}.{decimals}" if decimals else whole)
-
-
-def _amount(match):
-    if match["number"]:
-        return _number(match["number"])
-    return _number(match["thousands"] or "1") * 1000 + int(match["rest"] or 0)
 
 
 class _Message:
@@ -97,19 +83,11 @@ def read(text, default_currency, names):
     if re.search(rf"(?<!\w){words.any_of(money['no_money'])}(?!\w)", message.folded):
         return None
 
-    currencies = {words.fold(said): code for code, group in spanish["currencies"].items() for said in group}
-    symbols = {words.fold(said): code for code, group in money["symbols"].items() for said in group}
-    amount = (
-        rf"(?<![\w.,:/$])(?:(?P<symbol>{words.any_of(symbols)}) ?)?"
-        rf"(?:(?:(?P<thousands>{_NUMBER}) )?mil(?: (?P<rest>\d{{1,3}})(?!\d))?|(?P<number>{_NUMBER}))"
-        rf"(?: ?(?P<currency>{words.any_of(currencies)}))?(?!\w)(?![.,:/]\d)"
-    )
-    for match in re.finditer(amount, message.folded):
-        said = currencies.get(match["currency"]) or symbols.get(match["symbol"])
+    for match in re.finditer(words.amount_pattern(spanish), message.folded):
+        value, said = words.amount_of(match, spanish)
         start, end = match.span()
         if not said and not message.is_amount(start, end):
             continue
-        value = _amount(match)
         if 0 < value < _TOO_MUCH:
             return Money(value, said or default_currency, message.direction(start, end, bool(said)), start, end)
     return None

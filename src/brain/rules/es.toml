@@ -123,6 +123,18 @@ new_item = "Cobrar sueldo"
 [trip]
 words = ["viajo"]
 
+# A message that is only one of these phrases asks or pays, and makes no item (spec section 6). By direction.
+[about.questions]
+held = ["cuánto le guardo a {name}"]
+owed = ["cuánto me debe {name}"]
+owe = ["cuánto debo"]
+
+[about.payments]
+owe = ["le pagué {amount} a {name}", "pagué {amount} a {name}"]
+held = ["le devolví {amount} a {name}", "devolví {amount} a {name}"]
+owed = ["me pagó {amount} {name}", "{name} me pagó {amount}"]
+advance = ["me devolvió {amount} {name}", "{name} me devolvió {amount}"]
+
 [currencies]
 PEN = ["sol", "soles"]
 USD = ["dólar", "dólares"]

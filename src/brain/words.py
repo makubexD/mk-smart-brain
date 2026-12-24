@@ -5,12 +5,16 @@ import tomllib
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 ES = Path(__file__).parent / "rules" / "es.toml"
 
 # «», "" and “” quotes, then web addresses. An unclosed quote matches nothing.
 _HIDDEN = re.compile(r'«[^«»]*»|"[^"]*"|“[^“”]*”|(?i:\b(?:https?://|www\.))\S+')
+
+# 1,400 and 1.400,50: three digits after a mark are thousands, one or two are decimals.
+_NUMBER = r"(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
 
 
 @dataclass(frozen=True)
@@ -64,3 +68,33 @@ def folded_keys(table):
 def mask(text):
     """The text with quotes and web addresses as spaces, so they are never read. The length is kept."""
     return _HIDDEN.sub(lambda match: " " * len(match[0]), text)
+
+
+def amount_pattern(spanish):
+    """A pattern for an amount in folded text: «200», «s/ 200», «1,400 soles», «2 mil 500»."""
+    currencies = [said for group in spanish["currencies"].values() for said in group]
+    symbols = [said for group in spanish["money"]["symbols"].values() for said in group]
+    return (
+        rf"(?<![\w.,:/$])(?:(?P<symbol>{any_of(symbols)}) ?)?"
+        rf"(?:(?:(?P<thousands>{_NUMBER}) )?mil(?: (?P<rest>\d{{1,3}})(?!\d))?|(?P<number>{_NUMBER}))"
+        rf"(?: ?(?P<currency>{any_of(currencies)}))?(?!\w)(?![.,:/]\d)"
+    )
+
+
+def _number(said):
+    whole, decimals = re.fullmatch(r"(.*?)(?:[.,](\d{1,2}))?", said).groups()
+    whole = re.sub(r"[.,]", "", whole)
+    return Decimal(f"{whole}.{decimals}" if decimals else whole)
+
+
+def amount_of(match, spanish):
+    """The number an `amount_pattern` match says, and the currency it says or None."""
+    if match["number"]:
+        value = _number(match["number"])
+    else:
+        value = _number(match["thousands"] or "1") * 1000 + int(match["rest"] or 0)
+    said = None
+    for groups, word in ((spanish["currencies"], match["currency"]), (spanish["money"]["symbols"], match["symbol"])):
+        codes = {fold(each): code for code, group in groups.items() for each in group}
+        said = said or codes.get(word)
+    return value, said

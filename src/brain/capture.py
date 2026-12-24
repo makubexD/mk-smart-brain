@@ -24,6 +24,7 @@ from brain import (
     lists,
     occurrences,
     parse,
+    read_about,
     states,
     words,
 )
@@ -65,6 +66,25 @@ class Proposed:
     parts: tuple[Stored, ...] = field(repr=False)
 
 
+@dataclass(frozen=True)
+class Row:
+    """A line of an answer: a sum in one currency, an item with no amount, or a person to pick."""
+
+    currency: str | None = None
+    amount: Decimal | None = field(repr=False, default=None)
+    item_id: uuid.UUID | None = None
+    person_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What a question gets. Nothing is stored."""
+
+    kind: str  # `balance`, `totals`, `no_one` or `which_one`
+    person_id: uuid.UUID | None = None
+    rows: tuple[Row, ...] = ()
+
+
 def capture(
     conn: Connection,
     user_id: uuid.UUID,
@@ -73,8 +93,8 @@ def capture(
     channel: str,
     message_id: int | str,
     position: int = 0,
-) -> Captured | Proposed:
-    """Make the item of a message. The same channel, message and position give the first result again."""
+) -> Captured | Proposed | Answer:
+    """Make the item of a message, or answer it when it is about what exists. The same channel, message and position give the first result again."""
     with as_user(conn, user_id):
         return capture_in(conn, user_id, at, message, channel, message_id, position)
 
@@ -87,7 +107,7 @@ def capture_in(
     channel: str,
     message_id: int | str,
     position: int = 0,
-) -> Captured | Proposed:
+) -> Captured | Proposed | Answer:
     require_aware(at)
     require_user(conn, user_id)
     text = check_text(unicodedata.normalize("NFC", message))
@@ -96,6 +116,11 @@ def capture_in(
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"capture:{user_id}:{key}"])
     if earlier := _earlier(conn, user_id, key):
         return earlier
+    about = _read_about(text)
+    if isinstance(about, read_about.Question):
+        return _answer(conn, user_id, about)
+    if about and (offer := _offer_payment(conn, user_id, at, key, about)):
+        return offer
 
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
     reading, known, failure = _read(conn, user_id, at, text, calendar)
@@ -138,6 +163,47 @@ def _read(
             return parse.read(text, at, calendar.zone, known, calendar.is_asleep), known, None
     except Exception as error:  # Whatever a rule raises, the message must not be lost.
         return Reading((), text), Known(), type(error).__name__
+
+
+def _read_about(text: str) -> read_about.Question | read_about.Payment | None:
+    try:
+        return read_about.read(text)
+    except Exception as error:  # Whatever a rule raises, the message must not be lost.
+        log.warning("the rules about what exists failed: %s", type(error).__name__)
+        return None
+
+
+def _answer(conn: Connection, user_id: uuid.UUID, question: read_about.Question) -> Answer:
+    person_id = None
+    if question.name:
+        found = lists.match_in(conn, user_id, "person", question.name)
+        if not found:
+            return Answer("no_one")
+        if len(found) > 1:
+            return Answer("which_one", rows=tuple(Row(person_id=each) for each in found))
+        [person_id] = found
+    totals = ledger.totals_in(conn, user_id, person_id)
+    rows = [Row(code, amount) for (way, code), amount in sorted(totals.sums.items()) if way == question.direction]
+    for item_id in totals.missing:
+        balance = ledger.balance_in(conn, user_id, item_id)
+        if balance.direction == question.direction:
+            rows.append(Row(balance.currency, item_id=item_id))
+    return Answer("balance" if person_id else "totals", person_id, tuple(rows))
+
+
+def _offer_payment(
+    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, payment: read_about.Payment
+) -> Proposed | None:
+    """The payment on the open items it may be for, or None when there is none: then the message is an item."""
+    offered = [
+        {"item_id": str(item_id), "currency": ledger.balance_in(conn, user_id, item_id).currency}
+        for person_id in lists.match_in(conn, user_id, "person", payment.name)
+        for item_id in ledger.open_with_in(conn, user_id, person_id, payment.direction, payment.currency)
+    ]
+    if not offered:
+        return None
+    part = Part("payment", {"amount": str(payment.amount), "items": offered})
+    return Proposed(tuple(capture_store.add_in(conn, user_id, at, key, None, [(part, OFFERED)])))
 
 
 def _deposit(reading: Reading, known: Known) -> tuple[uuid.UUID, Part] | None:
