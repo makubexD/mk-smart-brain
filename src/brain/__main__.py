@@ -10,7 +10,7 @@ import psycopg
 
 from brain import admin, bot, holidays, sender, ticker
 from brain.bot_api import BotApi
-from brain.clock import SystemClock
+from brain.clock import Clock, SystemClock
 from brain.config import ConfigError, load
 from brain.db.migrate import MigrationError
 from brain.db.roles import RoleError
@@ -52,7 +52,7 @@ def _run_ticker(once, clock):
     return f"queued: {ticker.run(dsn, clock, holidays.load(), once)}"
 
 
-def _run_sender(once, clock):
+def _run_sender(once: bool, clock: Clock) -> str:
     _set_up_logging()
     settings = sender.load_config()
     with httpx.Client() as client:
@@ -64,7 +64,7 @@ def _run_sender(once, clock):
         return f"sent: {sender.run(settings, chat, clock, holidays.load(), once)}"
 
 
-def _run_bot(once, clock):
+def _run_bot(once: bool, clock: Clock) -> str:
     _set_up_logging()
     settings = bot.load_config()
     check_dsn(settings.app_dsn, "app_dsn")

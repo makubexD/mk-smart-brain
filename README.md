@@ -35,12 +35,13 @@ uv run python -m brain migrate
 uv run python -m brain create-owner --telegram-id <your numeric Telegram id> --name "<your name>"
 ```
 
-The id is a number, not the `@username`. To find yours, send any message to your new bot, then run this before
-starting it and read `message.from.id` in the answer:
+The id is a number, not the `@username`. Anyone can write to a bot, so to find yours send it a word of your own,
+run this before starting the bot, and take `message.from.id` of the message whose `text` is that word:
 
 ```sh
 read -rs TOKEN   # paste the token; it is not shown or kept in the history
-curl -s "https://api.telegram.org/bot$TOKEN/getUpdates"
+# The address goes on standard input, so the token is not in the process list.
+printf 'url = "https://api.telegram.org/bot%s/getUpdates"\n' "$TOKEN" | curl -s --config -
 unset TOKEN
 ```
 

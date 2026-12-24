@@ -2,7 +2,7 @@
 
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 import psycopg
@@ -52,16 +52,20 @@ _PARTS = {
 # The buttons of a morning check: their first part is the outbox row and the second the item.
 _CHECK_CODES = frozenset({callbacks.TICK, callbacks.UNDO_TICK})
 CODES = frozenset(_PARTS)
+# The buttons that are also on a message the bot sends itself, which no redraw reaches.
+_ON_NOTICES = frozenset({callbacks.UNDO_DONE, callbacks.DROP})
 # The buttons of the question about money left: a tap on one takes them all off their message.
 _MONEY_CODES = frozenset({*_REST, callbacks.KEEP_OPEN, callbacks.DROP_KEEPING_BALANCE, callbacks.DROP_FORGIVING})
 
 
 @dataclass(frozen=True)
 class Result:
-    toast: str | None = None
+    # Titles and amounts are kept out of `repr`.
+    toast: str | None = field(default=None, repr=False)
     redraw: uuid.UUID | None = None  # an item whose message was marked for editing
-    follow_ups: tuple[tuple[str, layout.Keyboard], ...] = ()  # messages to send
-    keyboard: layout.Keyboard | None = None  # what the buttons of the tapped message become; empty takes them off
+    follow_ups: tuple[tuple[str, layout.Keyboard], ...] = field(default=(), repr=False)  # messages to send
+    # What the buttons of the tapped message become; empty takes them off.
+    keyboard: layout.Keyboard | None = field(default=None, repr=False)
 
 
 def tap(
@@ -138,9 +142,25 @@ def tap(
     result = _on_item(conn, user_id, item_id, at, act, waits=code in _DROPS)
     if code in _CHECK_CODES and shown is not None:
         return Result(result.toast, result.redraw, result.follow_ups, _check_buttons(conn, user_id, shown))
-    if code in _MONEY_CODES:
+    # «Mantener» is answered once, so its buttons go as those of the money question do.
+    if code in _MONEY_CODES or code == callbacks.KEEP:
         return Result(result.toast, result.redraw, result.follow_ups, [])
+    if code in _ON_NOTICES and message_id and not _was_sent(conn, user_id, message_id):
+        # An undo that worked would otherwise show nothing on the message tapped.
+        toast = result.toast or (layout.say("undone") if code == callbacks.UNDO_DONE else None)
+        return Result(toast, result.redraw, result.follow_ups, [])
     return result
+
+
+def _was_sent(conn: psycopg.Connection, user_id: uuid.UUID, message_id: str) -> bool:
+    with as_user(conn, user_id):
+        return _sent_id(conn, user_id, message_id) is not None
+
+
+def _sent_id(conn: psycopg.Connection, user_id: uuid.UUID, message_id: str) -> uuid.UUID | None:
+    query = "SELECT id FROM sent_message WHERE user_id = %s AND channel = 'telegram' AND provider_message_id = %s"
+    row = conn.execute(query, [user_id, message_id]).fetchone()
+    return row[0] if row else None
 
 
 def _on_item(
@@ -193,9 +213,8 @@ def _sent_message(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message_id: str
 ) -> Message | None:
     """The tapped message as it should read now, if it is one the sender sent."""
-    query = "SELECT id FROM sent_message WHERE user_id = %s AND channel = 'telegram' AND provider_message_id = %s"
-    sent = conn.execute(query, [user_id, message_id]).fetchone()
-    return messages.of_sent(conn, user_id, sent[0], at) if sent else None
+    sent_id = _sent_id(conn, user_id, message_id)
+    return messages.of_sent(conn, user_id, sent_id, at) if sent_id else None
 
 
 def _more(
@@ -230,6 +249,7 @@ def _drop(
         return Result(follow_ups=(_drop_question(conn, user_id, item_id, error),))
     if not dropped.released:
         return Result()
+    # shortcut: nothing stored says who was released, so a send that fails here loses this notice on the retry.
     titles = ", ".join(_title(conn, user_id, each) for each in dropped.released)
     said = layout.say("released", title=_title(conn, user_id, item_id), titles=titles)
     return Result(follow_ups=((said, []),))
@@ -242,7 +262,7 @@ def _keep(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: 
     if not row or row[0] != revision:
         return Result(layout.say("gone"))
     follow_up.keep_in(conn, user_id, item_id, at)
-    return Result(layout.say("kept"), keyboard=[])
+    return Result(layout.say("kept"))
 
 
 def _done(
@@ -250,6 +270,8 @@ def _done(
 ) -> Result:
     # A repeating bill needs the amount of this time, which no button asks yet.
     if line_facts.is_bill(conn, user_id, item_id):
+        return Result(layout.say("gone"))
+    if _state(conn, user_id, item_id) == "dropped":
         return Result(layout.say("gone"))
     already = Result(layout.say("already"))
     if line_facts.done_count(conn, user_id, item_id) != count:

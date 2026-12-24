@@ -6,6 +6,7 @@ It reads only, inside the caller's `as_user`. A first reply and an edited one co
 import uuid
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import NamedTuple
@@ -73,12 +74,13 @@ for _kind in _REMOVABLE:
     texts.declare(f"reply.remove_{_kind}")
 
 
-class Tapped(NamedTuple):
-    """What a tap answers, what the message becomes, and what is said besides."""
+@dataclass(frozen=True)
+class Tapped:
+    """What a tap answers, what the message becomes, and what is said besides. Its texts are kept out of `repr`."""
 
-    toast: str | None = None
-    edit: tuple[str, Keyboard] | None = None
-    notice: tuple[str, Keyboard] | None = None
+    toast: str | None = field(default=None, repr=False)
+    edit: tuple[str, Keyboard] | None = field(default=None, repr=False)
+    notice: tuple[str, Keyboard] | None = field(default=None, repr=False)
 
 
 class _Context(NamedTuple):
@@ -149,7 +151,8 @@ def tap(conn: Connection, user_id: uuid.UUID, at: datetime, code: str, parts: Se
                 keyboard = [_currency_buttons(part)]
         else:
             after = capture.confirm_part(conn, user_id, part.id, at, _choice(part.kind, parts[1]))
-            if part.status == capture.OFFERED and after.status == capture.CONFIRMED:
+            # Also on a repeated tap: a send that failed after the confirm would otherwise lose the notice.
+            if after.status == capture.CONFIRMED:
                 notice = _settled(conn, user_id, part)
     except SeveralPeople as error:
         with as_user(conn, user_id):

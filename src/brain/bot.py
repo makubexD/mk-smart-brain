@@ -57,13 +57,13 @@ class Call:
     """One call to the Bot API."""
 
     method: str
-    params: dict
+    params: dict = field(repr=False)  # the chat and the words
 
 
 @dataclass(frozen=True)
 class Outgoing:
     calls: tuple[Call, ...] = ()
-    toast: str | None = None  # the answer to a tap
+    toast: str | None = field(default=None, repr=False)  # the answer to a tap
     redraw: bool = False  # messages were marked for editing
 
 
@@ -96,7 +96,7 @@ class ChatHandlers:
         if code in item_taps.CODES:
             return self._item_tap(conn, user_id, callback["message"], code, parts)
         if code not in (callbacks.REMOVE_PART, callbacks.CHOOSE_PART):
-            return Outgoing()
+            return Outgoing(toast=layout.say("gone"))
         tapped = replies.tap(conn, user_id, self._clock.now(), code, parts)
         message = callback["message"]
         chat_id = message["chat"]["id"]
@@ -136,8 +136,15 @@ class ChatHandlers:
             f"{chat_id}:{message['message_id']}",
             said_at=datetime.fromtimestamp(message["date"], UTC),
         )
-        with as_user(conn, user_id):
-            said, keyboard = replies.reply(conn, user_id, result)
+        try:
+            with as_user(conn, user_id):
+                said, keyboard = replies.reply(conn, user_id, result)
+        except Exception as error:
+            # What was saved is never reported as not saved. A lost connection or a question has nothing to report.
+            if conn.closed or isinstance(result, capture.Answer):
+                raise
+            log.error("reply not rendered, error=%s", type(error).__name__)
+            return _say(chat_id, layout.say("saved"))
         return _say(chat_id, said, keyboard)
 
 

@@ -82,7 +82,8 @@ What the specs leave open. Change any of them here before `/next`.
 | `bot.released` | `Ya no esperan a «{title}»: {titles}` |
 | `bot.above_balance` | `El pago es mayor que el saldo: quedan {amount} {currency}` |
 | `bot.tap_failed` | `No pude hacer eso. Inténtalo otra vez.` |
-| `bot.done_one` / `bot.done_group` / `bot.more_group` | `✓ {title}` / `✓ {title}` / `⏰ {title}` |
+| `bot.done_group` / `bot.more_group` | `✓ {title}` / `⏰ {title}` |
+| `bot.undone` / `bot.saved` (added at the review) | `Deshecho` / `Guardado` |
 | `bot.late` | `(atrasado: era para las {time})` |
 | `bot.late_many` | `(atrasado: era para las {time}; se juntaron {count} avisos)` |
 | `bot.below` | `↓ recordado más abajo` |

@@ -181,6 +181,7 @@ def press(database, sender_id):
 def test_after_done_the_reminder_offers_the_undo(press, conn, admin, user, queue):
     item_id = create(conn, user)
     queue.send(queue.row(item_id))
+    admin.execute("UPDATE sent_message SET provider_message_id = '7' WHERE user_id = %s", [user])
 
     calls = press(callbacks.pack(callbacks.DONE, item_id, 0))
 

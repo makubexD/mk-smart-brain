@@ -110,7 +110,7 @@ def test_a_payment_that_settles_the_item_says_so(send, tap, conn, admin, user):
     assert said.startswith("Con ese pago queda cerrado: ")
     [(code, _)] = [callbacks.unpack(button["callback_data"]) for row in buttons for button in row]
     assert code == callbacks.UNDO_DONE
-    assert again.notice is None
+    assert again.notice == tapped.notice  # a send that failed is made good
     assert sorted(entries(admin, user)) == [(500, "PEN"), (500, "PEN")]
 
 

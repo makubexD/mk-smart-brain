@@ -98,7 +98,7 @@ def test_later_is_offered_only_while_there_is_time_left(conn, admin, user):
     night = at(23, day=LATER.date())
 
     assert snooze(conn, user, item_id, choice=callbacks.SNOOZE_LATER, when=night).toast == GONE
-    [row] = tap(conn, user, callbacks.SHOW_SNOOZE_ALL, when=night).keyboard
+    row, _back = tap(conn, user, callbacks.SHOW_SNOOZE_ALL, when=night).keyboard
 
     assert [button["text"] for button in row] == ["1 hora", "Mañana"]
     assert follow(admin, item_id)[0] is None
@@ -122,7 +122,7 @@ def test_snooze_all_leaves_a_line_already_done(press, conn, admin, user, queue):
 
     calls = press(callbacks.pack(callbacks.SHOW_SNOOZE_ALL))
     assert [method for method, _ in calls] == ["answerCallbackQuery", "editMessageReplyMarkup"]
-    [row] = calls[1][1]["reply_markup"]["inline_keyboard"]
+    row, _back = calls[1][1]["reply_markup"]["inline_keyboard"]
 
     press(row[0]["callback_data"], update_id=2)
 

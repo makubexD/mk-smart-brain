@@ -29,7 +29,7 @@ _KEYS = {
     "drop": (), "keep": (), "skip": (), "swap": (), "snooze_all": (), "write_whatsapp": (), "write_telegram": (),
     "undo_named": ("title",), "not_close": (), "forgave": (), "returned": (), "kept": (), "swapped": (),
     "settled": ("title",), "released": ("title", "titles"), "above_balance": ("amount", "currency"),
-    "tap_failed": (), "done_one": ("title",), "done_group": ("title",), "more_group": ("title",), "late": ("time",),
+    "tap_failed": (), "undone": (), "saved": (), "done_group": ("title",), "more_group": ("title",), "late": ("time",),
     "late_many": ("time", "count"), "below": (), "state_done": (), "state_dropped": (), "state_snoozed": (),
     "state_skipped": (), "owed": ("dates",), "ask": (), "check_top": (), "check_bottom": (), "turn": ("title",),
     "already": (), "gone": (), "money_left": ("amount", "currency"), "paid": (), "forgiven": (), "keep_money": (),
@@ -92,7 +92,7 @@ def options(line: Line, facts: Facts, offered: Collection[str] = tuple(_SNOOZES)
 def snooze_all_options(offered: Collection[str]) -> Keyboard:
     """What «Posponer todo» turns into."""
     row = [_button(say(name), callbacks.SNOOZE_ALL, code) for name, code in _SNOOZES.items() if name in offered]
-    return [row]
+    return [row, [_button(say("back"), callbacks.BACK)]]
 
 
 def fits(text: str) -> bool:

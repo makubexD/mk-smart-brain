@@ -10,7 +10,7 @@ import httpx
 import psycopg
 import pytest
 
-from brain import availability, bot, callbacks, capture, sender, ticker
+from brain import availability, bot, callbacks, capture, replies, sender, ticker
 from brain.bot_api import BotApi, Unreachable
 from brain.clock import FixedClock
 from brain.db.session import as_user
@@ -394,6 +394,58 @@ def test_g13_a_database_down_for_10_minutes_loses_and_repeats_nothing(world):
 
     assert sent_texts(calls) == [f"Guardado: comprar {SECRET}", f"Guardado: vender {SECRET}"]
     assert world.items() == ["open", "open"]
+
+
+def test_undoing_a_payment_from_its_notice_shows_it(world):
+    world.admin.execute("INSERT INTO person (id, user_id, name) VALUES (%s, %s, 'Ana')", [uuid.uuid4(), world.user])
+    [reply] = [params for method, params in world.write("le debo 500 soles a Ana") if method == "sendMessage"]
+    world.tap(button(keyboard_of(reply), "Confirmar"), 1)
+    [reply] = [params for method, params in world.write("le pagué 500 a Ana") if method == "sendMessage"]
+    confirm = keyboard_of(reply)[0][0]["callback_data"]
+    _, calls = world.tap(confirm, 2)
+    [notice] = [params for method, params in calls if method == "sendMessage"]
+
+    toast, calls = world.tap(button(keyboard_of(notice), "Deshacer"), 3)
+
+    assert toast == "Deshecho"
+    assert edited(calls) == []
+    assert world.items() == ["open"]
+
+
+def test_the_drop_question_loses_its_buttons_once_answered(world):
+    world.write(f"comprar {SECRET} mañana")
+    message_id, reminder = world.remind()
+    drop_of_a_question = callbacks.pack(callbacks.DROP, callbacks.to_id(callbacks.unpack(
+        button(keyboard_of(reminder), "✓"))[1][0]))
+
+    _, calls = world.tap(drop_of_a_question, message_id + 1000)
+
+    [buttons] = [params for method, params in calls if method == "editMessageReplyMarkup"]
+    assert keyboard_of(buttons) == []
+    assert world.items() == ["dropped"]
+
+
+def test_posponer_todo_has_a_way_back(world):
+    world.write(f"comprar {SECRET} mañana")
+    world.write(f"vender {SECRET} mañana")
+    message_id, reminder = world.remind()
+    _, calls = world.tap(button(keyboard_of(reminder), "Posponer todo"), message_id)
+
+    _, calls = world.tap(button(edited(calls), "Volver"), message_id)
+
+    assert edited(calls) == keyboard_of(reminder)
+
+
+def test_a_reply_that_cannot_be_written_still_says_it_was_saved(world, monkeypatch):
+    def fails(*args):
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(replies, "reply", fails)
+
+    calls = world.write(f"comprar {SECRET}")
+
+    assert sent_texts(calls) == ["Guardado"]
+    assert world.items() == ["open"]
 
 
 def test_a10_an_unknown_sender_gets_no_reply_and_stores_nothing(world):
