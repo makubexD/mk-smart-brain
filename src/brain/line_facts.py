@@ -46,6 +46,27 @@ def done_count(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID)
     return _count(key for (key,) in conn.execute(query, [user_id, item_id]))
 
 
+def closing_on(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, check_day: date) -> int:
+    """The day a tick of the check of `check_day` closes now, as its button names it."""
+    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+    return _closing(conn, user_id, item_id, occurrence, check_day)
+
+
+def has_tick(conn: psycopg.Connection, user_id: uuid.UUID, key: str) -> bool:
+    """Whether this tick was recorded, also one since undone or with the rest of the money."""
+    query = "SELECT 1 FROM completion WHERE user_id = %s AND request_key = ANY(%s)"
+    return conn.execute(query, [user_id, [key, _REST_PREFIX + key]]).fetchone() is not None
+
+
+def ticked_completion(
+    conn: psycopg.Connection, user_id: uuid.UUID, outbox_id: uuid.UUID, item_id: uuid.UUID
+) -> uuid.UUID | None:
+    """The completion that keeps the item ticked on this check, if any."""
+    query = "SELECT id, request_key FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL"
+    found = conn.execute(query, [user_id, item_id]).fetchall()
+    return next((completion for completion, key in found if _is_tick_of(key, outbox_id, item_id)), None)
+
+
 def is_bill(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
     """A repeating item with money."""
     return occurrences.occurrence_of(conn, user_id, item_id) is not None and _has_money(conn, user_id, item_id)
@@ -79,8 +100,7 @@ def _facts(conn: psycopg.Connection, user_id: uuid.UUID, line: Line, completions
     closing, ticked = None, False
     if row and row.check_day:
         closing = _closing(conn, user_id, item_id, occurrence, row.check_day)
-        prefixes = (_tick_prefix(row.id, item_id), _REST_PREFIX + _tick_prefix(row.id, item_id))
-        ticked = any(key.startswith(prefixes) and not undone for key, undone in completions)
+        ticked = any(_is_tick_of(key, row.id, item_id) and not undone for key, undone in completions)
     return Facts(
         count=_count(key for key, _ in completions),
         revision=revision,
@@ -115,6 +135,11 @@ def _undoable(conn: psycopg.Connection, user_id: uuid.UUID, row) -> uuid.UUID | 
     done_by = messages.done_by(conn, user_id, row, row.fired_at)
     others = [completion for completion in done_by if _TICK_PREFIX not in completion[1]]
     return (others or done_by)[-1][0] if done_by else None
+
+
+def _is_tick_of(key: str, outbox_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+    prefix = _tick_prefix(outbox_id, item_id)
+    return key.startswith((prefix, _REST_PREFIX + prefix))
 
 
 def _tick_prefix(outbox_id: uuid.UUID, item_id: uuid.UUID) -> str:

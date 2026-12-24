@@ -8,8 +8,8 @@ import uuid
 
 # The parts of each code follow it.
 DONE = "d"  # item count
-DONE_PAID = "dp"  # item count
-DONE_FORGIVEN = "df"  # item count
+DONE_PAID = "dp"  # item count [outbox], with the outbox for a morning-check tick
+DONE_FORGIVEN = "df"  # item count [outbox]
 UNDO_DONE = "du"  # item completion
 SNOOZE = "s"  # item choice revision
 UNDO_SNOOZE = "su"  # item revision

@@ -74,7 +74,7 @@ class Handlers(Protocol):
 
 
 class ChatHandlers:
-    """What a message and a tap get back. The morning check's buttons have no handler yet."""
+    """What a message and a tap get back."""
 
     def __init__(self, clock: Clock) -> None:
         self._clock = clock
@@ -113,7 +113,9 @@ class ChatHandlers:
         self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict, code: str, parts: list[str]
     ) -> Outgoing:
         message_id = message["message_id"]
-        done = item_taps.tap(conn, user_id, self._clock.now(), code, parts, str(message_id))
+        # Telegram leaves the buttons out of a message it no longer gives.
+        shown = message.get("reply_markup", {}).get("inline_keyboard")
+        done = item_taps.tap(conn, user_id, self._clock.now(), code, parts, str(message_id), shown)
         chat_id = message["chat"]["id"]
         calls = []
         if done.keyboard is not None:
