@@ -123,8 +123,8 @@ def _closing(
 ) -> int:
     """The ordinal of the day a tick of the check of `check_day` closes; 0 for an item with no date."""
     if occurrence:
-        # shortcut: a `date` repeat moved to another day of its own slot closes the same date, so its tick is still
-        # taken. Nothing in the bot moves a date yet; «Otra fecha» (8b) has to decide what an old tick does then.
+        # A `date` repeat that «Otra fecha» moved to another day of its own slot closes the same date, so an old tick
+        # is still taken.
         yesterday = check_day - timedelta(days=1)
         return states.closing_of(conn, user_id, item_id, occurrence, yesterday, check_day).toordinal()
     dates = occurrences.dates_of(conn, user_id, item_id)

@@ -160,6 +160,7 @@ def _line_buttons(line: Line, facts: Facts, alone: bool) -> list[Button]:
     if line.kind == "ask":
         return [
             _button(say("keep"), callbacks.KEEP, item, facts.revision),
+            _button(say("other_date"), callbacks.ASK_NEW_DATE, item, facts.revision),
             _button(say("drop"), callbacks.DROP, item),
         ]
     done_text = say("done") if alone else say("done_group", title=short(line.title))

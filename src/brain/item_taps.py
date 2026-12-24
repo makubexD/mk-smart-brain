@@ -20,8 +20,8 @@ _CHOICES = {callbacks.SNOOZE_HOUR: "hour", callbacks.SNOOZE_LATER: "later", call
 _DROPS = {callbacks.DROP: None, callbacks.DROP_KEEPING_BALANCE: "keep", callbacks.DROP_FORGIVING: "forgive"}
 # The buttons that only work on an open item.
 _NEED_OPEN = frozenset({
-    *_DROPS, callbacks.ASK_TITLE, callbacks.ASK_SNOOZE_DATE, callbacks.MORE, callbacks.KEEP, callbacks.SKIP,
-    callbacks.SWAP_TURN,
+    *_DROPS, callbacks.ASK_TITLE, callbacks.ASK_SNOOZE_DATE, callbacks.ASK_NEW_DATE, callbacks.MORE, callbacks.KEEP,
+    callbacks.SKIP, callbacks.SWAP_TURN,
 })  # fmt: skip
 
 
@@ -49,6 +49,7 @@ _PARTS = {
     callbacks.ASK_TITLE: (callbacks.to_id,),
     callbacks.ASK_SNOOZE_DATE: (callbacks.to_id, callbacks.to_int),
     callbacks.ASK_SNOOZE_ALL_DATE: (),
+    callbacks.ASK_NEW_DATE: (callbacks.to_id, callbacks.to_int),
     callbacks.KEEP: (callbacks.to_id, callbacks.to_int),
     callbacks.SKIP: (callbacks.to_id, _to_day),
     callbacks.SWAP_TURN: (callbacks.to_id, _to_day),
@@ -136,6 +137,10 @@ def tap(
             case callbacks.ASK_SNOOZE_DATE:
                 asked = prompts.say("ask.snooze_date", title=_title(conn, user_id, item_id))
                 return Result(asks=(prompts.Question("snooze", asked, item_id=item_id, seen=values[1]),))
+            case callbacks.ASK_NEW_DATE:
+                asked = prompts.say("ask.new_date", title=_title(conn, user_id, item_id))
+                question = prompts.Question("reschedule", asked, item_id=item_id, seen=values[1])
+                return Result(asks=(question,), keyboard=[])
             case callbacks.MORE:
                 return _more(conn, user_id, item_id, at, message_id)
             case callbacks.DROP | callbacks.DROP_KEEPING_BALANCE | callbacks.DROP_FORGIVING:
@@ -161,8 +166,8 @@ def tap(
     result = _on_item(conn, user_id, item_id, at, act, waits=code in _DROPS)
     if code in _CHECK_CODES and shown is not None:
         return replace(result, keyboard=_check_buttons(conn, user_id, shown))
-    # «Mantener» is answered once, so its buttons go as those of the money question do.
-    if code in _MONEY_CODES or code == callbacks.KEEP:
+    # Keep or drop is answered once, so its buttons go as those of the money question do.
+    if code in _MONEY_CODES or code in (callbacks.KEEP, callbacks.ASK_NEW_DATE):
         return replace(result, keyboard=[])
     if code in _ON_NOTICES and message_id and not _was_sent(conn, user_id, message_id):
         # An undo that worked would otherwise show nothing on the message tapped.
@@ -464,7 +469,11 @@ def _question(
 ) -> tuple[str, layout.Keyboard]:
     """Keep or drop, as the line of a question reads."""
     title = _title(conn, user_id, item_id)
-    buttons = [_button("keep", callbacks.KEEP, item_id, revision), _button("drop", callbacks.DROP, item_id)]
+    buttons = [
+        _button("keep", callbacks.KEEP, item_id, revision),
+        _button("other_date", callbacks.ASK_NEW_DATE, item_id, revision),
+        _button("drop", callbacks.DROP, item_id),
+    ]
     return f"{title}\n{layout.say('ask')}", [buttons]
 
 

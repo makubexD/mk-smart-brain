@@ -11,9 +11,10 @@ from datetime import UTC, date, datetime
 import psycopg
 
 from brain import (
-    callbacks, follow_up, follow_up_store, item_taps, items, layout, messages, outbox_store, prompts, read_answers,
-    states,
+    callbacks, follow_up, follow_up_store, item_taps, items, layout, messages, occurrences, outbox_store, pacing,
+    prompts, read_answers, states,
 )  # fmt: skip
+from brain.calendar_store import zone_of
 from brain.db.session import as_user
 from brain.errors import NotFound
 from brain.outgoing import Outgoing, say
@@ -174,6 +175,43 @@ def _snooze_said(answer: _Answer) -> Outgoing:
     return Outgoing(tuple(calls), redraw=True)
 
 
+def _reschedule_apply(answer: _Answer) -> Outgoing | str:
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    day, today = _day(answer)
+    if day is None:
+        raise ValueError("no day in the answer")
+    states.lock_item(conn, user_id, item_id)
+    # The move checks no state and no revision, so both are compared here.
+    query = (
+        "SELECT i.state, f.snooze_revision FROM follow_up AS f"
+        " JOIN item AS i ON i.user_id = f.user_id AND i.id = f.item_id WHERE f.user_id = %s AND f.item_id = %s"
+    )
+    if conn.execute(query, [user_id, item_id]).fetchone() != ("open", answer.prompt.seen):
+        return "gone"
+    if refused := _since(answer, item_id):
+        return refused
+    old = follow_up.reschedule_in(conn, user_id, item_id, answer.at, day)
+    said = layout.day_text(day, today.year)
+    if old is None:
+        return _said(answer, prompts.say("answer.moved_new", day=said))
+    return _said(answer, prompts.say("answer.moved", day=said, old=layout.day_text(old, today.year)))
+
+
+def _moved_said(answer: _Answer) -> Outgoing:
+    """With the date the item has: the one before is not kept."""
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    zone = zone_of(conn, user_id)
+    if occurrence := occurrences.occurrence_of(conn, user_id, item_id):
+        day = occurrence.day
+    else:
+        dates = occurrences.dates_of(conn, user_id, item_id)
+        day = next((pacing.day_of(dates[role], zone) for role in occurrences.ROLES if role in dates), None)
+    if day is None:
+        return _said(answer, layout.say("gone"))
+    year = answer.at.astimezone(zone).year
+    return _said(answer, prompts.say("answer.moved_new", day=layout.day_text(day, year)))
+
+
 def _lines(answer: _Answer) -> tuple:
     return messages.of_sent(
         answer.conn, answer.user_id, answer.prompt.sent_message_id, answer.at
@@ -227,6 +265,10 @@ def _snooze_all_said(answer: _Answer) -> Outgoing:
 
 
 # The text of each kind of question about an item.
-_QUESTIONS = {"title": "ask.title", "snooze": "ask.snooze_date"}
+_QUESTIONS = {"title": "ask.title", "snooze": "ask.snooze_date", "reschedule": "ask.new_date"}
 # What each kind does with an answer, and how its reply is built again.
-_KINDS = {"title": (_title_apply, _title_said), "snooze": (_snooze_apply, _snooze_said)}
+_KINDS = {
+    "title": (_title_apply, _title_said),
+    "snooze": (_snooze_apply, _snooze_said),
+    "reschedule": (_reschedule_apply, _moved_said),
+}

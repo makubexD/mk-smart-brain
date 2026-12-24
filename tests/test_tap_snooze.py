@@ -73,7 +73,7 @@ def test_the_third_snooze_asks_and_so_does_a_repeat_of_it(conn, user):
     [(text, [row])] = snooze(conn, user, item_id, revision=2).follow_ups
 
     assert text == "Foco\nSigue pendiente, ¿qué hago?"
-    assert [button["text"] for button in row] == ["Mantener", "Dejar"]
+    assert [button["text"] for button in row] == ["Mantener", "Otra fecha", "Dejar"]
     assert row[0]["callback_data"] == callbacks.pack(callbacks.KEEP, item_id, 3)
     assert len(snooze(conn, user, item_id, revision=2).follow_ups) == 1
 

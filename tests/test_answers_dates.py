@@ -4,12 +4,12 @@ from datetime import date, timedelta
 
 import pytest
 
-from brain import callbacks, follow_up, states
+from brain import callbacks, follow_up, items, states
 from brain.bot_api import Unreachable
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
-    LATER, MON, admin, conn, create, no_holidays, queue, repeating, user,
+    LATER, MON, NOW, admin, conn, create, no_holidays, queue, repeating, user,
 )  # fmt: skip
 from test_tap_snooze import follow
 
@@ -154,3 +154,89 @@ def test_a_date_for_all_of_closed_lines_is_gone(chat, conn, admin, user, queue):
 
     assert chat.said() == [GONE]
     assert prompts_of(admin, user) == [(question, False)]
+
+
+ASKED_DATE = "¿Cuál es la nueva fecha? Foco"
+
+
+def ask_date(chat, admin, user, item_id):
+    """Tap «Otra fecha» on keep or drop, and give back the id of the question."""
+    chat.tap(callbacks.pack(callbacks.ASK_NEW_DATE, item_id, 0))
+    assert chat.said() == [ASKED_DATE]
+    [edit] = [params for method, params in chat.fake.calls if method == "editMessageReplyMarkup"]
+    assert edit["reply_markup"] == {"inline_keyboard": []}
+    return prompts_of(admin, user)[-1][0]
+
+
+def dated(admin, item_id):
+    return admin.execute("SELECT first_day FROM item_date WHERE item_id = %s", [item_id]).fetchone()[0]
+
+
+def test_the_date_moves_once_and_the_reply_shows_both(chat, conn, admin, user):
+    item_id = create(conn, user)
+    question = ask_date(chat, admin, user, item_id)
+
+    chat.fails = True
+    with pytest.raises(Unreachable):
+        chat.write("el miércoles", to=question)
+    assert dated(admin, item_id) == WEDNESDAY
+    chat.again()
+
+    assert chat.said() == ["Nueva fecha: mié 4 mar"]
+    assert dated(admin, item_id) == WEDNESDAY
+
+
+def test_the_reply_names_the_date_before(chat, conn, admin, user):
+    item_id = create(conn, user)
+    question = ask_date(chat, admin, user, item_id)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == ["Nueva fecha: mié 4 mar (antes vie 6 mar)"]
+
+
+def test_an_item_with_no_date_gets_one(chat, conn, admin, user):
+    item_id = items.create(conn, user, NOW, "Foco").item_id
+    question = ask_date(chat, admin, user, item_id)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == ["Nueva fecha: mié 4 mar"]
+    assert dated(admin, item_id) == WEDNESDAY
+
+
+def test_a_day_past_the_next_occurrence_asks_again(chat, conn, admin, user):
+    item_id = repeating(conn, user)
+    question = ask_date(chat, admin, user, item_id)
+
+    chat.write("20 mar", to=question)
+
+    assert chat.said() == [f"No entendí. {ASKED_DATE}"]
+    assert prompts_of(admin, user)[0] == (question, False)
+
+
+@pytest.mark.parametrize("since", ["done", "snoozed"])
+def test_an_item_done_or_snoozed_since_is_gone(chat, conn, admin, user, since):
+    item_id = create(conn, user)
+    question = ask_date(chat, admin, user, item_id)
+    if since == "done":
+        states.done(conn, user, item_id, "other:1", LATER)
+    else:
+        follow_up.snooze(conn, user, item_id, LATER, "hour", 0)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [GONE]
+    assert dated(admin, item_id) == date(2026, 3, 6)
+
+
+def test_done_since_leaves_the_next_occurrence_where_it_is(chat, conn, admin, user):
+    item_id = repeating(conn, user)
+    question = ask_date(chat, admin, user, item_id)
+    chat.tap(callbacks.pack(callbacks.DONE, item_id, 0))
+    moved = dated(admin, item_id)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [ALREADY]
+    assert dated(admin, item_id) == moved

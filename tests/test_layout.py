@@ -152,7 +152,13 @@ def test_a_bill_among_several_has_no_done():
 def test_an_ask():
     _, keyboard = render(line(kind="ask"), kind="ask")
 
-    assert keyboard == [[button("Mantener", callbacks.KEEP, ITEM, 5), button("Dejar", callbacks.DROP, ITEM)]]
+    assert keyboard == [
+        [
+            button("Mantener", callbacks.KEEP, ITEM, 5),
+            button("Otra fecha", callbacks.ASK_NEW_DATE, ITEM, 5),
+            button("Dejar", callbacks.DROP, ITEM),
+        ]
+    ]
 
 
 def test_a_turn():
