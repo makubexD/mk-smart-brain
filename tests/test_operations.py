@@ -87,6 +87,9 @@ INSIDE = {
     "ledger.undo_done_in": lambda c: ledger.undo_done_in(c, USER_A, ITEM, COMPLETION, AT),
     "ledger.undo_drop_in": lambda c: ledger.undo_drop_in(c, USER_A, ITEM, AT),
     "delivery.next_group_in": lambda c: delivery.next_group_in(c, USER_A, AT, CALENDAR),
+    "delivery.pending_in": lambda c: delivery.pending_in(c, USER_A),
+    "delivery.failed_in": lambda c: delivery.failed_in(c, USER_A),
+    "delivery.retry_in": lambda c: delivery.retry_in(c, USER_A, ITEM, AT),
     "views.get_in": lambda c: views.get_in(c, USER_A, ITEM),
     "views.listing_in": lambda c: views.listing_in(c, USER_A, AT),
     "availability.set_blocks_in": lambda c: availability.set_blocks_in(c, USER_A, AT, "work", []),
@@ -159,8 +162,9 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: follow_up.skip_once(c, USER_A, ITEM, NAIVE, AT.date()),
         lambda c: follow_up.reschedule(c, USER_A, ITEM, NAIVE, AT.date()),
         lambda c: delivery.next_group(c, USER_A, NAIVE, CALENDAR),
+        lambda c: delivery.retry(c, USER_A, ITEM, NAIVE),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "yesterday open", "snooze choices", "snooze", "undo snooze", "keep", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule", "next group"],
+    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "yesterday open", "snooze choices", "snooze", "undo snooze", "keep", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule", "next group", "retry a message"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):

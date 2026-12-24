@@ -13,12 +13,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 import psycopg
-from psycopg.rows import namedtuple_row
+from psycopg.rows import class_row, namedtuple_row
 
 from brain import channel, follow_up_store, messages, outbox_store, pacing, schedule, settings
 from brain.calendar_store import load_calendar_in
 from brain.clock import Clock, require_aware
 from brain.db.session import as_user, require_user
+from brain.errors import NotFound
 
 # How long a row is held when no instant is allowed at all: the default cap of the retry delay.
 NO_INSTANT_DELAY = timedelta(minutes=30)
@@ -26,6 +27,8 @@ NO_INSTANT_DELAY = timedelta(minutes=30)
 MAX_DOUBLINGS = 20
 # A message that still cannot be edited after this long is left as it reads.
 EDIT_GIVE_UP = timedelta(hours=24)
+# The most rows a list of pending or failed messages holds.
+LIST_LIMIT = 100
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +51,72 @@ class Outcome:
     answer: channel.Answer | None = None  # None: the channel was not called
     retry_at: datetime | None = None  # after a `Wait`: nothing goes to the user before it
     rejected_lines: tuple[tuple[uuid.UUID, ...], ...] = ()  # the rows of each line of a rejected group
+
+
+@dataclass(frozen=True)
+class Queued:
+    """A message not delivered: waiting to go, or failed."""
+
+    id: uuid.UUID
+    item_id: uuid.UUID | None  # None: a morning check
+    kind: str
+    scheduled_for: datetime
+    tries: int
+    next_try_at: datetime | None
+    error_code: str | None
+
+
+def pending(conn: psycopg.Connection, user_id: uuid.UUID) -> list[Queued]:
+    with as_user(conn, user_id):
+        return pending_in(conn, user_id)
+
+
+def pending_in(conn: psycopg.Connection, user_id: uuid.UUID) -> list[Queued]:
+    """What waits to be sent, the oldest first."""
+    return _queued(conn, user_id, "pending")
+
+
+def failed(conn: psycopg.Connection, user_id: uuid.UUID) -> list[Queued]:
+    with as_user(conn, user_id):
+        return failed_in(conn, user_id)
+
+
+def failed_in(conn: psycopg.Connection, user_id: uuid.UUID) -> list[Queued]:
+    """What the channel would not take, the oldest first."""
+    return _queued(conn, user_id, "failed")
+
+
+def _queued(conn: psycopg.Connection, user_id: uuid.UUID, status: str) -> list[Queued]:
+    require_user(conn, user_id)
+    with conn.cursor(row_factory=class_row(Queued)) as cursor:
+        return cursor.execute(
+            "SELECT id, item_id, kind, scheduled_for, tries, next_try_at, error_code FROM outbox"
+            " WHERE user_id = %s AND status = %s ORDER BY scheduled_for, id LIMIT %s",
+            [user_id, status, LIST_LIMIT],
+        ).fetchall()
+
+
+def retry(conn: psycopg.Connection, user_id: uuid.UUID, outbox_id: uuid.UUID, at: datetime) -> bool:
+    with as_user(conn, user_id):
+        return retry_in(conn, user_id, outbox_id, at)
+
+
+def retry_in(conn: psycopg.Connection, user_id: uuid.UUID, outbox_id: uuid.UUID, at: datetime) -> bool:
+    """Queue a failed message again, checked as any other at its send. Whether it changed."""
+    require_aware(at)
+    require_user(conn, user_id)
+    query = "SELECT status FROM outbox WHERE user_id = %s AND id = %s FOR UPDATE"
+    found = conn.execute(query, [user_id, outbox_id]).fetchone()
+    if not found:
+        raise NotFound("no such message")
+    if found[0] != "failed":
+        return False
+    conn.execute(
+        "UPDATE outbox SET status = 'pending', tries = 0, next_try_at = NULL, error_code = NULL"
+        " WHERE user_id = %s AND id = %s",
+        [user_id, outbox_id],
+    )
+    return True
 
 
 def send_next(
