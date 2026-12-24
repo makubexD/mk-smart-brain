@@ -1,9 +1,10 @@
-"""What a swipe-reply to a reminder does: «listo» is its ✓ and a date is a snooze.
+"""What a swipe-reply to a reminder does: «listo» is its ✓, a date is a snooze, and other words go to its note.
 
 The operation and the mark that the message was acted on are one transaction, so a repeat of its update has one
 effect. A refusal or a question writes nothing and leaves no mark: a repeat is judged again.
 """
 
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -11,7 +12,7 @@ from datetime import UTC, date, datetime
 import psycopg
 from psycopg.rows import namedtuple_row
 
-from brain import answers, callbacks, follow_up, item_taps, layout, messages, prompts, read_answers
+from brain import answers, callbacks, follow_up, item_taps, items, layout, messages, prompts, read_answers
 from brain.db.session import as_user
 from brain.outgoing import Outgoing, say
 
@@ -49,7 +50,7 @@ def reply(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message: d
         acted = prompts.find_in(conn, user_id, swipe.message_id)
         # The same message again: the send failed after the commit, so it is only said again.
         if acted and acted.kind == prompts.HANDLED:
-            return _again(swipe, acted.item_id)
+            return _again(swipe, acted.item_id, acted.id)
         line = _line(swipe, str(message["reply_to_message"]["message_id"]))
     if line is None:
         return None
@@ -59,7 +60,8 @@ def reply(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message: d
     with as_user(conn, user_id):
         day, today = answers.read_day(conn, user_id, at, swipe.text, swipe.said_at)
     if day is None:
-        return None
+        # Words for the note, also of a closed item.
+        return _on_item(swipe, item_id, lambda: _note(swipe, item_id))
     return _act(swipe, item_id, outbox_id, lambda: _snooze(swipe, item_id, day, today))
 
 
@@ -80,6 +82,10 @@ def _act(swipe: _Swipe, item_id: uuid.UUID, outbox_id: uuid.UUID, operation) -> 
             return item_taps.Result(layout.say(refused))
         return operation()
 
+    return _on_item(swipe, item_id, act)
+
+
+def _on_item(swipe: _Swipe, item_id: uuid.UUID, act) -> Outgoing:
     done = item_taps.on_item(swipe.conn, swipe.user_id, item_id, swipe.at, act)
     calls = [say(swipe.chat_id, done.toast)] if done.toast else []
     calls += [say(swipe.chat_id, *each) for each in done.follow_ups]
@@ -136,8 +142,41 @@ def _snooze(swipe: _Swipe, item_id: uuid.UUID, day: date, today: date) -> item_t
     return item_taps.Result(follow_ups=tuple(lines))
 
 
-def _claim(swipe: _Swipe, item_id: uuid.UUID) -> None:
-    prompts.claim_in(swipe.conn, swipe.user_id, swipe.at, swipe.message_id, item_id)
+def _note(swipe: _Swipe, item_id: uuid.UUID) -> item_taps.Result:
+    conn, user_id = swipe.conn, swipe.user_id
+    query = "SELECT note FROM item WHERE user_id = %s AND id = %s"
+    (note,) = conn.execute(query, [user_id, item_id]).fetchone()
+    line = _one_line(swipe.text)
+    try:
+        # A savepoint: an operation that refuses expects its caller to roll back.
+        with conn.transaction():
+            items.edit_in(conn, user_id, item_id, swipe.at, note=f"{note}\n{line}" if note else line)
+    except ValueError:
+        return item_taps.Result(prompts.say("answer.note_full"))
+    mark_id = _claim(swipe, item_id)
+    return item_taps.Result(follow_ups=(_noted_line(swipe, item_id, mark_id),))
+
+
+def _one_line(text: str) -> str:
+    """As the note stores it, so that the undo finds the same hash."""
+    return unicodedata.normalize("NFC", " ".join(text.splitlines()).strip())
+
+
+def _noted_line(swipe: _Swipe, item_id: uuid.UUID, mark_id: uuid.UUID) -> tuple[str, layout.Keyboard]:
+    """What was added, cut if the message would not fit, with its undo."""
+    line = _one_line(swipe.text)
+    title = item_taps.item_title(swipe.conn, swipe.user_id, item_id)
+    said = prompts.say("answer.noted", title=title, line=line)
+    kept = len(line)
+    while not layout.fits(said):
+        kept -= 1
+        said = prompts.say("answer.noted", title=title, line=line[:kept] + "…")
+    data = callbacks.pack(callbacks.UNDO_NOTE, item_id, mark_id, item_taps.note_hash(line))
+    return said, [[{"text": layout.say("undo"), "callback_data": data}]]
+
+
+def _claim(swipe: _Swipe, item_id: uuid.UUID) -> uuid.UUID | None:
+    return prompts.claim_in(swipe.conn, swipe.user_id, swipe.at, swipe.message_id, item_id)
 
 
 def _completion(swipe: _Swipe) -> uuid.UUID | None:
@@ -151,15 +190,18 @@ def _done_line(swipe: _Swipe, item_id: uuid.UUID, completion_id: uuid.UUID) -> t
     return layout.say("state_done"), [[{"text": layout.say("undo"), "callback_data": data}]]
 
 
-def _again(swipe: _Swipe, item_id: uuid.UUID) -> Outgoing:
+def _again(swipe: _Swipe, item_id: uuid.UUID, mark_id: uuid.UUID) -> Outgoing:
     """What the message did, said as the item stands."""
     conn, user_id = swipe.conn, swipe.user_id
     lines = []
     if read_answers.is_done(swipe.text):
         if completion_id := _completion(swipe):
             lines = [_done_line(swipe, item_id, completion_id)]
-    elif standing := follow_up.standing_snooze_in(conn, user_id, item_id, swipe.at):
+    else:
         day, today = answers.read_day(conn, user_id, swipe.at, swipe.text, swipe.said_at)
-        lines = answers.snoozed_lines(conn, user_id, swipe.at, item_id, standing.revision, day, today)
+        if day is None:
+            lines = [_noted_line(swipe, item_id, mark_id)]
+        elif standing := follow_up.standing_snooze_in(conn, user_id, item_id, swipe.at):
+            lines = answers.snoozed_lines(conn, user_id, swipe.at, item_id, standing.revision, day, today)
     lines = lines or [(layout.say("gone"), [])]
     return Outgoing(tuple(say(swipe.chat_id, *each) for each in lines), redraw=True)

@@ -4,11 +4,13 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from zlib import crc32
 
 import psycopg
 
 from brain import (
-    callbacks, follow_up, follow_up_store, layout, ledger, line_facts, messages, outbox_store, prompts, replies, settings, states,
+    callbacks, follow_up, follow_up_store, items, layout, ledger, line_facts, messages, outbox_store, prompts,
+    replies, settings, states,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line, Message
@@ -46,6 +48,7 @@ _PARTS = {
     callbacks.DROP_KEEPING_BALANCE: (callbacks.to_id,),
     callbacks.DROP_FORGIVING: (callbacks.to_id,),
     callbacks.UNDO_DROP: (callbacks.to_id,),
+    callbacks.UNDO_NOTE: (callbacks.to_id, callbacks.to_id, callbacks.to_int),
     callbacks.ASK_TITLE: (callbacks.to_id,),
     callbacks.ASK_SNOOZE_DATE: (callbacks.to_id, callbacks.to_int),
     callbacks.ASK_SNOOZE_ALL_DATE: (),
@@ -60,7 +63,7 @@ _PARTS = {
 _CHECK_CODES = frozenset({callbacks.TICK, callbacks.UNDO_TICK})
 CODES = frozenset(_PARTS)
 # The buttons that are also on a message the bot sends itself, which no redraw reaches.
-_ON_NOTICES = frozenset({callbacks.UNDO_DONE, callbacks.UNDO_SNOOZE, callbacks.DROP})
+_ON_NOTICES = frozenset({callbacks.UNDO_DONE, callbacks.UNDO_SNOOZE, callbacks.DROP, callbacks.UNDO_NOTE})
 # The buttons of the question about money left: a tap on one takes them all off their message.
 _MONEY_CODES = frozenset({*_REST, callbacks.KEEP_OPEN, callbacks.DROP_KEEPING_BALANCE, callbacks.DROP_FORGIVING})
 
@@ -145,6 +148,8 @@ def tap(
                 return _more(conn, user_id, item_id, at, message_id)
             case callbacks.DROP | callbacks.DROP_KEEPING_BALANCE | callbacks.DROP_FORGIVING:
                 return _drop(conn, user_id, item_id, at, _DROPS[code])
+            case callbacks.UNDO_NOTE:
+                return _undo_note(conn, user_id, item_id, at, values[1], values[2])
             case callbacks.UNDO_DROP:
                 return Result() if ledger.undo_drop_in(conn, user_id, item_id, at) else gone
             case callbacks.KEEP:
@@ -175,6 +180,38 @@ def tap(
         toast = result.toast or (layout.say("undone") if undo else None)
         return replace(result, toast=toast, keyboard=[])
     return result
+
+
+def note_hash(line: str) -> int:
+    """What the undo of a note's line names, as the line itself does not fit a button."""
+    return crc32(line.encode())
+
+
+def _undo_note(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    handled_id: uuid.UUID,
+    line_hash: int,
+) -> Result:
+    """The last line with that hash. The mark of the message that added it lets it work once, so a second tap never
+    removes an older equal line.
+    """
+    gone = Result(layout.say("gone"))
+    mark = prompts.get_in(conn, user_id, handled_id)
+    if not mark or mark.kind != prompts.HANDLED or mark.used_at or mark.item_id != item_id:
+        return gone
+    query = "SELECT note FROM item WHERE user_id = %s AND id = %s"
+    (note,) = conn.execute(query, [user_id, item_id]).fetchone()
+    lines = (note or "").split("\n")
+    found = [index for index, line in enumerate(lines) if note_hash(line) == line_hash]
+    if not found:
+        return gone
+    del lines[found[-1]]
+    items.edit_in(conn, user_id, item_id, at, note="\n".join(lines))
+    prompts.use_in(conn, user_id, mark.id, at)
+    return Result(prompts.say("answer.note_removed"))
 
 
 def _was_sent(conn: psycopg.Connection, user_id: uuid.UUID, message_id: str) -> bool:

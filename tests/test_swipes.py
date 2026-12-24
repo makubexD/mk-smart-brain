@@ -1,10 +1,10 @@
-"""A swipe-reply to a reminder with a done word or a date, through the bot."""
+"""A swipe-reply to a reminder, through the bot: a done word, a date, or words for its note."""
 
 from datetime import timedelta
 
 import pytest
 
-from brain import callbacks, follow_up, ledger, states
+from brain import callbacks, follow_up, items, layout, ledger, lists, states
 from brain.bot_api import Unreachable
 from brain.db.session import as_user
 from test_answers import chat, prompts_of  # noqa: F401  fixture
@@ -177,14 +177,6 @@ def test_a_bill_asks_the_amount(chat, conn, admin, user, remind):
     assert completions(admin, item_id) == (0, 0)
 
 
-def test_other_words_are_captured(chat, conn, admin, user, remind):
-    remind(create(conn, user))
-
-    chat.write("comprar pan", to=REMINDER)
-
-    assert "comprar pan" in [title.lower() for title in titles(admin, user)]
-
-
 @pytest.mark.parametrize("to", ["check", "none"])
 def test_a_reply_to_what_is_no_reminder_is_captured(chat, conn, admin, user, queue, to):
     item_id = create(conn, user)
@@ -213,3 +205,101 @@ def test_a_failed_send_has_one_effect_and_still_replies(chat, conn, admin, user,
     query = "SELECT snooze_revision FROM follow_up WHERE item_id = %s"
     [revision] = admin.execute(query, [item_id]).fetchone()
     assert (completions(admin, item_id)[1], revision) == ((1, 0) if text == "listo" else (0, 1))
+
+
+def note(admin, item_id):
+    return admin.execute("SELECT note FROM item WHERE id = %s", [item_id]).fetchone()[0]
+
+
+def toasts(chat):
+    return [params.get("text") for method, params in chat.fake.calls if method == "answerCallbackQuery"]
+
+
+def noted(chat, conn, user, remind, text, **fields):
+    """An item with its reminder, answered with `text`. Its id and the data of the undo."""
+    item_id = create(conn, user, **fields)
+    remind(item_id)
+    chat.write(text, to=REMINDER)
+    [undo] = buttons(chat)
+    return item_id, undo["callback_data"]
+
+
+def test_other_words_go_on_a_new_line_of_the_note(chat, conn, admin, user, remind):
+    item_id, _ = noted(chat, conn, user, remind, "comprar pan", note="antes")
+
+    assert chat.said() == ["Anotado en «Foco»: comprar pan"]
+    assert note(admin, item_id) == "antes\ncomprar pan"
+    assert titles(admin, user) == ["Foco"]
+
+
+def test_several_lines_are_one_and_are_undone(chat, conn, admin, user, remind):
+    item_id, undo = noted(chat, conn, user, remind, "  una\ndos\r\ntres ", note="antes")
+    assert note(admin, item_id) == "antes\nuna dos tres"
+
+    chat.tap(undo)
+
+    assert toasts(chat) == ["Quitado de la nota"]
+    assert note(admin, item_id) == "antes"
+
+
+def test_the_undo_removes_one_equal_line_and_only_once(chat, conn, admin, user, remind):
+    item_id, undo = noted(chat, conn, user, remind, "igual", note="igual")
+
+    chat.tap(undo)
+    chat.again()
+    assert note(admin, item_id) == "igual"
+    chat.tap(undo)
+
+    assert toasts(chat) == [GONE]
+    assert note(admin, item_id) == "igual"
+
+
+@pytest.mark.parametrize("close", [states.done, states.drop], ids=["done", "dropped"])
+def test_a_closed_item_gets_the_note(chat, conn, admin, user, remind, close):
+    item_id = create(conn, user)
+    remind(item_id)
+    close(conn, user, item_id, *(["other:1"] if close is states.done else []), LATER)
+
+    chat.write("llegó tarde", to=REMINDER)
+
+    assert note(admin, item_id) == "llegó tarde"
+
+
+def test_the_same_update_adds_the_line_once_and_still_replies(chat, conn, admin, user, remind):
+    item_id = create(conn, user)
+    remind(item_id)
+
+    chat.fails = True
+    with pytest.raises(Unreachable):
+        chat.write("una sola", to=REMINDER)
+    chat.again()
+
+    assert chat.said() == ["Anotado en «Foco»: una sola"]
+    assert [button["text"] for button in buttons(chat)] == ["Deshacer"]
+    assert note(admin, item_id) == "una sola"
+
+
+def test_a_full_note_is_unchanged(chat, conn, admin, user, remind):
+    item_id = create(conn, user)
+    full = "a" * (lists.MAX_TEXT - 2)
+    with as_user(conn, user):
+        items.edit_in(conn, user, item_id, NOW, note=full)
+    remind(item_id)
+
+    chat.write("de más", to=REMINDER)
+
+    assert chat.said() == ["La nota está llena; no lo guardé"]
+    assert note(admin, item_id) == full
+
+
+def test_a_long_line_is_cut_in_the_reply_and_kept_whole(chat, conn, admin, user, remind, caplog):
+    item_id = create(conn, user)
+    remind(item_id)
+    text = "secreto " * 512
+
+    chat.write(text, to=REMINDER)
+
+    [said] = chat.said()
+    assert layout.fits(said) and said.endswith("…")
+    assert note(admin, item_id) == text.strip()
+    assert "secreto" not in caplog.text
