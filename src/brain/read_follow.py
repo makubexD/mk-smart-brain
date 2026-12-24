@@ -1,4 +1,4 @@
-"""How a message asks to be followed up: repeats, pace, ignoring and urgency (spec section 4)."""
+"""How a message asks to be followed up: when, how often and with whom (spec section 4)."""
 
 import re
 from dataclasses import dataclass, field
@@ -8,21 +8,55 @@ from brain import words
 
 # The longest repeat or pace `follow-up` takes.
 _MOST_UNITS = 1000
+_TURN_DAYS = 7
 
 
 @dataclass(frozen=True)
 class Found:
-    """One thing read: its kind, its value, and where its words are. `on` is the first day «cada lunes» means."""
+    """One thing read: its kind, its value, and where its words are.
+
+    A span with nothing in it leaves the words in the title. `on` is the first day «cada lunes» means. A turn has
+    its second phrase in `also` and the other person's name in `name`.
+    """
 
     kind: str
     value: object = field(repr=False)
     start: int
     end: int
     on: date | None = None
+    also: tuple[tuple[int, int], ...] = ()
+    name: tuple[int, int] | None = None
 
 
-def read(text, today):
-    """What the message says about follow-up, in its order; the first of a kind takes it."""
+def _turn(folded, turn, today):
+    """The turn of «esta semana me toca …, la próxima a Ana», which needs both phrases."""
+    first = re.search(rf"(?<!\w){words.any_of(turn['now'])}(?!\w)", folded)
+    if not first:
+        return None
+    second = re.compile(rf"(?<!\w){words.any_of(turn['next'])} (?P<name>\w+)").search(folded, first.end())
+    if not second:
+        return None
+    value = {"days": _TURN_DAYS, "anchor": today - timedelta(days=today.weekday())}
+    return Found("turn", value, *first.span(), also=(second.span(),), name=second.span("name"))
+
+
+def _moment(folded, moment, work_words):
+    """The office or work moment the words imply; they stay in the title."""
+    match = re.search(
+        rf"(?<!\w){words.any_of(moment['call'])} {words.any_of(moment['business'])}(?!\w)", folded
+    )
+    value = "office"
+    if not match and work_words:
+        match = re.search(rf"(?<!\w){words.any_of(work_words)}(?:es|s)?(?!\w)", folded)
+        value = "work"
+    return Found("moment", value, match.start(), match.start()) if match else None
+
+
+def read(text, today, work_words=()):
+    """What the message says about follow-up, in its order; the first of a kind takes it.
+
+    `work_words` are those of the user's category «trabajo».
+    """
     spanish = words.load()
     repeat = spanish["repeat"]
     units = words.folded_keys(repeat["units"])
@@ -72,6 +106,8 @@ def read(text, today):
         (words.any_of(repeat["escalate"]), lambda match: ("on_ignore", "escalate", None)),
         (words.any_of(repeat["never"]), lambda match: ("on_ignore", "never", None)),
         (words.any_of(repeat["urgent"]), lambda match: ("urgent", True, None)),
+        (words.any_of(spanish["moment"]["free"]), lambda match: ("moment", "free", None)),
+        (words.any_of(spanish["wait"]["pay"]), lambda match: ("wait", "pay", None)),
     ]
 
     taken, found = [], {}
@@ -85,4 +121,11 @@ def read(text, today):
                 kind, value, on = read_as
                 if kind not in found or start < found[kind].start:
                     found[kind] = Found(kind, value, start, end, on)
+    if turn := _turn(folded, spanish["turn"], today):
+        found["turn"] = turn
+    if "moment" not in found and (moment := _moment(folded, spanish["moment"], work_words)):
+        found["moment"] = moment
+    # The date rules read the words of a trip, so they stay.
+    if match := re.search(rf"(?<!\w){words.any_of(spanish['trip']['words'])}(?!\w)", folded):
+        found["trip"] = Found("trip", True, match.start(), match.start())
     return sorted(found.values(), key=lambda each: each.start)

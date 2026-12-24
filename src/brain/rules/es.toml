@@ -99,6 +99,24 @@ urgent = ["lo antes posible", "cuanto antes", "urgente"]
 "año" = "year"
 "años" = "year"
 
+# When to remind (spec section 4).
+[moment]
+free = ["en mi rato libre", "en las noches", "los fines de semana"]
+# «llamar a» and a business word is for office hours.
+call = ["llamar a la", "llamar al", "llamar a"]
+business = ["clínica", "banco", "central"]
+
+# «esta semana me toca el arenero, la próxima a Ana».
+[turn]
+now = ["esta semana me toca"]
+next = ["la próxima a", "la próxima semana a", "la próxima le toca a"]
+
+[wait]
+pay = ["cuando me paguen", "después de cobrar"]
+
+[trip]
+words = ["viajo"]
+
 [currencies]
 PEN = ["sol", "soles"]
 USD = ["dólar", "dólares"]
