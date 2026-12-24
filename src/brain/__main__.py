@@ -4,13 +4,17 @@ import argparse
 import logging
 import sys
 
+import httpx
 import psycopg
 
-from brain import admin, holidays, ticker
+from brain import admin, holidays, sender, ticker
+from brain.bot_api import BotApi
 from brain.clock import SystemClock
 from brain.config import ConfigError, load
 from brain.db.migrate import MigrationError
 from brain.db.roles import RoleError
+from brain.db.session import connect_as
+from brain.telegram_channel import TelegramChannel
 
 
 def _parser():
@@ -28,15 +32,33 @@ def _parser():
     disable.add_argument("--user", required=True)
     tick = commands.add_parser("ticker", help="queue the reminders that are due, until stopped")
     tick.add_argument("--once", action="store_true", help="one pass, then exit")
+    send = commands.add_parser("sender", help="send what is queued, until stopped")
+    send.add_argument("--once", action="store_true", help="one pass, then exit")
     return parser
 
 
-def _run_ticker(once, clock):
+def _set_up_logging() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     # Its warnings quote the server's messages, which may quote values.
     logging.getLogger("psycopg").setLevel(logging.CRITICAL)
+
+
+def _run_ticker(once, clock):
+    _set_up_logging()
     dsn = load(["ticker_dsn"], "ticker.toml")["ticker_dsn"]
     return f"queued: {ticker.run(dsn, clock, holidays.load(), once)}"
+
+
+def _run_sender(once, clock):
+    _set_up_logging()
+    settings = sender.load_config()
+    with httpx.Client() as client:
+        chat = TelegramChannel(
+            BotApi(settings.bot_token, client),
+            lambda: connect_as(settings.app_dsn, "app", "app_dsn"),
+            settings.send_timeout.total_seconds(),
+        )
+        return f"sent: {sender.run(settings, chat, clock, holidays.load(), once)}"
 
 
 def _run(arguments, clock):
@@ -53,6 +75,8 @@ def _run(arguments, clock):
             return admin.disable(arguments.user)
         case "ticker":
             return _run_ticker(arguments.once, clock)
+        case "sender":
+            return _run_sender(arguments.once, clock)
 
 
 def main(argv=None):

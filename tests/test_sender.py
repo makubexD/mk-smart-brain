@@ -2,23 +2,27 @@
 
 import logging
 import uuid
+from pathlib import Path
 from datetime import timedelta
 
 import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
 
+from brain import __main__ as cli
 from brain import availability, delivery, sender, states
 from brain.channel import Misconfigured, Rejected, Transient, Wait
 from brain.clock import FixedClock
 from brain.config import ConfigError
 from brain.db.session import as_user
 from conftest import PASSWORDS
+from fake_bot_api import FakeBotApi
 from seed import SEEDS
 from test_delivery_due import EVENING, MADE, Queue, admin, at, conn, create, no_holidays, queue, user  # noqa: F401
 from test_delivery_send import channel, lines_of, sent_row  # noqa: F401
 
 POLL_SECONDS, GAP_SECONDS = 10, 1
+TOKEN = "123:invented-token"
 
 
 @pytest.fixture
@@ -40,6 +44,7 @@ def settings(database):
         delivery.Retry(timedelta(minutes=1), timedelta(minutes=30)),
         timedelta(seconds=GAP_SECONDS),
         timedelta(seconds=10),
+        TOKEN,
     )
 
 
@@ -244,3 +249,63 @@ def test_a_superuser_dsn_is_refused(database, settings, channel, key):
 
 def test_the_configuration_does_not_print_its_dsns(settings):
     assert PASSWORDS["app"] not in repr(settings)
+
+
+@pytest.fixture
+def config_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    tmp_path.chmod(0o700)
+    monkeypatch.setenv("BRAIN_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("BRAIN_BOT_TOKEN", raising=False)
+    return tmp_path
+
+
+def write_settings(directory: Path, **values: str) -> None:
+    path = directory / "sender.toml"
+    path.write_text("".join(f'{key} = "{value}"\n' for key, value in values.items()), encoding="utf-8")
+    path.chmod(0o600)
+
+
+def test_the_token_comes_from_the_variable_before_the_file(config_directory, monkeypatch):
+    write_settings(config_directory, ticker_dsn="t", app_dsn="a", bot_token="of the file")
+
+    assert sender.load_config().bot_token == "of the file"
+    monkeypatch.setenv("BRAIN_BOT_TOKEN", TOKEN)
+    assert sender.load_config().bot_token == TOKEN
+    assert TOKEN not in repr(sender.load_config())
+
+
+def test_a_missing_token_is_named_without_any_value(config_directory):
+    write_settings(config_directory, ticker_dsn="secret-ticker", app_dsn="secret-app")
+
+    with pytest.raises(ConfigError, match="bot_token") as caught:
+        sender.load_config()
+
+    assert "secret" not in str(caught.value)
+
+
+def test_only_its_own_keys_of_the_file_are_read(config_directory):
+    write_settings(config_directory, ticker_dsn="t", app_dsn="a", bot_token=TOKEN, owner_dsn="")
+
+    settings = sender.load_config()
+
+    assert (settings.ticker_dsn, settings.app_dsn) == ("t", "a")
+    assert not hasattr(settings, "owner_dsn")
+
+
+def test_the_command_sends_what_is_due_through_telegram(
+    config_directory, database, admin, queue, slept, monkeypatch, capsys
+):
+    write_settings(config_directory, ticker_dsn=dsn(database, "ticker"), app_dsn=dsn(database, "app"), bot_token=TOKEN)
+    SEEDS["user_identity"](admin, queue.user_id)
+    row = row_of(queue)
+    fake = FakeBotApi()
+    client = fake.client()
+    monkeypatch.setattr(cli.httpx, "Client", lambda: client)
+    monkeypatch.setattr(cli, "SystemClock", lambda: FixedClock(EVENING))
+    monkeypatch.setattr(cli.logging, "basicConfig", lambda **kwargs: None)
+
+    assert cli.main(["sender", "--once"]) == 0
+
+    assert capsys.readouterr().out == "sent: 1\n"
+    assert [method for method, _ in fake.calls] == ["sendMessage"]
+    assert sent_row(queue, row)[0] == "sent"

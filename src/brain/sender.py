@@ -19,6 +19,7 @@ from brain.db.session import check_dsn, connect_as
 log = logging.getLogger(__name__)
 
 _FILE = "sender.toml"
+_TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"
 _DEFAULT_SECONDS = {
     "poll_seconds": 10,
     "retry_first_seconds": 60,
@@ -36,6 +37,7 @@ class Config:
     retry: delivery.Retry
     send_gap: timedelta
     send_timeout: timedelta  # for the channel's own calls
+    bot_token: str = field(repr=False)
 
 
 def load_config() -> Config:
@@ -49,6 +51,7 @@ def load_config() -> Config:
         delivery.Retry(spans["retry_first_seconds"], spans["retry_cap_seconds"]),
         spans["send_gap_seconds"],
         spans["send_timeout_seconds"],
+        config.load_secret("bot_token", _TOKEN_VARIABLE, _FILE),
     )
 
 
