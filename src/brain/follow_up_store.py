@@ -270,7 +270,10 @@ def closed_of(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) 
 def yesterday_open_in(
     conn: psycopg.Connection, user_id: uuid.UUID, day: date, zone: ZoneInfo
 ) -> tuple[uuid.UUID, ...]:
-    """The open items reminded or asked about on `day`, with no completion dated that day."""
+    """The open items reminded or asked about on `day`, with no completion dated that day.
+
+    A message answered since by done or skip is left out: a repeating item stays open, on its next occurrence.
+    """
     require_user(conn, user_id)
     starts = datetime.combine(day, time(0), zone)
     rows = conn.execute(
@@ -279,7 +282,9 @@ def yesterday_open_in(
         " WHERE o.user_id = %(user)s AND o.kind IN ('reminder', 'ask')"
         " AND o.delivered_at >= %(starts)s AND o.delivered_at < %(ends)s AND i.state = 'open'"
         " AND NOT EXISTS (SELECT 1 FROM completion AS c WHERE c.user_id = o.user_id AND c.item_id = o.item_id"
-        " AND c.done_on = %(day)s AND c.undone_at IS NULL)"
+        " AND c.undone_at IS NULL AND (c.done_on = %(day)s OR c.recorded_at >= o.delivered_at))"
+        " AND NOT EXISTS (SELECT 1 FROM follow_up AS f WHERE f.user_id = o.user_id AND f.item_id = o.item_id"
+        " AND f.skipped_at >= o.delivered_at)"
         " ORDER BY o.item_id",
         {"user": user_id, "day": day, "starts": starts, "ends": starts + timedelta(days=1)},
     )

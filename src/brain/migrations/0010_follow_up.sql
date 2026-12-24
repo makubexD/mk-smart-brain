@@ -12,6 +12,7 @@ CREATE TABLE follow_up (
     paused_until timestamptz,
     snooze_count integer NOT NULL DEFAULT 0,
     snooze_revision integer NOT NULL DEFAULT 0,
+    skipped_at timestamptz,  -- «Saltar esta vez», the latest one
     last_response_at timestamptz,
     repeat_every integer CHECK (repeat_every > 0),
     repeat_unit text CHECK (repeat_unit IN ('day', 'week', 'month', 'year')),

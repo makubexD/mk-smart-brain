@@ -169,6 +169,7 @@ def skip_once_in(
             raise ValueError("an occurrence with money is not skipped")
         follow_up_store.clear_pause(conn, user_id, item_id)
         _skip(conn, user_id, item_id, occurrence, at.astimezone(occurrence.zone).date())
+        conn.execute("UPDATE follow_up SET skipped_at = %s WHERE user_id = %s AND item_id = %s", [at, user_id, item_id])
     return True
 
 

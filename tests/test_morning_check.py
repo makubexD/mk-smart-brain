@@ -274,3 +274,26 @@ def test_a_week_with_no_sleep_checks_from_9(
     stop_reminding(database)
 
     assert [tick(ticking, at(4, 8, 59)), tick(ticking, WAKE)] == [0, 1]
+
+
+def test_a_bill_done_after_midnight_is_not_listed_again(
+    conn: psycopg.Connection, ticking: psycopg.Connection, database: str
+) -> None:
+    item_id = create(conn)
+    follow_up.set_repeat(conn, USER_A, item_id, NOW, 1, "month")
+    remind(ticking, database)
+    states.done(conn, USER_A, item_id, "k1", at(4, 0, 30))
+
+    assert follow_up.yesterday_open(conn, USER_A, WAKE) == ()
+    assert tick(ticking, WAKE) == 0
+
+
+def test_a_skipped_occurrence_is_not_listed(
+    conn: psycopg.Connection, ticking: psycopg.Connection, database: str
+) -> None:
+    item_id = create(conn)
+    follow_up.set_repeat(conn, USER_A, item_id, NOW, 1, "week")
+    remind(ticking, database)
+    assert follow_up.skip_once(conn, USER_A, item_id, at(3, 20), YESTERDAY)
+
+    assert follow_up.yesterday_open(conn, USER_A, WAKE) == ()

@@ -150,7 +150,8 @@ Many missed firings (sleep, an outage) become **one**, with `skipped` set. A cha
 time zone, a setting or the item recomputes `next_fire_at` for what it affects, in the same transaction.
 
 **Morning check.** At the end of sleep, if any item was reminded yesterday and is still open with no completion dated
-yesterday, one message lists them; a tick completes with `done_on` yesterday. Setting `morning_check`, default on. It is
+yesterday, one message lists them; an item whose reminder was answered since, by done or «Saltar esta vez», is left
+out. A tick completes with `done_on` yesterday. Setting `morning_check`, default on. It is
 not a response and adds no ignored day.
 
 **`ticker` grants** (F9):
