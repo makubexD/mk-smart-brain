@@ -242,28 +242,6 @@ def test_the_instant_is_in_utc():
     assert when(facts(dates={"on": day(TUE)})).tzinfo == UTC
 
 
-def test_a_missed_repeat_with_a_clock_time_keeps_it_on_the_next_occurrence():
-    daily = facts(
-        dates={"on": Dated(at=at(TUE, 7))},
-        repeat=Repeat(1, "day", None, "date", TUE),
-        attempts=(sent(at(TUE, 7)),),
-    )
-
-    assert when(daily, at(TUE, 7, 1)) == at(WED, 7)
-
-    missed = replace(daily, attempts=(sent(at(TUE, 7)), sent(at(WED, 7))))
-
-    assert when(missed, at(WED, 7, 1)) == at(THU, 7)
-
-    next_monday = date(2026, 3, 9)
-    weekly = facts(
-        dates={"on": Dated(at=at(MON, 20))},
-        repeat=Repeat(1, "week", None, "date", MON),
-        attempts=(sent(at(MON, 20)), sent(at(next_monday, 18))),
-    )
-    assert when(weekly, at(next_monday, 18, 1)) == at(next_monday, 20)
-
-
 def test_a_date_moved_later_is_not_overshot_by_a_slow_pace():
     item = facts(
         dates={"on": day(THU)},

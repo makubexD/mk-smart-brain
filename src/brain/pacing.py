@@ -121,8 +121,6 @@ class _Pacing:
 
     def next(self):
         begin, clock = self._start()
-        if clock:
-            clock = self._occurrence_clock(clock)
         waiting = _is_waiting(self.facts)
         if waiting:
             due = self.facts.dates["due"]
@@ -388,25 +386,6 @@ class _Pacing:
     def _turn_start(self, day):
         """The first day of the turn that `day` is in."""
         return day - timedelta(days=(day - self.facts.turn_anchor).days % self.facts.turn_days)
-
-    def _occurrence_clock(self, clock):
-        """A `date` repeat sends at its clock time on every occurrence, not only on the one the item stands on."""
-        repeat = self.facts.repeat
-        if not repeat or repeat.repeat_from != "date":
-            return clock
-        local = clock.astimezone(self.calendar.zone)
-        stands_on = repeat.slot(local.date()) or repeat.anchor
-        arrived = repeat.slot(self._local_day(self.now))
-        day = max(stands_on, arrived) if arrived else stands_on
-
-        def clock_on(occurrence):
-            if occurrence == stands_on:
-                return clock
-            return datetime.combine(occurrence, local.time(), self.calendar.zone)
-
-        if day in self.facts.closed or any(a.fired_at >= clock_on(day) for a in self.facts.attempts):
-            day = repeat.after(day)
-        return clock_on(day)
 
     def _day_of(self, dated):
         return self._local_day(dated.at) if dated.at else dated.first_day
