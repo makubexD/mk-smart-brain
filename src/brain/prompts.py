@@ -7,11 +7,20 @@ from datetime import datetime
 import psycopg
 from psycopg.rows import class_row
 
+from brain.texts import texts
+
 # A swipe-reply or a picked item the bot acted on, so that a repeat of its update has one effect.
 _HANDLED = "handled"
 _COLUMNS = (
     "id, kind, item_id, part_id, sent_message_id, outbox_id, seen, created_at, used_at, answer_message_id"
 )
+
+# Every question and every reply to an answer, with its placeholders. Here so that whoever asks has them.
+_KEYS = {
+    "ask.title": ("title",), "ask.again": ("question",), "answer.answered": (), "answer.title": ("title",),
+}  # fmt: skip
+for _name, _placeholders in _KEYS.items():
+    texts.declare(_name, *_placeholders)
 
 
 @dataclass(frozen=True)
@@ -41,6 +50,10 @@ class Question:
     sent_message_id: uuid.UUID | None = None
     outbox_id: uuid.UUID | None = None
     seen: int | None = None
+
+
+def say(key: str, /, **values: object) -> str:
+    return texts.render(key, **values)
 
 
 def add_in(

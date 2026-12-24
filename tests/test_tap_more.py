@@ -162,7 +162,7 @@ def test_more_and_back_change_only_the_buttons(press, conn, admin, user, queue):
     calls = press(callbacks.pack(callbacks.MORE, item_id))
     assert [method for method, _ in calls] == ["answerCallbackQuery", "editMessageReplyMarkup"]
     snoozes, others = calls[1][1]["reply_markup"]["inline_keyboard"]
-    assert [button["text"] for button in others] == ["Dejar", "Volver"]
+    assert [button["text"] for button in others] == ["Editar", "Dejar", "Volver"]
 
     calls = press(others[-1]["callback_data"], update_id=2)
 

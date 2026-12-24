@@ -29,7 +29,7 @@ _KEYS = {
     "drop": (), "keep": (), "skip": (), "swap": (), "snooze_all": (), "write_whatsapp": (), "write_telegram": (),
     "undo_named": ("title",), "not_close": (), "forgave": (), "returned": (), "kept": (), "swapped": (),
     "settled": ("title",), "released": ("title", "titles"), "above_balance": ("amount", "currency"),
-    "tap_failed": (), "undone": (), "saved": (), "done_group": ("title",), "more_group": ("title",), "late": ("time",),
+    "tap_failed": (), "undone": (), "edit": (), "saved": (), "done_group": ("title",), "more_group": ("title",), "late": ("time",),
     "late_many": ("time", "count"), "below": (), "state_done": (), "state_dropped": (), "state_snoozed": (),
     "state_skipped": (), "owed": ("dates",), "ask": (), "check_top": (), "check_bottom": (), "turn": ("title",),
     "already": (), "gone": (), "money_left": ("amount", "currency"), "paid": (), "forgiven": (), "keep_money": (),
@@ -82,7 +82,10 @@ def options(line: Line, facts: Facts, offered: Collection[str] = tuple(_SNOOZES)
     snoozes = [
         _snooze(name, line, facts, code) for name, code in _SNOOZES.items() if name in offered
     ]
-    others = [_button(say("drop"), callbacks.DROP, line.item_id)]
+    others = [
+        _button(say("edit"), callbacks.ASK_TITLE, line.item_id),
+        _button(say("drop"), callbacks.DROP, line.item_id),
+    ]
     if facts.repeats and not facts.bill:
         others.append(_button(say("skip"), callbacks.SKIP, line.item_id, facts.day))
     others.append(_button(say("back"), callbacks.BACK))

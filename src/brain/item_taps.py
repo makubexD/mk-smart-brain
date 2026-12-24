@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 import psycopg
 
 from brain import (
-    callbacks, follow_up, follow_up_store, layout, ledger, line_facts, messages, outbox_store, replies, settings, states,
+    callbacks, follow_up, follow_up_store, layout, ledger, line_facts, messages, outbox_store, prompts, replies, settings, states,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line, Message
@@ -19,7 +19,7 @@ _REST = {callbacks.DONE_PAID: "paid", callbacks.DONE_FORGIVEN: "forgive"}
 _CHOICES = {callbacks.SNOOZE_HOUR: "hour", callbacks.SNOOZE_LATER: "later", callbacks.SNOOZE_TOMORROW: "tomorrow"}
 _DROPS = {callbacks.DROP: None, callbacks.DROP_KEEPING_BALANCE: "keep", callbacks.DROP_FORGIVING: "forgive"}
 # The buttons that only work on an open item.
-_NEED_OPEN = frozenset({*_DROPS, callbacks.MORE, callbacks.KEEP, callbacks.SKIP, callbacks.SWAP_TURN})
+_NEED_OPEN = frozenset({*_DROPS, callbacks.ASK_TITLE, callbacks.MORE, callbacks.KEEP, callbacks.SKIP, callbacks.SWAP_TURN})
 
 
 def _to_day(text: str) -> date:
@@ -43,6 +43,7 @@ _PARTS = {
     callbacks.DROP_KEEPING_BALANCE: (callbacks.to_id,),
     callbacks.DROP_FORGIVING: (callbacks.to_id,),
     callbacks.UNDO_DROP: (callbacks.to_id,),
+    callbacks.ASK_TITLE: (callbacks.to_id,),
     callbacks.KEEP: (callbacks.to_id, callbacks.to_int),
     callbacks.SKIP: (callbacks.to_id, _to_day),
     callbacks.SWAP_TURN: (callbacks.to_id, _to_day),
@@ -66,6 +67,7 @@ class Result:
     follow_ups: tuple[tuple[str, layout.Keyboard], ...] = field(default=(), repr=False)  # messages to send
     # What the buttons of the tapped message become; empty takes them off.
     keyboard: layout.Keyboard | None = field(default=None, repr=False)
+    asks: tuple[prompts.Question, ...] = ()  # questions to send
 
 
 def tap(
@@ -121,6 +123,9 @@ def tap(
                 return _snooze(conn, user_id, item_id, at, values[1], values[2])
             case callbacks.UNDO_SNOOZE:
                 return _undo_snooze(conn, user_id, item_id, at, values[1])
+            case callbacks.ASK_TITLE:
+                asked = prompts.say("ask.title", title=_title(conn, user_id, item_id))
+                return Result(asks=(prompts.Question("title", asked, item_id=item_id),))
             case callbacks.MORE:
                 return _more(conn, user_id, item_id, at, message_id)
             case callbacks.DROP | callbacks.DROP_KEEPING_BALANCE | callbacks.DROP_FORGIVING:
@@ -145,14 +150,14 @@ def tap(
     # Who waits for whom is locked before the item, as a drop takes the two.
     result = _on_item(conn, user_id, item_id, at, act, waits=code in _DROPS)
     if code in _CHECK_CODES and shown is not None:
-        return Result(result.toast, result.redraw, result.follow_ups, _check_buttons(conn, user_id, shown))
+        return replace(result, keyboard=_check_buttons(conn, user_id, shown))
     # «Mantener» is answered once, so its buttons go as those of the money question do.
     if code in _MONEY_CODES or code == callbacks.KEEP:
-        return Result(result.toast, result.redraw, result.follow_ups, [])
+        return replace(result, keyboard=[])
     if code in _ON_NOTICES and message_id and not _was_sent(conn, user_id, message_id):
         # An undo that worked would otherwise show nothing on the message tapped.
         toast = result.toast or (layout.say("undone") if code == callbacks.UNDO_DONE else None)
-        return Result(toast, result.redraw, result.follow_ups, [])
+        return replace(result, toast=toast, keyboard=[])
     return result
 
 
@@ -191,7 +196,7 @@ def _on_item(
             return result
         # Last, as `outbox` rows are locked last. It finds nothing for another user's item.
         outbox_store.mark_stale(conn, user_id, [item_id], at)
-    return Result(result.toast, item_id, result.follow_ups)
+    return replace(result, redraw=item_id)
 
 
 def _not_open(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Result | None:

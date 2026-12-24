@@ -271,7 +271,12 @@ def test_more_options(repeats, bill, skip):
             button("Más tarde", callbacks.SNOOZE, ITEM, "l", 5),
             button("Mañana", callbacks.SNOOZE, ITEM, "t", 5),
         ],
-        [button("Dejar", callbacks.DROP, ITEM), *skip_button, button("Volver", callbacks.BACK)],
+        [
+            button("Editar", callbacks.ASK_TITLE, ITEM),
+            button("Dejar", callbacks.DROP, ITEM),
+            *skip_button,
+            button("Volver", callbacks.BACK),
+        ],
     ]
 
 

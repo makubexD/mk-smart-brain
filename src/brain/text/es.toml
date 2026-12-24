@@ -33,6 +33,7 @@ released = "Ya no esperan a «{title}»: {titles}"
 above_balance = "El pago es mayor que el saldo: quedan {amount} {currency}"
 tap_failed = "No pude hacer eso. Inténtalo otra vez."
 undone = "Deshecho"
+edit = "Editar"
 saved = "Guardado"
 done_group = "✓ {title}"
 more_group = "⏰ {title}"
@@ -148,3 +149,11 @@ remove_money = "✕ Dinero"
 remove_amount = "✕ Monto"
 remove_wait = "✕ Espera"
 remove_day_off = "✕ Día libre"
+
+[ask]
+title = "Escribe el nuevo título de: {title}"
+again = "No entendí. {question}"
+
+[answer]
+answered = "Esa pregunta ya está respondida"
+title = "Título cambiado: {title}"

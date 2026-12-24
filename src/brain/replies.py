@@ -114,7 +114,11 @@ def reply(
             if removal := _remove_button(ctx, part, of_kind[part.kind] > 1):
                 removes.append(removal)
     text = _fitted(head + lines) or say("removed")
-    return text, confirms + _rows(removes, _REMOVES_PER_ROW)
+    last_rows = _rows(removes, _REMOVES_PER_ROW)
+    if isinstance(result, capture.Captured):
+        edit = _button(layout.say("edit"), callbacks.ASK_TITLE, result.item_id)
+        last_rows[-1:] = [[*(last_rows[-1] if last_rows else []), edit]]
+    return text, confirms + last_rows
 
 
 def of_source(conn: Connection, user_id: uuid.UUID, source_key: str) -> tuple[str, Keyboard]:
