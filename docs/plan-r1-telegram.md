@@ -52,7 +52,7 @@ What the specs leave open. Change any of them here before `/next`.
 | Undo of a snooze | stays on the line, built from `follow_up`: the previous pause is taken as none, so undoing a second snooze leaves the item not snoozed |
 | Undo of a skip | none, as the specs name done, snooze and drop only |
 | Morning check | its text is never rebuilt. Its items are those of the keyboard the tap came with; each button is drawn again from the database: «☐ title», or «Deshacer: title» once ticked |
-| Old morning check | each tick carries the day it would close (a one-off: the item's own date). If that moved, `bot.gone` and nothing is written. A done of today does not move it |
+| Old morning check | each tick carries the day it would close (a one-off: the item's own date). If that moved, `bot.gone` and nothing is written. A done of today does not move it, except for a repeat counted from the day it was done, where today's done stands for yesterday too |
 | Done with money left | the bot asks «Pagado» / «Me lo perdonaron»; the balance written is the one at that second tap, and the reply shows it. **Owner: confirm** (or refuse the tap when it changed) |
 | A repeating bill | no ✓ until 8b can ask the amount (nothing sets `usual_amount` yet) |
 | «Otra fecha», «Editar» | 8b, with the questions |
@@ -131,7 +131,7 @@ message does not quote the input.
 
 The codes, one per action, are constants here with the parts of each:
 `d` item count · `dp` `df` item count (done, paid or forgiven) · `du` item completion · `s` item `h|l|t` revision ·
-`su` item revision · `n` item (do not close) · `tu` outbox item · `sa` (show «Posponer todo») · `sA` `h|l|t` · `m` item · `b` · `x` item · `xk` `xf` item · `xu`
+`su` item revision · `n` item (do not close) · `tu` outbox item day · `sa` (show «Posponer todo») · `sA` `h|l|t` · `m` item · `b` · `x` item · `xk` `xf` item · `xu`
 item · `k` item revision · `sk` item day · `w` item day · `t` outbox item count day · `pr` part · `pc` part choice.
 
 Cases: each code round-trips; the longest of each is at most 64 bytes with a count of 999999 and a day of 3000000
@@ -156,7 +156,8 @@ sent as it is.
 - `done`: `[Deshacer]` (`du`), none without a `completion_id`. `dropped`: always `xu`, which also reverses a
   write-off made by the drop. `snoozed`: `[Deshacer]` (`su`). `below` and `skipped`: none.
 - Contact links: one row of `url` buttons per line that is `live`, labelled by `Link.kind`.
-- `check`: the two check texts around the titles, one button per line, no links: `☐ title` (`t`), or `Deshacer: title` (`tu`) when `ticked`. A `bill` has no button.
+- `check`: the two check texts around the titles, one button per line, no links: `☐ title` (`t`), or `Deshacer: title` (`tu`) when `ticked`. `render` takes
+  `check_days: Mapping[item, int]`, which wins over `closing` for the day in both buttons. A `bill` has no button.
 - `options(line, facts)`: the «Más» keyboard: `[1 hora] [Más tarde] [Mañana]`, then `[Dejar] [Saltar esta vez if
   repeats and not bill] [Volver]`.
 - `fits(text) -> bool`: at most 4096 UTF-16 code units.
@@ -180,7 +181,9 @@ Files: `src/brain/line_facts.py`, `tests/test_line_facts.py`.
 - `completion_id`: of the completions not undone that make the line's `outbox` row done (the rule of
   `messages._was_done`), the latest one that is not a tick, else the latest.
 - For a check row only: `closing`, the day a tick would close (`states.closing_of` with `done_on` the day before the
-  check; a one-off: its own date), and `ticked`, a completion not undone with key `tg:tick:<outbox>:<item>:…`.
+  check, except that a `repeat_from = 'done'` repeat gives its occurrence day; a one-off: the first day of its date in
+  the order of `occurrences.ROLES`, 0 when it has none), and `ticked`, a completion not undone with a tick key: one starting `tg:tick:<outbox>:<item>:`, or
+  `ledger:rest:tg:tick:<outbox>:<item>:` when the tick recorded the rest of the money. `count` leaves both out.
 
 Every query filters by `user_id`. No lock is taken.
 
@@ -249,7 +252,7 @@ toast), which the bot sends.
   and backs off (1 s doubling to 60 s). `Refused(429)`: wait `retry_after`, not counted. Another
   `psycopg.OperationalError` on a live connection (deadlock, cancelled query) is counted as below.
 - Any refusal of `getUpdates` itself (400, 409 for a second bot or a webhook): back off and log the code.
-- A `Refused` of a send or edit after the handler committed (other than 429): logged by code, the update confirmed.
+- A `Refused` of a send or edit after the handler committed (other than 429, 401 and 404): logged by code, the update confirmed.
 - `Refused(403)`: confirmed.
 - Any other exception: counted by `update_id`; on the `update_tries`th it is confirmed, logged by id and error type,
   and the user gets `bot.not_saved` for a message, `bot.tap_failed` for a tap. Later updates carry on. Under the limit, the loop stops at that update and tries
@@ -299,7 +302,8 @@ edited reply and the first one come from one function. Titles are cut at `line_m
   one button per pay item and none without one; payment, one per offered item title; deposit, week, day_off and
   timezone, `[Confirmar]`; trip, no button.
 - `day_off` applied with an `id`: `[✕ Día libre]`; with none, no button.
-- A `date` with `other` adds `[Era {other time}]` (`pc`, its choice the other time as `HHMM`).
+- A `date` with `other` adds `[Era {time}]` (`pc`): whichever of the part's two times the item does not have now, read
+  from the item; the choice is that time as `HHMM`.
 - `{words}` of repeat, pace and moment are keys too: «cada {n} días|semanas|meses|años», «cada {n} horas», «cuando
   esté libre» and the like, one key per stored value (**owner: check the wording**).
 - `Answer`: `balance` and `totals` as one line per currency, `missing amount` items by title; `no_one`: `No tengo a
@@ -341,9 +345,10 @@ Files: `src/brain/replies.py`, `src/brain/bot.py`, `src/brain/capture.py`, `test
 `tap(conn, user_id, at, code, parts) -> str | None`: `pr` calls `capture.remove_part`; `pc` calls
 `capture.confirm_part` with the choice read by the part's kind (the `amount` currency, the `direction`, the `payment`
 item, the `person`, the `new_person` none or a person, the `pay_item` item). «Cambiar moneda» only changes the
-keyboard to the currencies. A `date` swap passes the button's `HHMM`: `confirm_part_in` swaps only while the stored other time is that one, so a
-repeated tap changes nothing. A `payment` or amount that closed the item (a completion with key
-`ledger:capture:<part id>`) sends `bot.settled` with `[Deshacer]` (`du`). `AboveBalance` answers `bot.above_balance`;
+keyboard to the currencies. A `date` swap passes the button's `HHMM` as the target time. `confirm_part_in` swaps only when the item's time now is
+the part's other stored time than the target; when it is already the target, or neither, it does nothing. With no
+choice it toggles as today. A `payment` or amount that closed the item (the item is `done` and has a
+completion not undone with key `ledger:capture:<part id>`; a bill stays open) sends `bot.settled` with `[Deshacer]` (`du`). `AboveBalance` answers `bot.above_balance`;
 recording what is left is 8b. Then the message is edited with `of_source` for the part's `source_key`. `SeveralPeople`
 shows a button per person. Another `ValueError` or `NotFound` answers `bot.gone` and redraws; the part stays offered.
 A bad `callback_data` answers `bot.gone`.
@@ -428,14 +433,18 @@ or whose `closing` (step 4) is not the button's day, is `bot.gone`. Else `ledger
 `tg:tick:<outbox>:<item>:<count>`. The count only makes the key: today's done changes it and must not refuse the tick.
 `HasBalance` as in step 12, with the same `done_on` (`dp` and `df` gain an optional third part, the `outbox` id).
 
-`tu`: undo (`ledger.undo_done_in`) the completion not undone whose key starts `tg:tick:<outbox>:<item>:`.
+`tu`: undo (`ledger.undo_done_in`) the completion not undone that has a tick key (step 4). «A completion with this
+button's key» above means either form.
 
 After `t` or `tu`, the items of the keyboard the tap came with are drawn again from the database (`layout`'s check
-buttons with fresh facts) and sent with `editMessageReplyMarkup`. A tap with no `reply_markup` (a message Telegram no
+buttons with fresh facts) and sent with `editMessageReplyMarkup`. `check_days` holds the day of each button of that
+keyboard, so a redraw never takes a new day and a moved item stays refused. A tap with no `reply_markup` (a message Telegram no
 longer gives) only toasts.
 
 Cases: G11 (tick then today's done on a daily item: two completions, yesterday and today) and G12 (the other order);
-the same tick twice, one; a tick after the date of a one-off or a repeating item moved writes nothing; two ticks both
+the same tick twice, one; a tick after the date of a one-off or a repeating item moved writes nothing, also the second time and after another
+line is ticked; an undated item is sent and ticked; an `owe` item with a balance ticked and paid shows «Deshacer»,
+and `tu` reopens it and reverses the repayment; two ticks both
 sent with the first keyboard leave both ticked; undo of a tick brings `☐` back and it ticks again; another user's
 `outbox` id writes nothing.
 
