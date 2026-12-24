@@ -1,5 +1,5 @@
 """The bot end to end: what is typed, what `ticker` queues, what `sender` sends and what a tap does
-(spec-telegram.md section 8, G1-G13; spec-accounts.md, A10 and A14).
+(spec-telegram.md section 8, G1-G15; spec-accounts.md, A10 and A14).
 """
 
 import logging
@@ -96,8 +96,8 @@ class World:
 
     # What the user does.
 
-    def typed(self, text, sender_id=CHAT, chat_type="private"):
-        """A message update, not yet handled."""
+    def typed(self, text, sender_id=CHAT, chat_type="private", to=None):
+        """A message update, not yet handled. With `to`, a reply to that message."""
         self._updates += 1
         body = {
             "message_id": 1000 + self._updates,
@@ -106,13 +106,17 @@ class World:
             "chat": {"id": sender_id, "type": chat_type},
             "text": text,
         }
+        if to is not None:
+            body["reply_to_message"] = {"message_id": to}
         return {"update_id": self._updates, "message": body}
 
-    def tapped(self, data, message_id, shown=None, sender_id=CHAT):
+    def tapped(self, data, message_id, shown=None, sender_id=CHAT, replied=None):
         self._updates += 1
         message = {"message_id": message_id, "chat": {"id": sender_id, "type": "private"}}
         if shown:
             message["reply_markup"] = {"inline_keyboard": shown}
+        if replied:
+            message["reply_to_message"] = replied
         callback = {"id": f"cb{self._updates}", "from": {"id": sender_id}, "message": message, "data": data}
         return {"update_id": self._updates, "callback_query": callback}
 
@@ -123,12 +127,12 @@ class World:
         (listener or self.listener).poll_once(0)
         return [call for call in self.fake.calls[before:] if call[0] != "getUpdates"]
 
-    def write(self, text):
-        return self.poll(self.typed(text))
+    def write(self, text, to=None):
+        return self.poll(self.typed(text, to=to))
 
-    def tap(self, data, message_id, shown=None):
+    def tap(self, data, message_id, shown=None, replied=None):
         """The toast of a tap and the calls it made."""
-        calls = self.poll(self.tapped(data, message_id, shown))
+        calls = self.poll(self.tapped(data, message_id, shown, replied=replied))
         [answer] = [params for method, params in calls if method == "answerCallbackQuery"]
         return answer.get("text"), calls
 
@@ -152,7 +156,32 @@ class World:
         [message] = self.run_at(due)
         return message
 
+    def buttons_sent(self):
+        """The data of every button of every call."""
+        return [
+            each["callback_data"]
+            for _, params in self.fake.calls
+            for row in params.get("reply_markup", {}).get("inline_keyboard", [])
+            for each in row
+            if "callback_data" in each
+        ]
+
+    def question(self):
+        """The chat's id of the last question the bot asked."""
+        query = "SELECT provider_message_id FROM bot_prompt WHERE user_id = %s AND kind <> 'handled'"
+        [(message_id,)] = self.rows(f"{query} ORDER BY created_at DESC LIMIT 1", [self.user])
+        return int(message_id)
+
     # What is stored.
+
+    def state_of(self, title):
+        """The state, the note and whether it is snoozed."""
+        query = (
+            "SELECT i.state, i.note, f.paused_until IS NOT NULL FROM item AS i"
+            " JOIN follow_up AS f ON f.user_id = i.user_id AND f.item_id = i.id WHERE i.user_id = %s AND i.title = %s"
+        )
+        [row] = self.rows(query, [self.user, title])
+        return row
 
     def items(self):
         return [state for (state,) in self.rows("SELECT state FROM item WHERE user_id = %s", [self.user])]
@@ -298,13 +327,7 @@ def test_g8_every_button_fits_in_64_bytes(world):
     [again] = [keyboard_of(params) for method, params in ticked if method == "editMessageReplyMarkup"]
     world.tap(button(again, "Deshacer"), check_id, again)
 
-    data = [
-        each["callback_data"]
-        for _, params in world.fake.calls
-        for row in params.get("reply_markup", {}).get("inline_keyboard", [])
-        for each in row
-        if "callback_data" in each
-    ]
+    data = world.buttons_sent()
     # The codes that carry two ids are the long ones.
     long_codes = {callbacks.UNDO_DONE, callbacks.TICK, callbacks.UNDO_TICK}
     assert long_codes <= {callbacks.unpack(each)[0] for each in data}
@@ -313,6 +336,88 @@ def test_g8_every_button_fits_in_64_bytes(world):
     ]
     assert money_from_a_tick
     assert max(len(each.encode()) for each in data) <= 64
+
+
+def test_g8_every_button_of_questions_and_swipes_fits_in_64_bytes(world):
+    # Alone, so that its reminder is not grouped. The third snooze asks keep or drop, with «Otra fecha».
+    world.write(f"regar {SECRET} mañana")
+    message_id, _ = world.remind()
+    for day in ("12 marzo", "13 marzo", "14 marzo"):
+        world.write(day, to=message_id)
+    [trip] = [params for method, params in world.write("viajo el 10") if method == "sendMessage"]
+    [money] = [params for method, params in world.write(f"Ana me debe 50 soles de {SECRET}") if method == "sendMessage"]
+    world.tap(button(keyboard_of(money), "Cambiar moneda"), 1)
+    world.write(f"comprar {SECRET} mañana")
+    world.write(f"vender {SECRET} mañana")
+    message_id, reminder = world.remind()
+    world.tap(button(keyboard_of(reminder), "Posponer todo"), message_id)
+    world.tap(button(keyboard_of(reminder), f"⏰ comprar {SECRET}"), message_id)
+    [asked] = [params for method, params in world.write(f"nota {SECRET}", to=message_id) if method == "sendMessage"]
+    replied = {"message_id": 1, "date": int(world.clock.now().timestamp()), "text": f"nota {SECRET}"}
+    world.tap(button(keyboard_of(asked), f"comprar {SECRET}"), 2, replied=replied)
+
+    data = world.buttons_sent()
+    codes = {callbacks.unpack(each)[0] for each in data}
+    assert {
+        callbacks.ASK_TITLE, callbacks.ASK_SNOOZE_DATE, callbacks.ASK_SNOOZE_ALL_DATE, callbacks.ASK_NEW_DATE,
+        callbacks.ASK_PART, callbacks.REDRAW_REPLY, callbacks.PICK_ITEM, callbacks.UNDO_NOTE,
+    } <= codes  # fmt: skip
+    assert max(len(each.encode()) for each in data) <= 64
+
+
+def test_g7_a_message_that_is_no_reply_is_captured_and_the_question_still_waits(world):
+    world.write(f"comprar {SECRET} mañana")
+    message_id, reminder = world.remind()
+    _, calls = world.tap(button(keyboard_of(reminder), "Más"), message_id)
+    world.tap(button(edited(calls), "Editar"), message_id)
+    question = world.question()
+
+    calls = world.write(f"vender {SECRET}")
+
+    assert sent_texts(calls) == [f"Guardado: vender {SECRET}"]
+    calls = world.write(f"pintar {SECRET}", to=question)
+    assert sent_texts(calls) == [f"Título cambiado: pintar {SECRET}"]
+    assert world.state_of(f"pintar {SECRET}")[0] == "open"
+
+
+@pytest.mark.parametrize(
+    ("text", "after", "undone"),
+    [
+        ("listo", ("done", None, False), "Deshecho"),
+        ("mañana", ("open", None, True), "Deshecho"),
+        (f"traer {SECRET}", ("open", f"traer {SECRET}", False), "Quitado de la nota"),
+    ],
+    ids=["done", "date", "note"],
+)
+def test_g14_a_reply_to_a_reminder_acts_and_can_be_undone(world, text, after, undone):
+    title = f"comprar {SECRET}"
+    world.write(f"{title} mañana")
+    message_id, _ = world.remind()
+
+    calls = world.write(text, to=message_id)
+
+    assert world.state_of(title) == after
+    [said] = [params for method, params in calls if method == "sendMessage"]
+    toast, _ = world.tap(button(keyboard_of(said), "Deshacer"), 1)
+    assert toast == undone
+    state, note, snoozed = world.state_of(title)
+    assert (state, note or None, snoozed) == ("open", None, False)
+
+
+def test_g15_a_reply_to_a_grouped_reminder_asks_which_and_changes_that_one(world):
+    world.write(f"comprar {SECRET} mañana")
+    world.write(f"vender {SECRET} mañana")
+    message_id, _ = world.remind()
+    update = world.typed("listo", to=message_id)
+
+    [asked] = [params for method, params in world.poll(update) if method == "sendMessage"]
+
+    assert asked["text"] == "¿Para cuál?"
+    assert world.items() == ["open", "open"]
+    replied = {key: update["message"][key] for key in ("message_id", "date", "text")}
+    world.tap(button(keyboard_of(asked), f"vender {SECRET}"), 1, replied=replied)
+    assert world.state_of(f"comprar {SECRET}")[0] == "open"
+    assert world.state_of(f"vender {SECRET}")[0] == "done"
 
 
 def test_g9_a_tap_on_a_dropped_item_says_so_and_changes_nothing(world):
