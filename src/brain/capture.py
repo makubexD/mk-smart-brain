@@ -32,7 +32,7 @@ from brain import (
     states,
     words,
 )
-from brain.calendar_store import load_calendar_in
+from brain.calendar_store import load_calendar_in, zone_of
 from brain.capture_store import Stored
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
@@ -503,7 +503,7 @@ def confirm_part(
     """Apply an offered part, or swap an applied time for its other one.
 
     `choice` is what the tap picked: a currency, a direction, an item, a person, a day of the month or the day of
-    return from a trip.
+    return from a trip. For a swap it is the time wanted, as `HHMM` in the user's zone; with none it toggles.
 
     A refusal is raised as the module that refuses raises it, and the part stays offered.
     """
@@ -518,7 +518,7 @@ def confirm_part_in(
     require_user(conn, user_id)
     part, _ = _locked(conn, user_id, part_id)
     if part.kind == "date" and part.status == APPLIED and part.value["other"]:
-        _swap_time(conn, user_id, at, part)
+        _swap_time(conn, user_id, at, part, choice)
         return part
     if part.status != OFFERED:
         return part
@@ -664,8 +664,11 @@ def _take_turns_adding(conn: Connection, user_id: uuid.UUID) -> None:
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"capture-add:{user_id}"])
 
 
-def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
-    """Give the date whichever of the part's two times it does not have. With neither, it was changed since."""
+def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, wanted: str | None) -> None:
+    """Give the date whichever of the part's two times it does not have, when that one is `wanted` or none is.
+
+    With neither time, it was changed since.
+    """
     states.lock_item(conn, user_id, part.item_id)
     role = part.value["role"]
     first, other = (items.At(datetime.fromisoformat(part.value[key])) for key in ("at", "other"))
@@ -673,6 +676,8 @@ def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored)
     if current not in (first, other):
         return
     swapped = other if current == first else first
+    if wanted and f"{swapped.instant.astimezone(zone_of(conn, user_id)):%H%M}" != wanted:
+        return
     # The date of a repeating item changes only with its repeat.
     with conn.transaction():
         columns = "repeat_every, repeat_unit, repeat_from, repeat_up_to"

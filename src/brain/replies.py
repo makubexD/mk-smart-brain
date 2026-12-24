@@ -14,12 +14,12 @@ from zoneinfo import ZoneInfo
 from psycopg import Connection
 
 # `messages` declares the setting `line_max_chars`.
-from brain import callbacks, capture, capture_store, messages, occurrences, settings, words  # noqa: F401
+from brain import callbacks, capture, capture_store, layout, messages, occurrences, settings, words  # noqa: F401
 from brain.callbacks import pack
 from brain.calendar_store import zone_of
 from brain.capture_store import Stored
-from brain.db.session import require_user
-from brain.errors import NotFound
+from brain.db.session import as_user, require_user
+from brain.errors import AboveBalance, NotFound, SeveralPeople
 from brain.layout import Button, Keyboard, day_text, fits, short
 from brain.texts import texts
 
@@ -34,6 +34,12 @@ _REMOVABLE = (
     "money", "amount", "wait", "day_off",
 )  # fmt: skip
 _CONFIRMS_PER_ROW, _REMOVES_PER_ROW = 2, 3
+# The choice of «Cambiar moneda»: it asks which one, and no currency code looks like it.
+_ASK_CURRENCY = "?"
+# How many parts follow the code of each tap on a reply.
+_PART_TAPS = {callbacks.REMOVE_PART: 1, callbacks.CHOOSE_PART: 2}
+# The kinds whose choice is the id of a person or an item.
+_ID_CHOICES = ("person", "new_person", "payment", "pay_item")
 
 # Every key a reply says, with its placeholders.
 _KEYS = {
@@ -65,6 +71,14 @@ for _choice in _ON_IGNORE:
     texts.declare(f"reply.on_ignore_{_choice}")
 for _kind in _REMOVABLE:
     texts.declare(f"reply.remove_{_kind}")
+
+
+class Tapped(NamedTuple):
+    """What a tap answers, what the message becomes, and what is said besides."""
+
+    toast: str | None = None
+    edit: tuple[str, Keyboard] | None = None
+    notice: tuple[str, Keyboard] | None = None
 
 
 class _Context(NamedTuple):
@@ -113,15 +127,84 @@ def of_source(conn: Connection, user_id: uuid.UUID, source_key: str) -> tuple[st
     return reply(conn, user_id, capture.Proposed(parts))
 
 
+def tap(conn: Connection, user_id: uuid.UUID, at: datetime, code: str, parts: Sequence[str]) -> Tapped:
+    """Do what a button of a reply asks. It opens its own transactions, so what it wrote stays written."""
+    gone = layout.say("gone")
+    try:
+        if len(parts) != _PART_TAPS[code]:
+            return Tapped(gone)
+        with as_user(conn, user_id):
+            part = capture_store.part_in(conn, user_id, callbacks.to_id(parts[0]))
+    except (KeyError, ValueError, NotFound):
+        return Tapped(gone)
+    toast, keyboard, notice = None, None, None
+    try:
+        if code == callbacks.REMOVE_PART:
+            after = capture.remove_part(conn, user_id, part.id, at)
+            # A part that could not be undone stays as it was.
+            if after.status in (capture.APPLIED, capture.OFFERED):
+                toast = gone
+        elif part.kind == "amount" and parts[1] == _ASK_CURRENCY:
+            if part.status == capture.OFFERED:
+                keyboard = [_currency_buttons(part)]
+        else:
+            after = capture.confirm_part(conn, user_id, part.id, at, _choice(part.kind, parts[1]))
+            if part.status == capture.OFFERED and after.status == capture.CONFIRMED:
+                notice = _settled(conn, user_id, part)
+    except SeveralPeople as error:
+        with as_user(conn, user_id):
+            keyboard = [[_choose(short(_person_name(conn, user_id, each)), part, each)] for each in error.people]
+    except AboveBalance as error:
+        number, name = _money_words(error.left, error.currency)
+        toast = layout.say("above_balance", amount=number, currency=name)
+    except (ValueError, NotFound):
+        toast = gone
+    with as_user(conn, user_id):
+        text, redrawn = of_source(conn, user_id, part.source_key)
+    return Tapped(toast, (text, keyboard or redrawn), notice)
+
+
 def say(name: str, /, **values: object) -> str:
     return texts.render(f"reply.{name}", **values)
 
 
 def money_text(amount: Decimal, currency: str) -> str:
     """As «120 soles» or «12.50 dólares», with the names of the words file."""
+    number, name = _money_words(amount, currency)
+    return say("sum", amount=number, currency=name)
+
+
+def _money_words(amount: Decimal, currency: str) -> tuple[str, str]:
     number = str(int(amount)) if amount == int(amount) else f"{amount:.2f}"
     names = words.load()["currencies"].get(currency, [currency])
-    return say("sum", amount=number, currency=names[0] if amount == 1 else names[-1])
+    return number, names[0] if amount == 1 else names[-1]
+
+
+def _choice(kind: str, said: str) -> str | uuid.UUID | None:
+    """What a `pc` button picked, read by the kind of its part."""
+    if kind in _ID_CHOICES:
+        return callbacks.to_id(said) if said else None
+    return said or None
+
+
+def _settled(conn: Connection, user_id: uuid.UUID, part: Stored) -> tuple[str, Keyboard] | None:
+    """The notice of a payment that closed its item. A bill stays open, so it has none."""
+    query = (
+        "SELECT c.id, c.item_id FROM completion AS c"
+        " JOIN item AS i ON i.user_id = c.user_id AND i.id = c.item_id AND i.state = 'done'"
+        " WHERE c.user_id = %s AND c.request_key = %s AND c.undone_at IS NULL"
+    )
+    with as_user(conn, user_id):
+        row = conn.execute(query, [user_id, f"ledger:capture:{part.id}"]).fetchone()
+        if not row:
+            return None
+        completion_id, item_id = row
+        said = layout.say("settled", title=_title(conn, user_id, item_id))
+    return said, [[_button(layout.say("undo"), callbacks.UNDO_DONE, item_id, completion_id)]]
+
+
+def _currency_buttons(part: Stored) -> list[Button]:
+    return [_choose(names[-1].capitalize(), part, code) for code, names in words.load()["currencies"].items()]
 
 
 def _context(conn: Connection, user_id: uuid.UUID, parts: Sequence[Stored]) -> _Context:
@@ -167,6 +250,11 @@ def _name(ctx: _Context, table: str, entry_id: uuid.UUID | str) -> str:
     query = f"SELECT {column} FROM {table} WHERE user_id = %s AND id = %s"
     name = ctx.conn.execute(query, [ctx.user_id, entry_id]).fetchone()[0]
     return _cut(ctx.conn, ctx.user_id, name)
+
+
+def _person_name(conn: Connection, user_id: uuid.UUID, person_id: uuid.UUID) -> str:
+    query = "SELECT name FROM person WHERE user_id = %s AND id = %s"
+    return conn.execute(query, [user_id, person_id]).fetchone()[0]
 
 
 def _title(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str:
@@ -355,12 +443,7 @@ def _amount_buttons(ctx: _Context, part: Stored) -> list[Button]:
     if not record:
         asked = [each for each in ctx.parts if each.kind == "direction" and each.status == capture.OFFERED]
         return [button for each in asked for button in _direction_buttons(each)]
-    buttons = [_choose(say("confirm_amount"), part)]
-    # shortcut: with more than two currencies only the first other one is offered.
-    others = [code for code in words.load()["currencies"] if code != record[1]]
-    if others:
-        buttons.append(_choose(say("change_currency"), part, others[0]))
-    return buttons
+    return [_choose(say("confirm_amount"), part), _choose(say("change_currency"), part, _ASK_CURRENCY)]
 
 
 def _swap_button(ctx: _Context, part: Stored) -> list[Button]:
@@ -397,8 +480,7 @@ def _answer(conn: Connection, user_id: uuid.UUID, answer: capture.Answer) -> str
     lines = []
     for row in answer.rows:
         if row.person_id:
-            query = "SELECT name FROM person WHERE user_id = %s AND id = %s"
-            lines.append(conn.execute(query, [user_id, row.person_id]).fetchone()[0])
+            lines.append(_person_name(conn, user_id, row.person_id))
         elif row.item_id:
             lines.append(say("missing_amount", title=_title(conn, user_id, row.item_id)))
         else:

@@ -15,7 +15,7 @@ from typing import Protocol
 
 import psycopg
 
-from brain import accounts, capture, channel, config, layout, replies
+from brain import accounts, callbacks, capture, channel, config, layout, replies
 from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable
 from brain.clock import Clock
 from brain.db.session import as_user
@@ -73,7 +73,7 @@ class Handlers(Protocol):
 
 
 class ChatHandlers:
-    """What a message gets back. Taps have no handler yet."""
+    """What a message and a tap on its reply get back. The buttons of reminders have no handler yet."""
 
     def __init__(self, clock: Clock) -> None:
         self._clock = clock
@@ -91,7 +91,20 @@ class ChatHandlers:
         return Outgoing(tuple(calls))
 
     def tap(self, conn: psycopg.Connection, user_id: uuid.UUID, callback: dict) -> Outgoing:
-        return Outgoing()
+        code, parts = callbacks.unpack(callback.get("data", ""))
+        if code not in (callbacks.REMOVE_PART, callbacks.CHOOSE_PART):
+            return Outgoing()
+        tapped = replies.tap(conn, user_id, self._clock.now(), code, parts)
+        message = callback["message"]
+        chat_id = message["chat"]["id"]
+        calls = []
+        if tapped.edit:
+            text, keyboard = tapped.edit
+            params = {"chat_id": chat_id, "message_id": message["message_id"], "text": text}
+            calls.append(Call("editMessageText", params | {"reply_markup": {"inline_keyboard": keyboard}}))
+        if tapped.notice:
+            calls.append(_say(chat_id, *tapped.notice))
+        return Outgoing(tuple(calls), tapped.toast)
 
     def _capture(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict, text: str) -> Call:
         """Save it, then render the reply: a failure to render keeps what was saved."""

@@ -52,7 +52,7 @@ def test_the_example_of_the_spec(send):
     amount = next(part for part in result.parts if part.kind == "amount")
     (confirm, change, _, remove) = codes(keyboard)
     assert confirm[0] == change[0] == callbacks.CHOOSE_PART
-    assert (callbacks.to_id(confirm[1][0]), confirm[1][1], change[1][1]) == (amount.id, "", "USD")
+    assert (callbacks.to_id(confirm[1][0]), confirm[1][1], change[1][1]) == (amount.id, "", "?")
     assert (remove[0], callbacks.to_id(remove[1][0])) == (callbacks.REMOVE_PART, amount.id)
 
 
