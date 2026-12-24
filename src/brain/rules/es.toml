@@ -117,6 +117,8 @@ next = ["la próxima a", "la próxima semana a", "la próxima le toca a"]
 pay = ["cuando me paguen", "después de cobrar"]
 # A repeating item with one of these in its title is the pay.
 item = ["sueldo"]
+# The title of the pay item when the user has none and gives its day.
+new_item = "Cobrar sueldo"
 
 [trip]
 words = ["viajo"]

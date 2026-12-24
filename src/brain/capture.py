@@ -7,8 +7,9 @@ import logging
 import unicodedata
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import NoReturn
 
 from psycopg import Connection
 
@@ -20,20 +21,26 @@ from brain import (
     holidays,
     items,
     ledger,
+    lists,
     occurrences,
     parse,
     states,
+    words,
 )
 from brain.calendar_store import load_calendar_in
 from brain.capture_store import Stored
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
+from brain.errors import SeveralPeople
 from brain.lists import MAX_NAME, check_text
 from brain.pacing import Dated
 from brain.parse import Known, Part, Reading
 from brain.schedule import Calendar
 
 log = logging.getLogger(__name__)
+
+# What a tap picks.
+Choice = str | uuid.UUID | int | None
 
 APPLIED, OFFERED, REMOVED, CONFIRMED = "applied", "offered", "removed", "confirmed"
 # What is set after the item exists, in the order it is set: a turn needs the people, a repeat the dates, and the
@@ -312,9 +319,11 @@ def _locked(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID) -> tuple[S
 
 
 def confirm_part(
-    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, choice: str | uuid.UUID | None = None
+    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, choice: Choice = None
 ) -> Stored:
-    """Apply an offered part. `choice` is what the tap picked: a currency, a direction or an item.
+    """Apply an offered part, or swap an applied time for its other one.
+
+    `choice` is what the tap picked: a currency, a direction, an item, a person or a day of the month.
 
     A refusal is raised as the module that refuses raises it, and the part stays offered.
     """
@@ -323,11 +332,14 @@ def confirm_part(
 
 
 def confirm_part_in(
-    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, choice: str | uuid.UUID | None = None
+    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, choice: Choice = None
 ) -> Stored:
     require_aware(at)
     require_user(conn, user_id)
     part, _ = _locked(conn, user_id, part_id)
+    if part.kind == "date" and part.status == APPLIED and part.value["other"]:
+        _swap_time(conn, user_id, at, part)
+        return part
     if part.status != OFFERED:
         return part
     confirm = _CONFIRM.get(part.kind)
@@ -394,7 +406,98 @@ def _confirm_payment(
     _record(conn, user_id, at, part, item_id, entry_type, offered[str(choice)])
 
 
+def _confirm_person(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+) -> None:
+    """The part names the people the message may mean, and `choice` is one of them."""
+    if str(choice) not in part.value["people"]:
+        raise ValueError("pick one of the people offered")
+    items.add_person_in(conn, user_id, part.item_id, at, uuid.UUID(str(choice)), part.value["role"])
+
+
+def _confirm_new_person(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+) -> None:
+    """Link the person of that name, adding one only when there is none. Several: `choice` says which."""
+    _take_turns_adding(conn, user_id)
+    name, role = part.value["name"], part.value["role"]
+    found = lists.match_in(conn, user_id, "person", name, archived=True)
+    if len(found) > 1:
+        found = [each for each in found if str(each) == str(choice)] or _ask_which(found)
+    if found:
+        [person_id] = found
+        lists.restore_in(conn, user_id, "person", person_id)
+    else:
+        person_id = lists.add_in(conn, user_id, "person", name)
+    if role:  # A name with no role words is only added.
+        items.add_person_in(conn, user_id, part.item_id, at, person_id, role)
+
+
+def _ask_which(people: list[uuid.UUID]) -> NoReturn:
+    raise SeveralPeople(people)
+
+
+def _confirm_pay_item(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | int | None
+) -> None:
+    """Make the item wait for the pay. `choice` is the day of the month it comes, or the item that is it."""
+    _take_turns_adding(conn, user_id)
+    follow_up_store.lock_waits(conn, user_id)  # Before any item lock, as `set_wait_in` asks.
+    # An exact type: bool is a subclass of int.
+    if type(choice) is int:
+        pay_items = capture_store.known_in(conn, user_id).pay_items
+        # One made since the offer, by another message's tap, is the one.
+        awaited_id = pay_items[0] if len(pay_items) == 1 else _add_pay_item(conn, user_id, at, choice)
+    else:
+        awaited_id = uuid.UUID(str(choice))
+    follow_up.set_wait_in(conn, user_id, part.item_id, at, awaited_id)
+
+
+def _add_pay_item(conn: Connection, user_id: uuid.UUID, at: datetime, day_of_month: int) -> uuid.UUID:
+    """A monthly item on that day, from its next time."""
+    if not 1 <= day_of_month <= 31:
+        raise ValueError("a day of the month is 1 to 31")
+    zone = load_calendar_in(conn, user_id, at, holidays.load()).zone
+    day = at.astimezone(zone).date()
+    # The next date that has the number: a repeat started on a shorter month's end would stay on that day.
+    while day.day != day_of_month:
+        day += timedelta(days=1)
+    title = words.load()["wait"]["new_item"]
+    item_id = items.create_in(conn, user_id, at, title, dates={"on": items.Day(day, day)}).item_id
+    follow_up.set_repeat_in(conn, user_id, item_id, at, 1, "month")
+    return item_id
+
+
+def _take_turns_adding(conn: Connection, user_id: uuid.UUID) -> None:
+    """Two taps that may each add the same person or item take turns: the second finds what the first added."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"capture-add:{user_id}"])
+
+
+def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
+    """Give the date whichever of the part's two times it does not have. With neither, it was changed since."""
+    states.lock_item(conn, user_id, part.item_id)
+    role = part.value["role"]
+    first, other = (items.At(datetime.fromisoformat(part.value[key])) for key in ("at", "other"))
+    current = _current_date(conn, user_id, part.item_id, role)
+    if current not in (first, other):
+        return
+    swapped = other if current == first else first
+    # The date of a repeating item changes only with its repeat.
+    with conn.transaction():
+        columns = "repeat_every, repeat_unit, repeat_from, repeat_up_to"
+        rule = _row(conn, user_id, part.item_id, "follow_up", columns)
+        repeats = rule is not None and rule[0] is not None
+        if repeats:
+            follow_up.set_repeat_in(conn, user_id, part.item_id, at, None, None)
+        items.set_date_in(conn, user_id, part.item_id, at, role, swapped)
+        if repeats:
+            follow_up.set_repeat_in(conn, user_id, part.item_id, at, *rule)
+
+
 _CONFIRM = {
+    "person": _confirm_person,
+    "new_person": _confirm_new_person,
+    "pay_item": _confirm_pay_item,
     "amount": _confirm_amount,
     "direction": _confirm_direction,
     "deposit": _confirm_deposit,
