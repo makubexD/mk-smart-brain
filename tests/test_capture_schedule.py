@@ -124,3 +124,15 @@ def test_a_trip_is_offered_on_the_item_and_added_with_the_return(app: Connection
 
     assert confirm(app, part_id, date(2027, 1, 4)) == "confirmed"
     assert [(trip.first_day, trip.last_day) for trip in calendar(app).trips] == [(date(2026, 12, 31), date(2027, 1, 4))]
+
+
+def test_a_swapped_start_leaves_the_due_of_a_plain_repeat(app: Connection) -> None:
+    result = send(app, "informe cada semana desde el 4 de enero a las 8 antes del 8 de enero a las 8")
+    [start] = [part for part in result.parts if part.kind == "date" and part.value["role"] == "start"]
+    before = stored(app, result.item_id)["dates"]
+
+    confirm(app, start.id)
+
+    after = stored(app, result.item_id)["dates"]
+    assert after["start"] != before["start"]
+    assert after["due"] == before["due"]

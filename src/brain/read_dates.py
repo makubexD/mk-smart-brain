@@ -100,7 +100,7 @@ def _single(day):
     return (day, day) if day else None
 
 
-def _no_day(match):
+def _no_day(match: re.Match[str]) -> None:
     """For words that name no day at all, so nothing was refused."""
     return None
 
@@ -206,7 +206,7 @@ def days(text, today):
     return _days(text, today)[0]
 
 
-def _days(text, today):
+def _days(text: str, today: date) -> tuple[list[Day], list[int]]:
     """(days, where the words of each refused day start)."""
     folded = words.fold(text)
     spanish = words.load()
@@ -319,7 +319,7 @@ def _instants(time, day, now, zone, asleep):
     return at, next((instant for instant in ahead if instant.hour != at.hour), None)
 
 
-def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refused=False):
+def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refused: bool = False):
     """{role: Day} of the dates read: `due`, `start`, `on`. A span includes the role words.
 
     `now` is an instant, `zone` the user's, and `asleep(instant)` says whether they sleep then. A time with

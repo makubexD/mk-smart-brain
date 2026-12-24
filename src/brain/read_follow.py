@@ -38,7 +38,7 @@ def _moment(folded, moment, work_words):
     return Found("moment", value, match.start(), match.start()) if match else None
 
 
-def read(text, today, work_words=(), refused=None):
+def read(text, today, work_words=(), refused: list[int] | None = None):
     """What the message says about follow-up, in its order; the first of a kind takes it.
 
     `work_words` are those of the user's category «trabajo». `refused`, a list, takes the start of each
@@ -90,7 +90,7 @@ def read(text, today, work_words=(), refused=None):
         rf"(?: de {every_or_weekly} \w+)?"
     )
 
-    def no_repeat(match):
+    def no_repeat(match: re.Match[str]) -> None:
         return None
 
     # (pattern, reading) in order of precedence; a reading gives (kind, value, first day), or None.

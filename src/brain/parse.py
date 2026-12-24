@@ -103,7 +103,7 @@ def read(message, now, zone, known, asleep):
     money = read_money(masked, known.currency, names)
     text = _blank(masked, [(money.start, money.end)]) if money else masked
 
-    refused = []
+    refused: list[int] = []
     follow = read_follow(text, today, known.work_words, refused)
     text = _blank(text, [span for found in follow for span in _spans((found.start, found.end), *found.also)])
     weekday = next((found.on for found in follow if found.on), None)

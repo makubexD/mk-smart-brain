@@ -671,7 +671,8 @@ def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored)
             follow_up.set_repeat_in(conn, user_id, part.item_id, at, None, None)
         items.set_date_in(conn, user_id, part.item_id, at, role, swapped)
         # A «2 o 3 días» repeat rebuilds `start` from `due`, so the `due` it made from `start` moves too.
-        if repeats and role == "start":
+        repeat_up_to = rule[3] if repeats else None
+        if repeat_up_to is not None and role == "start":
             _move_due(conn, user_id, at, part.item_id, current, swapped)
         if repeats:
             follow_up.set_repeat_in(conn, user_id, part.item_id, at, *rule)
