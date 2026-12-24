@@ -23,6 +23,15 @@ month_leads = ["en", "de", "para"]
 of_year = ["de", "del"]
 month_end = ["fin de mes"]
 year_end = ["fin de año"]
+# Spec section 3: the words that give a date its role; any other date is `on`.
+due = ["antes", "antes de", "a más tardar", "hasta", "vence"]
+start = ["desde", "a partir", "a partir de"]
+# Removed from the title with an `on` date.
+on = ["para"]
+# May come before the role words; removed from the title with them.
+remind = ["recuérdame", "recordarme", "avísame"]
+# «5 días antes», «3 días antes de».
+before = ["antes", "antes de"]
 
 [date.relative]
 "hoy" = 0

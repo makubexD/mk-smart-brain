@@ -2,7 +2,7 @@
 
 import re
 from calendar import monthrange
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from brain import words
@@ -15,6 +15,8 @@ _DAY = r"\d{1,2}(?![.,:]?\d)"
 # Months to look through for one that has the day, and years for 29 February.
 _MONTHS_AHEAD = 48
 _YEARS_AHEAD = 8
+# The most characters role words take before a date; looking no further keeps a long message quick.
+_ROLE_REACH = 60
 
 
 @dataclass(frozen=True)
@@ -178,3 +180,60 @@ def days(text, today):
             if value := reading(match):
                 found.append(Day(*value, start, end))
     return sorted(found, key=lambda day: day.start)
+
+
+def dates(text, today):
+    """{role: Day} of the dates read: `due`, `start`, `on`. A span includes the role words."""
+    date_words = words.load()["date"]
+    units = _folded(words.load()["date"]["units"])
+    numbers = _folded(words.load()["numbers"])
+    folded = words.fold(text)
+
+    remind = rf"(?:{_any(date_words['remind'])}\s+)?"
+    offset = (
+        rf"(?<!\w){remind}(?P<count>\d{{1,9}}|{_any(numbers)}) (?P<unit>{_any(units)}) "
+        rf"{_any(date_words['before'])}(?!\w)"
+    )
+    anchored_offset = re.compile(rf"(?P<words>{offset})\s+$")
+    roles_before = {
+        role: re.compile(rf"(?<!\w){remind}{_any(date_words[role])}\s+$") for role in ("due", "start", "on")
+    }
+    remind_before = re.compile(rf"(?<!\w){_any(date_words['remind'])}\s+$")
+
+    found, on_days, offsets = {}, [], []
+    for day in days(text, today):
+        reach = max(0, day.start - _ROLE_REACH)
+        if match := anchored_offset.search(folded, reach, day.start):
+            offsets.append((match, match.end("words"), day))
+            continue
+        for role, pattern in roles_before.items():
+            if match := pattern.search(folded, reach, day.start):
+                day = replace(day, start=match.start())
+                break
+        else:
+            role = "on"
+            if match := remind_before.search(folded, reach, day.start):
+                day = replace(day, start=match.start())
+        if role == "on":
+            on_days.append(day)
+        else:
+            found.setdefault(role, day)
+
+    anchored = {match.start() for match, _, _ in offsets}
+    offsets += [
+        (match, match.end(), None) for match in re.finditer(offset, folded) if match.start() not in anchored
+    ]
+    offsets.sort(key=lambda each: each[0].start())
+
+    # The day a first offset is written before is the event; else the earliest day with no role words.
+    event = offsets[0][2] if offsets else None
+    if event or on_days:
+        found["on"] = event or min(on_days, key=lambda day: day.first)
+    if offsets:
+        match, end, _ = offsets[0]
+        event = found.get("on") or found.get("due")
+        count = numbers.get(match["count"]) or int(match["count"])
+        if event and count <= _MOST_UNITS:
+            start = event.first - timedelta(days=count * units[match["unit"]])
+            found.setdefault("start", Day(start, start, match.start(), end))
+    return found
