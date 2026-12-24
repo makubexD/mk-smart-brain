@@ -186,7 +186,9 @@ class _Pacing:
         arrived = repeat.slot(self._local_day(self.now) - offset)
         slot = max(own, arrived) if arrived else own
         since = self.facts.last_response_at
-        told = {self._local_day(a.fired_at) for a in self.facts.attempts if not since or a.fired_at > since}
+        # An hourly item has many messages a day, and its clock time holds back the earlier ones.
+        counted = () if self.facts.pace_unit == "hour" else self.facts.attempts
+        told = {self._local_day(a.fired_at) for a in counted if not since or a.fired_at > since}
         for _ in range(_MAX_SKIPPED):
             instant = clock if slot == own else datetime.combine(slot + offset, local.time(), self.calendar.zone)
             day = self._local_day(instant)

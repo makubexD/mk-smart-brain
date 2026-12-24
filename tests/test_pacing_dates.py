@@ -369,3 +369,17 @@ def test_a_clock_time_comes_back_after_a_long_wait_for_the_question():
     found = next_fire(clock_repeat(7, attempts=(asked,)), CALENDAR, Settings(ask_again_days=90), march(10, 8))
 
     assert (found.at, found.kind) == (at(date(2026, 6, 8), 7), "ask")
+
+
+def test_an_hourly_pace_stays_replaced_on_a_day_that_had_an_early_message():
+    item = clock_repeat(
+        20,
+        pace_every=1,
+        pace_unit="hour",
+        on_ignore="never",
+        rules=ItemRules("any"),
+        attempts=(sent(march(4, 9)),),
+        last_response_at=march(3, 21),
+    )
+
+    assert when(item, march(4, 9) + timedelta(minutes=1)) == march(4, 20)
