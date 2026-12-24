@@ -1,6 +1,6 @@
 """A message turned into an item and its parts (spec-capture.md).
 
-`capture` opens the user's transaction and `capture_in` works inside one.
+Every operation is a pair: `name` opens the user's transaction and `name_in` works inside one.
 """
 
 import logging
@@ -11,18 +11,30 @@ from datetime import date, datetime
 
 from psycopg import Connection
 
-from brain import availability, capture_store, follow_up, follow_up_store, holidays, items, ledger, parse
+from brain import (
+    availability,
+    capture_store,
+    follow_up,
+    follow_up_store,
+    holidays,
+    items,
+    ledger,
+    occurrences,
+    parse,
+    states,
+)
 from brain.calendar_store import load_calendar_in
 from brain.capture_store import Stored
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.lists import MAX_NAME, check_text
+from brain.pacing import Dated
 from brain.parse import Known, Part, Reading
 from brain.schedule import Calendar
 
 log = logging.getLogger(__name__)
 
-APPLIED, OFFERED = "applied", "offered"
+APPLIED, OFFERED, REMOVED = "applied", "offered", "removed"
 # What is set after the item exists, in the order it is set: a turn needs the people, a repeat the dates, and the
 # money record is refused or not according to the repeat.
 _AFTER_CREATE_KINDS = ("repeat", "pace", "on_ignore", "turn", "moment", "money", "wait")
@@ -195,31 +207,30 @@ def _apply_rest(
     conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, kept: list[tuple[Part, str]]
 ) -> list[tuple[Part, str]]:
     """Set what needs the item to exist, and drop the parts that were refused."""
-    refused = []
+    refused, done = [], {}
     rest = [part for part, status in kept if status == APPLIED and part.kind in _AFTER_CREATE_KINDS]
     for part in sorted(rest, key=lambda each: _AFTER_CREATE_KINDS.index(each.kind)):
         try:
             # A savepoint of its own: a refused part is undone alone.
             with conn.transaction():
-                _apply(conn, user_id, at, item_id, part)
+                done[part.kind] = _apply(conn, user_id, at, item_id, part)
         except ValueError:
             refused.append(part)
     # With no record there is nothing to offer the amount for.
     without_money = any(part.kind == "money" for part in refused)
     return [
-        (part, status)
+        (done.get(part.kind, part), status)
         for part, status in kept
         if part not in refused and not (without_money and part.kind == "amount")
     ]
 
 
-def _apply(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, part: Part) -> None:
+def _apply(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, part: Part) -> Part:
+    """Set what the part says, and return the part as it is to be saved."""
     value = part.value
     if part.kind == "repeat":
-        follow_up.set_repeat_in(
-            conn, user_id, item_id, at, value["every"], value["unit"], value["repeat_from"], value["up_to"]
-        )
-    elif part.kind == "pace":
+        return _apply_repeat(conn, user_id, at, item_id, part)
+    if part.kind == "pace":
         follow_up.set_pace_in(conn, user_id, item_id, at, value["every"], value["unit"])
     elif part.kind == "on_ignore":
         follow_up.set_on_ignore_in(conn, user_id, item_id, at, value["on_ignore"])
@@ -232,3 +243,201 @@ def _apply(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUI
         follow_up.set_wait_in(conn, user_id, item_id, at, uuid.UUID(value["item_id"]))
     else:
         availability.set_moment_in(conn, user_id, at, item_id, value["moment"])
+    return part
+
+
+def _apply_repeat(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, part: Part) -> Part:
+    """Set the repeat. The part keeps the dates it changed, as they were and as it left them."""
+    value = part.value
+    before = occurrences.dates_of(conn, user_id, item_id)
+    follow_up.set_repeat_in(
+        conn, user_id, item_id, at, value["every"], value["unit"], value["repeat_from"], value["up_to"]
+    )
+    made = occurrences.dates_of(conn, user_id, item_id)
+    changed = [role for role in items.DATE_ROLES if before.get(role) != made.get(role)]
+    dates = {
+        "before": {role: _date_json(before.get(role)) for role in changed},
+        "made": {role: _date_json(made.get(role)) for role in changed},
+    }
+    return Part(part.kind, {**value, **dates}, part.spans)
+
+
+def _date_json(dated: Dated | None) -> dict | None:
+    """A stored date in the shape of a `date` part's value."""
+    if not dated:
+        return None
+    first, last = dated.first_day, dated.last_day
+    at = dated.at and dated.at.isoformat()
+    return {"first": first and first.isoformat(), "last": last and last.isoformat(), "at": at}
+
+
+def remove_part(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime) -> Stored:
+    """Undo one part and put its words back in the title. It returns the part: its status says whether it was."""
+    with as_user(conn, user_id):
+        return remove_part_in(conn, user_id, part_id, at)
+
+
+def remove_part_in(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime) -> Stored:
+    require_aware(at)
+    require_user(conn, user_id)
+    key = capture_store.part_in(conn, user_id, part_id).source_key
+    # Every part of the message, in order, so that two taps on one message take turns.
+    parts = capture_store.parts_in(conn, user_id, key, lock=True)
+    part = next(each for each in parts if each.id == part_id)
+    if part.status not in (APPLIED, OFFERED):
+        return part
+    if part.kind == "wait":
+        follow_up_store.lock_waits(conn, user_id)
+    if part.item_id:
+        states.lock_item(conn, user_id, part.item_id)
+    try:
+        with conn.transaction():
+            gone = _undo(conn, user_id, at, part, parts) if part.status == APPLIED else [part]
+    except ValueError:
+        # Changed since, or the module refuses: nothing is undone.
+        return part
+    # An amount waits for its record or its direction: without them it cannot be confirmed.
+    if part.kind in ("money", "direction"):
+        gone += [each for each in parts if each.kind == "amount" and each.status == OFFERED]
+    for each in gone:
+        capture_store.set_status_in(conn, user_id, each.id, REMOVED)
+    if part.item_id:
+        _retitle(conn, user_id, at, part, parts, {each.id for each in gone})
+    return capture_store.part_in(conn, user_id, part_id)
+
+
+def _retitle(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, parts: list[Stored], gone: set[uuid.UUID]
+) -> None:
+    """Rebuild the title from the message and the parts left, if nobody has changed it."""
+    query = "SELECT title, source_text FROM item WHERE user_id = %s AND id = %s AND source_key = %s"
+    row = conn.execute(query, [user_id, part.item_id, part.source_key]).fetchone()
+    if not row:
+        return  # The part is on an item another message made.
+    title, message = row
+    standing = [each for each in parts if each.status != REMOVED]
+    left = parse.title(message, [each for each in standing if each.id not in gone]).strip()
+    if title == parse.title(message, standing).strip() and left != title:
+        items.edit_in(conn, user_id, part.item_id, at, title=left)
+
+
+class _Changed(ValueError):
+    """The value is no longer the one the part set."""
+
+
+def _require(unchanged: bool) -> None:
+    if not unchanged:
+        raise _Changed
+
+
+def _row(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, table: str, columns: str) -> tuple | None:
+    """The row one of the item's tables has for it. `table` and `columns` are written here, never received."""
+    key = "id" if table == "item" else "item_id"
+    query = f"SELECT {columns} FROM {table} WHERE user_id = %s AND {key} = %s"
+    return conn.execute(query, [user_id, item_id]).fetchone()
+
+
+def _undo(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, parts: list[Stored]) -> list[Stored]:
+    """Take back what an applied part set, and return every part that goes with it."""
+    applied = {each.kind: each for each in parts if each.status == APPLIED}
+    item_id, value = part.item_id, part.value
+    gone = [part]
+    if part.kind == "date":
+        repeat = applied.get("repeat")
+        if repeat and _is_repeated(conn, user_id, repeat, value["role"]):
+            _undo_repeat(conn, user_id, at, repeat)
+            gone.append(repeat)
+        _undo_date(conn, user_id, at, part)
+    elif part.kind == "repeat":
+        _undo_repeat(conn, user_id, at, part)
+    elif part.kind == "person":
+        if value["role"] == "with" and (turn := applied.get("turn")):
+            _undo_turn(conn, user_id, at, turn)
+            gone.append(turn)
+        _undo_person(conn, user_id, at, part)
+    elif part.kind == "turn":
+        _undo_turn(conn, user_id, at, part)
+    elif part.kind == "money":
+        record = _row(conn, user_id, item_id, "money", "direction, currency")
+        _require(record == (value["direction"], value["currency"]))
+        ledger.remove_money_in(conn, user_id, item_id, at)
+    elif part.kind == "pace":
+        pace = _row(conn, user_id, item_id, "follow_up", "pace_every, pace_unit")
+        _require(pace == (value["every"], value["unit"]))
+        follow_up.set_pace_in(conn, user_id, item_id, at, None, None)
+    elif part.kind == "on_ignore":
+        _require(_row(conn, user_id, item_id, "follow_up", "on_ignore") == (value["on_ignore"],))
+        follow_up.set_on_ignore_in(conn, user_id, item_id, at, None)
+    elif part.kind == "wait":
+        awaited = _row(conn, user_id, item_id, "follow_up", "waits_for_item_id")
+        _require(awaited == (uuid.UUID(value["item_id"]),))
+        follow_up.set_wait_in(conn, user_id, item_id, at, None)
+    elif part.kind == "moment":
+        _require(_row(conn, user_id, item_id, "item_availability", "moment") == (value["moment"],))
+        availability.set_moment_in(conn, user_id, at, item_id, None)
+    else:
+        _undo_field(conn, user_id, at, part)
+    return gone
+
+
+# The kinds that are a column of the item: the column, its value in the part, and what it goes back to.
+_ITEM_FIELDS = {
+    "urgent": ("urgent", lambda value: True, False),
+    "lock": ("is_private", lambda value: True, False),
+    "category": ("category_id", lambda value: uuid.UUID(value["category"]), None),
+    "project": ("project_id", lambda value: uuid.UUID(value["project"]), None),
+}
+
+
+def _undo_field(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
+    column, set_by, default = _ITEM_FIELDS[part.kind]
+    _require(_row(conn, user_id, part.item_id, "item", column) == (set_by(part.value),))
+    items.edit_in(conn, user_id, part.item_id, at, **{column: default})
+
+
+def _current_date(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, role: str) -> items.Day | items.At | None:
+    found = _date_json(occurrences.dates_of(conn, user_id, item_id).get(role))
+    return found and _date_value(found)
+
+
+def _undo_date(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
+    value = part.value
+    set_by_part = [_date_value(value)]
+    if value["other"]:
+        set_by_part.append(items.At(datetime.fromisoformat(value["other"])))
+    _require(_current_date(conn, user_id, part.item_id, value["role"]) in set_by_part)
+    items.set_date_in(conn, user_id, part.item_id, at, value["role"], None)
+
+
+def _is_repeated(conn: Connection, user_id: uuid.UUID, repeat: Stored, role: str) -> bool:
+    """Whether the repeat made this date its own: it moves with it, or the repeat moved it away."""
+    occurrence = occurrences.occurrence_of(conn, user_id, repeat.item_id)
+    return role in repeat.value["before"] or bool(occurrence and occurrence.role == role)
+
+
+def _undo_repeat(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
+    """End the repeat. The dates it changed go back only if they are still the ones it left."""
+    value, item_id = part.value, part.item_id
+    rule = _row(conn, user_id, item_id, "follow_up", "repeat_every, repeat_unit, repeat_up_to, repeat_from")
+    _require(rule == (value["every"], value["unit"], value["up_to"], value["repeat_from"]))
+    untouched = all(
+        _current_date(conn, user_id, item_id, role) == (made and _date_value(made))
+        for role, made in value["made"].items()
+    )
+    follow_up.set_repeat_in(conn, user_id, item_id, at, None, None)
+    if untouched:
+        for role, before in value["before"].items():
+            items.set_date_in(conn, user_id, item_id, at, role, before and _date_value(before))
+
+
+def _undo_turn(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
+    turn = _row(conn, user_id, part.item_id, "follow_up", "turn_days, turn_anchor")
+    _require(turn == (part.value["days"], date.fromisoformat(part.value["anchor"])))
+    follow_up.set_turn_in(conn, user_id, part.item_id, at, None)
+
+
+def _undo_person(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
+    person_id, role = uuid.UUID(part.value["people"][0]), part.value["role"]
+    query = "SELECT 1 FROM item_person WHERE user_id = %s AND item_id = %s AND person_id = %s AND role = %s"
+    _require(bool(conn.execute(query, [user_id, part.item_id, person_id, role]).fetchone()))
+    items.remove_person_in(conn, user_id, part.item_id, at, person_id, role)

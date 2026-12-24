@@ -18,6 +18,7 @@ PERSON, CATEGORY = row_id(USER_A, "person"), row_id(USER_A, "category")
 COMPLETION = row_id(USER_A, "completion")
 ENTRY = row_id(USER_A, "ledger_entry")
 TRIP = row_id(USER_A, "trip")
+PART = row_id(USER_A, "capture_part")
 NAIVE = datetime(2026, 1, 1)
 
 
@@ -63,6 +64,7 @@ INSIDE = {
     "lists.edit_person_in": lambda c: lists.edit_person_in(c, USER_A, PERSON, note="x"),
     "items.create_in": lambda c: items.create_in(c, USER_A, AT, "x"),
     "capture.capture_in": lambda c: capture.capture_in(c, USER_A, AT, "x", "telegram", 1),
+    "capture.remove_part_in": lambda c: capture.remove_part_in(c, USER_A, PART, AT),
     "follow_up_store.recompute_in": lambda c: follow_up_store.recompute_in(c, USER_A, AT),
     "items.edit_in": lambda c: items.edit_in(c, USER_A, ITEM, AT, note="x"),
     "items.set_date_in": lambda c: items.set_date_in(c, USER_A, ITEM, AT, "due", None),
@@ -121,6 +123,7 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
     "call",
     [
         lambda c: capture.capture(c, USER_A, NAIVE, "x", "telegram", 1),
+        lambda c: capture.remove_part(c, USER_A, PART, NAIVE),
         lambda c: items.create(c, USER_A, NAIVE, "x"),
         lambda c: items.edit(c, USER_A, ITEM, NAIVE, note="x"),
         lambda c: states.drop(c, USER_A, ITEM, NAIVE),
@@ -166,7 +169,7 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: delivery.next_group(c, USER_A, NAIVE, CALENDAR),
         lambda c: delivery.retry(c, USER_A, ITEM, NAIVE),
     ],
-    ids=["capture", "create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "yesterday open", "snooze choices", "snooze", "undo snooze", "keep", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule", "next group", "retry a message"],
+    ids=["capture", "remove part", "create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "yesterday open", "snooze choices", "snooze", "undo snooze", "keep", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule", "next group", "retry a message"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):
