@@ -13,10 +13,14 @@ _YEARS = range(2000, 2101)
 _MOST_UNITS = 1000
 # A day number, not the start of a longer number, a decimal, a clock time, «15/03» or a percentage.
 _DAY_OF_MONTH = r"(?:3[01]|[12]\d|0?[1-9])"
-_DAY_NUMBER = _DAY_OF_MONTH + r"(?![.,:/-]?\d)(?! ?%)"
+_NOT_LONGER = r"(?![.,:/-]?\d)(?! ?%)"
+# Where a month or a range says the number is a day, «32» is one too: it is refused whole, not read in half.
+_NAMED_DAY_NUMBER = r"\d{1,2}" + _NOT_LONGER
 _MONTH_NUMBER = r"(?:1[0-2]|0?[1-9])"
 # «1°» is no day of the month unless the month follows.
-_DAY = _DAY_NUMBER + r"(?![°º])"
+_NO_ORDINAL = r"(?![°º])"
+# «el N» alone: only 1 to 31, so that «tomar el 45» is left as words.
+_DAY = _DAY_OF_MONTH + _NOT_LONGER + _NO_ORDINAL
 # shortcut: only plurals in -as and -os make «a las 3 hermanas» a count; «a las 3 mujeres» is still a time.
 # The verbs of «salimos» and «vamos» are no plural.
 _PLURAL = re.compile(r" (?!\w*[aei]mos(?!\w))\w{3,}[ao]s(?!\w)")
@@ -162,8 +166,8 @@ def _rules(spanish, today):
             in_units,
         ),
         (
-            rf"{words.any_of(date_words['range_from'])} (?P<first>{_DAY}) {words.any_of(date_words['range_to'])} "
-            rf"(?P<last>{_DAY})(?: de {month}{year})?",
+            rf"{words.any_of(date_words['range_from'])} (?P<first>{_NAMED_DAY_NUMBER}{_NO_ORDINAL}) "
+            rf"{words.any_of(date_words['range_to'])} (?P<last>{_NAMED_DAY_NUMBER}{_NO_ORDINAL})(?: de {month}{year})?",
             from_to,
         ),
     ]
@@ -181,7 +185,7 @@ def _rules(spanish, today):
         ),
         (lead + words.any_of(date_words["year_end"]), lambda match: _single(date(today.year, 12, 31))),
         (
-            rf"(?:{article} )?(?:{words.any_of(weekdays)} )?(?P<day>{_DAY_NUMBER})[°º]? de {month}{year}",
+            rf"(?:{article} )?(?:{words.any_of(weekdays)} )?(?P<day>{_NAMED_DAY_NUMBER})[°º]? de {month}{year}",
             lambda match: _single(_named_date(int(match["day"]), months[match["month"]], match["year"], today)),
         ),
         (
@@ -192,9 +196,9 @@ def _rules(spanish, today):
         # shortcut: «cuota 3/12» and «el 2-1» can't be told from a date by their digits, and «15/3» with no
         # article or year is left as words, so that «24/7» stays.
         (
-            rf"(?:{article} (?:{any_weekday} )?{_DAY_OF_MONTH}[/-]{_MONTH_NUMBER}(?:[/-]\d{{2,4}})?"
+            rf"(?:{article} (?:{any_weekday} )?{_DAY_OF_MONTH}(?:/\d{{1,2}}|-{_MONTH_NUMBER})(?:[/-]\d{{2,4}})?"
             rf"|\d{{1,2}}/(?:0[1-9]|1[0-2])(?:/\d{{2,4}})?"
-            rf"|{_DAY_OF_MONTH}[/-]{_MONTH_NUMBER}[/-]\d{{4}})(?![/-]?\d)",
+            rf"|{_DAY_OF_MONTH}[/-]{_MONTH_NUMBER}[/-](?:\d{{4}}|\d{{2}}))(?![/-]?\d)",
             lambda match: None,
         ),
         (f"{article} {weekday}", next_weekday),

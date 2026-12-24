@@ -246,6 +246,24 @@ def test_no_time_when_a_day_written_another_way_was_refused(message):
     assert found.title == message
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "reunión el 32 de enero a las 8 pm",
+        "reunión el lunes 32 de enero a las 8 pm",
+        "viaje del 5 al 32 de enero",
+        "reunión 15/3/27 a las 8 pm",
+        "reunión 15-3-27 a las 8 pm",
+        "reunión el 15/13 a las 8 pm",
+    ],
+)
+def test_no_date_is_read_from_part_of_an_impossible_one(message):
+    found = reading(message)
+
+    assert not [part for part in found.parts if part.kind == "date"]
+    assert found.title == message
+
+
 @pytest.mark.parametrize("message", ["tomar el 45 a las 8 pm", "ver el 2-45 a las 8 pm"])
 def test_a_number_that_is_no_day_leaves_the_time(message):
     assert [shown(part) for part in reading(message).parts if part.kind == "date"] == ["on 12-22T20:00"]
