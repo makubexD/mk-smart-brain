@@ -112,15 +112,14 @@ class ChatHandlers:
     def _item_tap(
         self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict, code: str, parts: list[str]
     ) -> Outgoing:
-        done = item_taps.tap(conn, user_id, self._clock.now(), code, parts)
+        message_id = message["message_id"]
+        done = item_taps.tap(conn, user_id, self._clock.now(), code, parts, str(message_id))
         chat_id = message["chat"]["id"]
         calls = []
-        if code in item_taps.MONEY_CODES:
-            # The question is in no `outbox` row, so nothing else edits it.
-            params = {"chat_id": chat_id, "message_id": message["message_id"]}
-            calls.append(Call("editMessageReplyMarkup", params | {"reply_markup": {"inline_keyboard": []}}))
-        if done.follow_up_message:
-            calls.append(_say(chat_id, *done.follow_up_message))
+        if done.keyboard is not None:
+            params = {"chat_id": chat_id, "message_id": message_id}
+            calls.append(Call("editMessageReplyMarkup", params | {"reply_markup": {"inline_keyboard": done.keyboard}}))
+        calls += [_say(chat_id, *each) for each in done.follow_ups]
         return Outgoing(tuple(calls), done.toast, done.redraw is not None)
 
     def _capture(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict, text: str) -> Call:

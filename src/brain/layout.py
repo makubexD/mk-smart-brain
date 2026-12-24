@@ -4,7 +4,7 @@
 """
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date, tzinfo
 
@@ -17,6 +17,10 @@ Button = dict[str, str]
 Keyboard = list[list[Button]]
 
 BUTTON_TITLE_CHARS = 20
+# The snoozes a button can name, in the order shown.
+_SNOOZES = {
+    "hour": callbacks.SNOOZE_HOUR, "later": callbacks.SNOOZE_LATER, "tomorrow": callbacks.SNOOZE_TOMORROW,
+}  # fmt: skip
 MAX_TEXT_UTF16_UNITS = 4096  # Telegram's limit of one message
 
 # Every key the bot says, with its placeholders.
@@ -73,18 +77,22 @@ def render(
     return text, [row for row in keyboard if row]
 
 
-def options(line: Line, facts: Facts) -> Keyboard:
-    """The «Más» keyboard of a line."""
+def options(line: Line, facts: Facts, offered: Collection[str] = tuple(_SNOOZES)) -> Keyboard:
+    """The «Más» keyboard of a line. `offered` are the snoozes that can be chosen now."""
     snoozes = [
-        _snooze("hour", line, facts, callbacks.SNOOZE_HOUR),
-        _snooze("later", line, facts, callbacks.SNOOZE_LATER),
-        _snooze("tomorrow", line, facts, callbacks.SNOOZE_TOMORROW),
+        _snooze(name, line, facts, code) for name, code in _SNOOZES.items() if name in offered
     ]
     others = [_button(say("drop"), callbacks.DROP, line.item_id)]
     if facts.repeats and not facts.bill:
         others.append(_button(say("skip"), callbacks.SKIP, line.item_id, facts.day))
     others.append(_button(say("back"), callbacks.BACK))
     return [snoozes, others]
+
+
+def snooze_all_options(offered: Collection[str]) -> Keyboard:
+    """What «Posponer todo» turns into."""
+    row = [_button(say(name), callbacks.SNOOZE_ALL, code) for name, code in _SNOOZES.items() if name in offered]
+    return [row]
 
 
 def fits(text: str) -> bool:

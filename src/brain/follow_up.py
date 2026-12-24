@@ -230,8 +230,27 @@ def snooze_in(
     with _changing(conn, user_id, at, item_id):
         until = _snoozed_until(conn, user_id, item_id, at, choice, day, urgent)
         _save_snooze(conn, user_id, item_id, until, count + 1, revision + 1)
-    limit = settings.registry.value(conn, user_id, "snooze_limit")
-    return Snoozed(previous, count, revision + 1, on_ignore != "never" and count + 1 >= limit)
+    return Snoozed(previous, count, revision + 1, _asks(conn, user_id, on_ignore, count + 1))
+
+
+def standing_snooze_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> Snoozed | None:
+    """The snooze that holds an open item back at `at`, for a repeated request. It holds nothing to undo to."""
+    require_aware(at)
+    require_user(conn, user_id)
+    query = (
+        "SELECT f.snooze_count, f.snooze_revision, f.on_ignore FROM follow_up AS f"
+        " JOIN item AS i ON i.user_id = f.user_id AND i.id = f.item_id"
+        " WHERE f.user_id = %s AND f.item_id = %s AND i.state = 'open' AND f.paused_until > %s"
+    )
+    row = conn.execute(query, [user_id, item_id, at]).fetchone()
+    if not row:
+        return None
+    count, revision, on_ignore = row
+    return Snoozed(None, max(count - 1, 0), revision, _asks(conn, user_id, on_ignore, count))
+
+
+def _asks(conn: psycopg.Connection, user_id: uuid.UUID, on_ignore: str | None, count: int) -> bool:
+    return on_ignore != "never" and count >= settings.registry.value(conn, user_id, "snooze_limit")
 
 
 def undo_snooze(

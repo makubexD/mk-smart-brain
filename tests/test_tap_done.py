@@ -106,7 +106,7 @@ def test_an_item_done_elsewhere_is_already_done_and_a_dropped_one_is_gone(conn, 
 def test_a_balance_is_asked_about_and_nothing_is_written(conn, admin, user, direction, buttons):
     item_id = money(conn, user, direction)
 
-    asked = done(conn, user, item_id).follow_up_message
+    asked = done(conn, user, item_id).follow_ups[0]
 
     assert asked[0] == "Queda un saldo de 50 soles. ¿Qué pasó?"
     assert labels(asked) == buttons
@@ -135,7 +135,7 @@ def test_paid_when_nothing_is_left_is_gone(conn, admin, user):
 def test_not_closing_writes_nothing(conn, admin, user):
     item_id = money(conn, user, "owe")
 
-    assert tap(conn, user, callbacks.KEEP_OPEN, item_id) == item_taps.Result()
+    assert tap(conn, user, callbacks.KEEP_OPEN, item_id) == item_taps.Result(keyboard=[])
     assert (state(admin, item_id), entries(admin, item_id)) == ("open", ["principal"])
 
 
