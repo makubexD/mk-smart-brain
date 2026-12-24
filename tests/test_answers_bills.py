@@ -1,5 +1,6 @@
 """✓ on a repeating bill: the question for the amount, and the answer that records it as this time's payment."""
 
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -9,14 +10,18 @@ from brain.bot_api import Unreachable
 from brain.db.session import as_user
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
-from test_messages import LATER, NOW, admin, conn, create, no_holidays, user  # noqa: F401  fixtures
+from test_line_facts import check_row
+from test_messages import LATER, MON, NOW, admin, conn, create, no_holidays, user  # noqa: F401  fixtures
+from test_tap_check import keyboard
 
 ASKED, ALREADY = "¿Cuánto fue? Luz", "Ya estaba hecho"
 PAID = "Anotado: 80 soles"
+# The day before the check of Monday: not the day the answer arrives.
+SUNDAY = MON - timedelta(days=1)
 
 
-def bill(conn, user):
-    item_id = create(conn, user, "Luz")
+def bill(conn, user, **fields):
+    item_id = create(conn, user, "Luz", **fields)
     follow_up.set_repeat(conn, user, item_id, NOW, 1, "month")
     ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
     return item_id
@@ -122,3 +127,107 @@ def test_a_bill_dropped_since_is_gone(chat, conn, admin, user):
 
     assert chat.said() == ["Eso ya no aplica"]
     assert entries(admin, item_id) == []
+
+
+def toasts(chat):
+    return [params.get("text") for method, params in chat.fake.calls if method == "answerCallbackQuery"]
+
+
+def checked(conn, admin, user):
+    """A bill of Sunday on the check of Monday, and the data of its «☐»."""
+    item_id = bill(conn, user, on=SUNDAY)
+    row = check_row(admin, user, MON)
+    [[button]] = keyboard(conn, user, row, item_id)
+    return item_id, row, button["callback_data"]
+
+
+def tick(chat, admin, user, data):
+    """Tap «☐», and give back the id of the question."""
+    chat.tap(data)
+    assert chat.said() == [ASKED]
+    return prompts_of(admin, user)[-1][0]
+
+
+def paid_on(admin, item_id):
+    query = "SELECT done_on FROM completion WHERE item_id = %s AND undone_at IS NULL ORDER BY done_on"
+    return [day for (day,) in admin.execute(query, [item_id])]
+
+
+def test_a_tick_closes_the_occurrence_of_yesterday(chat, conn, admin, user):
+    item_id, row, data = checked(conn, admin, user)
+    first = due(conn, user, item_id)
+    question = tick(chat, admin, user, data)
+    assert entries(admin, item_id) == []
+
+    chat.write("80", to=question)
+
+    assert chat.said() == [PAID]
+    assert paid_on(admin, item_id) == [SUNDAY]
+    assert due(conn, user, item_id).month == first.month + 1
+    [[button]] = keyboard(conn, user, row, item_id)
+    assert button["text"] == "Deshacer: Foco"
+
+
+def test_a_second_tick_is_already_done(chat, conn, admin, user):
+    item_id, _, data = checked(conn, admin, user)
+    one = tick(chat, admin, user, data)
+    other = tick(chat, admin, user, data)
+    chat.write("80", to=one)
+
+    chat.write("80", to=other)
+    assert chat.said() == [ALREADY]
+    chat.tap(data)
+
+    assert (chat.said(), toasts(chat)) == ([], [ALREADY])
+    assert len(entries(admin, item_id)) == 1
+
+
+def test_the_undo_of_a_tick_reverses_the_payment(chat, conn, admin, user):
+    item_id, row, data = checked(conn, admin, user)
+    first = due(conn, user, item_id)
+    chat.write("80", to=tick(chat, admin, user, data))
+    [[undo]] = keyboard(conn, user, row, item_id)
+
+    chat.tap(undo["callback_data"])
+
+    assert [kind for kind, _ in entries(admin, item_id)] == ["occurrence_payment", "reversal"]
+    assert due(conn, user, item_id) == first
+
+
+def test_todays_done_after_a_tick_closes_todays(chat, conn, admin, user):
+    item_id, _, data = checked(conn, admin, user)
+    first = due(conn, user, item_id)
+    chat.write("80", to=tick(chat, admin, user, data))
+
+    chat.write("80", to=ask(chat, admin, user, item_id))
+
+    assert chat.said() == [PAID]
+    assert paid_on(admin, item_id) == [SUNDAY, MON]
+    assert due(conn, user, item_id).month == first.month + 2
+
+
+def test_a_tick_of_a_day_that_moved_is_gone(chat, conn, admin, user):
+    item_id, _, data = checked(conn, admin, user)
+    question = tick(chat, admin, user, data)
+    chat.write("80", to=ask(chat, admin, user, item_id))
+
+    chat.write("80", to=question)
+    assert chat.said() == ["Eso ya no aplica"]
+    chat.tap(data)
+
+    assert (chat.said(), toasts(chat)) == ([], ["Eso ya no aplica"])
+    assert len(entries(admin, item_id)) == 1
+
+
+def test_a_failed_send_of_a_tick_records_one_payment(chat, conn, admin, user):
+    item_id, _, data = checked(conn, admin, user)
+    question = tick(chat, admin, user, data)
+
+    chat.fails = True
+    with pytest.raises(Unreachable):
+        chat.write("80", to=question)
+    chat.again()
+
+    assert chat.said() == [PAID]
+    assert [button["text"] for button in buttons(chat)] == ["Deshacer"]
+    assert len(entries(admin, item_id)) == 1

@@ -314,10 +314,28 @@ def _done(
     already = Result(layout.say("already"))
     if line_facts.done_count(conn, user_id, item_id) != count:
         return already
-    if bill:  # The amount of this time is asked in words.
-        asked = prompts.say("ask.amount", title=_title(conn, user_id, item_id))
-        return Result(asks=(prompts.Question("amount", asked, item_id=item_id, seen=count),))
+    if bill:
+        return _ask_amount(conn, user_id, item_id, count)
     return _record_done(conn, user_id, item_id, at, f"tg:done:{item_id}:{count}", count, rest)
+
+
+def _ask_amount(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, seen: int, outbox_id: uuid.UUID | None = None
+) -> Result:
+    """The amount of this time of a bill is asked in words. `seen` is a count, or with a check the day it closes."""
+    asked = prompts.say("ask.amount", title=_title(conn, user_id, item_id))
+    question = prompts.Question("amount", asked, item_id=item_id, seen=seen, outbox_id=outbox_id)
+    return Result(asks=(question,))
+
+
+def check_day(conn: psycopg.Connection, user_id: uuid.UUID, outbox_id: uuid.UUID) -> date | None:
+    """The day of the morning check an outbox row sends, if it sends one."""
+    query = (
+        "SELECT c.day FROM outbox AS o JOIN daily_check AS c ON c.user_id = o.user_id AND c.id = o.daily_check_id"
+        " WHERE o.user_id = %s AND o.id = %s"
+    )
+    row = conn.execute(query, [user_id, outbox_id]).fetchone()
+    return row[0] if row else None
 
 
 def _record_done(
@@ -362,22 +380,27 @@ def _tick(
 ) -> Result:
     """Done on the day before the check. `day` is what the tick button would close; the money question has none."""
     gone = Result(layout.say("gone"))
-    query = (
-        "SELECT c.day FROM outbox AS o JOIN daily_check AS c ON c.user_id = o.user_id AND c.id = o.daily_check_id"
-        " WHERE o.user_id = %s AND o.id = %s"
-    )
-    check = conn.execute(query, [user_id, outbox_id]).fetchone()
-    if not check or line_facts.is_bill(conn, user_id, item_id):
+    of_check = check_day(conn, user_id, outbox_id)
+    if not of_check:
         return gone
+    if line_facts.is_bill(conn, user_id, item_id):
+        # The buttons about money left are not of a bill.
+        if rest:
+            return gone
+        if line_facts.ticked_completion(conn, user_id, outbox_id, item_id):
+            return Result(layout.say("already"))
+        if _state(conn, user_id, item_id) != "open" or line_facts.closing_on(conn, user_id, item_id, of_check) != day:
+            return gone
+        return _ask_amount(conn, user_id, item_id, day, outbox_id)
     # The count only makes the key: today's done changes it and must not refuse the tick.
     key = line_facts.tick_key(outbox_id, item_id, count)
     if line_facts.has_tick(conn, user_id, key):
         return Result(layout.say("already"))
     if _state(conn, user_id, item_id) != "open":
         return gone
-    if day is not None and line_facts.closing_on(conn, user_id, item_id, check[0]) != day:
+    if day is not None and line_facts.closing_on(conn, user_id, item_id, of_check) != day:
         return gone
-    done_on = check[0] - timedelta(days=1)
+    done_on = of_check - timedelta(days=1)
     return _record_done(conn, user_id, item_id, at, key, count, rest, done_on, outbox_id)
 
 

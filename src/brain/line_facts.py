@@ -16,6 +16,8 @@ from brain.channel import Line, Message
 from brain.layout import Facts
 
 _TICK_PREFIX = "tg:tick:"
+# The completion of a payment is kept by `ledger` under this prefix, so that of a tick on a bill is.
+_PAID_PREFIX = "ledger:"
 # A tick that also records the rest of the money is kept by `ledger` under this prefix.
 _REST_PREFIX = "ledger:rest:"
 
@@ -55,7 +57,13 @@ def closing_on(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID,
 def has_tick(conn: psycopg.Connection, user_id: uuid.UUID, key: str) -> bool:
     """Whether this tick was recorded, also one since undone or with the rest of the money."""
     query = "SELECT 1 FROM completion WHERE user_id = %s AND request_key = ANY(%s)"
-    return conn.execute(query, [user_id, [key, _REST_PREFIX + key]]).fetchone() is not None
+    return conn.execute(query, [user_id, [key, _PAID_PREFIX + key, _REST_PREFIX + key]]).fetchone() is not None
+
+
+def completion_count(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> int:
+    """The count a tick button names: all the completions, ticks and undone ones included."""
+    query = "SELECT count(*) FROM completion WHERE user_id = %s AND item_id = %s"
+    return conn.execute(query, [user_id, item_id]).fetchone()[0]
 
 
 def ticked_completion(
@@ -141,7 +149,7 @@ def _undoable(conn: psycopg.Connection, user_id: uuid.UUID, row) -> uuid.UUID | 
 
 def _is_tick_of(key: str, outbox_id: uuid.UUID, item_id: uuid.UUID) -> bool:
     prefix = _tick_prefix(outbox_id, item_id)
-    return key.startswith((prefix, _REST_PREFIX + prefix))
+    return key.startswith((prefix, _PAID_PREFIX + prefix, _REST_PREFIX + prefix))
 
 
 def _tick_prefix(outbox_id: uuid.UUID, item_id: uuid.UUID) -> str:

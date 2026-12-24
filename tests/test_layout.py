@@ -251,10 +251,10 @@ def test_the_day_the_check_was_sent_with_wins(ticked, expected):
     assert keyboard == [[expected]]
 
 
-def test_a_bill_in_a_check_has_no_button():
-    _, keyboard = render(check_line(), kind="check", facts=replace(FACTS, bill=True, closing=1))
+def test_a_bill_in_a_check_has_its_tick():
+    _, keyboard = render(check_line(), kind="check", facts=replace(FACTS, bill=True, closing=739001))
 
-    assert keyboard == []
+    assert keyboard == [[button("☐ Escribir a mamá", callbacks.TICK, OUTBOX, ITEM, 7, 739001)]]
 
 
 def test_a_check_line_without_a_closing_day_raises():

@@ -190,8 +190,6 @@ def _check(
     keyboard = []
     for line in message.lines:
         of_item = facts[line.item_id]
-        if of_item.bill:
-            continue
         day = check_days.get(line.item_id, of_item.closing)
         if day is None:
             raise ValueError("a check line has no closing day")

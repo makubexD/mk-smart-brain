@@ -7,7 +7,7 @@ for «Posponer todo», whose lines each have their own, as `item_taps` snoozes t
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import psycopg
 
@@ -271,12 +271,31 @@ def _amount_apply(answer: _Answer) -> Outgoing | str:
     state = conn.execute(query, [user_id, item_id]).fetchone()[0]
     if state == "dropped" or not line_facts.is_bill(conn, user_id, item_id):
         return "gone"
-    # Paid since the question was asked.
-    if line_facts.done_count(conn, user_id, item_id) != answer.prompt.seen:
-        return "already"
-    ledger.record_in(conn, user_id, item_id, answer.at, "occurrence_payment", value, _paid_key(answer), currency)
+    payment = _payment_of(answer)
+    if isinstance(payment, str):
+        return payment
+    key, paid_on = payment
+    ledger.record_in(conn, user_id, item_id, answer.at, "occurrence_payment", value, key, currency, paid_on)
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
     return _amount_said(answer)
+
+
+def _payment_of(answer: _Answer) -> tuple[str, date | None] | str:
+    """The request key of the payment and its day, none for today; or the text that refuses it."""
+    conn, user_id, item_id, prompt = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt
+    if prompt.outbox_id is None:
+        # Paid since the question was asked.
+        if line_facts.done_count(conn, user_id, item_id) != prompt.seen:
+            return "already"
+        return _paid_key(answer), None
+    if line_facts.ticked_completion(conn, user_id, prompt.outbox_id, item_id):
+        return "already"
+    check_day = item_taps.check_day(conn, user_id, prompt.outbox_id)
+    # A payment made since would otherwise close the next date.
+    if not check_day or line_facts.closing_on(conn, user_id, item_id, check_day) != prompt.seen:
+        return "gone"
+    count = line_facts.completion_count(conn, user_id, item_id)
+    return line_facts.tick_key(prompt.outbox_id, item_id, count), check_day - timedelta(days=1)
 
 
 def _paid_key(answer: _Answer) -> str:
@@ -288,14 +307,22 @@ def _amount_said(answer: _Answer) -> Outgoing:
     value, currency = read_answers.amount(answer.text)
     currency = currency or ledger.balance_in(conn, user_id, item_id).currency
     number, name = replies.money_words(value, currency)
-    query = "SELECT id FROM completion WHERE user_id = %s AND item_id = %s AND request_key = %s"
-    completion = conn.execute(query, [user_id, item_id, f"ledger:{_paid_key(answer)}"]).fetchone()
     keyboard = []
-    if completion:
-        data = callbacks.pack(callbacks.UNDO_DONE, item_id, completion[0])
+    if completion_id := _paid_completion(answer):
+        data = callbacks.pack(callbacks.UNDO_DONE, item_id, completion_id)
         keyboard = [[{"text": layout.say("undo"), "callback_data": data}]]
     said = layout.say("recorded", amount=number, currency=name)
     return Outgoing((say(answer.chat_id, said, keyboard),), redraw=True)
+
+
+def _paid_completion(answer: _Answer) -> uuid.UUID | None:
+    """The completion the answer's payment made, for its undo."""
+    conn, user_id, item_id, outbox_id = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt.outbox_id
+    if outbox_id:
+        return line_facts.ticked_completion(conn, user_id, outbox_id, item_id)
+    query = "SELECT id FROM completion WHERE user_id = %s AND item_id = %s AND request_key = %s"
+    row = conn.execute(query, [user_id, item_id, f"ledger:{_paid_key(answer)}"]).fetchone()
+    return row[0] if row else None
 
 
 def _lines(answer: _Answer) -> tuple[Line, ...]:
