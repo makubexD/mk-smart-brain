@@ -169,14 +169,26 @@ def _state(conn: psycopg.Connection, user_id: uuid.UUID, row, now: datetime) -> 
     ).fetchone()
     if state == "dropped":
         return "dropped"
-    done = "SELECT 1 FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND recorded_at >= %s"
-    if state == "done":
+    if state == "done" or _was_done(conn, user_id, row, fired_at):
         return "done"
-    if conn.execute(done, [user_id, row.item_id, fired_at]).fetchone():
-        # A done of an earlier occurrence says nothing about this one.
-        since = follow_up_store.standing_since(conn, user_id, row.item_id)
-        if not since or row.scheduled_for < since:
-            return "done"
     if skipped_at and skipped_at >= fired_at:
         return "skipped"
     return "snoozed" if paused_until and paused_until > now else "live"
+
+
+def _was_done(conn: psycopg.Connection, user_id: uuid.UUID, row, fired_at: datetime) -> bool:
+    """Whether a completion recorded since the row fired is of what the row was about.
+
+    A done of an occurrence says nothing about a row scheduled from the day the next one began.
+    """
+    query = (
+        "SELECT occurrence_on, done_on FROM completion"
+        " WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND recorded_at >= %s"
+    )
+    completions = conn.execute(query, [user_id, row.item_id, fired_at]).fetchall()
+    repeat = follow_up_store.repeat_of(conn, user_id, row.item_id)
+    day = row.scheduled_for.astimezone(zone_of(conn, user_id)).date()
+    return any(
+        not repeat or not closed_on or repeat.next_date(closed_on, done_on) > day
+        for closed_on, done_on in completions
+    )

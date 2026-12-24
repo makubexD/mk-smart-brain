@@ -147,13 +147,17 @@ def complete_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item
     respond_in(conn, user_id, at, [item_id])
     conn.execute("UPDATE follow_up SET snooze_count = 0 WHERE user_id = %s AND item_id = %s", [user_id, item_id])
     # A repeating item stays open, so `respond_in` alone leaves its messages.
-    silence_messages(conn, user_id, at, [item_id], standing_since(conn, user_id, item_id))
+    since = _standing_since(conn, user_id, item_id)
+    outbox_store.void_pending(conn, user_id, [item_id], since)
+    # A bill's message lists the dates it owes, which a payment changes also when its line stays live.
+    money = conn.execute("SELECT 1 FROM money WHERE user_id = %s AND item_id = %s", [user_id, item_id]).fetchone()
+    outbox_store.mark_stale(conn, user_id, [item_id], at, None if money else since)
 
 
-def standing_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> datetime | None:
+def _standing_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> datetime | None:
     """When the first day of the occurrence that an open repeating item stands on began, on the user's calendar.
 
-    A done leaves alone the messages scheduled from then on: they are about that occurrence, not the one closed.
+    A done does not void the messages scheduled from then on: they are about that occurrence, not the one closed.
     None for any other item.
     """
     query = (
@@ -188,18 +192,11 @@ def release_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_
 
 
 def silence_messages(
-    conn: psycopg.Connection,
-    user_id: uuid.UUID,
-    at: datetime,
-    item_ids: Collection[uuid.UUID],
-    before: datetime | None = None,
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_ids: Collection[uuid.UUID]
 ) -> None:
-    """Void what is not sent yet and mark what was, for editing. The `follow_up` rows are locked first.
-
-    With `before`, only for the messages scheduled earlier.
-    """
-    outbox_store.void_pending(conn, user_id, item_ids, before)
-    outbox_store.mark_stale(conn, user_id, item_ids, at, before)
+    """Void what is not sent yet and mark what was, for editing. The `follow_up` rows are locked first."""
+    outbox_store.void_pending(conn, user_id, item_ids)
+    outbox_store.mark_stale(conn, user_id, item_ids, at)
 
 
 def _silence(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_ids: Collection[uuid.UUID]) -> None:

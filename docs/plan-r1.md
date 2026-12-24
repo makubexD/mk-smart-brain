@@ -65,7 +65,10 @@ Left by phase 6:
 - `failed` lists the oldest 100, and nothing removes a failed row of a done item (phase 9 or 10).
 - Known gaps, read in the code and not yet tested, in the same family as «ticking yesterday» on a repeating item:
   `skip_once` voids and edits also the messages of the occurrence that follows, and the morning check leaves out an item
-  whose reminder was delivered before an earlier occurrence was ticked.
+  whose reminder was delivered before an earlier occurrence was ticked. A pending question about the occurrence that
+  follows is voided as answered; send it as a reminder instead.
+- A morning check is never rebuilt, so locking an item does not take the title out of a link already on it: the phase 8
+  adapter shows no links on a check.
 
 Phase 10 starts by writing `docs/spec-api.md` for the owner to review: endpoints, keys, private items, and what the first
 integration needs.

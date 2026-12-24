@@ -380,3 +380,45 @@ def test_locking_an_item_marks_the_sent_row(conn, user, outbox, was_private):
     items.edit(conn, user, item_id, THEN, is_private=True)
 
     assert outbox.read(rows) == ("pending", None if was_private else THEN)
+
+
+def yesterday_ticked(conn, admin, user):
+    """A daily item reminded today, then yesterday's ticked: (item, today's message, the completion)."""
+    item_id = daily(conn, user)
+    reminded(admin, user, item_id, lima(SUNDAY, 21), "sent")
+    row = reminded(admin, user, item_id, lima(MON, 8), "sent")
+    done = states.done(conn, user, item_id, "sunday", lima(MON, 9), done_on=SUNDAY)
+    return item_id, stored(admin, row)[2], done.completion_id
+
+
+def test_skipping_today_after_ticking_yesterday_reads_skipped(conn, admin, user):
+    item_id, message_id, _ = yesterday_ticked(conn, admin, user)
+
+    follow_up.skip_once(conn, user, item_id, lima(MON, 10), MON)
+
+    assert line_state(conn, user, message_id, lima(MON, 10)) == "skipped"
+
+
+def test_undoing_yesterday_leaves_today_done(conn, admin, user):
+    item_id, message_id, yesterday = yesterday_ticked(conn, admin, user)
+    states.done(conn, user, item_id, "monday", lima(MON, 10))
+
+    states.undo_done(conn, user, item_id, yesterday, lima(MON, 11))
+
+    assert line_state(conn, user, message_id, lima(MON, 11)) == "done"
+
+
+def test_paying_the_oldest_date_of_a_bill_updates_what_it_owes(conn, admin, user):
+    last = MON - timedelta(days=7)
+    item_id = create(conn, user, on=last)
+    ledger.set_money(conn, user, item_id, lima(last, 8), "owe", "PEN")
+    follow_up.set_repeat(conn, user, item_id, lima(last, 8), 1, "week")
+    row = reminded(admin, user, item_id, lima(MON, 8), "sent")
+
+    states.done(conn, user, item_id, "oldest", lima(MON, 9))
+
+    _, stale_at, message_id = stored(admin, row)
+    assert stale_at == lima(MON, 9)
+    with as_user(conn, user):
+        (line,) = messages.of_sent(conn, user, message_id, lima(MON, 9)).lines
+    assert (line.state, line.owed) == ("live", (MON,))

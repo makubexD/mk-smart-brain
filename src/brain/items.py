@@ -125,7 +125,9 @@ def edit(conn, user_id, item_id, at, **fields):
         edit_in(conn, user_id, item_id, at, **fields)
 
 
-def edit_in(conn, user_id, item_id, at, **fields):
+def edit_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, **fields: object
+) -> None:
     """Change the content fields given."""
     if not fields or set(fields) - set(_CONTENT):
         raise ValueError(f"only these can be edited: {', '.join(_CONTENT)}")

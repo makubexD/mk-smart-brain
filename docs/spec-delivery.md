@@ -114,9 +114,10 @@ the mark. Any other failure keeps it and ends that user's edits of the pass; aft
 
 **Voiding.** Done, snooze and drop set the item's pending rows to `void` in their own transaction, and messages already
 sent with a live line for the item are edited: the line is marked, its buttons give way to undo. Skip, a wait and the
-other person's turn void the pending row the same way. After a done on a repeating item, a message
-scheduled from the first day (user's zone) of the occurrence the item now stands on is about that occurrence: it is
-neither voided nor edited, and its line is not `done`. Undoing a snooze does not bring a voided message back: the next
+other person's turn void the pending row the same way. After a done on a repeating item, a pending
+message scheduled from the first day (user's zone) of the occurrence the item now stands on is not voided. A sent one
+is not edited either, except a bill's, whose owed dates the payment changes. A line is `done` only if an occurrence
+closed since it fired was still the current one on its day. Undoing a snooze does not bring a voided message back: the next
 firing reminds. A tap that arrives while the
 worker is sending waits for it, so at most one stale message gets out, and it is edited the same way.
 
