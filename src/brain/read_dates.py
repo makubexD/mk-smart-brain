@@ -194,7 +194,8 @@ def _rules(spanish, today):
         ),
         # Days written in figures are not read. Before the weekday rule, which would take «el lunes 15/03».
         # shortcut: «cuota 3/12» and «el 2-1» can't be told from a date by their digits, and «15/3» with no
-        # article or year is left as words, so that «24/7» stays.
+        # article or year is left as words, so that «24/7» stays. The other way round, «el 1/20 de cloro» and
+        # «llamar 12-5-20» are refused too, and their time is not read.
         (
             rf"(?:{article} (?:{any_weekday} )?{_DAY_OF_MONTH}(?:/\d{{1,2}}|-{_MONTH_NUMBER})(?:[/-]\d{{2,4}})?"
             rf"|\d{{1,2}}/(?:0[1-9]|1[0-2])(?:/\d{{2,4}})?"

@@ -87,9 +87,11 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
     # «cada día 5» and «los días 15 de cada mes» name a day of the month; «cada día 5 vasos» is daily.
     # «cada día 1 pastilla» counts a thing; «cada día 1 pago la renta» names the day.
     one_thing = rf"1 {words.any_of(repeat['one_of'])}(?!\w)"
+    # «los días 1 y 15 de cada mes»: the second day belongs to it, so that «cada mes» is no repeat of its own.
+    more_days = rf"(?:(?:,| {words.any_of(repeat['and'])}) \d{{1,2}}(?![\w:]))*"
     day_of_month = (
         rf"{every_or_weekly} {one_day} (?!{one_thing})\d{{1,2}}(?![\w:])(?! ?(?:am|pm|\w+s)(?!\w))"
-        rf"(?: de {every_or_weekly} \w+)?"
+        rf"{more_days}(?: de {every_or_weekly} \w+)?"
     )
 
     def no_repeat(match: re.Match[str]) -> None:

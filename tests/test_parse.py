@@ -292,7 +292,10 @@ def test_one_before_an_unlisted_word_is_no_daily_repeat(message):
     ],
 )
 def test_days_of_the_month_give_no_date(message):
-    assert not [part for part in reading(message).parts if part.kind == "date"]
+    found = reading(message)
+
+    assert not [part for part in found.parts if part.kind in ("date", "repeat")]
+    assert found.title == message
 
 
 @pytest.mark.parametrize(
