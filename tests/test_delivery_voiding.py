@@ -422,3 +422,30 @@ def test_paying_the_oldest_date_of_a_bill_updates_what_it_owes(conn, admin, user
     with as_user(conn, user):
         (line,) = messages.of_sent(conn, user, message_id, lima(MON, 9)).lines
     assert (line.state, line.owed) == ("live", (MON,))
+
+
+def test_paying_again_a_date_before_one_already_paid_reads_done(conn, admin, user):
+    last = MON - timedelta(days=7)
+    item_id = create(conn, user, on=last)
+    ledger.set_money(conn, user, item_id, lima(last, 8), "owe", "PEN")
+    follow_up.set_repeat(conn, user, item_id, lima(last, 8), 1, "week")
+    oldest = states.done(conn, user, item_id, "oldest", lima(MON, 9))
+    states.done(conn, user, item_id, "newest", lima(MON, 10))
+    states.undo_done(conn, user, item_id, oldest.completion_id, lima(MON, 11))
+    row = reminded(admin, user, item_id, lima(TUESDAY, 8), "sent")
+
+    states.done(conn, user, item_id, "again", lima(TUESDAY, 9))
+
+    assert line_state(conn, user, stored(admin, row)[2], lima(TUESDAY, 9)) == "done"
+
+
+def test_ticking_again_a_day_before_one_already_ticked_reads_done(conn, admin, user):
+    item_id = daily(conn, user)
+    yesterday = states.done(conn, user, item_id, "sunday", lima(MON, 9), done_on=SUNDAY)
+    states.done(conn, user, item_id, "monday", lima(MON, 10))
+    states.undo_done(conn, user, item_id, yesterday.completion_id, lima(MON, 11))
+    row = reminded(admin, user, item_id, lima(MON, 14), "sent")
+
+    states.done(conn, user, item_id, "again", lima(MON, 15), done_on=SUNDAY)
+
+    assert line_state(conn, user, stored(admin, row)[2], lima(MON, 15)) == "done"

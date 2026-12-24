@@ -188,7 +188,9 @@ def _was_done(conn: psycopg.Connection, user_id: uuid.UUID, row, fired_at: datet
     completions = conn.execute(query, [user_id, row.item_id, fired_at]).fetchall()
     repeat = follow_up_store.repeat_of(conn, user_id, row.item_id)
     day = row.scheduled_for.astimezone(zone_of(conn, user_id)).date()
+    # The dates already closed are jumped over, as the move after a done does.
+    closed = follow_up_store.closed_of(conn, user_id, row.item_id)
     return any(
-        not repeat or not closed_on or repeat.next_date(closed_on, done_on) > day
+        not repeat or not closed_on or repeat.next_date(closed_on, done_on, closed) > day
         for closed_on, done_on in completions
     )
