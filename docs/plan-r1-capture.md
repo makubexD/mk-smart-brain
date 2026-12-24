@@ -344,3 +344,65 @@ drop `dateparser` from «Engineering choices», and record for phase 8: it words
 as found in this phase.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_capture_acceptance.py`
+
+## Step 19: Review fixes in the Spanish rules `[inline: worker unavailable]`
+
+The finish's full review ran on `2addfd6` (code reviewer and security auditor, Opus high). Steps 19 and 20 are its
+one fix round. After them the finish runs **no new review**: only one Opus medium re-review of the fix diff
+(`2addfd6..HEAD`), given these two steps as the findings, then the full suite, push and PR with `Review: full`.
+
+Files: `src/brain/read_*.py`, `src/brain/words.py`, `src/brain/rules/es.toml`, their tests.
+
+Write each example as a failing test first: the reviewer traced them by hand and ran none. Test clock: Tuesday
+2026-12-22 12:00 Lima. The rule for all: when the words around a match change its meaning, leave them in the title.
+
+1. High. «debo cobrarle 200 soles a Beto», «tengo que cobrar 200 soles de Beto», «debo retirar 500 soles del banco»:
+   «debo» or «tengo» before an infinitive gives no direction. A listed verb (`pagarle`) still counts; else offer
+   `direction`.
+2. High. `read_dates.py`: «el 15/03», «el 15-03», «el 05/03/2027», «el 1° de mayo», «al 20%» must not be read as a day
+   of the month. Reading d/m is optional.
+3. High. «el viernes de la próxima semana», «el 28 del próximo mes», «el viernes pasado», «el 15 de marzo 2028», «del
+   lunes al viernes»: not read (a «spoils» list for days, like the one of `_times`).
+4. High. With a repeat or a pace, «hasta …» is not a `due`: «tomar la pastilla todos los días hasta el 31 de enero»,
+   «cada 8 horas hasta el 31 de enero».
+5. Medium. «reunión de 3 a 5 pm», «taller de las 3 a las 5», «invitar a las 3 hermanas de Beto»: no time.
+6. Medium. «cada día 5», «todos los días 15», «los días 15 de cada mes», «cada lunes y jueves»: no repeat.
+7. Medium. `words.amount_pattern`: «1 200 soles», «10 500 soles», «1'200 soles» are whole amounts; «2 soles 50» is read
+   whole as cents or not at all.
+8. Medium. «ya pagué los 200 soles que debo a Ana», «Ana ya no me debe 50 soles»: no money record.
+9. Medium. «recordarle a Rosa que me debe 50 soles»: Rosa is also `counterparty`.
+10. Medium. «debo 100 soles a Ana María», Ana known and Ana María not: don't link Ana; offer the new person.
+11. Medium. «comprar pan, no es urgente» (also «no», «nada», «sin ser»): not urgent.
+12. Optional. «comprar tela rosa por 20 soles»: a name with no role words and no capital is not a counterparty.
+13. Security, Low. `read_about.py`: `"vacaciones x" + " " * 9986 + "x"` takes 0.8 s. Strip the trailing marks before
+    matching, or end `{days}` in another character.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_read_*.py tests/test_parse.py tests/test_words.py tests/test_capture_*.py`
+
+## Step 20: Review fixes in the operations `[inline: worker unavailable]`
+
+Files: `src/brain/capture.py`, `src/brain/capture_store.py`, `src/brain/migrations/0014_capture.sql`, their tests.
+
+1. High. `capture.py` `_deposit`: with a `held` item open, «guardé 500 soles de mamá, devolverlos el viernes» and
+   «guardar 200 soles para el regalo de mamá» keep only the deposit, and the line is lost. Take that path only when the
+   reading has nothing beyond money, amount, that counterparty and category; otherwise make the item with no money
+   record and offer the deposit.
+2. Medium. `_swap_time` on «cada 2 o 3 días desde el 5 a las 8»: setting the repeat again rebuilds `start` from `due`,
+   so the tap does nothing. Swap both ends.
+3. Medium. «esta semana me toca cocinar con Beto, la próxima a Ana»: removing Beto ends Ana's turns. Keep the turn's
+   person in the part (`Found.name`) and undo the turn only for that person.
+4. Security, Medium. A name over 200 characters («cuánto me debe QQQ…», «le pagué 5 a QQQ…») raises from `match_in`
+   and the message is lost. Treat it as no match.
+5. Security, Low. A `payment` or `deposit` tap records even if the record's direction changed since. Keep the direction
+   in the part and refuse.
+6. Optional. «Cambiar moneda» on an `advance` wipes `agreed_total`: pass the current one. An old `direction` tap
+   overwrites a record made by hand since: refuse if one exists.
+7. Security, Low. No limit on parts («para Ana » repeated makes 1,111): keep one per kind, person or name and role.
+8. Security, Low. `0014`: grant `UPDATE (status)` only (the migration is not merged yet).
+9. Security, Low. `_confirm_trip` with a bad day quotes it in the error: raise a fixed text `from None`.
+
+Not fixed, on purpose: an `amount` tap with no choice uses the record's present currency (step 14's decision);
+an amount already entered by hand can be recorded again by the old button; «12 de la noche» stays 00:00; the missing
+annotations in `words`, `parse`, `read_*` and `capture_store`. For phase 8: a blank message raises `ValueError`.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_capture_*.py`
