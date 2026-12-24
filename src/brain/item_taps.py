@@ -152,6 +152,10 @@ def tap(
                     return gone
                 if sent_at and (refused := closed_since(conn, user_id, item_id, sent_at)):
                     return Result(layout.say(refused), keyboard=[])
+                # The bot's own notice keeps its buttons after a newer reminder. A reminder's are edited away.
+                if sent_at and not sent_id_of(conn, user_id, message_id):
+                    if moved_on_since(conn, user_id, item_id, sent_at):
+                        return Result(layout.say("gone"), keyboard=[])
                 asked = prompts.say("ask.new_date", title=item_title(conn, user_id, item_id))
                 question = prompts.Question("reschedule", asked, item_id=item_id, seen=values[1])
                 return Result(asks=(question,), keyboard=[])
@@ -287,6 +291,12 @@ def closed_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUI
     if closed:
         return "already"
     return "gone" if skipped_since(conn, user_id, item_id, since) else None
+
+
+def moved_on_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime) -> bool:
+    """Whether a repeating item was reminded again after `since`: it may have moved on with nothing recorded."""
+    repeats = follow_up_store.repeat_of(conn, user_id, item_id)
+    return bool(repeats) and messages.superseded(conn, user_id, item_id, since)
 
 
 def skipped_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime) -> bool:

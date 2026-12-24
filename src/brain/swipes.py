@@ -14,9 +14,7 @@ from datetime import UTC, date, datetime
 import psycopg
 from psycopg.rows import namedtuple_row
 
-from brain import (
-    answers, callbacks, follow_up, follow_up_store, item_taps, items, layout, messages, prompts, read_answers,
-)  # fmt: skip
+from brain import answers, callbacks, follow_up, item_taps, items, layout, messages, prompts, read_answers
 from brain.channel import Line
 from brain.db.session import as_user
 from brain.outgoing import Call, Outgoing, say
@@ -190,9 +188,8 @@ def _refused(swipe: _Swipe, item_id: uuid.UUID, outbox_id: uuid.UUID) -> str | N
         return "already"
     if row.skipped_at and row.skipped_at >= row.fired_at:
         return "gone"
-    # A repeating item may have moved on with nothing recorded: the later reminder is the one to answer.
-    repeats = follow_up_store.repeat_of(conn, user_id, item_id)
-    return "gone" if repeats and messages.superseded(conn, user_id, item_id, row.delivered_at) else None
+    # The later reminder is the one to answer.
+    return "gone" if item_taps.moved_on_since(conn, user_id, item_id, row.delivered_at) else None
 
 
 def _state(swipe: _Swipe, item_id: uuid.UUID) -> str:

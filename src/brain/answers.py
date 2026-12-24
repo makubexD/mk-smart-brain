@@ -157,11 +157,19 @@ def read_day(
     return day, at.astimezone(calendar.zone).date()
 
 
+def _outdated(answer: _Answer) -> str | None:
+    """The text that refuses a date question the item has left behind."""
+    conn, user_id, item_id, since = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt.created_at
+    if refused := item_taps.closed_since(conn, user_id, item_id, since):
+        return refused
+    return "gone" if item_taps.moved_on_since(conn, user_id, item_id, since) else None
+
+
 def _snooze_apply(answer: _Answer) -> Outgoing | str:
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     states.lock_item(conn, user_id, item_id)
     # Before the text is read: asked again, the question would be newer than what was closed.
-    if refused := item_taps.closed_since(conn, user_id, item_id, answer.prompt.created_at):
+    if refused := _outdated(answer):
         return refused
     day, _ = _day(answer)
     if day is None:
@@ -213,7 +221,7 @@ def _reschedule_apply(answer: _Answer) -> Outgoing | str:
     if conn.execute(query, [user_id, item_id]).fetchone() != ("open", answer.prompt.seen):
         return "gone"
     # Before the text is read, as for a snooze.
-    if refused := item_taps.closed_since(conn, user_id, item_id, answer.prompt.created_at):
+    if refused := _outdated(answer):
         return refused
     day, today = _day(answer)
     if day is None:
@@ -379,14 +387,10 @@ def _snooze_all_said(answer: _Answer) -> Outgoing:
     """
     conn, user_id = answer.conn, answer.user_id
     day, today = _day(answer)
-    query = "SELECT paused_until FROM follow_up WHERE user_id = %s AND item_id = %s"
     held, missed = [], []
     for line in _lines(answer):
         standing = follow_up.standing_snooze_in(conn, user_id, line.item_id, answer.at)
-        # Not one held longer by an earlier snooze. From `said_at`, so that a repeat a day later finds the same.
-        if standing and conn.execute(query, [user_id, line.item_id]).fetchone()[0] == follow_up.date_snooze_until(
-            conn, user_id, line.item_id, answer.said_at, day
-        ):
+        if standing and _held_to(answer, line.item_id, day):
             held.append((line.item_id, standing))
         elif line.state == "live":
             missed.append(line.title)
@@ -401,6 +405,19 @@ def _snooze_all_said(answer: _Answer) -> Outgoing:
         if standing.ask
     ]
     return Outgoing(tuple(calls), redraw=True)
+
+
+def _held_to(answer: _Answer, item_id: uuid.UUID, day: date) -> bool:
+    """Whether a snooze to `day` is what holds the item, not an earlier and longer one."""
+    query = "SELECT paused_until FROM follow_up WHERE user_id = %s AND item_id = %s"
+    (until,) = answer.conn.execute(query, [answer.user_id, item_id]).fetchone()
+    try:
+        # From `said_at`, so that a repeat a day later finds the same.
+        wanted = follow_up.date_snooze_until(answer.conn, answer.user_id, item_id, answer.said_at, day)
+    except ValueError:
+        # No instant is allowed from that day, so this answer snoozed nothing here.
+        return False
+    return until == wanted
 
 
 # The kind of question each kind of part is asked with.

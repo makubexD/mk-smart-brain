@@ -102,7 +102,8 @@ replying to the user's message so the tap carries the text and nothing is stored
 its answer. A reply to anything else, the morning check included, is captured as usual.
 
 On a repeating item, a done word or a date replied to a reminder with a newer one below it says `bot.gone` and changes
-nothing: the item may have moved on with nothing recorded. Other words still go to the note.
+nothing: the item may have moved on with nothing recorded. Other words still go to the note. A date question left
+unanswered until a newer reminder, and «Otra fecha» on a keep-or-drop notice older than one, say the same.
 
 ## 5. Commands
 

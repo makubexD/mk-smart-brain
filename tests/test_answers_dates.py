@@ -329,3 +329,58 @@ def test_done_since_leaves_the_next_occurrence_where_it_is(chat, conn, admin, us
 
     assert chat.said() == [ALREADY]
     assert dated(admin, item_id) == moved
+
+
+def remind_again(queue, item_id):
+    queue.send(queue.row(item_id), delivered_at=LATER + timedelta(minutes=2))
+
+
+@pytest.mark.parametrize("asked", ["snooze", "reschedule"])
+def test_a_newer_reminder_since_the_question_leaves_a_repeating_item(chat, conn, admin, user, queue, asked):
+    item_id = repeating(conn, user)
+    question = (ask if asked == "snooze" else ask_date)(chat, admin, user, item_id)
+    before = dated(admin, item_id)
+    remind_again(queue, item_id)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [GONE]
+    assert (held_until(admin, item_id), dated(admin, item_id)) == (None, before)
+
+
+def test_a_newer_reminder_since_the_question_of_a_one_off_item_still_snoozes(chat, conn, admin, user, queue):
+    item_id = create(conn, user)
+    question = ask(chat, admin, user, item_id)
+    remind_again(queue, item_id)
+
+    chat.write("el miércoles", to=question)
+
+    assert held_until(admin, item_id) == WEDNESDAY
+
+
+def test_other_date_on_a_notice_older_than_a_reminder_asks_nothing(chat, conn, admin, user, queue):
+    item_id = repeating(conn, user)
+    remind_again(queue, item_id)
+
+    chat.tap(callbacks.pack(callbacks.ASK_NEW_DATE, item_id, 0))
+
+    assert chat.said() == []
+    assert prompts_of(admin, user) == []
+
+
+def test_a_line_with_no_allowed_instant_does_not_break_the_reply(chat, conn, admin, user, queue, monkeypatch):
+    items_, question = grouped(chat, conn, admin, user, queue)
+    follow_up.snooze(conn, user, items_[1], LATER, "hour", 0)
+    wanted = follow_up.date_snooze_until
+
+    def refuses_one(conn, user_id, item_id, *args):
+        if item_id == items_[1]:
+            raise ValueError("no instant")
+        return wanted(conn, user_id, item_id, *args)
+
+    monkeypatch.setattr(follow_up, "date_snooze_until", refuses_one)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [SNOOZED]
+    assert prompts_of(admin, user) == [(question, True)]
