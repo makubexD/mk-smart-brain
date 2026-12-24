@@ -10,7 +10,7 @@ import httpx
 import psycopg
 import pytest
 
-from brain import availability, bot, capture, sender, ticker
+from brain import availability, bot, callbacks, capture, sender, ticker
 from brain.bot_api import BotApi, Unreachable
 from brain.clock import FixedClock
 from brain.db.session import as_user
@@ -32,11 +32,17 @@ NOT_SAVED = "No pude guardar ese mensaje. Vuelve a escribirlo."
 
 @pytest.fixture(autouse=True)
 def nothing_private_is_logged(caplog):
+    psycopg_log = logging.getLogger("psycopg")
+    level = psycopg_log.level
     # As the command line leaves it.
-    logging.getLogger("psycopg").setLevel(logging.CRITICAL)
+    psycopg_log.setLevel(logging.CRITICAL)
     caplog.set_level(logging.DEBUG)
     yield
-    logged = caplog.text + "".join(record.getMessage() for record in caplog.get_records("call"))
+    psycopg_log.setLevel(level)
+    # Formatted, so that a traceback is read too.
+    format_record = logging.Formatter().format
+    logged = "\n".join(format_record(each) for when in ("setup", "call") for each in caplog.get_records(when))
+    logged += caplog.text
     assert SECRET not in logged
     assert TOKEN not in logged
 
@@ -136,7 +142,7 @@ class World:
         before = len(self.fake.calls)
         sender.run(self.settings, self.chat, self.clock, {}, once=True)
         sent = [params for method, params in self.fake.calls[before:] if method == "sendMessage"]
-        query = "SELECT provider_message_id FROM sent_message WHERE user_id = %s ORDER BY sent_at, id"
+        query = "SELECT provider_message_id FROM sent_message WHERE user_id = %s ORDER BY provider_message_id::bigint"
         ids = [int(each) for (each,) in self.rows(query, [self.user])]
         return list(zip(ids[len(ids) - len(sent) :], sent, strict=True))
 
@@ -270,17 +276,27 @@ def test_g6_a_stranger_a_group_or_a_disabled_user_gets_nothing(world, who):
 
 
 def test_g8_every_button_fits_in_64_bytes(world):
-    world.write(f"pagar {SECRET} antes de mañana")
-    world.write(f"Ana me debe 50 soles de {SECRET}")
+    world.write(f"comprar {SECRET} mañana")
+    calls = world.write(f"Ana me debe 50 soles de {SECRET} mañana")
+    [reply] = [params for method, params in calls if method == "sendMessage"]
+    world.tap(button(keyboard_of(reply), "Confirmar"), 1)
     world.write(f"regar {SECRET} cada día")
     [(due,)] = world.rows("SELECT max(next_fire_at) FROM follow_up WHERE user_id = %s", [world.user])
-    messages = world.run_at(due)
-    message_id, reminder = messages[0]
+    [(message_id, reminder)] = world.run_at(due)
     shown = keyboard_of(reminder)
     world.tap(button(shown, "Posponer todo"), message_id, shown)
-    more = next(each for row in shown for each in row if each["text"] == "Más" or each["text"].startswith("⏰"))
-    world.tap(more["callback_data"], message_id, shown)
-    world.run_at(datetime.combine(due.astimezone(LIMA).date() + timedelta(days=1), time(9), LIMA))
+    world.tap(button(shown, f"⏰ regar {SECRET}"), message_id, shown)
+    _, done = world.tap(button(shown, f"✓ comprar {SECRET}"), message_id, shown)
+    world.tap(button(edited(done), "Deshacer"), message_id)
+
+    next_day = due.astimezone(LIMA).date() + timedelta(days=1)
+    [(check_id, check)] = world.run_at(datetime.combine(next_day, time(9), LIMA))
+    shown = keyboard_of(check)
+    world.tap(button(shown, "☐ Ana"), check_id, shown)
+    _, ticked = world.tap(button(shown, f"☐ regar {SECRET}"), check_id, shown)
+    # The tick also redraws the reminder; the check only has its buttons changed.
+    [again] = [keyboard_of(params) for method, params in ticked if method == "editMessageReplyMarkup"]
+    world.tap(button(again, "Deshacer"), check_id, again)
 
     data = [
         each["callback_data"]
@@ -289,8 +305,13 @@ def test_g8_every_button_fits_in_64_bytes(world):
         for each in row
         if "callback_data" in each
     ]
-
-    assert len(data) > 15
+    # The codes that carry two ids are the long ones.
+    long_codes = {callbacks.UNDO_DONE, callbacks.TICK, callbacks.UNDO_TICK}
+    assert long_codes <= {callbacks.unpack(each)[0] for each in data}
+    money_from_a_tick = [
+        each for each in data if callbacks.unpack(each)[0] == callbacks.DONE_PAID and len(callbacks.unpack(each)[1]) == 3
+    ]
+    assert money_from_a_tick
     assert max(len(each.encode()) for each in data) <= 64
 
 
