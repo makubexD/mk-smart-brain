@@ -10,6 +10,8 @@ import httpx
 
 API_URL = "https://api.telegram.org"
 DEFAULT_TIMEOUT_SECONDS = 10.0
+DEFAULT_RETRY_AFTER_SECONDS = 30  # of a 429 that names no time
+BAD_TOKEN_CODES = (401, 404)  # a wrong or revoked token
 
 # Both log the URL of each request.
 for _name in ("httpx", "httpcore"):

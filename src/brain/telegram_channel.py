@@ -8,13 +8,10 @@ from datetime import UTC, date
 import psycopg
 
 from brain import layout, line_facts
-from brain.bot_api import BotApi, Refused, Unreachable
+from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable
 from brain.calendar_store import zone_of
 from brain.channel import Answer, Blocked, Message, Misconfigured, Rejected, Sent, Transient, Wait
 from brain.db.session import as_user
-
-DEFAULT_RETRY_AFTER_SECONDS = 30
-_MISCONFIGURED = (401, 404)  # a wrong or revoked token
 
 # The most that the buttons and lines of any item can need, to measure a message before its facts are read.
 _LONGEST_FACTS = layout.Facts(
@@ -89,6 +86,6 @@ def _answer(refused: Refused) -> Answer:
         return Wait(refused.retry_after or DEFAULT_RETRY_AFTER_SECONDS)
     if refused.code == 403:
         return Blocked()
-    if refused.code in _MISCONFIGURED:
+    if refused.code in BAD_TOKEN_CODES:
         return Misconfigured(str(refused.code))
     return Rejected(str(refused.code))

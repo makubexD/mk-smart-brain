@@ -67,9 +67,9 @@ def render(
     for line in message.lines:
         keyboard.append(_line_buttons(line, facts[line.item_id], alone))
         if line.state == "live":
-            keyboard.append([{"text": _say(f"write_{link.kind}"), "url": link.url} for link in line.links])
+            keyboard.append([{"text": say(f"write_{link.kind}"), "url": link.url} for link in line.links])
     if message.snooze_all:
-        keyboard.append([_button(_say("snooze_all"), callbacks.SHOW_SNOOZE_ALL)])
+        keyboard.append([_button(say("snooze_all"), callbacks.SHOW_SNOOZE_ALL)])
     return text, [row for row in keyboard if row]
 
 
@@ -80,10 +80,10 @@ def options(line: Line, facts: Facts) -> Keyboard:
         _snooze("later", line, facts, callbacks.SNOOZE_LATER),
         _snooze("tomorrow", line, facts, callbacks.SNOOZE_TOMORROW),
     ]
-    others = [_button(_say("drop"), callbacks.DROP, line.item_id)]
+    others = [_button(say("drop"), callbacks.DROP, line.item_id)]
     if facts.repeats and not facts.bill:
-        others.append(_button(_say("skip"), callbacks.SKIP, line.item_id, facts.day))
-    others.append(_button(_say("back"), callbacks.BACK))
+        others.append(_button(say("skip"), callbacks.SKIP, line.item_id, facts.day))
+    others.append(_button(say("back"), callbacks.BACK))
     return [snoozes, others]
 
 
@@ -93,11 +93,11 @@ def fits(text: str) -> bool:
 
 def day_text(day: date, this_year: int) -> str:
     """As «vie 15 ene», with the year when it is not `this_year`."""
-    words = f"{_say('weekdays').split()[day.weekday()]} {day.day} {_say('months').split()[day.month - 1]}"
+    words = f"{say('weekdays').split()[day.weekday()]} {day.day} {say('months').split()[day.month - 1]}"
     return words if day.year == this_year else f"{words} {day.year}"
 
 
-def _say(name: str, **values: object) -> str:
+def say(name: str, **values: object) -> str:
     return texts.render(f"bot.{name}", **values)
 
 
@@ -106,7 +106,7 @@ def _button(text: str, code: str, *parts: uuid.UUID | int | str) -> Button:
 
 
 def _snooze(name: str, line: Line, facts: Facts, choice: str) -> Button:
-    return _button(_say(name), callbacks.SNOOZE, line.item_id, choice, facts.revision)
+    return _button(say(name), callbacks.SNOOZE, line.item_id, choice, facts.revision)
 
 
 def _short(title: str) -> str:
@@ -114,21 +114,21 @@ def _short(title: str) -> str:
 
 
 def _line_text(line: Line, zone: tzinfo) -> str:
-    rows = [_say("turn", title=line.title) if line.kind == "turn" else line.title]
+    rows = [say("turn", title=line.title) if line.kind == "turn" else line.title]
     if line.late_since:
         time = line.late_since.astimezone(zone).strftime("%H:%M")
         many = line.count > 1
-        rows.append(_say("late_many", time=time, count=line.count) if many else _say("late", time=time))
+        rows.append(say("late_many", time=time, count=line.count) if many else say("late", time=time))
     if line.owed:
         # The newest owed date stands for the current year: the layout does not know today.
         this_year = max(line.owed).year
-        rows.append(_say("owed", dates=", ".join(day_text(day, this_year) for day in line.owed)))
+        rows.append(say("owed", dates=", ".join(day_text(day, this_year) for day in line.owed)))
     if line.state == "below":
-        rows.append(_say("below"))
+        rows.append(say("below"))
     elif line.state != "live":
-        rows.append(_say(f"state_{line.state}"))
+        rows.append(say(f"state_{line.state}"))
     elif line.kind == "ask":
-        rows.append(_say("ask"))
+        rows.append(say("ask"))
     return "\n".join(rows)
 
 
@@ -136,7 +136,7 @@ def _line_buttons(line: Line, facts: Facts, alone: bool) -> list[Button]:
     """`alone`: the only line of its message, so its buttons need no title."""
     item = line.item_id
     if line.state != "live":
-        undo = _say("undo") if alone else _say("undo_named", title=_short(line.title))
+        undo = say("undo") if alone else say("undo_named", title=_short(line.title))
         if line.state == "done" and facts.completion_id:
             return [_button(undo, callbacks.UNDO_DONE, item, facts.completion_id)]
         if line.state == "dropped":
@@ -146,22 +146,22 @@ def _line_buttons(line: Line, facts: Facts, alone: bool) -> list[Button]:
         return []
     if line.kind == "ask":
         return [
-            _button(_say("keep"), callbacks.KEEP, item, facts.revision),
-            _button(_say("drop"), callbacks.DROP, item),
+            _button(say("keep"), callbacks.KEEP, item, facts.revision),
+            _button(say("drop"), callbacks.DROP, item),
         ]
-    done_text = _say("done") if alone else _say("done_group", title=_short(line.title))
+    done_text = say("done") if alone else say("done_group", title=_short(line.title))
     done = [] if facts.bill else [_button(done_text, callbacks.DONE, item, facts.count)]
     if line.kind == "turn":
         anchor = facts.turn_anchor
-        swap = [_button(_say("swap"), callbacks.SWAP_TURN, item, anchor.toordinal())] if anchor else []
+        swap = [_button(say("swap"), callbacks.SWAP_TURN, item, anchor.toordinal())] if anchor else []
         return done + swap
     if not alone:
-        return [*done, _button(_say("more_group", title=_short(line.title)), callbacks.MORE, item)]
+        return [*done, _button(say("more_group", title=_short(line.title)), callbacks.MORE, item)]
     return [
         *done,
         _snooze("hour", line, facts, callbacks.SNOOZE_HOUR),
         _snooze("tomorrow", line, facts, callbacks.SNOOZE_TOMORROW),
-        _button(_say("more"), callbacks.MORE, item),
+        _button(say("more"), callbacks.MORE, item),
     ]
 
 
@@ -172,7 +172,7 @@ def _check(
     check_days: Mapping[uuid.UUID, int],
 ) -> tuple[str, Keyboard]:
     titles = "\n".join(line.title for line in message.lines)
-    text = f"{_say('check_top')}\n{titles}\n\n{_say('check_bottom')}"
+    text = f"{say('check_top')}\n{titles}\n\n{say('check_bottom')}"
     keyboard = []
     for line in message.lines:
         of_item = facts[line.item_id]
@@ -182,10 +182,10 @@ def _check(
         if day is None:
             raise ValueError("a check line has no closing day")
         if of_item.ticked:
-            label = _say("undo_named", title=line.title)
+            label = say("undo_named", title=line.title)
             keyboard.append([_button(label, callbacks.UNDO_TICK, line.outbox_id, line.item_id, day)])
         else:
-            label = _say("tick", title=line.title)
+            label = say("tick", title=line.title)
             count = tick_counts[line.item_id]
             keyboard.append([_button(label, callbacks.TICK, line.outbox_id, line.item_id, count, day)])
     return text, keyboard
