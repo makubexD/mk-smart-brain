@@ -9,7 +9,7 @@ from brain.schedule import Calendar, ItemRules
 
 # How many of the user's turns are tried before there is no instant.
 _TURNS = 60
-# The most firings `skipped` looks at.
+# The most firings `skipped` looks at, and the most occurrences searched for a clock time.
 _MAX_SKIPPED = 1000
 
 
@@ -152,7 +152,9 @@ class _Pacing:
             return self._fire(self._settle(clock, clock), "reminder")
         return self._fire(at, kind)
 
-    def _fire_repeat(self, clock, window, at, kind):
+    def _fire_repeat(
+        self, clock: datetime, window: datetime | None, at: datetime | None, kind: str | None
+    ) -> Fire | None:
         """The clock time of a `date` repeat is the day's message of each occurrence, else the paced one goes."""
         occurrence = self._occurrence_clock(clock, window)
         if not occurrence or (at and self._local_day(at) < self._local_day(occurrence)):
@@ -166,12 +168,13 @@ class _Pacing:
             return None
         self._enter_stage(self._local_day(settled))
         question = self._question(self._local_day(settled))
-        return self._fire(settled, "ask" if question == "ask" else "reminder")
+        return self._fire(settled, "ask" if question == "ask" else None)
 
-    def _occurrence_clock(self, clock, window):
+    def _occurrence_clock(self, clock: datetime, window: datetime | None) -> datetime | None:
         """The clock time to send next: of the latest arrived open occurrence, else of the next one.
 
-        It keeps its distance in days from the repeating role's date. None if there is none within `_TURNS`.
+        It keeps its distance in days from the repeating role's date. It is in the user's turns only, and not on a day
+        that had its message since the last response. None if there is none within `_MAX_SKIPPED`.
         """
         repeat, dates = self.facts.repeat, self.facts.dates
         local = clock.astimezone(self.calendar.zone)
@@ -182,12 +185,15 @@ class _Pacing:
             own = repeat.after(own)  # the item stands on the next one, moved earlier
         arrived = repeat.slot(self._local_day(self.now) - offset)
         slot = max(own, arrived) if arrived else own
-        for _ in range(_TURNS):
+        since = self.facts.last_response_at
+        told = {self._local_day(a.fired_at) for a in self.facts.attempts if not since or a.fired_at > since}
+        for _ in range(_MAX_SKIPPED):
             instant = clock if slot == own else datetime.combine(slot + offset, local.time(), self.calendar.zone)
             day = self._local_day(instant)
             self._enter_stage(day)
-            gone = slot in self.facts.closed or any(a.fired_at >= instant for a in self.facts.attempts)
-            if not (gone or (window and instant < window) or self._question(day) == "quiet"):
+            gone = slot in self.facts.closed or day in told or any(a.fired_at >= instant for a in self.facts.attempts)
+            off_turn = self.facts.turn_days and not self._is_mine(day)
+            if not (gone or off_turn or (window and instant < window) or self._question(day) == "quiet"):
                 return instant
             slot = repeat.after(slot)
         return None
@@ -216,7 +222,7 @@ class _Pacing:
         at = self._settle(self._candidate(begin))
         return at, "ask" if at and self._question(self._local_day(at)) == "ask" else None
 
-    def _question(self, day):
+    def _question(self, day: date) -> str | None:
         """What the question makes of a message on `day`: "ask", "quiet" for none between two, or None."""
         if self.stage == "ask":
             return "ask"

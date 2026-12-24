@@ -342,3 +342,30 @@ def test_a_clock_time_keeps_its_distance_from_the_due_day():
 
     assert march(9, 20) in fires
     assert [instant for instant in fires if instant.weekday() == 2 and instant.hour == 20] == []
+
+
+def test_a_repeats_clock_time_keeps_to_the_users_turns():
+    fires = over_18_days(clock_repeat(20, first=MON, turn_days=7, turn_anchor=MON, on_ignore="never"))
+
+    assert [(instant, kind) for instant, kind in fires if 9 <= instant.day <= 16] == [(march(16, 20), "turn")]
+
+
+@pytest.mark.parametrize("answered", [None, march(3, 20)], ids=["an outage", "a snooze"])
+def test_a_repeats_clock_time_adds_nothing_to_a_day_that_had_its_message(answered):
+    item = clock_repeat(20, attempts=(sent(march(4, 18)),), last_response_at=answered)
+
+    assert when(item, at(WED, 18, 1)) == march(5, 20)
+
+
+def test_a_clock_time_moved_later_on_the_day_is_still_sent():
+    item = clock_repeat(20, attempts=(sent(march(3, 10)),), last_response_at=march(3, 11))
+
+    assert when(item, march(3, 11)) == march(3, 20)
+
+
+def test_a_clock_time_comes_back_after_a_long_wait_for_the_question():
+    asked = Attempt(march(10, 7), march(10, 7), "ask", march(10, 7))
+
+    found = next_fire(clock_repeat(7, attempts=(asked,)), CALENDAR, Settings(ask_again_days=90), march(10, 8))
+
+    assert (found.at, found.kind) == (at(date(2026, 6, 8), 7), "ask")
