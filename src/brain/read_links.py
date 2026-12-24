@@ -49,8 +49,19 @@ def mask_names(text, people):
     return text
 
 
+def _runs_on(text, end, date_words, spellings):
+    """Whether a further capitalised word makes the name another one: «Ana María» is not Ana."""
+    match = re.compile(r" (\w+)").match(text, end)
+    if not match or not (len(match[1]) > 1 and match[1].istitle()):
+        return False
+    word = words.fold(match[1])
+    listed = [*date_words["weekdays"], *date_words["months"], *date_words["relative"], *date_words["articles"]]
+    return word not in {words.fold(each) for each in listed} and word not in spellings
+
+
 class _Roles:
-    def __init__(self, folded, spanish, has_money):
+    def __init__(self, text, folded, spanish, has_money):
+        self.text = text
         self.folded = folded
         self.has_money = has_money
         person = spanish["person"]
@@ -64,6 +75,25 @@ class _Roles:
             )
         }
         self.after = re.compile(rf"\s+{words.any_of(person['from_after'])}(?!\w)")
+        counterparty = words.any_of(person["counterparty_before"])
+        self.counterparty_before = re.compile(rf"(?<!\w){counterparty} {possessive}$")
+        self.counterparty_after = re.compile(rf"\s+{words.any_of(person['counterparty_after'])}(?!\w)")
+        self.debtor_after = re.compile(rf"\s+{words.any_of(person['debtor_after'])}(?!\w)")
+
+    def all_of(self, start, end):
+        """Every role of a name: who is reminded of their debt is also its counterparty."""
+        role = self.of(start, end)
+        if self.has_money and role != "counterparty" and self.debtor_after.match(self.folded, end):
+            return [role, "counterparty"]
+        return [role]
+
+    def _is_counterparty(self, start, end):
+        """Whether it is money's counterparty: «tela rosa» names no one, «a rosa» and «Rosa» do."""
+        return (
+            self.text[start].isupper()
+            or bool(self.counterparty_before.search(self.folded, max(0, start - _REACH), start))
+            or bool(self.counterparty_after.match(self.folded, end))
+        )
 
     def of(self, start, end):
         """The role the words around a name give; none: the counterparty of money, else no role."""
@@ -72,7 +102,7 @@ class _Roles:
         for role, pattern in self.before.items():
             if pattern.search(self.folded, max(0, start - _REACH), start):
                 return role
-        return "counterparty" if self.has_money else None
+        return "counterparty" if self.has_money and self._is_counterparty(start, end) else None
 
 
 def _unknown(text, folded, person, taken):
@@ -112,16 +142,21 @@ def read(text, people, projects, categories, has_money):
     if match := re.match(lead, folded):
         found.append(Found("lock", True, *match.span()))
 
-    roles = _Roles(folded, spanish, has_money)
+    roles = _Roles(text, folded, spanish, has_money)
     spellings = _spellings(people)
     taken = []
     for match in _named(folded, spellings):
+        if _runs_on(text, match.end(), spanish["date"], spellings):
+            continue
         taken.append(match.span())
-        if role := roles.of(*match.span()):
-            value = {"people": tuple(spellings[" ".join(match[0].split())]), "role": role}
-            found.append(Found("person", value, match.start(), match.start()))
+        people_ids = tuple(spellings[" ".join(match[0].split())])
+        for role in roles.all_of(*match.span()):
+            if role:
+                value = {"people": people_ids, "role": role}
+                found.append(Found("person", value, match.start(), match.start()))
     for name, start, end in _unknown(text, folded, spanish["person"], taken):
-        found.append(Found("new_person", {"name": name, "role": roles.of(start, end)}, start, start))
+        for role in roles.all_of(start, end):
+            found.append(Found("new_person", {"name": name, "role": role}, start, start))
 
     named = [
         (match.start(), project_id)

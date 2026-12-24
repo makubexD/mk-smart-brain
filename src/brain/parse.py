@@ -105,7 +105,8 @@ def read(message, now, zone, known, asleep):
     follow = read_follow(text, today, known.work_words)
     text = _blank(text, [span for found in follow for span in _spans((found.start, found.end), *found.also)])
     weekday = next((found.on for found in follow if found.on), None)
-    days = dates(mask_names(text, known.people), now, zone, asleep, weekday)
+    repeats = any(found.kind in ("repeat", "pace") for found in follow)
+    days = dates(mask_names(text, known.people), now, zone, asleep, weekday, repeats)
 
     parts = [_date_part(role, day) for role, day in days.items()]
     if weekday and "on" not in days:

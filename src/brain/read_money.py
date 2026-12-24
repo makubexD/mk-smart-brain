@@ -10,6 +10,8 @@ from brain import words
 _TOO_MUCH = Decimal(10) ** 14
 # The most characters read around an amount; looking no further keeps a long message quick.
 _REACH = 60
+# A Spanish infinitive, with the pronouns that may hang from it: «cobrar», «cobrarle», «dárselo».
+_INFINITIVE = r"\w*(?:ar|er|ir)(?:me|te|se|le|les|lo|los|la|las|nos){0,2}"
 
 
 @dataclass(frozen=True)
@@ -63,11 +65,16 @@ class _Message:
             phrases["held"] = phrases["held"] + self.money["held_of"]
         other_word = "".join(rf"(?<!{words.fold(word)} )" for word in self.money["not_advance"])
 
+        helping = words.any_of(self.money["helping"])
+        helped = rf"(?<!\w){helping}(?= (?:que )?{_INFINITIVE}(?!\w))"
+        no_way = {match.start() for match in re.finditer(helped, self.folded)}
+
         verbs = []
         for way, group in phrases.items():
             guard = other_word if way == "advance" else ""
             for match in re.finditer(rf"(?<!\w){guard}{words.any_of(group)}(?!\w)", self.folded):
-                verbs.append((match.start(), way))
+                if match.start() not in no_way:
+                    verbs.append((match.start(), way))
         verbs.sort()
         before = [way for position, way in verbs if position < start]
         if before:
@@ -80,7 +87,7 @@ def read(text, default_currency, names):
     spanish = words.load()
     money = spanish["money"]
     message = _Message(text, names, money)
-    if re.search(rf"(?<!\w){words.any_of(money['no_money'])}(?!\w)", message.folded):
+    if re.search(rf"(?<!\w){words.any_of(money['no_money'] + money['settled'])}(?!\w)", message.folded):
         return None
 
     for match in re.finditer(words.amount_pattern(spanish), message.folded):

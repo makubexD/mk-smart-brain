@@ -68,7 +68,8 @@ def _whole(template, folded, spanish):
         "{city}": rf"(?P<city>{words.any_of(spanish['about']['cities'])})",
         "{from}": rf"(?P<from>{_HOUR})",
         "{to}": rf"(?P<to>{_HOUR})",
-        "{days}": r"(?P<days>.+?)",
+        # Ending in another character than the marks after it, so a long run of spaces is read once.
+        "{days}": r"(?P<days>.*?[^\s?!.])",
     }
     pieces = re.split(r"(\{\w+\})", words.fold(template))
     body = "".join(slots.get(piece) or re.escape(piece) for piece in pieces)

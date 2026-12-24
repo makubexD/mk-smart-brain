@@ -25,6 +25,14 @@ month_end = ["fin de mes"]
 year_end = ["fin de año"]
 # Spec section 3: the words that give a date its role; any other date is `on`.
 due = ["antes", "antes de", "a más tardar", "hasta", "vence"]
+# With a repeat or a pace these end the series, so the date is no due date.
+until = ["hasta"]
+# After a day these change which day it is, so none is read. «pasado mañana» is still read.
+unread = [
+    "de la próxima semana", "de la siguiente semana", "de la otra semana", "de la semana que viene",
+    "de la semana pasada", "del próximo mes", "del siguiente mes", "del otro mes", "del mes que viene",
+    "del mes pasado", "pasado", "pasada",
+]
 start = ["desde", "a partir", "a partir de"]
 # Removed from the title with an `on` date.
 on = ["para"]
@@ -68,6 +76,9 @@ past = { "media" = 30, "cuarto" = 15 }
 # After «a las 8», these leave the time not wholly understood, so none of it is read.
 unread = ["menos", "y", "o"]
 vague = ["pico", "tantos", "cuarto", "media"]
+# «de 3 a 5» is a span of time, and no time of the item.
+span_from = ["de"]
+span_to = ["a"]
 
 [clock.periods]
 morning = ["am", "a.m.", "de la mañana", "por la mañana", "en la mañana"]
@@ -88,6 +99,10 @@ hours = ["hora", "horas"]
 escalate = ["insísteme"]
 never = ["hasta que lo haga"]
 urgent = ["lo antes posible", "cuanto antes", "urgente"]
+# Before an urgent word, these say it is not.
+not_urgent = ["no es", "no", "nada", "sin ser"]
+# Between the weekdays of «cada lunes y jueves», which is no repeat.
+and = ["y", "e"]
 
 [repeat.units]
 "día" = "day"
@@ -185,6 +200,13 @@ advance = ["adelanté"]
 not_advance = ["más", "en"]
 # After these a bare number is an amount; after `held` too, when «de» and a person follow.
 bare = ["debo", "pagarle", "me debe", "me deben"]
+# Before an infinitive these give no direction: «debo cobrarle», «tengo que retirar».
+helping = ["debo", "tengo"]
+# Nothing is owed any more.
+settled = [
+    "ya no me debe", "ya no me deben", "ya no le debo", "ya no debo", "ya pagué", "ya le pagué", "ya me pagó",
+    "ya me pagaron", "ya devolví", "ya le devolví", "ya me devolvió",
+]
 # Something else is owed, not money.
 no_money = ["me debe devolver", "me deben devolver"]
 # What may follow a bare amount, besides the end, punctuation or a person: the start of a date.
@@ -206,6 +228,11 @@ from_before = ["preguntar a", "preguntarle a"]
 from_after = ["me debe devolver", "me deben devolver", "me diga"]
 for_before = ["escribir a", "escribirle a", "recordarle a", "para"]
 with_before = ["con"]
+# A name in lower case is the counterparty of money only with one of these before or after it.
+counterparty_before = ["a", "de"]
+counterparty_after = ["me debe", "me deben", "que me debe", "que me deben", "me pagó", "me devolvió"]
+# Whoever is named before these is the counterparty, whatever else their role is.
+debtor_after = ["que me debe", "que me deben"]
 # May come between those words and the name: «a mi mamá».
 possessive = ["mi"]
 # An unknown capitalised name after or before these is offered as a new person.

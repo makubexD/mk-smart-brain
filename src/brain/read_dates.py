@@ -11,8 +11,13 @@ from brain import words
 # A year or a count beyond these is not read: the words stay in the title.
 _YEARS = range(2000, 2101)
 _MOST_UNITS = 1000
-# A day number, not the start of a longer number, a decimal or a clock time.
-_DAY = r"\d{1,2}(?![.,:]?\d)"
+# A day number, not the start of a longer number, a decimal, a clock time, «15/03» or a percentage.
+_DAY_NUMBER = r"\d{1,2}(?![.,:/-]?\d)(?! ?%)"
+# «1°» is no day of the month unless the month follows.
+_DAY = _DAY_NUMBER + r"(?![°º])"
+# shortcut: only plurals in -as and -os make «a las 3 hermanas» a count; «a las 3 mujeres» is still a time.
+# The verbs of «salimos» and «vamos» are no plural.
+_PLURAL = re.compile(r" (?!\w*[aei]mos(?!\w))\w{3,}[ao]s(?!\w)")
 # Months to look through for one that has the day, and years for 29 February.
 _MONTHS_AHEAD = 48
 _YEARS_AHEAD = 8
@@ -131,8 +136,15 @@ def _rules(spanish, today):
         ahead = (weekdays.index(match["weekday"]) - today.weekday() - 1) % 7 + 1
         return _single(today + timedelta(days=ahead))
 
+    any_weekday = words.any_of(weekdays)
     rules = [
         (rf"{words.any_of(date_words['morning'])} {words.any_of(relative)}", lambda match: None),
+        # «del lunes al viernes» is neither of the two.
+        (
+            f"{words.any_of(date_words['range_from'])} {any_weekday} "
+            f"{words.any_of(date_words['range_to'])} {any_weekday}",
+            lambda match: None,
+        ),
         (
             f"(?P<relative>{words.any_of(relative)})",
             lambda match: _single(today + timedelta(days=relative[match["relative"]])),
@@ -162,7 +174,7 @@ def _rules(spanish, today):
         ),
         (lead + words.any_of(date_words["year_end"]), lambda match: _single(date(today.year, 12, 31))),
         (
-            rf"(?:{article} )?(?:{words.any_of(weekdays)} )?(?P<day>{_DAY}) de {month}{year}",
+            rf"(?:{article} )?(?:{words.any_of(weekdays)} )?(?P<day>{_DAY_NUMBER})[°º]? de {month}{year}",
             lambda match: _single(_named_date(int(match["day"]), months[match["month"]], match["year"], today)),
         ),
         (
@@ -181,15 +193,23 @@ def _rules(spanish, today):
 def days(text, today):
     """The days and ranges in the text, in its order. Quotes and amounts are masked before this."""
     folded = words.fold(text)
+    spanish = words.load()
+    date_words = spanish["date"]
+    # What may follow a day and make it another one: «pasado», a year with no «de», or «al 15/03».
+    spoils = re.compile(
+        rf" {words.any_of(date_words['unread'])}(?!\w)(?! {words.any_of(date_words['relative'])})"
+        r"|,? (?:19|20)\d\d(?![\w.,:/])"
+        rf"| {words.any_of(date_words['range_to'])} \d{{1,2}}[/-]\d"
+    )
     taken, found = [], []
-    for pattern, reading in _rules(words.load(), today):
+    for pattern, reading in _rules(spanish, today):
         for match in re.finditer(rf"(?<!\w){pattern}(?!\w)", folded):
             start, end = match.span()
             if any(start < other_end and other_start < end for other_start, other_end in taken):
                 continue
             # Words that are no date are taken too, so a shorter rule does not read a piece of them.
             taken.append((start, end))
-            if value := reading(match):
+            if not spoils.match(folded, end) and (value := reading(match)):
                 found.append(Day(*value, start, end))
     return sorted(found, key=lambda day: day.start)
 
@@ -230,8 +250,16 @@ def _times(folded, spanish, role_before):
         rf"| ?{words.any_of(currencies)}(?!\w)"
     )
 
+    hour = rf"(?:las? )?\d{{1,2}}(?::\d\d)?(?: ?{words.any_of(periods)})?"
+    span_from, span_to = words.any_of(clock["span_from"]), words.any_of(clock["span_to"])
+    spans = [
+        match.span() for match in re.finditer(rf"(?<!\w){span_from} {hour} {span_to} {hour}(?!\w)", folded)
+    ]
+
     found = []
     for match in re.finditer(said, folded):
+        if any(start <= match.start() < end for start, end in spans):
+            continue
         at, period = match["at"], match["period"]
         if not (at and at.startswith("a ")):
             # Without «a las», «en la mañana» is too loose, and «las 3» needs a role word: «antes de las 3».
@@ -241,6 +269,9 @@ def _times(folded, spanish, role_before):
             elif not (at and role_before(match.start())[0]):
                 continue
         if spoils.match(folded, match.end()):
+            continue
+        bare = at and at.startswith("a ") and not (period or match["minute"] or match["past"])
+        if bare and _PLURAL.match(folded, match.end()):
             continue
         minute = past[match["past"]] if match["past"] else int(match["minute"] or 0)
         hours = _hours(int(match["hour"]), periods.get(period))
@@ -269,11 +300,11 @@ def _instants(time, day, now, zone, asleep):
     return at, next((instant for instant in ahead if instant.hour != at.hour), None)
 
 
-def dates(text, now, zone, asleep, default_day=None):
+def dates(text, now, zone, asleep, default_day=None, repeats=False):
     """{role: Day} of the dates read: `due`, `start`, `on`. A span includes the role words.
 
     `now` is an instant, `zone` the user's, and `asleep(instant)` says whether they sleep then. A time with
-    no day written is on `default_day`, when given.
+    no day written is on `default_day`, when given. With `repeats`, «hasta …» is no date of the item.
     """
     spanish = words.load()
     date_words = spanish["date"]
@@ -297,6 +328,11 @@ def dates(text, now, zone, asleep, default_day=None):
     def reach(start):
         return max(0, start - _ROLE_REACH)
 
+    until = re.compile(rf"(?<!\w){words.any_of(date_words['until'])}\s+$")
+
+    def ends_the_series(start):
+        return repeats and bool(until.search(folded, reach(start), start))
+
     def role_before(start):
         """(role, where its words start) of the words just before; no role words: (None, start)."""
         for role, pattern in before.items():
@@ -311,6 +347,8 @@ def dates(text, now, zone, asleep, default_day=None):
 
     found, on_days, offsets = {}, [], []
     for day in days(text, today):
+        if ends_the_series(day.start):
+            continue
         if match := anchored_offset.search(folded, reach(day.start), day.start):
             offsets.append((match, match.end("words"), day))
             continue
@@ -340,6 +378,8 @@ def dates(text, now, zone, asleep, default_day=None):
             found.setdefault("start", Day(start, start, match.start(), end))
 
     for time in times:
+        if ends_the_series(time.start):
+            continue
         role, start = role_before(time.start)
         if role in (None, "on"):
             # The day written nearest to the time, else the time is `on`.

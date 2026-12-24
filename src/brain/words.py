@@ -13,8 +13,12 @@ ES = Path(__file__).parent / "rules" / "es.toml"
 # «», "" and “” quotes, then web addresses. An unclosed quote matches nothing.
 _HIDDEN = re.compile(r'«[^«»]*»|"[^"]*"|“[^“”]*”|(?i:\b(?:https?://|www\.))\S+')
 
+# «1 200» and «1'200». Not after an article: in «el 15 200 soles» the 15 is a day.
+_SPACED = r"(?<!\bel )(?<!\bdel )(?<!\bal )(?<!\blas )\d{1,3}(?:[ '’]\d{3})+(?!\d)(?:[.,]\d{1,2})?"
 # 1,400 and 1.400,50: three digits after a mark are thousands, one or two are decimals.
-_NUMBER = r"(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
+_NUMBER = rf"(?:{_SPACED}|\d{{1,3}}(?:[.,]\d{{3}})+(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d{{1,2}})?)"
+# «2 soles 50» and «2 soles con 50»: cents said apart. They are not read, rather than read as 2.
+_CENTS_APART = r"(?! (?:con )?\d{2}(?![\w.,:/%-]| (?:de|dias|semanas|meses|am|pm)(?!\w)))"
 
 
 @dataclass(frozen=True)
@@ -77,13 +81,13 @@ def amount_pattern(spanish):
     return (
         rf"(?<![\w.,:/$])(?:(?P<symbol>{any_of(symbols)}) ?)?"
         rf"(?:(?:(?P<thousands>{_NUMBER}) )?mil(?: (?P<rest>\d{{1,3}})(?!\d))?|(?P<number>{_NUMBER}))"
-        rf"(?: ?(?P<currency>{any_of(currencies)}))?(?!\w)(?![.,:/]\d)"
+        rf"(?: ?(?P<currency>{any_of(currencies)}){_CENTS_APART})?(?!\w)(?![.,:/]\d)"
     )
 
 
 def _number(said):
     whole, decimals = re.fullmatch(r"(.*?)(?:[.,](\d{1,2}))?", said).groups()
-    whole = re.sub(r"[.,]", "", whole)
+    whole = re.sub(r"[.,'’ ]", "", whole)
     return Decimal(f"{whole}.{decimals}" if decimals else whole)
 
 

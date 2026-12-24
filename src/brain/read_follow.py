@@ -75,9 +75,23 @@ def read(text, today, work_words=()):
         value = {"every": size, "unit": units[match["unit"]], "repeat_from": "done" if done else "date", "up_to": up_to}
         return "repeat", value, None
 
+    every_or_weekly = words.any_of(repeat["every"] + repeat["all"] + repeat["weekly"])
+    one_day = words.any_of([word for word, unit in repeat["units"].items() if unit == "day"])
+    any_weekday = f"{words.any_of(weekdays)}s?"
+    weekly = words.any_of(repeat["weekly"])
+    joined = rf"(?:,| {words.any_of(repeat['and'])}) (?:{weekly} )?{any_weekday}"
+    # «cada día 5» and «los días 15 de cada mes» name a day of the month; «cada día 5 vasos» is daily.
+    day_of_month = (
+        rf"{every_or_weekly} {one_day} \d{{1,2}}(?![\w:])(?! ?(?:am|pm|\w+s)(?!\w))"
+        rf"(?: de {every_or_weekly} \w+)?"
+    )
+
     # (pattern, reading) in order of precedence; a reading gives (kind, value, first day), or None.
     rules = [
         (rf"(?:{daily} )?{every} (?:(?P<count>{count}) )?{words.any_of(repeat['hours'])}", pace),
+        (day_of_month, lambda match: None),
+        # Two weekdays are more than one repeat holds.
+        (rf"{every_or_weekly} {any_weekday}(?:{joined})+", lambda match: None),
         (rf"(?:{every}|{every_one}|{words.any_of(repeat['weekly'])}) {weekday}", every_weekday),
         (
             rf"(?P<at_least>{words.any_of(repeat['at_least'])} )?(?:{every}|{every_one}) "
@@ -88,6 +102,7 @@ def read(text, today, work_words=()):
         (daily, lambda match: ("repeat", {"every": 1, "unit": "day", "repeat_from": "date", "up_to": None}, None)),
         (words.any_of(repeat["escalate"]), lambda match: ("on_ignore", "escalate", None)),
         (words.any_of(repeat["never"]), lambda match: ("on_ignore", "never", None)),
+        (f"{words.any_of(repeat['not_urgent'])} {words.any_of(repeat['urgent'])}", lambda match: None),
         (words.any_of(repeat["urgent"]), lambda match: ("urgent", True, None)),
         (words.any_of(spanish["moment"]["free"]), lambda match: ("moment", "free", None)),
         (words.any_of(spanish["wait"]["pay"]), lambda match: ("wait", "pay", None)),
