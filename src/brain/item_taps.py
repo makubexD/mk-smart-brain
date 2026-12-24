@@ -2,7 +2,7 @@
 
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
 import psycopg
@@ -128,7 +128,11 @@ def tap(
             case callbacks.UNDO_DROP:
                 return Result() if ledger.undo_drop_in(conn, user_id, item_id, at) else gone
             case callbacks.KEEP:
-                return _keep(conn, user_id, item_id, at, values[1])
+                kept = _keep(conn, user_id, item_id, at, values[1])
+                if not message_id or _sent_id(conn, user_id, message_id):
+                    return kept
+                # The question of a third snooze is the bot's own: the reminder it answers is edited at once.
+                return replace(kept, keyboard=None)
             case callbacks.SKIP:
                 return Result() if follow_up.skip_once_in(conn, user_id, item_id, at, values[1]) else gone
             case callbacks.SWAP_TURN:
@@ -262,7 +266,8 @@ def _keep(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: 
     if not row or row[0] != revision:
         return Result(layout.say("gone"))
     follow_up.keep_in(conn, user_id, item_id, at)
-    return Result(layout.say("kept"))
+    # No redraw: a question still live would get its buttons back.
+    return Result(layout.say("kept"), keyboard=[])
 
 
 def _done(

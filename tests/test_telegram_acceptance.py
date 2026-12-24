@@ -436,16 +436,21 @@ def test_posponer_todo_has_a_way_back(world):
     assert edited(calls) == keyboard_of(reminder)
 
 
-def test_a_reply_that_cannot_be_written_still_says_it_was_saved(world, monkeypatch):
+@pytest.mark.parametrize(
+    ("text", "said", "items"),
+    [(f"comprar {SECRET}", "Guardado", ["open"]), ("hoy no trabajo", NOT_SAVED, [])],
+)
+def test_a_reply_that_cannot_be_written_says_saved_only_for_an_item(world, monkeypatch, text, said, items):
     def fails(*args):
         raise RuntimeError(SECRET)
 
     monkeypatch.setattr(replies, "reply", fails)
+    update = world.typed(text)
 
-    calls = world.write(f"comprar {SECRET}")
+    calls = [call for _ in range(3) for call in world.poll(update)]
 
-    assert sent_texts(calls) == ["Guardado"]
-    assert world.items() == ["open"]
+    assert sent_texts(calls) == [said]
+    assert world.items() == items
 
 
 def test_a10_an_unknown_sender_gets_no_reply_and_stores_nothing(world):

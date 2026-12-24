@@ -67,6 +67,10 @@ class Outgoing:
     redraw: bool = False  # messages were marked for editing
 
 
+class _SavedNotShown(Exception):
+    """An item was saved and its reply could not be written."""
+
+
 class Handlers(Protocol):
     def message(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict) -> Outgoing: ...
 
@@ -140,11 +144,10 @@ class ChatHandlers:
             with as_user(conn, user_id):
                 said, keyboard = replies.reply(conn, user_id, result)
         except Exception as error:
-            # What was saved is never reported as not saved. A lost connection or a question has nothing to report.
-            if conn.closed or isinstance(result, capture.Answer):
+            # What was saved is never reported as not saved. A proposal or a question saved no item.
+            if conn.closed or not isinstance(result, capture.Captured):
                 raise
-            log.error("reply not rendered, error=%s", type(error).__name__)
-            return _say(chat_id, layout.say("saved"))
+            raise _SavedNotShown from error
         return _say(chat_id, said, keyboard)
 
 
@@ -273,14 +276,15 @@ class Bot:
             # A lost connection is for `run` to open again, and is no fault of the update.
             if conn.closed:
                 raise
+            cause = type(error.__cause__ if isinstance(error, _SavedNotShown) else error).__name__
             update_id = update["update_id"]
             self._failures[update_id] = self._failures.get(update_id, 0) + 1
             if self._failures[update_id] < self._settings.update_tries:
-                log.warning("update failed, update_id=%s error=%s", update_id, type(error).__name__)
+                log.warning("update failed, update_id=%s error=%s", update_id, cause)
                 return False
-            log.error("update given up, update_id=%s error=%s", update_id, type(error).__name__)
+            log.error("update given up, update_id=%s error=%s", update_id, cause)
             if user_id:
-                self._tell_failed(kind, body)
+                self._tell_failed(kind, body, saved=isinstance(error, _SavedNotShown))
         return True
 
     def _dispatch(self, conn: psycopg.Connection, user_id: uuid.UUID, kind: str, body: dict) -> None:
@@ -305,9 +309,9 @@ class Bot:
             # Never a failed update: the tap would be handled again and say it was already done.
             log.warning("edit after a tap failed, error=%s", type(error).__name__)
 
-    def _tell_failed(self, kind: str, body: dict) -> None:
+    def _tell_failed(self, kind: str, body: dict, saved: bool) -> None:
         if kind == "message":
-            params = {"chat_id": body["chat"]["id"], "text": layout.say("not_saved")}
+            params = {"chat_id": body["chat"]["id"], "text": layout.say("saved" if saved else "not_saved")}
             self._send(Call("sendMessage", params))
         else:
             self._answer(body["id"], layout.say("tap_failed"))

@@ -169,3 +169,24 @@ def test_more_and_back_change_only_the_buttons(press, conn, admin, user, queue):
     assert [method for method, _ in calls] == ["answerCallbackQuery", "editMessageReplyMarkup"]
     [row] = calls[1][1]["reply_markup"]["inline_keyboard"]
     assert [button["text"] for button in row] == ["✓ Hecho", "1 hora", "Mañana", "Más"]
+
+
+def test_keeping_from_a_sent_question_leaves_it_without_buttons(press, conn, admin, user, queue):
+    item_id = create(conn, user)
+    queue.send(queue.row(item_id, "ask"))
+    admin.execute("UPDATE sent_message SET provider_message_id = '7' WHERE user_id = %s", [user])
+
+    calls = press(callbacks.pack(callbacks.KEEP, item_id, 0))
+
+    assert [method for method, _ in calls] == ["answerCallbackQuery", "editMessageReplyMarkup"]
+    assert calls[1][1]["reply_markup"] == {"inline_keyboard": []}
+
+
+def test_keeping_from_the_third_snooze_question_edits_the_reminder(press, conn, admin, user, queue):
+    item_id = create(conn, user)
+    queue.send(queue.row(item_id))
+    snooze(conn, user, item_id)
+
+    calls = press(callbacks.pack(callbacks.KEEP, item_id, 1))
+
+    assert [method for method, _ in calls] == ["answerCallbackQuery", "editMessageReplyMarkup", "editMessageText"]
