@@ -39,7 +39,8 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 6 Delivery (done 2026-12-24) | `plan-r1-delivery.md` | `spec-delivery.md` | E1-E19, against a fake channel |
 | 7 Capture (done 2026-12-24) | `plan-r1-capture.md` | `spec-capture.md` | P1-P25 |
 | 8a Telegram bot (done 2026-12-24) | `plan-r1-telegram.md` | `spec-telegram.md` | G1-G6, G8-G13; accounts A10, A14 |
-| 8b Telegram screens | `plan-r1-telegram-screens.md` | `spec-telegram.md` | G7, G14-G16 |
+| 8b Telegram questions and swipes | `plan-r1-telegram-questions.md` | `spec-telegram.md` | G7, G14, G15 |
+| 8c Telegram screens | `plan-r1-telegram-screens.md` | `spec-telegram.md` | G16 |
 | 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
 
@@ -87,7 +88,7 @@ integration needs.
 
 ## Notes for later phase plans
 
-- Phase 8b, from the 8a plan: `bot_prompt` (with a part id, for a trip's return day and a day of the month) and every
+- Phases 8b and 8c (split 2026-12-24; the 8b plan says which takes what), from the 8a plan: `bot_prompt` (with a part id, for a trip's return day and a day of the month) and every
   question: «Otra fecha», «Editar», the amount of a repeating bill, which has no ✓ until then (nothing sets
   `usual_amount` yet). Swipe-replies, commands, lists, the bottom buttons, settings, the week, money screens, the offer
   of a money record when a payment matches nothing, and the replay of the 17 examples (anonymised rows only). Also: recording what is left when a payment is above the
@@ -154,8 +155,8 @@ integration needs.
 
 ## Delivery
 
-Each phase is one branch, `feat/r1-<phase>`, and one pull request; 8a and 8b are two phases (`feat/r1-telegram`,
-`feat/r1-telegram-screens`). The work is done on Claude only (owner,
+Each phase is one branch, `feat/r1-<phase>`, and one pull request; 8a, 8b and 8c are three phases (`feat/r1-telegram`,
+`feat/r1-telegram-questions`, `feat/r1-telegram-screens`). The work is done on Claude only (owner,
 2026-12-22), so every step is `[inline: worker unavailable]`.
 - Phase 2, from the phase 1 reviews: a public operation opens the transaction (`as_user`) and does its work in an inner
   function that takes the open connection, so operations can be combined (`Registry.get` and `value` already do this).
