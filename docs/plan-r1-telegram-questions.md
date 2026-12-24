@@ -46,7 +46,7 @@ What the specs leave open. Change any of them here before `/next`.
 | «Otra fecha» | under «Más», «Posponer todo» and a swipe it snoozes to that day; on the keep-or-drop question it moves the date (`spec-follow-up.md` section 4) |
 | A date answer | the whole answer is one day. A range, a clock time or other words ask again |
 | A repeating bill | ✓ asks the amount every time and records it as this occurrence's payment |
-| What is stored from Telegram | the message ids of answers and handled swipes, with the item's id; never text. It lets a repeat of the update have one effect and still get its reply. **Owner: confirm before step 1** (the spec names only questions) |
+| What is stored from Telegram | the message ids of answers and handled swipes, with the item's id; never text. It lets a repeat of the update have one effect and still get its reply. Owner confirmed, 2026-12-24 (the spec named only questions) |
 | A second reply to an answered question | «Esa pregunta ya está respondida»; nothing is written. The same message again gets its reply again |
 | An answer that cannot be read, or is refused | the question stays open and is asked again |
 | A reply to a question that was never stored (crash after sending) | captured as a new item |
