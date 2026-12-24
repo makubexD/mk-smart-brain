@@ -12,6 +12,16 @@ Queues the reminders that are due, every 30 seconds. Nothing sends them yet. Cop
 BRAIN_CONFIG_DIR=<that directory> uv run python -m brain ticker
 ```
 
+## The sender
+
+Sends what the ticker queued, and edits the messages it has to. It has no chat to send to yet: the command comes in
+phase 8, with Telegram. Then copy `sender.example.toml` as `sender.toml` into the private configuration directory and
+run:
+
+```sh
+BRAIN_CONFIG_DIR=<that directory> uv run python -m brain sender
+```
+
 ## Tests
 
 Needs [uv](https://docs.astral.sh/uv/) and Docker. `scripts/pg.sh` starts a disposable PostgreSQL 17 and removes it

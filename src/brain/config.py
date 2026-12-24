@@ -1,5 +1,6 @@
 """Settings of the installation, secrets included, from a private directory outside any repository."""
 
+import math
 import os
 import stat
 import tomllib
@@ -22,8 +23,7 @@ def _check_outside_repository(directory):
         raise ConfigError("the configuration is inside a git repository")
 
 
-def load(required, name="config.toml"):
-    """The keys in `required` from the file `name`, each a text that is not empty, and nothing else."""
+def _read(name):
     directory = os.environ.get(DIRECTORY_VARIABLE)
     if not directory:
         raise ConfigError(f"{DIRECTORY_VARIABLE} is not set")
@@ -35,14 +35,30 @@ def load(required, name="config.toml"):
     try:
         _check_private(directory, "the configuration directory")
         _check_private(path, name)
-        values = tomllib.loads(path.read_text(encoding="utf-8"))
+        return tomllib.loads(path.read_text(encoding="utf-8"))
     except OSError:
         raise ConfigError(f"cannot read {name}") from None
     except ValueError:
         # The parser's own message may quote the file.
         raise ConfigError(f"{name} is not valid TOML") from None
+
+
+def load(required, name="config.toml"):
+    """The keys in `required` from the file `name`, each a text that is not empty, and nothing else."""
+    values = _read(name)
     for key in required:
         value = values.get(key)
         if not isinstance(value, str) or not value.strip():
             raise ConfigError(f"{key} is missing, empty or not a text in {name}")
     return {key: values[key] for key in required}
+
+
+def load_numbers(defaults, name):
+    """The keys of `defaults` from the file `name`: each a number above zero, its default when not written."""
+    values = _read(name)
+    numbers = {key: values.get(key, default) for key, default in defaults.items()}
+    for key, value in numbers.items():
+        # An exact type: bool is a subclass of int.
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise ConfigError(f"{key} is not a number above zero in {name}")
+    return numbers

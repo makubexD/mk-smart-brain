@@ -3,13 +3,34 @@
 from contextlib import contextmanager
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.pq import TransactionStatus
+
+from brain.config import ConfigError
 
 
 def connect(dsn):
     """A connection where transactions exist only in explicit blocks."""
     conn = psycopg.connect(dsn, autocommit=True)
     conn.isolation_level = psycopg.IsolationLevel.READ_COMMITTED
+    return conn
+
+
+def check_dsn(dsn, key):
+    """Raise unless the configured value `key` can be read as a DSN."""
+    try:
+        conninfo_to_dict(dsn)
+    except (psycopg.Error, UnicodeError):
+        raise ConfigError(f"{key} is not a valid DSN") from None
+
+
+def connect_as(dsn, role, key):
+    """A connection that is `role` and cannot become another: more would be allowed, or rows refused."""
+    conn = connect(dsn)
+    # The session user too: a superuser that only set the role could reset it.
+    if conn.execute("SELECT current_user, session_user").fetchone() != (role, role):
+        conn.close()
+        raise ConfigError(f"{key} does not connect as {role}")
     return conn
 
 
