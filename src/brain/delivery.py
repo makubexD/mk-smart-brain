@@ -6,8 +6,10 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 sender's own: it commits each message by itself.
 """
 
+import logging
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 import psycopg
@@ -20,6 +22,30 @@ from brain.db.session import as_user, require_user
 
 # How long a row is held when no instant is allowed at all: the default cap of the retry delay.
 NO_INSTANT_DELAY = timedelta(minutes=30)
+# Past this many doublings any delay is over the cap, and the multiplication would overflow.
+MAX_DOUBLINGS = 20
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Retry:
+    """The delay after a first failure, doubled for each one after it, up to `cap`."""
+
+    first: timedelta
+    cap: timedelta
+
+    def delay(self, earlier_tries: int) -> timedelta:
+        return min(self.first * 2 ** min(earlier_tries, MAX_DOUBLINGS), self.cap)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What one send did: the caller goes on after `Sent`."""
+
+    answer: channel.Answer | None = None  # None: nothing was sent
+    retry_at: datetime | None = None  # after a `Wait`: nothing goes to the user before it
+    rejected_lines: tuple[tuple[uuid.UUID, ...], ...] = ()  # the rows of each line of a rejected group
 
 
 def send_next(
@@ -28,27 +54,143 @@ def send_next(
     clock: Clock,
     chat: channel.Channel,
     holidays: Mapping[date, str],
-) -> channel.Answer | None:
-    """Send the user's next message, in one transaction, and return the channel's answer; `None` if nothing was sent.
+    retry: Retry,
+) -> Outcome:
+    """Send the user's next message, in one transaction.
 
-    At least once: a crash between the send and the commit repeats that message. An answer other than `Sent` leaves
-    every row as it was.
+    At least once: a crash between the send and the commit repeats that message. A rejected group commits nothing:
+    the caller sends its lines one by one with `send_single`.
     """
-    answer = None
+    outcome = Outcome()
     with as_user(conn, user_id):
         if not _can_be_sent_to(conn, user_id, chat) or not _lock_sending(conn, user_id):
-            return None
+            return outcome
         now = clock.now()
         calendar = load_calendar_in(conn, user_id, now, holidays)
         group = next_group_in(conn, user_id, now, calendar)
-        if not group:
-            return None
-        group, message = _cut_to_fit(conn, user_id, group, now, chat)
-        answer = chat.send(user_id, message)
-        if not isinstance(answer, channel.Sent):
+        if group:
+            outcome = _send(conn, user_id, chat, group, now, retry)
+        if outcome.rejected_lines:
             raise psycopg.Rollback
-        _record_sent(conn, user_id, group, chat.name, answer.provider_message_id, now)
-    return answer
+    return outcome
+
+
+def send_single(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    clock: Clock,
+    chat: channel.Channel,
+    holidays: Mapping[date, str],
+    outbox_ids: Collection[uuid.UUID],
+    retry: Retry,
+) -> Outcome:
+    """Send one line of a rejected group on its own, checked again: the locks of the group are gone."""
+    with as_user(conn, user_id):
+        if not _can_be_sent_to(conn, user_id, chat) or not _lock_sending(conn, user_id):
+            return Outcome()
+        now = clock.now()
+        calendar = load_calendar_in(conn, user_id, now, holidays)
+        line = _lock_line(conn, user_id, outbox_ids, now, calendar)
+        return _send(conn, user_id, chat, [line], now, retry) if line else Outcome()
+
+
+def _send(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    chat: channel.Channel,
+    group: list[list],
+    now: datetime,
+    retry: Retry,
+) -> Outcome:
+    """Send these locked lines as one message and record what the channel answered (spec-delivery.md section 4)."""
+    group, message = _cut_to_fit(conn, user_id, group, now, chat)
+    rows = [row for line in group for row in line]
+    ids = [row.id for row in rows]
+    answer = _ask_channel(chat, user_id, message)
+    match answer:
+        case channel.Sent():
+            _record_sent(conn, user_id, group, chat.name, answer.provider_message_id, now)
+        case channel.Wait():
+            retry_at = now + timedelta(seconds=answer.retry_after)
+            _hold_all(conn, user_id, retry_at)
+            log.warning("told to wait: user %s, %s seconds", user_id, answer.retry_after)
+            return Outcome(answer, retry_at=retry_at)
+        case channel.Transient():
+            _back_off(conn, user_id, rows, now, retry)
+            log.warning("send failed: user %s, rows %s, code %s", user_id, ids, answer.code)
+        case channel.Misconfigured():
+            query = "UPDATE outbox SET error_code = %s WHERE user_id = %s AND id = ANY(%s)"
+            conn.execute(query, [answer.code, user_id, ids])
+            log.error("channel misconfigured: user %s, code %s", user_id, answer.code)
+        case channel.Blocked():
+            query = "UPDATE user_identity SET blocked_at = %s WHERE user_id = %s AND channel = %s"
+            conn.execute(query, [now, user_id, chat.name])
+            log.warning("blocked by the user %s", user_id)
+        case channel.Rejected():
+            log.warning("rejected: user %s, rows %s, code %s", user_id, ids, answer.code)
+            if len(group) > 1:
+                return Outcome(answer, rejected_lines=tuple(tuple(row.id for row in line) for line in group))
+            _fail(conn, user_id, group[0], answer.code)
+    return Outcome(answer)
+
+
+def _ask_channel(chat: channel.Channel, user_id: uuid.UUID, message: channel.Message) -> channel.Answer:
+    """The channel's answer. An adapter that raises is tried again, as after a network failure."""
+    try:
+        return chat.send(user_id, message)
+    except Exception as err:  # noqa: BLE001 (the adapter is a boundary: whatever it raises keeps the rows)
+        # The class name only: the text of the error may quote the message.
+        return channel.Transient(type(err).__name__)
+
+
+def _lock_line(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    outbox_ids: Collection[uuid.UUID],
+    at: datetime,
+    calendar: schedule.Calendar,
+) -> list:
+    """Lock the rows of a line still pending and check them again; empty if none of it is to be sent now."""
+    wanted = "user_id = %s AND status = 'pending' AND id = ANY(%s)"
+    params = [user_id, list(outbox_ids)]
+    with conn.cursor(row_factory=namedtuple_row) as cursor:
+        rows = cursor.execute(
+            f"SELECT * FROM outbox WHERE {wanted} ORDER BY id FOR UPDATE SKIP LOCKED", params
+        ).fetchall()
+    # A row locked elsewhere leaves the whole line for the next pass.
+    if len(rows) != len(conn.execute(f"SELECT id FROM outbox WHERE {wanted}", params).fetchall()) or not rows:
+        return []
+    if rows[0].item_id:
+        return _sendable(conn, user_id, rows[0].item_id, rows, at, calendar)
+    return rows if _is_check_sendable(conn, user_id, rows[0], at, calendar) else []
+
+
+def _hold_all(conn: psycopg.Connection, user_id: uuid.UUID, until: datetime) -> None:
+    """Hold every pending row of the user. One locked elsewhere is being voided: waiting for it could deadlock."""
+    conn.execute(
+        "UPDATE outbox SET next_try_at = %s WHERE user_id = %s AND id IN ("
+        "SELECT id FROM outbox WHERE user_id = %s AND status = 'pending' ORDER BY id FOR UPDATE SKIP LOCKED)",
+        [until, user_id, user_id],
+    )
+
+
+def _back_off(conn: psycopg.Connection, user_id: uuid.UUID, rows: list, now: datetime, retry: Retry) -> None:
+    """Count the failure and hold the rows. One delay for the whole message, so that it goes together again."""
+    until = now + retry.delay(max(row.tries for row in rows))
+    conn.execute(
+        "UPDATE outbox SET tries = tries + 1, next_try_at = %s WHERE user_id = %s AND id = ANY(%s)",
+        [until, user_id, [row.id for row in rows]],
+    )
+
+
+def _fail(conn: psycopg.Connection, user_id: uuid.UUID, rows: list, code: str) -> None:
+    """A line the channel will not take: its row is `failed`, those merged into it go with it."""
+    winner_id = _winner_id(rows)
+    conn.execute(
+        "UPDATE outbox SET status = CASE WHEN id = %(winner)s THEN 'failed' ELSE 'void' END,"
+        " error_code = CASE WHEN id = %(winner)s THEN %(code)s END WHERE user_id = %(user)s AND id = ANY(%(ids)s)",
+        {"winner": winner_id, "code": code, "user": user_id, "ids": [row.id for row in rows]},
+    )
 
 
 def _can_be_sent_to(conn: psycopg.Connection, user_id: uuid.UUID, chat: channel.Channel) -> bool:
@@ -88,6 +230,11 @@ def _cut_to_fit(
     return group[: len(lines)], message
 
 
+def _winner_id(rows: Sequence) -> uuid.UUID:
+    """The row of a line that is sent. A check is one row."""
+    return messages.winner(rows).id if rows[0].item_id else rows[0].id
+
+
 def _record_sent(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
@@ -103,7 +250,7 @@ def _record_sent(
     )
     # Before these rows become `sent`, so that the earlier message of each item is the one marked (S1).
     outbox_store.mark_stale(conn, user_id, [rows[0].item_id for rows in group if rows[0].item_id], now)
-    winners = [messages.winner(rows).id if rows[0].item_id else rows[0].id for rows in group]
+    winners = [_winner_id(rows) for rows in group]
     conn.execute(
         "UPDATE outbox SET status = CASE WHEN id = ANY(%s) THEN 'sent' ELSE 'merged' END,"
         " delivered_at = %s, message_id = %s WHERE user_id = %s AND id = ANY(%s)",

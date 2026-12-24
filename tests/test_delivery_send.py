@@ -1,5 +1,7 @@
 """Sending one message (spec-delivery.md sections 3 and 4; E1, E2, E5, E10, E11, E17, E19)."""
 
+from datetime import timedelta
+
 import pytest
 
 from brain import delivery
@@ -10,13 +12,16 @@ from fake_channel import FakeChannel
 from test_delivery_due import EVENING, MON, Queue, admin, at, conn, create, no_holidays, queue, user  # noqa: F401
 
 
+RETRY = delivery.Retry(timedelta(minutes=1), timedelta(minutes=30))
+
+
 @pytest.fixture
 def channel():
     return FakeChannel()
 
 
 def send(queue, channel, now=EVENING, conn=None):
-    return delivery.send_next(conn or queue.conn, queue.user_id, FixedClock(now), channel, {})
+    return delivery.send_next(conn or queue.conn, queue.user_id, FixedClock(now), channel, {}, RETRY)
 
 
 def sent_row(queue, row_id):
@@ -37,14 +42,14 @@ def lines_of(channel):
 def test_due_rows_go_in_one_message(conn, user, queue, channel):
     rows = [queue.row(create(conn, user), at(18, minute)) for minute in (0, 10, 20)]
 
-    assert send(queue, channel) == Sent("1")
+    assert send(queue, channel).answer == Sent("1")
 
     assert lines_of(channel) == [rows]
     ((message_id, name, provider_id, sent_at),) = messages_stored(queue)
     assert (name, provider_id, sent_at) == ("telegram", "1", EVENING)
     for row in rows:
         assert sent_row(queue, row) == ("sent", EVENING, message_id, None)
-    assert send(queue, channel) is None
+    assert send(queue, channel).answer is None
     assert len(channel.calls) == 1
 
 
@@ -108,7 +113,7 @@ def test_a_second_worker_sends_nothing_during_a_send(database, conn, user, queue
         channel.during_send = lambda: seen.append(send(queue, channel, conn=second))
         send(queue, channel)
 
-    assert seen == [None]
+    assert seen == [delivery.Outcome()]
     assert lines_of(channel) == [rows[:8]]
     assert sent_row(queue, rows[8])[0] == "pending"
 
@@ -163,7 +168,7 @@ def test_a_user_who_cannot_be_sent_to_keeps_the_rows(conn, admin, user, queue, c
     if change is unreachable:
         channel.unreachable.add(user)
 
-    assert send(queue, channel) is None
+    assert send(queue, channel).answer is None
 
     assert channel.calls == []
     assert sent_row(queue, row) == ("pending", None, None, None)
