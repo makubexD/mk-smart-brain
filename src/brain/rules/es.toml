@@ -105,6 +105,8 @@ free = ["en mi rato libre", "en las noches", "los fines de semana"]
 # «llamar a» and a business word is for office hours.
 call = ["llamar a la", "llamar al", "llamar a"]
 business = ["clínica", "banco", "central"]
+# The words of this category mean working hours.
+work_category = "trabajo"
 
 # «esta semana me toca el arenero, la próxima a Ana».
 [turn]
@@ -113,6 +115,8 @@ next = ["la próxima a", "la próxima semana a", "la próxima le toca a"]
 
 [wait]
 pay = ["cuando me paguen", "después de cobrar"]
+# A repeating item with one of these in its title is the pay.
+item = ["sueldo"]
 
 [trip]
 words = ["viajo"]

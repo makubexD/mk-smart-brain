@@ -14,13 +14,19 @@ from brain.read_money import read as read_money
 
 @dataclass(frozen=True)
 class Known:
-    """What the parser may know of the user: (id, names), (id, name), (id, words) and their own settings."""
+    """What the parser may know of the user: (id, names), (id, name), (id, words) and their own settings.
+
+    `pay_items` are the ids of the repeating items that are their pay, and `held` the open (item id, person id,
+    currency) of what they keep for someone.
+    """
 
     people: list = field(repr=False, default_factory=list)
     projects: list = field(repr=False, default_factory=list)
     categories: list = field(repr=False, default_factory=list)
     work_words: list = field(repr=False, default_factory=list)
     currency: str = "PEN"
+    pay_items: list = field(repr=False, default_factory=list)
+    held: list = field(repr=False, default_factory=list)
 
 
 @dataclass(frozen=True)

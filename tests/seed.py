@@ -174,6 +174,14 @@ def _outbox(conn, user_id):
     )
 
 
+def _capture_part(conn, user_id):
+    conn.execute(
+        "INSERT INTO capture_part (id, user_id, source_key, item_id, ordinal, kind, value, spans, status, created_at)"
+        " VALUES (%s, %s, 'test', %s, 0, 'urgent', '{}', '[]', 'applied', %s)",
+        [row_id(user_id, "capture_part"), user_id, row_id(user_id, "item"), AT],
+    )
+
+
 # In dependency order.
 SEEDS = {
     "app_user": _app_user,
@@ -198,6 +206,7 @@ SEEDS = {
     "daily_check": _daily_check,
     "sent_message": _sent_message,
     "outbox": _outbox,
+    "capture_part": _capture_part,
 }
 
 
