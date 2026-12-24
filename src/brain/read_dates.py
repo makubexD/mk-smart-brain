@@ -269,10 +269,11 @@ def _instants(time, day, now, zone, asleep):
     return at, next((instant for instant in ahead if instant.hour != at.hour), None)
 
 
-def dates(text, now, zone, asleep):
+def dates(text, now, zone, asleep, default_day=None):
     """{role: Day} of the dates read: `due`, `start`, `on`. A span includes the role words.
 
-    `now` is an instant, `zone` the user's, and `asleep(instant)` says whether they sleep then.
+    `now` is an instant, `zone` the user's, and `asleep(instant)` says whether they sleep then. A time with
+    no day written is on `default_day`, when given.
     """
     spanish = words.load()
     date_words = spanish["date"]
@@ -352,7 +353,7 @@ def dates(text, now, zone, asleep):
         day = found.get(role)
         if day and day.at:
             continue
-        if not (instants := _instants(time, day and day.first, now, zone, asleep)):
+        if not (instants := _instants(time, day.first if day else default_day, now, zone, asleep)):
             continue
         at, other = instants
         span = (start, time.end)

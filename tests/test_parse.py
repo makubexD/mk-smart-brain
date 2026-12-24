@@ -1,0 +1,194 @@
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from brain.parse import Known, read, title
+
+LIMA = ZoneInfo("America/Lima")
+NOW = datetime(2026, 12, 22, 12, 0, tzinfo=LIMA)  # a Tuesday
+
+CATEGORIES = {
+    "salud": ["cita", "médico", "clínica", "seguro"],
+    "casa": ["foco", "remodelación"],
+    "trabajo": ["oficina", "reunión", "informe", "objetivos"],
+    "dinero": ["pagar", "debo", "factura", "banco"],
+    "familia": ["mamá", "papá"],
+    "mascota": ["gato", "arena"],
+    "compras": ["comprar"],
+}
+KNOWN = Known(
+    people=[("ana", ["Ana"]), ("beto", ["Beto"]), ("rosa", ["Rosa"]), ("mum", ["mamá"])],
+    projects=[("flat", "remodelación")],
+    categories=list(CATEGORIES.items()),
+    work_words=CATEGORIES["trabajo"],
+    currency="PEN",
+)
+
+
+def reading(message):
+    return read(message, NOW, LIMA, KNOWN, lambda instant: instant.hour < 7)
+
+
+def shown(part):
+    value = part.value
+    if part.kind == "date":
+        first, last = value["first"][5:], value["last"][5:]
+        when = value["at"][5:16] if value["at"] else first if first == last else f"{first}..{last}"
+        return f"{value['role']} {when}"
+    if part.kind == "repeat":
+        more = f"-{value['up_to']}" if value["up_to"] else ""
+        return f"repeat {value['repeat_from']} {value['every']}{more} {value['unit']}"
+    if part.kind == "pace":
+        return f"pace {value['every']} {value['unit']}"
+    if part.kind == "person":
+        return f"{'+'.join(value['people'])} {value['role']}"
+    if part.kind in ("money", "amount", "on_ignore", "moment", "project", "direction"):
+        return " ".join([part.kind, *value.values()])
+    return part.kind
+
+
+@pytest.mark.parametrize(
+    ("message", "parts", "category", "left"),
+    [
+        (
+            "llamar a la clínica a fines de enero para la cita de febrero",
+            ["on 01-25..01-31", "moment office"],
+            "salud",
+            "llamar a la clínica para la cita de febrero",
+        ),
+        (
+            "terminar las facturas antes de fin de año, en las noches",
+            ["due 12-31", "moment free"],
+            "dinero",
+            "terminar las facturas",
+        ),
+        (
+            "pagarle 900 dólares a Ana antes del 7 de enero, recuérdame desde el 5",
+            ["money owe USD", "amount 900 USD", "start 01-05", "due 01-07", "ana counterparty"],
+            None,
+            "pagarle a Ana",
+        ),
+        (
+            "cuando me paguen enviar 150 dólares a Rosa",
+            ["wait", "money owe USD", "amount 150 USD", "rosa counterparty"],
+            None,
+            "enviar a Rosa",
+        ),
+        (
+            "el 31 viajo, recuérdame 5 días antes que Ana me debe devolver la maleta",
+            ["start 12-26", "on 12-31", "ana from", "trip"],
+            None,
+            "viajo, que Ana me debe devolver la maleta",
+        ),
+        (
+            "tengo 2 mil soles de mamá guardados",
+            ["money held PEN", "amount 2000 PEN", "mum counterparty"],
+            "familia",
+            "tengo de mamá guardados",
+        ),
+        (
+            "ir al seguro con Ana los primeros días de enero",
+            ["on 01-01..01-07", "ana with"],
+            "salud",
+            "ir al seguro con Ana",
+        ),
+        ("comprar flores para Ana cada 15 días", ["repeat date 15 day", "ana for"], "compras", "comprar flores para Ana"),
+        (
+            "recordarle a Beto que revisemos los colores de la remodelación",
+            ["beto for", "project flat"],
+            "casa",
+            "recordarle a Beto que revisemos los colores de la remodelación",
+        ),
+        (
+            "adelanté 4 mil soles a Beto de la remodelación",
+            ["money advance PEN", "amount 4000 PEN", "beto counterparty", "project flat"],
+            "casa",
+            "adelanté a Beto de la remodelación",
+        ),
+        (
+            "arreglar el foco, recuérdame a diario cada hora hasta que lo haga",
+            ["pace 1 hour", "on_ignore never"],
+            "casa",
+            "arreglar el foco",
+        ),
+        (
+            "Rosa me debe 80 soles, a más tardar fin de mes",
+            ["money owed PEN", "amount 80 PEN", "rosa counterparty", "due 12-31"],
+            None,
+            "Rosa me debe",
+        ),
+        (
+            "revisar los objetivos del trabajo todos los días",
+            ["repeat date 1 day", "moment work"],
+            "trabajo",
+            "revisar los objetivos del trabajo",
+        ),
+        (
+            "escribir a mamá al menos cada 2 o 3 días",
+            ["repeat done 2-3 day", "mum for"],
+            "familia",
+            "escribir a mamá",
+        ),
+        ("esta semana me toca el arenero, la próxima a Ana", ["turn", "ana with"], None, "el arenero"),
+        ("comprar arena lo antes posible", ["urgent"], "compras", "comprar arena"),
+        ("preguntar a Beto cómo quedó el estudio", ["beto from"], None, "preguntar a Beto cómo quedó el estudio"),
+        ('pagar "plan 5 de mayo"', [], "dinero", 'pagar "plan 5 de mayo"'),
+        ("🔒 cita médica el viernes", ["lock", "on 12-25"], "salud", "cita médica"),
+        ("ordenar en la mañana", [], None, "ordenar en la mañana"),
+        ("llamar a Ana a las 8", ["on 12-22T20:00"], None, "llamar a Ana"),
+    ],
+)
+def test_a_message(message, parts, category, left):
+    found = reading(message)
+
+    seen = [shown(part) for part in found.parts if part.kind != "category"]
+    assert sorted(seen) == sorted(parts)
+    assert [part.value["category"] for part in found.parts if part.kind == "category"] == ([category] if category else [])
+    assert found.title == left
+
+
+def test_only_a_date_keeps_the_line_as_title():
+    assert reading("mañana").title == "mañana"
+
+
+def test_a_currency_with_no_verb_offers_the_direction():
+    kinds = [part.kind for part in reading("80 soles de luz").parts]
+
+    assert kinds == ["direction", "amount"]
+
+
+def test_a_repeating_item_keeps_the_sum():
+    found = reading("debo 120 soles de internet cada mes")
+
+    assert "amount" not in [part.kind for part in found.parts]
+    assert found.title == "debo 120 soles de internet"
+
+
+def test_a_time_with_a_weekly_day_is_on_that_day():
+    found = reading("correr cada lunes a las 9")
+
+    assert [shown(part) for part in found.parts] == ["on 12-28T09:00", "repeat date 1 week"]
+    assert found.title == "correr"
+
+
+def test_the_title_takes_back_the_words_of_a_removed_part():
+    message = "comprar arena lo antes posible"
+    found = reading(message)
+
+    assert title(message, found.parts[:0]) == message
+
+
+def test_nothing_read_shows_no_words():
+    assert "arena" not in repr(reading("comprar arena"))
+    assert "Ana" not in repr(KNOWN)
+
+
+def test_a_long_message_is_read_in_time():
+    message = ("cada a las el " * 800)[:10_000]
+
+    started = time.perf_counter()
+    reading(message)
+
+    assert time.perf_counter() - started < 1
