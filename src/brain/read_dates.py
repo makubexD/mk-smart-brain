@@ -1,0 +1,180 @@
+"""The days and ranges a message names (spec section 3). The words are in rules/es.toml."""
+
+import re
+from calendar import monthrange
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from brain import words
+
+# A year or a count beyond these is not read: the words stay in the title.
+_YEARS = range(2000, 2101)
+_MOST_UNITS = 1000
+# A day number, not the start of a longer number, a decimal or a clock time.
+_DAY = r"\d{1,2}(?![.,:]?\d)"
+# Months to look through for one that has the day, and years for 29 February.
+_MONTHS_AHEAD = 48
+_YEARS_AHEAD = 8
+
+
+@dataclass(frozen=True)
+class Day:
+    """A day, or a range of days, and where its words are in the text."""
+
+    first: date
+    last: date
+    start: int
+    end: int
+
+
+def _any(phrases):
+    """One of the phrases, folded like the text, the longest first."""
+    folded = sorted(map(words.fold, phrases), key=len, reverse=True)
+    return "(?:" + "|".join(map(re.escape, folded)) + ")"
+
+
+def _folded(table):
+    return {words.fold(word): value for word, value in table.items()}
+
+
+def _date(year, month, day):
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _next_day_of_month(day, start):
+    year, month = start.year, start.month
+    for _ in range(_MONTHS_AHEAD):
+        found = _date(year, month, day)
+        if found and found >= start:
+            return found
+        year, month = (year, month + 1) if month < 12 else (year + 1, 1)
+    return None
+
+
+def _next_date(day, month, today):
+    for year in range(today.year, today.year + _YEARS_AHEAD + 1):
+        found = _date(year, month, day)
+        if found and found >= today:
+            return found
+    return None
+
+
+def _named_date(day, month, year, today):
+    if year is None:
+        return _next_date(day, month, today)
+    return _date(int(year), month, day) if int(year) in _YEARS else None
+
+
+def _part_of_month(first, last, month, year, today):
+    """Days first to last of the month, `last` cut to the month's end. No year: the next that is not over."""
+
+    def within(of_year):
+        end = min(last, monthrange(of_year, month)[1])
+        return date(of_year, month, first), date(of_year, month, end)
+
+    if year is not None:
+        return within(int(year)) if int(year) in _YEARS else None
+    found = within(today.year)
+    return found if found[1] >= today else within(today.year + 1)
+
+
+def _single(day):
+    return (day, day) if day else None
+
+
+def _rules(spanish, today):
+    """(pattern, reading) in order of precedence. A reading gives (first, last), or None for words that are no date."""
+    date_words = spanish["date"]
+    relative = _folded(date_words["relative"])
+    months = _folded(date_words["months"])
+    units = _folded(date_words["units"])
+    numbers = _folded(spanish["numbers"])
+    weekdays = [words.fold(name) for name in date_words["weekdays"]]
+
+    month = f"(?P<month>{_any(months)})"
+    year = rf"(?: {_any(date_words['of_year'])} (?P<year>\d{{4}}))?"
+    article = _any(date_words["articles"])
+    weekday = f"(?P<weekday>{_any(weekdays)})"
+    lead = f"(?:{_any(date_words['leads'])} )?"
+
+    def in_units(match):
+        count = numbers.get(match["count"]) or int(match["count"])
+        if count > _MOST_UNITS:
+            return None
+        return _single(today + timedelta(days=count * units[match["unit"]]))
+
+    def from_to(match):
+        first_day, last_day = int(match["first"]), int(match["last"])
+        if match["month"] is None:
+            first = _next_day_of_month(first_day, today)
+            last = first and _next_day_of_month(last_day, first)
+        else:
+            number = months[match["month"]]
+            first = _named_date(first_day, number, match["year"], today)
+            last = first and _date(first.year, number, last_day)
+        return (first, last) if first and last and first <= last else None
+
+    def next_weekday(match):
+        ahead = (weekdays.index(match["weekday"]) - today.weekday() - 1) % 7 + 1
+        return _single(today + timedelta(days=ahead))
+
+    rules = [
+        (rf"{_any(date_words['morning'])} {_any(relative)}", lambda match: None),
+        (f"(?P<relative>{_any(relative)})", lambda match: _single(today + timedelta(days=relative[match["relative"]]))),
+        (
+            rf"{_any(date_words['in'])} (?P<count>\d{{1,9}}|{_any(numbers)}) (?P<unit>{_any(units)})",
+            in_units,
+        ),
+        (
+            rf"{_any(date_words['range_from'])} (?P<first>{_DAY}) {_any(date_words['range_to'])} "
+            rf"(?P<last>{_DAY})(?: de {month}{year})?",
+            from_to,
+        ),
+    ]
+    for part in spanish["ranges"].values():
+        rules.append((
+            f"{lead}{_any(part['words'])} {month}{year}",
+            lambda match, part=part: _part_of_month(
+                part["first"], part["last"], months[match["month"]], match["year"], today
+            ),
+        ))
+    rules += [
+        (
+            lead + _any(date_words["month_end"]),
+            lambda match: _single(date(today.year, today.month, monthrange(today.year, today.month)[1])),
+        ),
+        (lead + _any(date_words["year_end"]), lambda match: _single(date(today.year, 12, 31))),
+        (
+            rf"(?:{article} )?(?:{_any(weekdays)} )?(?P<day>{_DAY}) de {month}{year}",
+            lambda match: _single(_named_date(int(match["day"]), months[match["month"]], match["year"], today)),
+        ),
+        (
+            rf"{article} (?:{_any(weekdays)} )?(?P<day>{_DAY})",
+            lambda match: _single(_next_day_of_month(int(match["day"]), today)),
+        ),
+        (f"{article} {weekday}", next_weekday),
+        (
+            f"{_any(date_words['month_leads'])} {month}{year}",
+            lambda match: _part_of_month(1, 31, months[match["month"]], match["year"], today),
+        ),
+    ]
+    return rules
+
+
+def days(text, today):
+    """The days and ranges in the text, in its order. Quotes and amounts are masked before this."""
+    folded = words.fold(text)
+    taken, found = [], []
+    for pattern, reading in _rules(words.load(), today):
+        for match in re.finditer(rf"(?<!\w){pattern}(?!\w)", folded):
+            start, end = match.span()
+            if any(start < other_end and other_start < end for other_start, other_end in taken):
+                continue
+            # Words that are no date are taken too, so a shorter rule does not read a piece of them.
+            taken.append((start, end))
+            if value := reading(match):
+                found.append(Day(*value, start, end))
+    return sorted(found, key=lambda day: day.start)

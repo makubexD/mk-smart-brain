@@ -5,3 +5,62 @@
 early = { words = ["principios de", "los primeros días de"], first = 1, last = 7 }
 mid = { words = ["mediados de"], first = 12, last = 18 }
 late = { words = ["fines de", "finales de"], first = 25, last = 31 }
+
+# Days and dates (spec section 3).
+[date]
+weekdays = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+# Before a weekday or a day number: «el viernes», «del 7».
+articles = ["el", "del", "al", "este", "el próximo", "del próximo", "al próximo", "próximo"]
+# Before «mañana», these make it the morning, not tomorrow.
+morning = ["en la", "de la", "por la", "esta", "cada", "toda la"]
+in = ["en", "dentro de"]
+range_from = ["del"]
+range_to = ["al"]
+# May come before «fines de …» and «fin de mes»; removed from the title with them.
+leads = ["a", "en"]
+# A month alone is a date only after one of these.
+month_leads = ["en", "de", "para"]
+of_year = ["de", "del"]
+month_end = ["fin de mes"]
+year_end = ["fin de año"]
+
+[date.relative]
+"hoy" = 0
+"mañana" = 1
+"pasado mañana" = 2
+
+[date.months]
+enero = 1
+febrero = 2
+marzo = 3
+abril = 4
+mayo = 5
+junio = 6
+julio = 7
+agosto = 8
+septiembre = 9
+setiembre = 9
+octubre = 10
+noviembre = 11
+diciembre = 12
+
+# Days in one unit, for «en 3 días».
+[date.units]
+"día" = 1
+"días" = 1
+"semana" = 7
+"semanas" = 7
+
+[numbers]
+un = 1
+una = 1
+dos = 2
+tres = 3
+cuatro = 4
+cinco = 5
+seis = 6
+siete = 7
+ocho = 8
+nueve = 9
+diez = 10
+quince = 15
