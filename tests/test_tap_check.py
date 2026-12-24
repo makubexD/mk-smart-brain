@@ -71,7 +71,7 @@ def test_the_same_tick_twice_is_one(conn, admin, user):
 
 def test_a_tick_after_the_date_moved_writes_nothing(conn, admin, user):
     one_off, series, other = (create(conn, user, on=MON) for _ in range(3))
-    follow_up.set_repeat(conn, user, series, NOW, 1, "week")
+    follow_up.set_repeat(conn, user, series, NOW, 1, "week", repeat_from="done")
     shown = keyboard(conn, user, check_row(admin, user), one_off, series, other)
     follow_up.reschedule(conn, user, one_off, TODAY_NOON, TUE + timedelta(days=3))
     follow_up.reschedule(conn, user, series, TODAY_NOON, TUE + timedelta(days=3))
