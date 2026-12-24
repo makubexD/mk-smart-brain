@@ -19,7 +19,7 @@ with no AI. The specs are the requirements; this file only orders the work. Each
 | Database | PostgreSQL 17, `psycopg` 3, synchronous, no ORM |
 | Migrations | numbered SQL files in `src/brain/migrations/`, our own runner, applied as `owner` |
 | Telegram | plain Bot API calls with `httpx`, so an update is confirmed only after it is handled |
-| Dates | `dateparser` with our rules on top (`capture`) |
+| Dates | our own rules; the words are in `src/brain/rules/es.toml` (`capture`) |
 | Time | no code outside `brain/clock.py` asks for the current time; SQL never calls `now()` |
 | Tests | `bash scripts/pg.sh uv run pytest -q <paths>`: a disposable PostgreSQL per run |
 | CI | GitHub Actions runs the same command on every pull request |
@@ -107,6 +107,16 @@ integration needs.
 - Phase 6: E1, E17 and E19 need buttons; define a channel-neutral message structure that phase 8 words and lays out.
 - Phase 7: P25 is the time zone phrase.
 - Phase 8 finish: replay the 17 examples of `spec-roadmap.md` section 5 end to end, from message to reminder.
+- Phase 8, from phase 7: word `Captured`, `Proposed` and `Answer` (`balance`, `totals`, `no_one`, `which_one`); a tap
+  carries a part id to `capture.confirm_part` or `remove_part`. The choice each takes: `amount` a currency, optional;
+  `direction` a direction; `payment` an item (none needed for one); `person` a person; `new_person` none, or a person
+  after `SeveralPeople`; `pay_item` a day of the month as an `int`, or an item; `trip` the day of the return. A `date`
+  with `other` stays `applied` and each confirm swaps the two times. A `day_off` with no `id` offers no removal. A
+  refused tap raises `ValueError` or its subclass and the part stays offered. A payment that matches nothing is an
+  item: offer to create the money record (`spec-ledger.md` section 5).
+- Phase 8, from phase 7, what the rules do not read (each is an item): questions and payments other than the phrases
+  under `[about]` (so not «¿cuánto le debo a Ana?»), a day off other than «hoy no trabajo» and «vacaciones …» (not
+  «mañana no trabajo»), working hours other than «ahora trabajo de 8 a 5», and cities not listed there.
 
 - Phase 8, from the phase 3 review: `ledger.done` and `drop` record the balance as it is at the tap, which may differ
   from the one `HasBalance` showed. Ask the owner whether the tap should be refused when it changed.

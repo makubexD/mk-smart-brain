@@ -97,7 +97,10 @@ def capture(
     message_id: int | str,
     position: int = 0,
 ) -> Captured | Proposed | Answer:
-    """Make the item of a message, or answer it when it is about what exists. The same channel, message and position give the first result again."""
+    """Make the item of a message, or answer it when it is about what exists.
+
+    The same channel, message and position give the first result again.
+    """
     with as_user(conn, user_id):
         return capture_in(conn, user_id, at, message, channel, message_id, position)
 

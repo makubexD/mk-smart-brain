@@ -108,7 +108,10 @@ def test_other_words_are_an_item_with_no_day_off(app: Connection, message: str) 
     assert days_off(app) == []
 
 
-@pytest.mark.parametrize("message", ["viajo el 31", "el 31 viajo, recuérdame 5 días antes que Ana me debe devolver la maleta"])
+P5 = "el 31 viajo, recuérdame 5 días antes que Ana me debe devolver la maleta"
+
+
+@pytest.mark.parametrize("message", ["viajo el 31", P5])
 def test_a_trip_is_offered_on_the_item_and_added_with_the_return(app: Connection, message: str) -> None:
     result = send(app, message)
 

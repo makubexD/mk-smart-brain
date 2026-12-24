@@ -1,6 +1,6 @@
-"""Messages about what exists (spec section 6): a question, a payment or a change of schedule. The words are in rules/es.toml.
+"""Messages about what exists (spec section 6): a question, a payment or a change of schedule.
 
-Only a whole message is one: inside a longer line the same words are part of an item.
+The words are in rules/es.toml. Only a whole message is one: inside a longer line the same words are part of an item.
 """
 
 import re
