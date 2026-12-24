@@ -42,11 +42,11 @@ def _server_dsn():
 
 
 @contextmanager
-def _created_database(name):
+def _created_database(name, template="template1"):
     server = _server_dsn()
     identifier = sql.Identifier(name)
     with psycopg.connect(server, autocommit=True) as conn:
-        conn.execute(sql.SQL("CREATE DATABASE {}").format(identifier))
+        conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(identifier, sql.Identifier(template)))
     try:
         yield make_conninfo(server, dbname=name)
     finally:
@@ -61,6 +61,16 @@ def database():
         _set_up(dsn)
         _migrate(dsn)
         yield dsn
+
+
+@pytest.fixture(scope="session")
+def _migrated_template():
+    """The name of a database migrated once per run, to clone. Nothing may stay connected to it."""
+    name = "brain_template"
+    with _created_database(name) as dsn:
+        _set_up(dsn)
+        _migrate(dsn)
+        yield name
 
 
 @pytest.fixture
@@ -78,10 +88,12 @@ def empty_database(bare_database):
 
 
 @pytest.fixture
-def fresh_database(empty_database):
+def fresh_database(_migrated_template):
     """An empty database with the migrations applied."""
-    _migrate(empty_database)
-    return empty_database
+    with _created_database(f"brain_{uuid.uuid4().hex}", _migrated_template) as dsn:
+        # A clone does not copy database-level privileges.
+        _set_up(dsn)
+        yield dsn
 
 
 @pytest.fixture
