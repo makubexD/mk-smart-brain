@@ -37,7 +37,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 4 Availability (done 2026-12-23) | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
 | 5 Follow-up (done 2026-12-23) | `plan-r1-follow-up.md` | `spec-follow-up.md` | N1-N21; items B6 (repeating), B7, B17; M16, M23 |
 | 6 Delivery (done 2026-12-24) | `plan-r1-delivery.md` | `spec-delivery.md` | E1-E19, against a fake channel |
-| 7 Capture | `plan-r1-capture.md` | `spec-capture.md` | P1-P25 |
+| 7 Capture (done 2026-12-24) | `plan-r1-capture.md` | `spec-capture.md` | P1-P25 |
 | 8 Telegram | `plan-r1-telegram.md` | `spec-telegram.md` | G1-G16; accounts A10, A14 |
 | 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
@@ -123,7 +123,8 @@ integration needs.
     cocino»), «a las 3 mujeres» is read as a time, and «antes de las 3 hermanas» still gives a `due`.
   - `_swap_time` does nothing on «regar cada 2 o 3 días a las 8».
   - «ya pagué la luz, debo 200 soles a Beto» drops all money: a `settled` phrase should only cancel its own clause.
-  - «cada día 1 pastilla», «cada día 10 min» and «cada día 2 km» give no repeat.
+  - «cada día 10 min» and «cada día 2 km» give no repeat, nor does «cada día 1» before a word outside `one_of`.
+  - The time is lost on «el 1/20 de cloro» and «llamar 12-5-20» (refused as dates); «el 15-13» and «32/1» keep it.
   - «pagar el lunes 15 200 soles» offers 15200; «pagar 100 soles 12 cuotas» gives no money.
   - A lower-case known name at the start of a money line is not linked («mamá me prestó 50 soles»).
   - Still misread: «cada lunes y cada jueves», «el 28 del mes próximo», «el viernes 15/01», «no es muy urgente», and
