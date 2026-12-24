@@ -1,0 +1,900 @@
+"""A message turned into an item and its parts (spec-capture.md).
+
+Every operation is a pair: `name` opens the user's transaction and `name_in` works inside one.
+"""
+
+import logging
+import re
+import unicodedata
+import uuid
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from typing import NoReturn
+
+from psycopg import Connection
+
+from brain import (
+    accounts,
+    availability,
+    capture_store,
+    follow_up,
+    follow_up_store,
+    holidays,
+    items,
+    ledger,
+    lists,
+    occurrences,
+    parse,
+    read_about,
+    read_dates,
+    schedule,
+    states,
+    words,
+)
+from brain.calendar_store import load_calendar_in
+from brain.capture_store import Stored
+from brain.clock import require_aware
+from brain.db.session import as_user, require_user
+from brain.errors import SeveralPeople
+from brain.lists import MAX_NAME, check_text
+from brain.pacing import Dated
+from brain.parse import Known, Part, Reading
+from brain.schedule import Calendar
+
+log = logging.getLogger(__name__)
+
+# What a tap picks.
+Choice = str | uuid.UUID | int | date | None
+
+APPLIED, OFFERED, REMOVED, CONFIRMED = "applied", "offered", "removed", "confirmed"
+# What is set after the item exists, in the order it is set: a turn needs the people, a repeat the dates, and the
+# money record is refused or not according to the repeat.
+_AFTER_CREATE_KINDS = ("repeat", "pace", "on_ignore", "turn", "moment", "money", "wait")
+# What waits for a tap. An amount is never recorded without one.
+_OFFERED_KINDS = ("person", "new_person", "trip", "amount", "direction")
+
+
+@dataclass(frozen=True)
+class Captured:
+    item_id: uuid.UUID
+    new: bool  # False on a repeat of the same source message
+    parts: tuple[Stored, ...] = field(repr=False)
+    understood: bool  # False when the rules raised or read nothing
+
+
+@dataclass(frozen=True)
+class Proposed:
+    """Parts with no new item."""
+
+    parts: tuple[Stored, ...] = field(repr=False)
+
+
+@dataclass(frozen=True)
+class _Deposit:
+    """Money offered on an open `held` item. `is_whole_line` when the message says nothing else."""
+
+    item_id: uuid.UUID
+    part: Part = field(repr=False)
+    is_whole_line: bool
+
+
+@dataclass(frozen=True)
+class Row:
+    """A line of an answer: a sum in one currency, an item with no amount, or a person to pick."""
+
+    currency: str | None = None
+    amount: Decimal | None = field(repr=False, default=None)
+    item_id: uuid.UUID | None = None
+    person_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What a question gets. Nothing is stored."""
+
+    kind: str  # `balance`, `totals`, `no_one` or `which_one`
+    person_id: uuid.UUID | None = None
+    rows: tuple[Row, ...] = ()
+
+
+def capture(
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    message: str,
+    channel: str,
+    message_id: int | str,
+    position: int = 0,
+) -> Captured | Proposed | Answer:
+    """Make the item of a message, or answer it when it is about what exists.
+
+    The same channel, message and position give the first result again.
+    """
+    with as_user(conn, user_id):
+        return capture_in(conn, user_id, at, message, channel, message_id, position)
+
+
+def capture_in(
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    message: str,
+    channel: str,
+    message_id: int | str,
+    position: int = 0,
+) -> Captured | Proposed | Answer:
+    require_aware(at)
+    require_user(conn, user_id)
+    text = check_text(unicodedata.normalize("NFC", message))
+    key = check_text(items.source_key(channel, message_id, position), MAX_NAME)
+    # Two deliveries of one message take turns: the second finds what the first saved.
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"capture:{user_id}:{key}"])
+    if earlier := _earlier(conn, user_id, key):
+        return earlier
+    about = _read_about(text)
+    if isinstance(about, read_about.Question):
+        return _answer(conn, user_id, about)
+    if about and (proposed := _propose(conn, user_id, at, key, about)):
+        return proposed
+
+    calendar = load_calendar_in(conn, user_id, at, holidays.load())
+    reading, known, failure = _read(conn, user_id, at, text, calendar)
+    deposit = _deposit(reading, known)
+    if deposit and deposit.is_whole_line:
+        offered = [(deposit.part, OFFERED)]
+        return Proposed(tuple(capture_store.add_in(conn, user_id, at, key, deposit.item_id, offered)))
+    if deposit:
+        # The line says more than the deposit, so it is kept as an item, which records no money of its own.
+        reading = Reading(
+            tuple(part for part in reading.parts if part.kind not in ("money", "amount")), reading.title
+        )
+    if any(part.kind == "wait" for part in reading.parts):
+        follow_up_store.lock_waits(conn, user_id)  # Before any item lock, as `set_wait_in` asks.
+    created, kept = _create(conn, user_id, at, key, reading, known, text)
+    if not created.new:
+        return _earlier(conn, user_id, key)
+    if failure:
+        log.warning("the rules failed on item %s: %s", created.item_id, failure)
+
+    followed = _apply_rest(conn, user_id, at, created.item_id, kept)
+    if len(followed) < len(kept):
+        # The words of a refused part go back into the title.
+        items.edit_in(conn, user_id, created.item_id, at, title=_title(text, followed))
+    saved = capture_store.add_in(conn, user_id, at, key, created.item_id, followed)
+    if deposit:
+        offered = [(deposit.part, OFFERED)]
+        saved += capture_store.add_in(conn, user_id, at, key, deposit.item_id, offered, len(saved))
+    return Captured(created.item_id, True, tuple(saved), bool(saved))
+
+
+def _earlier(conn: Connection, user_id: uuid.UUID, key: str) -> Captured | Proposed | None:
+    """What this message already made, if anything."""
+    parts = tuple(capture_store.parts_in(conn, user_id, key))
+    query = "SELECT id FROM item WHERE user_id = %s AND source_key = %s"
+    if row := conn.execute(query, [user_id, key]).fetchone():
+        return Captured(row[0], False, parts, bool(parts))
+    return Proposed(parts) if parts else None
+
+
+def _read(
+    conn: Connection, user_id: uuid.UUID, at: datetime, text: str, calendar: Calendar
+) -> tuple[Reading, Known, str | None]:
+    """The reading of the message and what was known, or empty ones and the type of what was raised."""
+    try:
+        # A savepoint, so a failed query leaves the transaction usable for the item.
+        with conn.transaction():
+            known = capture_store.known_in(conn, user_id)
+            return parse.read(text, at, calendar.zone, known, calendar.is_asleep), known, None
+    except Exception as error:  # Whatever a rule raises, the message must not be lost.
+        return Reading((), text), Known(), type(error).__name__
+
+
+def _read_about(text: str) -> read_about.About | None:
+    try:
+        return read_about.read(text)
+    except Exception as error:  # Whatever a rule raises, the message must not be lost.
+        log.warning("the rules about what exists failed: %s", type(error).__name__)
+        return None
+
+
+def _answer(conn: Connection, user_id: uuid.UUID, question: read_about.Question) -> Answer:
+    person_id = None
+    if question.name:
+        found = _people_named(conn, user_id, question.name)
+        if not found:
+            return Answer("no_one")
+        if len(found) > 1:
+            return Answer("which_one", rows=tuple(Row(person_id=each) for each in found))
+        [person_id] = found
+    totals = ledger.totals_in(conn, user_id, person_id)
+    rows = [Row(code, amount) for (way, code), amount in sorted(totals.sums.items()) if way == question.direction]
+    for item_id in totals.missing:
+        balance = ledger.balance_in(conn, user_id, item_id)
+        if balance.direction == question.direction:
+            rows.append(Row(balance.currency, item_id=item_id))
+    return Answer("balance" if person_id else "totals", person_id, tuple(rows))
+
+
+def _people_named(conn: Connection, user_id: uuid.UUID, name: str) -> list[uuid.UUID]:
+    """The people of that name. One too long to be stored is no one's."""
+    return lists.match_in(conn, user_id, "person", name) if len(name) <= MAX_NAME else []
+
+
+def _propose(
+    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, about: read_about.About
+) -> Proposed | None:
+    """What a message that makes no item asks to do, or None when it turns out to be an item."""
+    if isinstance(about, read_about.Payment):
+        return _offer_payment(conn, user_id, at, key, about)
+    if isinstance(about, read_about.Zone):
+        return _proposed(conn, user_id, at, key, Part("timezone", {"zone": about.zone}), OFFERED)
+    calendar = load_calendar_in(conn, user_id, at, holidays.load())
+    if isinstance(about, read_about.Week):
+        return _offer_week(conn, user_id, at, key, about, calendar)
+    return _day_off(conn, user_id, at, key, about, calendar)
+
+
+def _proposed(conn: Connection, user_id: uuid.UUID, at: datetime, key: str, part: Part, status: str) -> Proposed:
+    return Proposed(tuple(capture_store.add_in(conn, user_id, at, key, None, [(part, status)])))
+
+
+def _offer_week(
+    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, week: read_about.Week, calendar: Calendar
+) -> Proposed:
+    """The new hours on the days worked now."""
+    blocks = [block for block in calendar.blocks if block.kind == "work"]
+    blocks = blocks or [block for block in schedule.PRESET if block.kind == "work"]
+    value = {
+        "starts": week.starts.isoformat("minutes"),
+        "ends": week.ends.isoformat("minutes"),
+        "weekdays": sorted(day for block in blocks for day in block.weekdays),
+    }
+    return _proposed(conn, user_id, at, key, Part("week", value), OFFERED)
+
+
+def _day_off(
+    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, day_off: read_about.DayOff, calendar: Calendar
+) -> Proposed | None:
+    """Today is taken off at once; other days are offered."""
+    if day_off.days is None:
+        today = at.astimezone(calendar.zone).date()
+        added = availability.add_day_in(conn, user_id, at, "off", today)
+        value = {"first": today.isoformat(), "last": today.isoformat()}
+        if added.new:  # Only what this message added can be removed with it.
+            value["id"] = str(added.id)
+        return _proposed(conn, user_id, at, key, Part("day_off", value), APPLIED)
+    try:
+        found = read_dates.dates(day_off.days, at, calendar.zone, calendar.is_asleep)
+    except Exception as error:  # Whatever a rule raises, the message must not be lost.
+        log.warning("the date rules failed: %s", type(error).__name__)
+        return None
+    days = found.get("on")
+    # Every word must be the date: «vacaciones con Ana» is an item.
+    if not days or len(found) > 1 or (days.start, days.end) != (0, len(day_off.days)):
+        return None
+    value = {"first": days.first.isoformat(), "last": days.last.isoformat()}
+    return _proposed(conn, user_id, at, key, Part("day_off", value), OFFERED)
+
+
+def _offer_payment(
+    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, payment: read_about.Payment
+) -> Proposed | None:
+    """The payment on the open items it may be for, or None when there is none: then the message is an item."""
+    offered = [
+        {"item_id": str(item_id), "currency": ledger.balance_in(conn, user_id, item_id).currency}
+        for person_id in _people_named(conn, user_id, payment.name)
+        for item_id in ledger.open_with_in(conn, user_id, person_id, payment.direction, payment.currency)
+    ]
+    if not offered:
+        return None
+    value = {"amount": str(payment.amount), "direction": payment.direction, "items": offered}
+    part = Part("payment", value)
+    return _proposed(conn, user_id, at, key, part, OFFERED)
+
+
+def _deposit(reading: Reading, known: Known) -> _Deposit | None:
+    """The open `held` item that money kept for its person goes to, and what is offered on it."""
+    found = {part.kind: part for part in reading.parts}
+    money, amount = found.get("money"), found.get("amount")
+    if not (money and amount and money.value["direction"] == "held"):
+        return None
+    keepers = [
+        part.value["people"]
+        for part in reading.parts
+        if part.kind == "person" and part.value["role"] == "counterparty"
+    ]
+    if len(keepers) != 1 or len(keepers[0]) != 1:
+        return None
+    for item_id, person_id, currency in known.held:
+        if (str(person_id), currency) == (keepers[0][0], amount.value["currency"]):
+            # No spans: the words of a deposit are never taken out of a title.
+            part = Part("deposit", {**amount.value, "direction": "held"})
+            return _Deposit(item_id, part, _says_only_the_deposit(reading, known, keepers[0][0]))
+    return None
+
+
+def _says_only_the_deposit(reading: Reading, known: Known, keeper_id: str) -> bool:
+    """Whether there is nothing to keep beyond the money, who it is for and the category."""
+    people = [part for part in reading.parts if part.kind in ("person", "new_person")]
+    others = {part.kind for part in reading.parts} - {"money", "amount", "category", "person"}
+    if others or len(people) != 1:
+        return False
+    names = [name for person_id, listed in known.people if str(person_id) == keeper_id for name in listed]
+    allowed = words.load()["money"]["deposit_words"] + names
+    return set(re.findall(r"\w+", words.fold(reading.title))) <= set(
+        re.findall(r"\w+", words.fold(" ".join(allowed)))
+    )
+
+
+def _create(
+    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, reading: Reading, known: Known, text: str
+) -> tuple[items.Created, list[tuple[Part, str]]]:
+    """Create the item with what `items` takes itself. Return it and the parts to keep, with their status."""
+    kept: list[tuple[Part, str]] = []
+    dates, people, fields = {}, [], {}
+    for part in reading.parts:
+        status = APPLIED
+        if part.kind == "date":
+            dates[part.value["role"]] = _date_value(part.value)
+        elif part.kind == "person" and len(part.value["people"]) == 1:
+            people.append((uuid.UUID(part.value["people"][0]), part.value["role"]))
+        elif part.kind in _OFFERED_KINDS:
+            status = OFFERED
+        elif part.kind == "wait" and len(known.pay_items) == 1:
+            part = Part("wait", {**part.value, "item_id": str(known.pay_items[0])}, part.spans)
+        elif part.kind == "wait":
+            # None or several pay items: the reply offers to make one or to pick.
+            part, status = Part("pay_item", {}, part.spans), OFFERED
+        elif part.kind == "category":
+            fields["category_id"] = uuid.UUID(part.value["category"])
+        elif part.kind == "project":
+            fields["project_id"] = uuid.UUID(part.value["project"])
+        elif part.kind == "urgent":
+            fields["urgent"] = True
+        elif part.kind == "lock":
+            fields["is_private"] = True
+        kept.append((part, status))
+    created = items.create_in(
+        conn,
+        user_id,
+        at,
+        _title(text, kept),
+        source_text=text,
+        source_key=key,
+        dates=dates,
+        people=people,
+        **fields,
+    )
+    return created, kept
+
+
+def _title(text: str, kept: list[tuple[Part, str]]) -> str:
+    return parse.title(text, [part for part, _ in kept])
+
+
+def _date_value(value: dict) -> items.Day | items.At:
+    if value["at"]:
+        return items.At(datetime.fromisoformat(value["at"]))
+    return items.Day(date.fromisoformat(value["first"]), date.fromisoformat(value["last"]))
+
+
+def _apply_rest(
+    conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, kept: list[tuple[Part, str]]
+) -> list[tuple[Part, str]]:
+    """Set what needs the item to exist, and drop the parts that were refused."""
+    refused, done = [], {}
+    rest = [part for part, status in kept if status == APPLIED and part.kind in _AFTER_CREATE_KINDS]
+    for part in sorted(rest, key=lambda each: _AFTER_CREATE_KINDS.index(each.kind)):
+        try:
+            # A savepoint of its own: a refused part is undone alone.
+            with conn.transaction():
+                done[part.kind] = _apply(conn, user_id, at, item_id, part)
+        except ValueError:
+            refused.append(part)
+    # With no record there is nothing to offer the amount for.
+    without_money = any(part.kind == "money" for part in refused)
+    return [
+        (done.get(part.kind, part), status)
+        for part, status in kept
+        if part not in refused and not (without_money and part.kind == "amount")
+    ]
+
+
+def _apply(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, part: Part) -> Part:
+    """Set what the part says, and return the part as it is to be saved."""
+    value = part.value
+    if part.kind == "repeat":
+        return _apply_repeat(conn, user_id, at, item_id, part)
+    if part.kind == "pace":
+        follow_up.set_pace_in(conn, user_id, item_id, at, value["every"], value["unit"])
+    elif part.kind == "on_ignore":
+        follow_up.set_on_ignore_in(conn, user_id, item_id, at, value["on_ignore"])
+    elif part.kind == "turn":
+        anchor = date.fromisoformat(value["anchor"])
+        follow_up.set_turn_in(conn, user_id, item_id, at, value["days"], anchor)
+    elif part.kind == "money":
+        ledger.set_money_in(conn, user_id, item_id, at, value["direction"], value["currency"])
+    elif part.kind == "wait":
+        follow_up.set_wait_in(conn, user_id, item_id, at, uuid.UUID(value["item_id"]))
+    else:
+        availability.set_moment_in(conn, user_id, at, item_id, value["moment"])
+    return part
+
+
+def _apply_repeat(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, part: Part) -> Part:
+    """Set the repeat. The part keeps the dates it changed, as they were and as it left them."""
+    value = part.value
+    before = occurrences.dates_of(conn, user_id, item_id)
+    follow_up.set_repeat_in(
+        conn, user_id, item_id, at, value["every"], value["unit"], value["repeat_from"], value["up_to"]
+    )
+    made = occurrences.dates_of(conn, user_id, item_id)
+    changed = [role for role in items.DATE_ROLES if before.get(role) != made.get(role)]
+    dates = {
+        "before": {role: _date_json(before.get(role)) for role in changed},
+        "made": {role: _date_json(made.get(role)) for role in changed},
+    }
+    return Part(part.kind, {**value, **dates}, part.spans)
+
+
+def _date_json(dated: Dated | None) -> dict | None:
+    """A stored date in the shape of a `date` part's value."""
+    if not dated:
+        return None
+    first, last = dated.first_day, dated.last_day
+    at = dated.at and dated.at.isoformat()
+    return {"first": first and first.isoformat(), "last": last and last.isoformat(), "at": at}
+
+
+def remove_part(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime) -> Stored:
+    """Undo one part and put its words back in the title. It returns the part: its status says whether it was."""
+    with as_user(conn, user_id):
+        return remove_part_in(conn, user_id, part_id, at)
+
+
+def remove_part_in(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime) -> Stored:
+    require_aware(at)
+    require_user(conn, user_id)
+    part, parts = _locked(conn, user_id, part_id)
+    if part.status not in (APPLIED, OFFERED):
+        return part
+    if part.kind == "wait":
+        follow_up_store.lock_waits(conn, user_id)
+    if part.item_id:
+        states.lock_item(conn, user_id, part.item_id)
+    try:
+        with conn.transaction():
+            gone = _undo(conn, user_id, at, part, parts) if part.status == APPLIED else [part]
+    except ValueError:
+        # Changed since, or the module refuses: nothing is undone.
+        return part
+    # An amount waits for its record or its direction: without them it cannot be confirmed.
+    if part.kind in ("money", "direction"):
+        gone += [each for each in parts if each.kind == "amount" and each.status == OFFERED]
+    for each in gone:
+        capture_store.set_status_in(conn, user_id, each.id, REMOVED)
+    if part.item_id:
+        _retitle(conn, user_id, at, part, parts, {each.id for each in gone})
+    return capture_store.part_in(conn, user_id, part_id)
+
+
+def _locked(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID) -> tuple[Stored, list[Stored]]:
+    """The part, and every part of its message locked in order, so that two taps on one message take turns."""
+    key = capture_store.part_in(conn, user_id, part_id).source_key
+    parts = capture_store.parts_in(conn, user_id, key, lock=True)
+    return next(each for each in parts if each.id == part_id), parts
+
+
+def confirm_part(
+    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, choice: Choice = None
+) -> Stored:
+    """Apply an offered part, or swap an applied time for its other one.
+
+    `choice` is what the tap picked: a currency, a direction, an item, a person, a day of the month or the day of
+    return from a trip.
+
+    A refusal is raised as the module that refuses raises it, and the part stays offered.
+    """
+    with as_user(conn, user_id):
+        return confirm_part_in(conn, user_id, part_id, at, choice)
+
+
+def confirm_part_in(
+    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, choice: Choice = None
+) -> Stored:
+    require_aware(at)
+    require_user(conn, user_id)
+    part, _ = _locked(conn, user_id, part_id)
+    if part.kind == "date" and part.status == APPLIED and part.value["other"]:
+        _swap_time(conn, user_id, at, part)
+        return part
+    if part.status != OFFERED:
+        return part
+    confirm = _CONFIRM.get(part.kind)
+    if not confirm:
+        raise ValueError("this part is not confirmed with a tap")
+    confirm(conn, user_id, at, part, choice)
+    capture_store.set_status_in(conn, user_id, part.id, CONFIRMED)
+    return capture_store.part_in(conn, user_id, part.id)
+
+
+def _record(
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    part: Stored,
+    item_id: uuid.UUID,
+    entry_type: str,
+    currency: str | None = None,
+) -> None:
+    """Write the part's amount in the ledger, once however often it is asked."""
+    amount = Decimal(part.value["amount"])
+    ledger.record_in(conn, user_id, item_id, at, entry_type, amount, f"capture:{part.id}", currency)
+
+
+def _require_direction(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, direction: str) -> None:
+    """An offer is for money that goes one way: refuse it once the record says another."""
+    if _row(conn, user_id, item_id, "money", "direction") != (direction,):
+        raise ValueError("the record changed since the offer")
+
+
+def _confirm_amount(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, currency: str | None) -> None:
+    states.lock_item(conn, user_id, part.item_id)
+    if currency:
+        record = _row(conn, user_id, part.item_id, "money", "direction, agreed_total")
+        _require(record is not None)
+        direction, agreed_total = record
+        ledger.set_money_in(conn, user_id, part.item_id, at, direction, currency, agreed_total)
+    # No currency: the record's, which may have changed since.
+    _record(conn, user_id, at, part, part.item_id, "principal")
+
+
+def _confirm_direction(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, direction: str | None
+) -> None:
+    states.lock_item(conn, user_id, part.item_id)
+    # The ledger takes a record on a dropped item, and the amount could then never be recorded.
+    if _row(conn, user_id, part.item_id, "item", "state") == ("dropped",):
+        raise ValueError("the item is dropped")
+    if _row(conn, user_id, part.item_id, "money", "direction"):
+        raise ValueError("the item has a record made since")
+    ledger.set_money_in(conn, user_id, part.item_id, at, direction, part.value["currency"])
+
+
+def _confirm_deposit(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
+    states.lock_item(conn, user_id, part.item_id)
+    _require_direction(conn, user_id, part.item_id, part.value["direction"])
+    # The currency that was shown: a record that changed since refuses it.
+    _record(conn, user_id, at, part, part.item_id, "principal", part.value["currency"])
+
+
+def _confirm_payment(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+) -> None:
+    """The part offers the open items the payment may be for, and `choice` names one."""
+    offered = {each["item_id"]: each["currency"] for each in part.value["items"]}
+    if choice is None and len(offered) == 1:
+        [choice] = offered
+    if str(choice) not in offered:
+        raise ValueError("pick one of the items offered")
+    item_id = uuid.UUID(str(choice))
+    states.lock_item(conn, user_id, item_id)
+    _require_direction(conn, user_id, item_id, part.value["direction"])
+    repeats = occurrences.occurrence_of(conn, user_id, item_id)
+    entry_type = "occurrence_payment" if repeats else "repayment"
+    _record(conn, user_id, at, part, item_id, entry_type, offered[str(choice)])
+
+
+def _confirm_person(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+) -> None:
+    """The part names the people the message may mean, and `choice` is one of them."""
+    if str(choice) not in part.value["people"]:
+        raise ValueError("pick one of the people offered")
+    items.add_person_in(conn, user_id, part.item_id, at, uuid.UUID(str(choice)), part.value["role"])
+
+
+def _confirm_new_person(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+) -> None:
+    """Link the person of that name, adding one only when there is none. Several: `choice` says which."""
+    _take_turns_adding(conn, user_id)
+    name, role = part.value["name"], part.value["role"]
+    found = lists.match_in(conn, user_id, "person", name, archived=True)
+    if len(found) > 1:
+        found = [each for each in found if str(each) == str(choice)] or _ask_which(found)
+    if found:
+        [person_id] = found
+        lists.restore_in(conn, user_id, "person", person_id)
+    else:
+        person_id = lists.add_in(conn, user_id, "person", name)
+    if role:  # A name with no role words is only added.
+        items.add_person_in(conn, user_id, part.item_id, at, person_id, role)
+
+
+def _ask_which(people: list[uuid.UUID]) -> NoReturn:
+    raise SeveralPeople(people)
+
+
+def _confirm_pay_item(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | int | None
+) -> None:
+    """Make the item wait for the pay. `choice` is the day of the month it comes, or the item that is it."""
+    _take_turns_adding(conn, user_id)
+    follow_up_store.lock_waits(conn, user_id)  # Before any item lock, as `set_wait_in` asks.
+    # An exact type: bool is a subclass of int.
+    if type(choice) is int:
+        pay_items = capture_store.known_in(conn, user_id).pay_items
+        # One made since the offer, by another message's tap, is the one.
+        awaited_id = pay_items[0] if len(pay_items) == 1 else _add_pay_item(conn, user_id, at, choice)
+    else:
+        awaited_id = uuid.UUID(str(choice))
+    follow_up.set_wait_in(conn, user_id, part.item_id, at, awaited_id)
+
+
+def _add_pay_item(conn: Connection, user_id: uuid.UUID, at: datetime, day_of_month: int) -> uuid.UUID:
+    """A monthly item on that day, from its next time."""
+    if not 1 <= day_of_month <= 31:
+        raise ValueError("a day of the month is 1 to 31")
+    zone = load_calendar_in(conn, user_id, at, holidays.load()).zone
+    day = at.astimezone(zone).date()
+    # The next date that has the number: a repeat started on a shorter month's end would stay on that day.
+    while day.day != day_of_month:
+        day += timedelta(days=1)
+    title = words.load()["wait"]["new_item"]
+    item_id = items.create_in(conn, user_id, at, title, dates={"on": items.Day(day, day)}).item_id
+    follow_up.set_repeat_in(conn, user_id, item_id, at, 1, "month")
+    return item_id
+
+
+def _take_turns_adding(conn: Connection, user_id: uuid.UUID) -> None:
+    """Two taps that may each add the same person or item take turns: the second finds what the first added."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"capture-add:{user_id}"])
+
+
+def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
+    """Give the date whichever of the part's two times it does not have. With neither, it was changed since."""
+    states.lock_item(conn, user_id, part.item_id)
+    role = part.value["role"]
+    first, other = (items.At(datetime.fromisoformat(part.value[key])) for key in ("at", "other"))
+    current = _current_date(conn, user_id, part.item_id, role)
+    if current not in (first, other):
+        return
+    swapped = other if current == first else first
+    # The date of a repeating item changes only with its repeat.
+    with conn.transaction():
+        columns = "repeat_every, repeat_unit, repeat_from, repeat_up_to"
+        rule = _row(conn, user_id, part.item_id, "follow_up", columns)
+        repeats = rule is not None and rule[0] is not None
+        if repeats:
+            follow_up.set_repeat_in(conn, user_id, part.item_id, at, None, None)
+        items.set_date_in(conn, user_id, part.item_id, at, role, swapped)
+        # A «2 o 3 días» repeat rebuilds `start` from `due`, so the `due` it made from `start` moves too.
+        repeat_up_to = rule[3] if repeats else None
+        if repeat_up_to is not None and role == "start":
+            _move_due(conn, user_id, at, part.item_id, current, swapped)
+        if repeats:
+            follow_up.set_repeat_in(conn, user_id, part.item_id, at, *rule)
+
+
+def _move_due(
+    conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, start: items.At, swapped: items.At
+) -> None:
+    """Move the `due` at the time of `start` by as much as `start` moved."""
+    due = _current_date(conn, user_id, item_id, "due")
+    if isinstance(due, items.At) and (due.instant - start.instant) % timedelta(days=1) == timedelta():
+        moved = items.At(due.instant + (swapped.instant - start.instant))
+        items.set_date_in(conn, user_id, item_id, at, "due", moved)
+
+
+def _confirm_day_off(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
+    first, last = (date.fromisoformat(part.value[end]) for end in ("first", "last"))
+    availability.add_day_in(conn, user_id, at, "off", first, last)
+
+
+def _confirm_week(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
+    value = part.value
+    starts, ends = (time.fromisoformat(value[end]) for end in ("starts", "ends"))
+    block = schedule.Block("work", tuple(value["weekdays"]), starts, ends)
+    availability.set_blocks_in(conn, user_id, at, "work", [block])
+
+
+def _confirm_timezone(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
+    accounts.set_timezone_in(conn, user_id, part.value["zone"], at)
+
+
+def _confirm_trip(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | date | None
+) -> None:
+    """`choice` is the day of the return."""
+    if choice is None:
+        raise ValueError("pick the day of the return")
+    try:
+        last = choice if isinstance(choice, date) else date.fromisoformat(str(choice))
+    except ValueError:
+        # The error of `fromisoformat` quotes what was sent.
+        raise ValueError("the day of the return is not a date") from None
+    availability.add_trip_in(conn, user_id, at, date.fromisoformat(part.value["day"]), last)
+
+
+_CONFIRM = {
+    "day_off": _confirm_day_off,
+    "week": _confirm_week,
+    "timezone": _confirm_timezone,
+    "trip": _confirm_trip,
+    "person": _confirm_person,
+    "new_person": _confirm_new_person,
+    "pay_item": _confirm_pay_item,
+    "amount": _confirm_amount,
+    "direction": _confirm_direction,
+    "deposit": _confirm_deposit,
+    "payment": _confirm_payment,
+}
+
+
+def _retitle(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, parts: list[Stored], gone: set[uuid.UUID]
+) -> None:
+    """Rebuild the title from the message and the parts left, if nobody has changed it."""
+    query = "SELECT title, source_text FROM item WHERE user_id = %s AND id = %s AND source_key = %s"
+    row = conn.execute(query, [user_id, part.item_id, part.source_key]).fetchone()
+    if not row:
+        return  # The part is on an item another message made.
+    title, message = row
+    standing = [each for each in parts if each.status != REMOVED]
+    left = parse.title(message, [each for each in standing if each.id not in gone]).strip()
+    if title == parse.title(message, standing).strip() and left != title:
+        items.edit_in(conn, user_id, part.item_id, at, title=left)
+
+
+class _Changed(ValueError):
+    """The value is no longer the one the part set."""
+
+
+def _require(unchanged: bool) -> None:
+    if not unchanged:
+        raise _Changed
+
+
+def _row(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, table: str, columns: str) -> tuple | None:
+    """The row one of the item's tables has for it. `table` and `columns` are written here, never received."""
+    key = "id" if table == "item" else "item_id"
+    query = f"SELECT {columns} FROM {table} WHERE user_id = %s AND {key} = %s"
+    return conn.execute(query, [user_id, item_id]).fetchone()
+
+
+def _undo(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, parts: list[Stored]) -> list[Stored]:
+    """Take back what an applied part set, and return every part that goes with it."""
+    applied = {each.kind: each for each in parts if each.status == APPLIED}
+    item_id, value = part.item_id, part.value
+    gone = [part]
+    if part.kind == "date":
+        repeat = applied.get("repeat")
+        if repeat and _is_repeated(conn, user_id, repeat, value["role"]):
+            _undo_repeat(conn, user_id, at, repeat, parts)
+            gone.append(repeat)
+        _undo_date(conn, user_id, at, part)
+    elif part.kind == "repeat":
+        _undo_repeat(conn, user_id, at, part, parts)
+    elif part.kind == "person":
+        turn = applied.get("turn")
+        if turn and value["role"] == "with" and _is_named(conn, user_id, value["people"][0], turn.value["name"]):
+            _undo_turn(conn, user_id, at, turn)
+            gone.append(turn)
+        _undo_person(conn, user_id, at, part)
+    elif part.kind == "turn":
+        _undo_turn(conn, user_id, at, part)
+    elif part.kind == "money":
+        record = _row(conn, user_id, item_id, "money", "direction, currency")
+        _require(record == (value["direction"], value["currency"]))
+        ledger.remove_money_in(conn, user_id, item_id, at)
+    elif part.kind == "pace":
+        pace = _row(conn, user_id, item_id, "follow_up", "pace_every, pace_unit")
+        _require(pace == (value["every"], value["unit"]))
+        follow_up.set_pace_in(conn, user_id, item_id, at, None, None)
+    elif part.kind == "on_ignore":
+        _require(_row(conn, user_id, item_id, "follow_up", "on_ignore") == (value["on_ignore"],))
+        follow_up.set_on_ignore_in(conn, user_id, item_id, at, None)
+    elif part.kind == "wait":
+        awaited = _row(conn, user_id, item_id, "follow_up", "waits_for_item_id")
+        _require(awaited == (uuid.UUID(value["item_id"]),))
+        follow_up.set_wait_in(conn, user_id, item_id, at, None)
+    elif part.kind == "day_off":
+        # With no id the day was already off: there is nothing of this message's to remove.
+        _require("id" in value and availability.remove_day_in(conn, user_id, at, uuid.UUID(value["id"])))
+    elif part.kind == "moment":
+        _require(_row(conn, user_id, item_id, "item_availability", "moment") == (value["moment"],))
+        availability.set_moment_in(conn, user_id, at, item_id, None)
+    else:
+        _undo_field(conn, user_id, at, part)
+    return gone
+
+
+# The kinds that are a column of the item: the column, its value in the part, and what it goes back to.
+_ITEM_FIELDS = {
+    "urgent": ("urgent", lambda value: True, False),
+    "lock": ("is_private", lambda value: True, False),
+    "category": ("category_id", lambda value: uuid.UUID(value["category"]), None),
+    "project": ("project_id", lambda value: uuid.UUID(value["project"]), None),
+}
+
+
+def _undo_field(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
+    column, set_by, default = _ITEM_FIELDS[part.kind]
+    _require(_row(conn, user_id, part.item_id, "item", column) == (set_by(part.value),))
+    items.edit_in(conn, user_id, part.item_id, at, **{column: default})
+
+
+def _current_date(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, role: str) -> items.Day | items.At | None:
+    found = _date_json(occurrences.dates_of(conn, user_id, item_id).get(role))
+    return found and _date_value(found)
+
+
+def _undo_date(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
+    value = part.value
+    set_by_part = [_date_value(value)]
+    if value["other"]:
+        set_by_part.append(items.At(datetime.fromisoformat(value["other"])))
+    _require(_current_date(conn, user_id, part.item_id, value["role"]) in set_by_part)
+    items.set_date_in(conn, user_id, part.item_id, at, value["role"], None)
+
+
+def _is_repeated(conn: Connection, user_id: uuid.UUID, repeat: Stored, role: str) -> bool:
+    """Whether the repeat made this date its own: it moves with it, or the repeat moved it away."""
+    occurrence = occurrences.occurrence_of(conn, user_id, repeat.item_id)
+    return role in repeat.value["before"] or bool(occurrence and occurrence.role == role)
+
+
+def _swaps(parts: list[Stored]) -> set[timedelta]:
+    """How far a tap on one of the message's times may have moved a clock time, not moving it included."""
+    moved = {timedelta()}
+    for each in parts:
+        if each.kind == "date" and each.value["other"]:
+            gap = datetime.fromisoformat(each.value["other"]) - datetime.fromisoformat(each.value["at"])
+            moved |= {gap, -gap}
+    return moved
+
+
+def _as_left(current: items.Day | items.At | None, made: dict | None, swaps: set[timedelta]) -> bool:
+    """Whether the date is still the one the repeat left, a swapped time being the same date."""
+    left = made and _date_value(made)
+    if isinstance(current, items.At) and isinstance(left, items.At):
+        return current.instant - left.instant in swaps
+    return current == left
+
+
+def _undo_repeat(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, parts: list[Stored]) -> None:
+    """End the repeat. The dates it changed go back only if they are still the ones it left."""
+    value, item_id = part.value, part.item_id
+    rule = _row(conn, user_id, item_id, "follow_up", "repeat_every, repeat_unit, repeat_up_to, repeat_from")
+    _require(rule == (value["every"], value["unit"], value["up_to"], value["repeat_from"]))
+    swaps = _swaps(parts)
+    untouched = all(
+        _as_left(_current_date(conn, user_id, item_id, role), made, swaps) for role, made in value["made"].items()
+    )
+    follow_up.set_repeat_in(conn, user_id, item_id, at, None, None)
+    if untouched:
+        for role, before in value["before"].items():
+            items.set_date_in(conn, user_id, item_id, at, role, before and _date_value(before))
+
+
+def _undo_turn(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
+    turn = _row(conn, user_id, part.item_id, "follow_up", "turn_days, turn_anchor")
+    _require(turn == (part.value["days"], date.fromisoformat(part.value["anchor"])))
+    follow_up.set_turn_in(conn, user_id, part.item_id, at, None)
+
+
+def _is_named(conn: Connection, user_id: uuid.UUID, person_id: str, said: str) -> bool:
+    """Whether `said` is the first word of one of the person's names: the turn holds that word."""
+    query = "SELECT name, also_called FROM person WHERE user_id = %s AND id = %s"
+    row = conn.execute(query, [user_id, uuid.UUID(person_id)]).fetchone()
+    names = [row[0], *row[1]] if row else []
+    return any(words.fold(each).split()[0] == words.fold(said) for each in names)
+
+
+def _undo_person(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored) -> None:
+    person_id, role = uuid.UUID(part.value["people"][0]), part.value["role"]
+    query = "SELECT 1 FROM item_person WHERE user_id = %s AND item_id = %s AND person_id = %s AND role = %s"
+    _require(bool(conn.execute(query, [user_id, part.item_id, person_id, role]).fetchone()))
+    items.remove_person_in(conn, user_id, part.item_id, at, person_id, role)

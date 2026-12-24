@@ -71,9 +71,14 @@ The words before a date give its role (`spec-items.md` section 3):
 
 ## 5. Money, people, groups
 
-- **Amount:** a number with a currency («soles», «S/», «dólares», «$»), or next to a money verb. «3 mil» is 3000. No
-  currency said: `default_currency`. The amount is recorded only after a tap (`spec-ledger.md`).
-- **Direction:** «debo», «pagarle», «enviar», «mandar» → `owe`; «me debe» → `owed`; «guardar», «tengo … de» a person → `held`; «adelanté» →
+- **Amount:** a number with a currency («soles», «S/», «dólares», «$»). A bare number is an amount only after «debo»,
+  «pagarle» or «me debe» when followed by the end, punctuation, «a» or «de» and a person, or a date; or after «guardé»
+  or «guardar» when followed by «de» and a person. A person may be an unknown capitalised name. It is never one before
+  another noun. The payment phrases of section 6 read their own bare number. «3 mil» is 3000. No currency said:
+  `default_currency`. The amount is recorded only after a tap (`spec-ledger.md`).
+- **No amount:** no money record, whatever the verb: «debo llamar al médico» is a to-do.
+- **Direction:** «debo», «pagarle», «enviar», «mandar» → `owe`; «pagar» → `owe` when the amount has its currency
+  (`spec-telegram.md` section 4); «me debe» → `owed`; «guardar», «tengo … de» a person → `held`; «adelanté» →
   `advance`. No verb: the reply asks, and no money record is made until one is picked.
 - **Person:** linked only when a word matches one known name or `also_called` («mamá»). Two matches: ask. Unknown: the
   name stays in the title, and where the words around it say it is a person, the reply offers to save them. The role
@@ -99,8 +104,8 @@ A question that matches no one known says so and stores nothing.
 ## 7. Words and settings
 
 The words of sections 3 to 6 are in one data file, `rules/es.toml`, apart from the reply texts, so a new way of saying
-something is a line in a file. The day ranges of section 3 are in it too. The library is `dateparser` with our rules on
-top (`spikes/dates/`).
+something is a line in a file. The day ranges of section 3 are in it too. No date library: every phrase of section 3 is a
+closed list, read by our own rules.
 
 ## 8. Acceptance and boundaries
 

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, availability, delivery, follow_up, follow_up_store, items, ledger, lists, schedule, states, views
+from brain import accounts, availability, capture, delivery, follow_up, follow_up_store, items, ledger, lists, schedule, states, views
 from brain.db.session import as_user, connect
 from conftest import PASSWORDS, USER_A, USER_B
 from seed import AT, row_id
@@ -18,6 +18,7 @@ PERSON, CATEGORY = row_id(USER_A, "person"), row_id(USER_A, "category")
 COMPLETION = row_id(USER_A, "completion")
 ENTRY = row_id(USER_A, "ledger_entry")
 TRIP = row_id(USER_A, "trip")
+PART = row_id(USER_A, "capture_part")
 NAIVE = datetime(2026, 1, 1)
 
 
@@ -62,6 +63,9 @@ INSIDE = {
     "lists.restore_in": lambda c: lists.restore_in(c, USER_A, "person", PERSON),
     "lists.edit_person_in": lambda c: lists.edit_person_in(c, USER_A, PERSON, note="x"),
     "items.create_in": lambda c: items.create_in(c, USER_A, AT, "x"),
+    "capture.capture_in": lambda c: capture.capture_in(c, USER_A, AT, "x", "telegram", 1),
+    "capture.remove_part_in": lambda c: capture.remove_part_in(c, USER_A, PART, AT),
+    "capture.confirm_part_in": lambda c: capture.confirm_part_in(c, USER_A, PART, AT),
     "follow_up_store.recompute_in": lambda c: follow_up_store.recompute_in(c, USER_A, AT),
     "items.edit_in": lambda c: items.edit_in(c, USER_A, ITEM, AT, note="x"),
     "items.set_date_in": lambda c: items.set_date_in(c, USER_A, ITEM, AT, "due", None),
@@ -119,6 +123,9 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
 @pytest.mark.parametrize(
     "call",
     [
+        lambda c: capture.capture(c, USER_A, NAIVE, "x", "telegram", 1),
+        lambda c: capture.remove_part(c, USER_A, PART, NAIVE),
+        lambda c: capture.confirm_part(c, USER_A, PART, NAIVE),
         lambda c: items.create(c, USER_A, NAIVE, "x"),
         lambda c: items.edit(c, USER_A, ITEM, NAIVE, note="x"),
         lambda c: states.drop(c, USER_A, ITEM, NAIVE),
@@ -164,7 +171,7 @@ def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
         lambda c: delivery.next_group(c, USER_A, NAIVE, CALENDAR),
         lambda c: delivery.retry(c, USER_A, ITEM, NAIVE),
     ],
-    ids=["create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "yesterday open", "snooze choices", "snooze", "undo snooze", "keep", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule", "next group", "retry a message"],
+    ids=["capture", "remove part", "confirm part", "create", "edit", "drop", "undo done", "undo drop", "archive", "list", "set money", "remove money", "owed", "yesterday open", "snooze choices", "snooze", "undo snooze", "keep", "record", "reverse", "money done", "money drop", "money undo done", "money undo drop", "set blocks", "add day", "remove day", "add trip", "edit trip", "remove trip", "set moment", "set needs home", "week", "review", "load calendar", "set timezone", "set pace", "set on ignore", "set turn", "swap turn", "set wait", "recompute", "set repeat", "skip once", "reschedule", "next group", "retry a message"],
 )
 def test_an_instant_without_a_zone_is_refused(conn, call):
     with pytest.raises(ValueError, match="time zone"):
@@ -182,6 +189,7 @@ UNSTORABLE = ["SECRET\0", "SECRET\ud83d", "SECRET" * 2000]
         lambda c, text: lists.add(c, USER_A, "person", "x", [text]),
         lambda c, text: lists.edit_person(c, USER_A, PERSON, note=text),
         lambda c, text: items.create(c, USER_A, AT, text),
+        lambda c, text: capture.capture(c, USER_A, AT, text, "telegram", 1),
         lambda c, text: items.create(c, USER_A, AT, "x", note=text),
         lambda c, text: items.create(c, USER_A, AT, "x", source_text=text),
         lambda c, text: items.create(c, USER_A, AT, "x", source_key=text),
@@ -193,7 +201,7 @@ UNSTORABLE = ["SECRET\0", "SECRET\ud83d", "SECRET" * 2000]
         lambda c, text: availability.add_trip(c, USER_A, AT, AT.date(), AT.date(), text),
         lambda c, text: availability.edit_trip(c, USER_A, AT, TRIP, AT.date(), AT.date(), text),
     ],
-    ids=["name", "word", "detail", "title", "note", "source text", "source key", "request key", "completion note", "money done", "money drop", "day note", "trip name", "edited trip name"],
+    ids=["name", "word", "detail", "title", "message", "note", "source text", "source key", "request key", "completion note", "money done", "money drop", "day note", "trip name", "edited trip name"],
 )
 def test_a_text_that_cannot_be_stored_is_refused_without_quoting_it(conn, call, text):
     with pytest.raises(ValueError) as raised:
@@ -240,3 +248,4 @@ def test_logging_a_result_gives_away_no_text(conn):
     states.set_note(conn, USER_A, done.completion_id, "SECRETDONE")
 
     assert "SECRET" not in repr(views.get(conn, USER_A, item_id))
+    assert "SECRET" not in repr(capture.capture(conn, USER_A, AT, "llamar a SECRETNAME urgente", "telegram", 1))

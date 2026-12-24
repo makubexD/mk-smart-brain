@@ -1,0 +1,260 @@
+# The Spanish words the capture rules look for, apart from the reply texts. Read every time, so an edit applies at once.
+
+# Days of the month for «principios de», «mediados de» and «fines de»; last = 31 means the end of the month.
+[ranges]
+early = { words = ["principios de", "los primeros días de"], first = 1, last = 7 }
+mid = { words = ["mediados de"], first = 12, last = 18 }
+late = { words = ["fines de", "finales de"], first = 25, last = 31 }
+
+# Days and dates (spec section 3).
+[date]
+weekdays = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+# Before a weekday or a day number: «el viernes», «del 7».
+articles = ["el", "del", "al", "este", "el próximo", "del próximo", "al próximo", "próximo"]
+# Before «mañana», these make it the morning, not tomorrow.
+morning = ["en la", "de la", "por la", "esta", "cada", "toda la"]
+in = ["en", "dentro de"]
+range_from = ["del"]
+range_to = ["al"]
+# May come before «fines de …» and «fin de mes»; removed from the title with them.
+leads = ["a", "en"]
+# A month alone is a date only after one of these.
+month_leads = ["en", "de", "para"]
+of_year = ["de", "del"]
+month_end = ["fin de mes"]
+year_end = ["fin de año"]
+# Spec section 3: the words that give a date its role; any other date is `on`.
+due = ["antes", "antes de", "a más tardar", "hasta", "vence"]
+# With a repeat or a pace these end the series, so the date is no due date.
+until = ["hasta"]
+# After a day these change which day it is, so none is read. «pasado mañana» is still read.
+unread = [
+    "de la próxima semana", "de la siguiente semana", "de la otra semana", "de la semana que viene",
+    "de la semana pasada", "del próximo mes", "del siguiente mes", "del otro mes", "del mes que viene",
+    "del mes pasado", "pasado", "pasada",
+]
+start = ["desde", "a partir", "a partir de"]
+# Removed from the title with an `on` date.
+on = ["para"]
+# May come before the role words; removed from the title with them.
+remind = ["recuérdame", "recordarme", "avísame"]
+# «5 días antes», «3 días antes de».
+before = ["antes", "antes de"]
+
+[date.relative]
+"hoy" = 0
+"mañana" = 1
+"pasado mañana" = 2
+
+[date.months]
+enero = 1
+febrero = 2
+marzo = 3
+abril = 4
+mayo = 5
+junio = 6
+julio = 7
+agosto = 8
+septiembre = 9
+setiembre = 9
+octubre = 10
+noviembre = 11
+diciembre = 12
+
+# Days in one unit, for «en 3 días».
+[date.units]
+"día" = 1
+"días" = 1
+"semana" = 7
+"semanas" = 7
+
+# Clock times (spec section 3).
+[clock]
+noon = ["al mediodía", "a mediodía"]
+# «a las 8 y media», minutes past the hour.
+past = { "media" = 30, "cuarto" = 15 }
+# «a las 15 horas»: part of the time, only after «a las».
+hour_words = ["horas", "hora"]
+# After «a las 8», these leave the time not wholly understood, so none of it is read.
+unread = ["menos", "y", "o"]
+vague = ["pico", "tantos", "cuarto", "media"]
+# «de 3 a 5» is a span of time, and no time of the item.
+span_from = ["de"]
+span_to = ["a"]
+
+[clock.periods]
+morning = ["am", "a.m.", "de la mañana", "por la mañana", "en la mañana"]
+afternoon = ["pm", "p.m.", "de la tarde", "por la tarde", "en la tarde"]
+night = ["de la noche", "por la noche", "en la noche"]
+
+# Repeats, pace and what ignoring does (spec section 4).
+[repeat]
+every = ["cada"]
+# «todos los meses», «todas las semanas»; «los lunes» takes `weekly`.
+all = ["todos los", "todas las"]
+weekly = ["los"]
+daily = ["a diario"]
+# «cada día 1 pastilla»: the 1 counts a thing only before one of these; else it is a day of the month.
+one_of = ["pastilla", "tableta", "cápsula", "gota", "vaso", "vez", "hora", "capítulo", "página"]
+at_least = ["al menos"]
+# «cada 2 o 3 días».
+or = ["o"]
+hours = ["hora", "horas"]
+escalate = ["insísteme"]
+never = ["hasta que lo haga"]
+urgent = ["lo antes posible", "cuanto antes", "urgente"]
+# Before an urgent word, these say it is not.
+not_urgent = ["no es", "no", "nada", "sin ser"]
+# Between the weekdays of «cada lunes y jueves», which is no repeat.
+and = ["y", "e"]
+
+[repeat.units]
+"día" = "day"
+"días" = "day"
+"semana" = "week"
+"semanas" = "week"
+"mes" = "month"
+"meses" = "month"
+"año" = "year"
+"años" = "year"
+
+# When to remind (spec section 4).
+[moment]
+free = ["en mi rato libre", "en las noches", "los fines de semana"]
+# «llamar a» and a business word is for office hours.
+call = ["llamar a la", "llamar al", "llamar a"]
+business = ["clínica", "banco", "central"]
+# The words of this category mean working hours.
+work_category = "trabajo"
+
+# «esta semana me toca el arenero, la próxima a Ana».
+[turn]
+now = ["esta semana me toca"]
+next = ["la próxima a", "la próxima semana a", "la próxima le toca a"]
+
+[wait]
+pay = ["cuando me paguen", "después de cobrar"]
+# A repeating item with one of these in its title is the pay.
+item = ["sueldo"]
+# The title of the pay item when the user has none and gives its day.
+new_item = "Cobrar sueldo"
+
+[trip]
+words = ["viajo"]
+
+# A message that is only one of these phrases asks or pays, and makes no item (spec section 6). By direction.
+[about.questions]
+held = ["cuánto le guardo a {name}"]
+owed = ["cuánto me debe {name}"]
+owe = ["cuánto debo"]
+
+[about.payments]
+owe = ["le pagué {amount} a {name}", "pagué {amount} a {name}"]
+held = ["le devolví {amount} a {name}", "devolví {amount} a {name}"]
+owed = ["me pagó {amount} {name}", "{name} me pagó {amount}"]
+advance = ["me devolvió {amount} {name}", "{name} me devolvió {amount}"]
+
+# Messages about the schedule. {days} is read like a date; {from} and {to} are clock hours.
+[about.schedule]
+day_off_today = ["hoy no trabajo"]
+day_off = ["vacaciones {days}"]
+week = ["ahora trabajo de {from} a {to}"]
+timezone = ["estoy en {city}"]
+
+# The only places read as a time zone: «reunión» is a meeting, not an island.
+[about.cities]
+"Lima" = "America/Lima"
+"Cusco" = "America/Lima"
+"Arequipa" = "America/Lima"
+"Bogotá" = "America/Bogota"
+"Quito" = "America/Guayaquil"
+"Caracas" = "America/Caracas"
+"La Paz" = "America/La_Paz"
+"Santiago" = "America/Santiago"
+"Buenos Aires" = "America/Argentina/Buenos_Aires"
+"Montevideo" = "America/Montevideo"
+"São Paulo" = "America/Sao_Paulo"
+"Ciudad de México" = "America/Mexico_City"
+"Miami" = "America/New_York"
+"Nueva York" = "America/New_York"
+"Los Ángeles" = "America/Los_Angeles"
+"Londres" = "Europe/London"
+"Madrid" = "Europe/Madrid"
+"Barcelona" = "Europe/Madrid"
+"París" = "Europe/Paris"
+"Berlín" = "Europe/Berlin"
+"Roma" = "Europe/Rome"
+"Tokio" = "Asia/Tokyo"
+
+[currencies]
+PEN = ["sol", "soles"]
+USD = ["dólar", "dólares"]
+
+# Money (spec section 5). The names of the currencies are in [currencies].
+[money]
+owe = ["debo", "pagarle", "enviar", "mandar"]
+# `owe` only when the amount says its currency.
+owe_with_currency = ["pagar"]
+owed = ["me debe", "me deben"]
+held = ["guardé", "guardar"]
+# `held` when followed by «de» and a person.
+held_of = ["tengo"]
+advance = ["adelanté"]
+# Before «adelante», these make it another word: «más adelante».
+not_advance = ["más", "en"]
+# After these a bare number is an amount; after `held` too, when «de» and a person follow.
+bare = ["debo", "pagarle", "me debe", "me deben"]
+# Before an infinitive these give no direction: «debo cobrarle», «tengo que retirar».
+helping = ["debo", "tengo"]
+# Nothing is owed any more.
+settled = [
+    "ya no me debe", "ya no me deben", "ya no le debo", "ya no debo", "ya pagué", "ya le pagué", "ya me pagó",
+    "ya me pagaron", "ya devolví", "ya le devolví", "ya me devolvió",
+]
+# A line of these words and the name only, besides the amount, adds to what is kept for the person.
+deposit_words = ["guardé", "guardar", "tengo", "de", "mi", "guardado", "guardados"]
+# Something else is owed, not money.
+no_money = ["me debe devolver", "me deben devolver"]
+# What may follow a bare amount, besides the end, punctuation or a person: the start of a date.
+before_date = [
+    "el", "antes", "hasta", "desde", "para", "vence", "hoy", "mañana", "pasado mañana",
+    "a más tardar", "a partir", "a fin", "a fines", "a finales", "a mediados", "a principios",
+]
+# Written before the number.
+symbols = { PEN = ["s/.", "s/"], USD = ["us$", "$"] }
+
+# A message that starts with one of these makes a locked item (spec section 5).
+[lock]
+marks = ["🔒"]
+words = ["privado"]
+
+# The words around a name that give the person's role; with money and none of them, the counterparty.
+[person]
+from_before = ["preguntar a", "preguntarle a"]
+from_after = ["me debe devolver", "me deben devolver", "me diga"]
+for_before = ["escribir a", "escribirle a", "recordarle a", "para"]
+with_before = ["con"]
+# A name in lower case is the counterparty of money only with one of these before or after it.
+counterparty_before = ["a", "de"]
+counterparty_after = ["me debe", "me deben", "que me debe", "que me deben", "me pagó", "me devolvió"]
+# Whoever is named before these is the counterparty, whatever else their role is.
+debtor_after = ["que me debe", "que me deben"]
+# May come between those words and the name: «a mi mamá».
+possessive = ["mi"]
+# An unknown capitalised name after or before these is offered as a new person.
+unknown_before = ["a", "con", "para"]
+unknown_after = ["me debe", "me deben", "me diga"]
+
+[numbers]
+un = 1
+una = 1
+dos = 2
+tres = 3
+cuatro = 4
+cinco = 5
+seis = 6
+siete = 7
+ocho = 8
+nueve = 9
+diez = 10
+quince = 15

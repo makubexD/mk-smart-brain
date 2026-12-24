@@ -1,0 +1,142 @@
+"""How a message asks to be followed up: when, how often and with whom (spec section 4)."""
+
+import re
+from datetime import timedelta
+
+from brain import words
+from brain.words import Found
+
+# The longest repeat or pace `follow-up` takes.
+_MOST_UNITS = 1000
+_TURN_DAYS = 7
+
+
+def _turn(folded, spanish, today):
+    """The turn of «esta semana me toca …, la próxima a Ana», which needs both phrases."""
+    turn = spanish["turn"]
+    first = re.search(rf"(?<!\w){words.any_of(turn['now'])}(?!\w)", folded)
+    if not first:
+        return None
+    possessive = words.any_of(spanish["person"]["possessive"])
+    following = rf"(?<!\w){words.any_of(turn['next'])} (?:{possessive} )?(?P<name>\w+)"
+    second = re.compile(following).search(folded, first.end())
+    if not second:
+        return None
+    value = {"days": _TURN_DAYS, "anchor": today - timedelta(days=today.weekday())}
+    return Found("turn", value, *first.span(), also=(second.span(),), name=second.span("name"))
+
+
+def _moment(folded, moment, work_words):
+    """The office or work moment the words imply; they stay in the title."""
+    match = re.search(
+        rf"(?<!\w){words.any_of(moment['call'])} {words.any_of(moment['business'])}(?!\w)", folded
+    )
+    value = "office"
+    if not match and work_words:
+        match = re.search(rf"(?<!\w){words.any_of(work_words)}(?:es|s)?(?!\w)", folded)
+        value = "work"
+    return Found("moment", value, match.start(), match.start()) if match else None
+
+
+def read(text, today, work_words=(), refused: list[int] | None = None):
+    """What the message says about follow-up, in its order; the first of a kind takes it.
+
+    `work_words` are those of the user's category «trabajo». `refused`, a list, takes the start of each
+    repeat that is recognised and not read.
+    """
+    spanish = words.load()
+    repeat = spanish["repeat"]
+    units = words.folded_keys(repeat["units"])
+    numbers = words.folded_keys(spanish["numbers"])
+    weekdays = [words.fold(name) for name in spanish["date"]["weekdays"]]
+    folded = words.fold(text)
+
+    remind = rf"(?:{words.any_of(spanish['date']['remind'])} )?"
+    every = words.any_of(repeat["every"])
+    every_one = words.any_of(repeat["all"])
+    daily = words.any_of(repeat["daily"])
+    weekday = f"(?P<weekday>{words.any_of(weekdays)})s?"
+    count = rf"\d{{1,9}}|{words.any_of(numbers)}"
+
+    def number(said):
+        return numbers.get(said) or int(said)
+
+    def pace(match):
+        size = number(match["count"] or "1")
+        return ("pace", {"every": size, "unit": "hour"}, None) if 1 <= size <= _MOST_UNITS else None
+
+    def every_weekday(match):
+        ahead = (weekdays.index(match["weekday"]) - today.weekday() - 1) % 7 + 1
+        value = {"every": 1, "unit": "week", "repeat_from": "date", "up_to": None}
+        return "repeat", value, today + timedelta(days=ahead)
+
+    def every_units(match):
+        size = number(match["count"] or "1")
+        up_to = number(match["up_to"]) if match["up_to"] else None
+        if not 1 <= size <= _MOST_UNITS or (up_to is not None and not size < up_to <= _MOST_UNITS):
+            return None
+        done = up_to is not None or match["at_least"] is not None
+        value = {"every": size, "unit": units[match["unit"]], "repeat_from": "done" if done else "date", "up_to": up_to}
+        return "repeat", value, None
+
+    every_or_weekly = words.any_of(repeat["every"] + repeat["all"] + repeat["weekly"])
+    one_day = words.any_of([word for word, unit in repeat["units"].items() if unit == "day"])
+    any_weekday = f"{words.any_of(weekdays)}s?"
+    weekly = words.any_of(repeat["weekly"])
+    joined = rf"(?:,| {words.any_of(repeat['and'])}) (?:{weekly} )?{any_weekday}"
+    # «cada día 5» and «los días 15 de cada mes» name a day of the month; «cada día 5 vasos» is daily.
+    # «cada día 1 pastilla» counts a thing; «cada día 1 pago la renta» names the day.
+    one_thing = rf"1 {words.any_of(repeat['one_of'])}(?!\w)"
+    # «los días 1 y 15 de cada mes»: the second day belongs to it, so that «cada mes» is no repeat of its own.
+    more_days = rf"(?:(?:,| {words.any_of(repeat['and'])}) \d{{1,2}}(?![\w:]))*"
+    day_of_month = (
+        rf"{every_or_weekly} {one_day} (?!{one_thing})\d{{1,2}}(?![\w:])(?! ?(?:am|pm|\w+s)(?!\w))"
+        rf"{more_days}(?: de {every_or_weekly} \w+)?"
+    )
+
+    def no_repeat(match: re.Match[str]) -> None:
+        return None
+
+    # (pattern, reading) in order of precedence; a reading gives (kind, value, first day), or None.
+    rules = [
+        (rf"(?:{daily} )?{every} (?:(?P<count>{count}) )?{words.any_of(repeat['hours'])}", pace),
+        (day_of_month, lambda match: None),
+        # Two weekdays are more than one repeat holds.
+        (rf"{every_or_weekly} {any_weekday}(?:{joined})+", lambda match: None),
+        (rf"(?:{every}|{every_one}|{words.any_of(repeat['weekly'])}) {weekday}", every_weekday),
+        (
+            rf"(?P<at_least>{words.any_of(repeat['at_least'])} )?(?:{every}|{every_one}) "
+            rf"(?:(?P<count>{count}) (?:{words.any_of(repeat['or'])} (?P<up_to>{count}) )?)?"
+            rf"(?P<unit>{words.any_of(units)})",
+            every_units,
+        ),
+        (daily, lambda match: ("repeat", {"every": 1, "unit": "day", "repeat_from": "date", "up_to": None}, None)),
+        (words.any_of(repeat["escalate"]), lambda match: ("on_ignore", "escalate", None)),
+        (words.any_of(repeat["never"]), lambda match: ("on_ignore", "never", None)),
+        (f"{words.any_of(repeat['not_urgent'])} {words.any_of(repeat['urgent'])}", no_repeat),
+        (words.any_of(repeat["urgent"]), lambda match: ("urgent", True, None)),
+        (words.any_of(spanish["moment"]["free"]), lambda match: ("moment", "free", None)),
+        (words.any_of(spanish["wait"]["pay"]), lambda match: ("wait", "pay", None)),
+    ]
+
+    taken, found = [], {}
+    for pattern, reading in rules:
+        for match in re.finditer(rf"(?<!\w){remind}(?:{pattern})(?!\w)", folded):
+            start, end = match.span()
+            if any(start < other_end and other_start < end for other_start, other_end in taken):
+                continue
+            taken.append((start, end))
+            if read_as := reading(match):
+                kind, value, on = read_as
+                if kind not in found or start < found[kind].start:
+                    found[kind] = Found(kind, value, start, end, on)
+            elif reading is not no_repeat and refused is not None:
+                refused.append(start)
+    if turn := _turn(folded, spanish, today):
+        found["turn"] = turn
+    if "moment" not in found and (moment := _moment(folded, spanish["moment"], work_words)):
+        found["moment"] = moment
+    # The date rules read the words of a trip, so they stay.
+    if match := re.search(rf"(?<!\w){words.any_of(spanish['trip']['words'])}(?!\w)", folded):
+        found["trip"] = Found("trip", True, match.start(), match.start())
+    return sorted(found.values(), key=lambda each: each.start)

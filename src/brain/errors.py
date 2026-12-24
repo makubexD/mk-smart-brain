@@ -37,6 +37,14 @@ class HasBalance(ValueError):
         self.left, self.currency = left, currency
 
 
+class SeveralPeople(ValueError):
+    """A name is more than one person's. `people` are their ids, for the tap to pick from."""
+
+    def __init__(self, people):
+        super().__init__("several people have this name")
+        self.people = people
+
+
 class HeldOpen(ValueError):
     """Another `held` item is open for the person and currency."""
 

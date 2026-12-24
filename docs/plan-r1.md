@@ -19,7 +19,7 @@ with no AI. The specs are the requirements; this file only orders the work. Each
 | Database | PostgreSQL 17, `psycopg` 3, synchronous, no ORM |
 | Migrations | numbered SQL files in `src/brain/migrations/`, our own runner, applied as `owner` |
 | Telegram | plain Bot API calls with `httpx`, so an update is confirmed only after it is handled |
-| Dates | `dateparser` with our rules on top (`capture`) |
+| Dates | our own rules; the words are in `src/brain/rules/es.toml` (`capture`) |
 | Time | no code outside `brain/clock.py` asks for the current time; SQL never calls `now()` |
 | Tests | `bash scripts/pg.sh uv run pytest -q <paths>`: a disposable PostgreSQL per run |
 | CI | GitHub Actions runs the same command on every pull request |
@@ -37,7 +37,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 4 Availability (done 2026-12-23) | `plan-r1-availability.md` | `spec-availability.md` | V1-V19 |
 | 5 Follow-up (done 2026-12-23) | `plan-r1-follow-up.md` | `spec-follow-up.md` | N1-N21; items B6 (repeating), B7, B17; M16, M23 |
 | 6 Delivery (done 2026-12-24) | `plan-r1-delivery.md` | `spec-delivery.md` | E1-E19, against a fake channel |
-| 7 Capture | `plan-r1-capture.md` | `spec-capture.md` | P1-P25 |
+| 7 Capture (done 2026-12-24) | `plan-r1-capture.md` | `spec-capture.md` | P1-P25 |
 | 8 Telegram | `plan-r1-telegram.md` | `spec-telegram.md` | G1-G16; accounts A10, A14 |
 | 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
@@ -107,7 +107,30 @@ integration needs.
 - Phase 6: E1, E17 and E19 need buttons; define a channel-neutral message structure that phase 8 words and lays out.
 - Phase 7: P25 is the time zone phrase.
 - Phase 8 finish: replay the 17 examples of `spec-roadmap.md` section 5 end to end, from message to reminder.
+- Phase 8, from phase 7: word `Captured`, `Proposed` and `Answer` (`balance`, `totals`, `no_one`, `which_one`); a tap
+  carries a part id to `capture.confirm_part` or `remove_part`. The choice each takes: `amount` a currency, optional;
+  `direction` a direction; `payment` an item (none needed for one); `person` a person; `new_person` none, or a person
+  after `SeveralPeople`; `pay_item` a day of the month as an `int`, or an item; `trip` the day of the return. A `date`
+  with `other` stays `applied` and each confirm swaps the two times. A `day_off` with no `id` offers no removal. A
+  refused tap raises `ValueError` or its subclass and the part stays offered. A payment that matches nothing is an
+  item: offer to create the money record (`spec-ledger.md` section 5).
+- Phase 8, from phase 7, what the rules do not read (each is an item): questions and payments other than the phrases
+  under `[about]` (so not «¿cuánto le debo a Ana?»), a day off other than «hoy no trabajo» and «vacaciones …» (not
+  «mañana no trabajo»), working hours other than «ahora trabajo de 8 a 5», and cities not listed there.
 
+- Phase 8, from the phase 7 re-review, not fixed (owner, 2026-12-24):
+  - A time before a capitalised word or a word ending in -as or -os is lost («a las 3 Carlos va», «a las 9 mientras
+    cocino»), «a las 3 mujeres» is read as a time, and «antes de las 3 hermanas» still gives a `due`.
+  - `_swap_time` does nothing on «regar cada 2 o 3 días a las 8».
+  - «ya pagué la luz, debo 200 soles a Beto» drops all money: a `settled` phrase should only cancel its own clause.
+  - «cada día 10 min» and «cada día 2 km» give no repeat, nor does «cada día 1» before a word outside `one_of`.
+  - The time is lost on «el 1/20 de cloro» and «llamar 12-5-20» (refused as dates); «el 15-13» and «32/1» keep it.
+  - «pagar el lunes 15 200 soles» offers 15200; «pagar 100 soles 12 cuotas» gives no money.
+  - A lower-case known name at the start of a money line is not linked («mamá me prestó 50 soles»).
+  - Still misread: «cada lunes y cada jueves», «el 28 del mes próximo», «el viernes 15/01», «no es muy urgente», and
+    «Ana María me debe» (offers «María» too). Removing «Ana María» from a turn also ends Ana's.
+  - «guardé 500 soles más de mamá» also makes an item; «debo ayer 200 soles» offers the direction.
+  - A local database that ran the first `0014` keeps the wider grant: recreate it.
 - Phase 8, from the phase 3 review: `ledger.done` and `drop` record the balance as it is at the tap, which may differ
   from the one `HasBalance` showed. Ask the owner whether the tap should be refused when it changed.
 - Phase 9, from the phase 3 audit: set `log_parameter_max_length` and `log_parameter_max_length_on_error` to 0 for
