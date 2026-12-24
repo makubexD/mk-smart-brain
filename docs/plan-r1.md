@@ -39,7 +39,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 6 Delivery (done 2026-12-24) | `plan-r1-delivery.md` | `spec-delivery.md` | E1-E19, against a fake channel |
 | 7 Capture (done 2026-12-24) | `plan-r1-capture.md` | `spec-capture.md` | P1-P25 |
 | 8a Telegram bot (done 2026-12-24) | `plan-r1-telegram.md` | `spec-telegram.md` | G1-G6, G8-G13; accounts A10, A14 |
-| 8b Telegram questions and swipes | `plan-r1-telegram-questions.md` | `spec-telegram.md` | G7, G14, G15 |
+| 8b Telegram questions and swipes (done 2026-12-24) | `plan-r1-telegram-questions.md` | `spec-telegram.md` | G7, G14, G15 |
 | 8c Telegram screens | `plan-r1-telegram-screens.md` | `spec-telegram.md` | G16 |
 | 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
