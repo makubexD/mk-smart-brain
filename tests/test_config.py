@@ -160,17 +160,24 @@ def test_the_sender_reads_its_numbers_or_their_defaults(directory):
     assert (loaded.send_gap, loaded.send_timeout) == (timedelta(seconds=1), timedelta(seconds=10))
 
 
-@pytest.mark.parametrize("value", ["0", "-1", '"10"', "true", "inf", "nan"])
+@pytest.mark.parametrize("value", ["0", "-1", '"10"', "true", "inf", "nan", "1e-9", "86401", "1e300"])
 @pytest.mark.parametrize(
     "key",
     ["poll_seconds", "retry_first_seconds", "retry_cap_seconds", "send_gap_seconds", "send_timeout_seconds"],
 )
-def test_a_number_of_the_sender_that_is_not_above_zero_is_named(directory, key, value):
+def test_a_number_of_the_sender_out_of_range_is_named(directory, key, value):
     write_sender(directory, f"{SENDER}{key} = {value}\n")
 
-    with pytest.raises(ConfigError, match=f"{key} is not a number above zero") as error:
+    with pytest.raises(ConfigError, match=f"{key} is not a number from") as error:
         sender.load_config()
     assert SECRET not in str(error.value)
+
+
+@pytest.mark.parametrize("value", [0.001, 86400])
+def test_a_number_of_the_sender_at_an_end_of_the_range_is_taken(directory, value):
+    write_sender(directory, f"{SENDER}poll_seconds = {value}\n")
+
+    assert sender.load_config().poll == timedelta(seconds=value)
 
 
 @pytest.mark.parametrize("key", ["ticker_dsn", "app_dsn"])

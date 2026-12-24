@@ -1,7 +1,7 @@
 """What `delivery` and a chat adapter say to each other (spec-delivery.md section 4). No database and no words."""
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Protocol
 
@@ -9,7 +9,7 @@ from typing import Protocol
 @dataclass(frozen=True)
 class Link:
     kind: str
-    url: str
+    url: str = field(repr=False)  # may hold a phone or a title
 
 
 @dataclass(frozen=True)
@@ -17,12 +17,12 @@ class Line:
     item_id: uuid.UUID | None
     outbox_id: uuid.UUID
     kind: str
-    title: str
+    title: str = field(repr=False)  # titles and phones stay out of logs
     state: str  # live, below, done, dropped, skipped or snoozed
     late_since: datetime | None
     count: int
     owed: tuple[date, ...]  # the unpaid dates of a repeating bill
-    links: tuple[Link, ...]
+    links: tuple[Link, ...] = field(repr=False)
 
 
 @dataclass(frozen=True)

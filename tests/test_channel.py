@@ -94,3 +94,13 @@ def test_a_message_cannot_be_changed():
     with pytest.raises(AttributeError):
         message().kind = "ask"
     assert Link("whatsapp", "https://wa.me/?text=").url.startswith("https://")
+
+
+def test_a_message_does_not_print_titles_or_links():
+    link = Link("whatsapp", "https://wa.me/51999888777?text=Secreto")
+    line = Line(ITEM, OTHER, "reminder", "Secreto", "live", None, 1, (), (link,))
+
+    printed = repr(Message("reminder", (line,), False)) + repr(link)
+
+    assert "Secreto" not in printed
+    assert "51999888777" not in printed

@@ -43,12 +43,12 @@ def test_e7_a_wait_then_a_server_error_then_one_message(conn, user, queue, chann
 
     later = EVENING + SECONDS_30
     assert send(queue, channel, later).answer == Transient("502")
-    assert state_of(queue, row) == ("pending", 1, later + RETRY.first, None)
+    assert state_of(queue, row) == ("pending", 1, later + RETRY.first, "502")
 
     send(queue, channel, later + RETRY.first)
 
     assert len(channel.calls) == 3
-    assert state_of(queue, row)[0] == "sent"
+    assert state_of(queue, row) == ("sent", 1, later + RETRY.first, None)
     assert len(messages_stored(queue)) == 1
 
 
@@ -64,7 +64,7 @@ def test_an_adapter_that_raises_is_tried_again(conn, user, queue, channel):
 
     assert send(queue, channel).answer == Transient("RuntimeError")
 
-    assert state_of(queue, row) == ("pending", 1, EVENING + RETRY.first, None)
+    assert state_of(queue, row) == ("pending", 1, EVENING + RETRY.first, "RuntimeError")
 
 
 def test_e9_every_send_failing_changes_no_item(conn, user, queue, channel):

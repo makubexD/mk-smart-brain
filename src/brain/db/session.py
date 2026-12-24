@@ -16,7 +16,7 @@ def connect(dsn):
     return conn
 
 
-def check_dsn(dsn, key):
+def check_dsn(dsn: str, key: str) -> None:
     """Raise unless the configured value `key` can be read as a DSN."""
     try:
         conninfo_to_dict(dsn)
@@ -24,7 +24,7 @@ def check_dsn(dsn, key):
         raise ConfigError(f"{key} is not a valid DSN") from None
 
 
-def connect_as(dsn, role, key):
+def connect_as(dsn: str, role: str, key: str) -> psycopg.Connection:
     """A connection that is `role` and cannot become another: more would be allowed, or rows refused."""
     conn = connect(dsn)
     # The session user too: a superuser that only set the role could reset it.

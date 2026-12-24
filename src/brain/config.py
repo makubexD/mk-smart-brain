@@ -1,12 +1,15 @@
 """Settings of the installation, secrets included, from a private directory outside any repository."""
 
-import math
 import os
 import stat
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 DIRECTORY_VARIABLE = "BRAIN_CONFIG_DIR"
+# The range of a configured number. Less is a zero pause; far more overflows a `timedelta`.
+MIN_NUMBER, MAX_NUMBER = 0.001, 86400
 
 
 class ConfigError(Exception):
@@ -23,7 +26,7 @@ def _check_outside_repository(directory):
         raise ConfigError("the configuration is inside a git repository")
 
 
-def _read(name):
+def _read(name: str) -> dict[str, Any]:
     directory = os.environ.get(DIRECTORY_VARIABLE)
     if not directory:
         raise ConfigError(f"{DIRECTORY_VARIABLE} is not set")
@@ -53,12 +56,12 @@ def load(required, name="config.toml"):
     return {key: values[key] for key in required}
 
 
-def load_numbers(defaults, name):
-    """The keys of `defaults` from the file `name`: each a number above zero, its default when not written."""
+def load_numbers(defaults: Mapping[str, float], name: str) -> dict[str, float]:
+    """The keys of `defaults` from the file `name`: each a number in range, its default when not written."""
     values = _read(name)
     numbers = {key: values.get(key, default) for key, default in defaults.items()}
     for key, value in numbers.items():
         # An exact type: bool is a subclass of int.
-        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
-            raise ConfigError(f"{key} is not a number above zero in {name}")
+        if type(value) not in (int, float) or not MIN_NUMBER <= value <= MAX_NUMBER:
+            raise ConfigError(f"{key} is not a number from {MIN_NUMBER} to {MAX_NUMBER} in {name}")
     return numbers

@@ -250,7 +250,7 @@ def _send(
         case channel.Wait():
             return Outcome(answer, retry_at=_wait(conn, user_id, answer, now))
         case channel.Transient():
-            _back_off(conn, user_id, rows, now, retry)
+            _back_off(conn, user_id, rows, answer.code, now, retry)
             log.warning("send failed: user %s, rows %s, code %s", user_id, ids, answer.code)
         case channel.Misconfigured():
             query = "UPDATE outbox SET error_code = %s WHERE user_id = %s AND id = ANY(%s)"
@@ -320,12 +320,14 @@ def _hold_all(conn: psycopg.Connection, user_id: uuid.UUID, until: datetime) -> 
     )
 
 
-def _back_off(conn: psycopg.Connection, user_id: uuid.UUID, rows: list, now: datetime, retry: Retry) -> None:
+def _back_off(
+    conn: psycopg.Connection, user_id: uuid.UUID, rows: list, code: str, now: datetime, retry: Retry
+) -> None:
     """Count the failure and hold the rows. One delay for the whole message, so that it goes together again."""
     until = now + retry.delay(max(row.tries for row in rows))
     conn.execute(
-        "UPDATE outbox SET tries = tries + 1, next_try_at = %s WHERE user_id = %s AND id = ANY(%s)",
-        [until, user_id, [row.id for row in rows]],
+        "UPDATE outbox SET tries = tries + 1, next_try_at = %s, error_code = %s WHERE user_id = %s AND id = ANY(%s)",
+        [until, code, user_id, [row.id for row in rows]],
     )
 
 
@@ -399,7 +401,7 @@ def _record_sent(
     winners = [_winner_id(rows) for rows in group]
     conn.execute(
         "UPDATE outbox SET status = CASE WHEN id = ANY(%s) THEN 'sent' ELSE 'merged' END,"
-        " delivered_at = %s, message_id = %s WHERE user_id = %s AND id = ANY(%s)",
+        " delivered_at = %s, message_id = %s, error_code = NULL WHERE user_id = %s AND id = ANY(%s)",
         [winners, now, message_id, user_id, [row.id for rows in group for row in rows]],
     )
 
