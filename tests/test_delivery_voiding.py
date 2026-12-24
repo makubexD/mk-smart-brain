@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 
-from brain import availability, follow_up, follow_up_store, items, ledger, states
+from brain import availability, follow_up, follow_up_store, items, ledger, messages, states
 from brain.db.session import as_user
 from conftest import connect
 from seed import SEEDS
@@ -247,3 +247,102 @@ def test_done_leaves_a_snoozed_waiter_unmarked(conn, admin, user, outbox):
     states.done(conn, user, awaited, "k", THEN)
 
     assert outbox.read(rows) == ("pending", None)
+
+
+SUNDAY, TUESDAY = date(2026, 3, 1), date(2026, 3, 3)
+
+
+def lima(day: date, hour: int) -> datetime:
+    return datetime.combine(day, time(hour), LIMA)
+
+
+def reminded(admin, user, item_id, when, status):
+    """A reminder of the item, fired and scheduled at `when`. Returns its id."""
+    follow_up_id = admin.execute("SELECT id FROM follow_up WHERE item_id = %s", [item_id]).fetchone()[0]
+    attempt, row = uuid.uuid4(), uuid.uuid4()
+    admin.execute(
+        "INSERT INTO follow_up_attempt (id, user_id, follow_up_id, kind, scheduled_for, fired_at)"
+        " VALUES (%s, %s, %s, 'reminder', %s, %s)",
+        [attempt, user, follow_up_id, when, when],
+    )
+    message_id = None
+    if status == "sent":
+        message_id = uuid.uuid4()
+        admin.execute(
+            "INSERT INTO sent_message (id, user_id, channel, provider_message_id, sent_at)"
+            " VALUES (%s, %s, 'telegram', %s, %s)",
+            [message_id, user, str(message_id), when],
+        )
+    admin.execute(
+        "INSERT INTO outbox (id, user_id, attempt_id, item_id, kind, scheduled_for, status, delivered_at, message_id)"
+        " VALUES (%s, %s, %s, %s, 'reminder', %s, %s, %s, %s)",
+        [row, user, attempt, item_id, when, status, when if status == "sent" else None, message_id],
+    )
+    return row
+
+
+def stored(admin, row):
+    """(status, stale_at, message_id)"""
+    query = "SELECT status, stale_at, message_id FROM outbox WHERE id = %s"
+    return admin.execute(query, [row]).fetchone()
+
+
+def line_state(conn, user, message_id, now):
+    with as_user(conn, user):
+        (line,) = messages.of_sent(conn, user, message_id, now).lines
+    return line.state
+
+
+def stands_on(admin, item_id):
+    return admin.execute("SELECT first_day FROM item_date WHERE item_id = %s", [item_id]).fetchone()[0]
+
+
+def daily(conn, user):
+    item_id = create(conn, user, on=SUNDAY)
+    follow_up.set_repeat(conn, user, item_id, lima(SUNDAY, 8), 1, "day")
+    return item_id
+
+
+@pytest.mark.parametrize("status", ["pending", "sent"])
+def test_ticking_yesterday_leaves_todays_reminder(conn, admin, user, status):
+    item_id = daily(conn, user)
+    # 21:00 in Lima is already the next day in UTC.
+    reminded(admin, user, item_id, lima(SUNDAY, 21), "sent")
+    today = reminded(admin, user, item_id, lima(MON, 8), status)
+    assert stands_on(admin, item_id) == SUNDAY
+
+    states.done(conn, user, item_id, "sunday", lima(MON, 9), done_on=SUNDAY)
+
+    assert stands_on(admin, item_id) == MON
+    new_status, stale_at, message_id = stored(admin, today)
+    assert (new_status, stale_at) == (status, None)
+    if status == "sent":
+        assert line_state(conn, user, message_id, lima(MON, 9)) == "live"
+
+    states.done(conn, user, item_id, "monday", lima(MON, 10))
+
+    assert stands_on(admin, item_id) == TUESDAY
+    new_status, stale_at, message_id = stored(admin, today)
+    if status == "pending":
+        assert new_status == "void"
+    else:
+        assert stale_at == lima(MON, 10)
+        assert line_state(conn, user, message_id, lima(MON, 10)) == "done"
+
+
+@pytest.mark.parametrize("status", ["pending", "sent"])
+def test_a_weekly_bill_done_late_is_silenced(conn, admin, user, status):
+    item_id = create(conn, user, on=date(2026, 2, 27))
+    ledger.set_money(conn, user, item_id, lima(SUNDAY, 8), "owe", "PEN")
+    follow_up.set_repeat(conn, user, item_id, lima(SUNDAY, 8), 1, "week")
+    row = reminded(admin, user, item_id, lima(MON, 8), status)
+
+    states.done(conn, user, item_id, "late", lima(MON, 9))
+
+    assert stands_on(admin, item_id) == FRIDAY
+    new_status, stale_at, message_id = stored(admin, row)
+    if status == "pending":
+        assert new_status == "void"
+    else:
+        assert stale_at == lima(MON, 9)
+        assert line_state(conn, user, message_id, lima(MON, 9)) == "done"

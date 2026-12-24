@@ -15,7 +15,7 @@ import psycopg
 from psycopg.rows import namedtuple_row
 
 from brain import holidays, outbox_store, pacing, schedule, settings
-from brain.calendar_store import item_rules_in, load_calendar_in
+from brain.calendar_store import item_rules_in, load_calendar_in, zone_of
 from brain.clock import require_aware
 from brain.db.session import require_user
 from brain.repeats import Repeat
@@ -147,7 +147,24 @@ def complete_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item
     respond_in(conn, user_id, at, [item_id])
     conn.execute("UPDATE follow_up SET snooze_count = 0 WHERE user_id = %s AND item_id = %s", [user_id, item_id])
     # A repeating item stays open, so `respond_in` alone leaves its messages.
-    silence_messages(conn, user_id, at, [item_id])
+    silence_messages(conn, user_id, at, [item_id], standing_since(conn, user_id, item_id))
+
+
+def standing_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> datetime | None:
+    """When the first day of the occurrence that an open repeating item stands on began, on the user's calendar.
+
+    A done leaves alone the messages scheduled from then on: they are about that occurrence, not the one closed.
+    None for any other item.
+    """
+    query = (
+        "SELECT min(coalesce((d.at AT TIME ZONE %(zone)s)::date, d.first_day)) FROM item_date AS d"
+        " JOIN item AS i ON i.user_id = d.user_id AND i.id = d.item_id"
+        " JOIN follow_up AS f ON f.user_id = d.user_id AND f.item_id = d.item_id"
+        " WHERE d.user_id = %(user)s AND d.item_id = %(item)s AND i.state = 'open' AND f.repeat_every IS NOT NULL"
+    )
+    zone = zone_of(conn, user_id)
+    day = conn.execute(query, {"user": user_id, "item": item_id, "zone": zone.key}).fetchone()[0]
+    return datetime.combine(day, time(0), zone) if day else None
 
 
 def release_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID) -> tuple[uuid.UUID, ...]:
@@ -169,11 +186,18 @@ def release_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_
 
 
 def silence_messages(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_ids: Collection[uuid.UUID]
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_ids: Collection[uuid.UUID],
+    before: datetime | None = None,
 ) -> None:
-    """Void what is not sent yet and mark what was, for editing. The `follow_up` rows are locked first."""
-    outbox_store.void_pending(conn, user_id, item_ids)
-    outbox_store.mark_stale(conn, user_id, item_ids, at)
+    """Void what is not sent yet and mark what was, for editing. The `follow_up` rows are locked first.
+
+    With `before`, only for the messages scheduled earlier.
+    """
+    outbox_store.void_pending(conn, user_id, item_ids, before)
+    outbox_store.mark_stale(conn, user_id, item_ids, at, before)
 
 
 def _silence(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_ids: Collection[uuid.UUID]) -> None:

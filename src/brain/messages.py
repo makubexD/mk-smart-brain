@@ -164,8 +164,13 @@ def _state(conn: psycopg.Connection, user_id: uuid.UUID, row, now: datetime) -> 
     if state == "dropped":
         return "dropped"
     done = "SELECT 1 FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND recorded_at >= %s"
-    if state == "done" or conn.execute(done, [user_id, row.item_id, fired_at]).fetchone():
+    if state == "done":
         return "done"
+    if conn.execute(done, [user_id, row.item_id, fired_at]).fetchone():
+        # A done of an earlier occurrence says nothing about this one.
+        since = follow_up_store.standing_since(conn, user_id, row.item_id)
+        if not since or row.scheduled_for < since:
+            return "done"
     if skipped_at and skipped_at >= fired_at:
         return "skipped"
     return "snoozed" if paused_until and paused_until > now else "live"
