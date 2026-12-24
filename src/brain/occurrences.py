@@ -29,16 +29,12 @@ class Occurrence:
     @property
     def day(self) -> date:
         """The first day of the repeating role, on the user's calendar."""
-        return day_of(self.dates[self.role], self.zone)
+        return pacing.day_of(self.dates[self.role], self.zone)
 
     @property
     def slot(self) -> date:
         """The date of the series that a `date` repeat stands on, also when it was moved within it."""
         return self.repeat.slot(self.day) or self.repeat.anchor
-
-
-def day_of(dated: pacing.Dated, zone: ZoneInfo) -> date:
-    return dated.at.astimezone(zone).date() if dated.at else dated.first_day
 
 
 def dates_of(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> dict[str, pacing.Dated]:
@@ -78,7 +74,7 @@ def move_slack(
     """Set both ends of a «2 o 3 días» occurrence. A clock time in `dates` stays on its new day."""
     for role, day in (("start", start), ("due", due)):
         dated = dates.get(role) or pacing.Dated(day, day)
-        save_date(conn, user_id, item_id, role, shifted(dated, day - day_of(dated, zone), zone))
+        save_date(conn, user_id, item_id, role, shifted(dated, day - pacing.day_of(dated, zone), zone))
 
 
 def slack(repeat: Repeat) -> timedelta:

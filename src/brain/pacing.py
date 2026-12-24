@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from brain.repeats import Repeat, is_users_turn, next_turn_start
 from brain.schedule import Calendar, ItemRules
@@ -20,6 +21,11 @@ class Dated:
     first_day: date | None = None
     last_day: date | None = None
     at: datetime | None = None
+
+
+def day_of(dated: Dated, zone: ZoneInfo) -> date:
+    """The first day of a date, on the calendar of `zone`."""
+    return dated.at.astimezone(zone).date() if dated.at else dated.first_day
 
 
 @dataclass(frozen=True)
@@ -466,7 +472,7 @@ class _Pacing:
         return day - timedelta(days=(day - self.facts.turn_anchor).days % self.facts.turn_days)
 
     def _day_of(self, dated):
-        return self._local_day(dated.at) if dated.at else dated.first_day
+        return day_of(dated, self.calendar.zone)
 
     def _local_day(self, instant):
         return instant.astimezone(self.calendar.zone).date()

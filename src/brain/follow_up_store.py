@@ -157,14 +157,16 @@ def standing_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.U
     None for any other item.
     """
     query = (
-        "SELECT min(coalesce((d.at AT TIME ZONE %(zone)s)::date, d.first_day)) FROM item_date AS d"
+        "SELECT d.first_day, d.last_day, d.at FROM item_date AS d"
         " JOIN item AS i ON i.user_id = d.user_id AND i.id = d.item_id"
         " JOIN follow_up AS f ON f.user_id = d.user_id AND f.item_id = d.item_id"
-        " WHERE d.user_id = %(user)s AND d.item_id = %(item)s AND i.state = 'open' AND f.repeat_every IS NOT NULL"
+        " WHERE d.user_id = %s AND d.item_id = %s AND i.state = 'open' AND f.repeat_every IS NOT NULL"
     )
+    dates = conn.execute(query, [user_id, item_id]).fetchall()
+    if not dates:
+        return None
     zone = zone_of(conn, user_id)
-    day = conn.execute(query, {"user": user_id, "item": item_id, "zone": zone.key}).fetchone()[0]
-    return datetime.combine(day, time(0), zone) if day else None
+    return datetime.combine(min(pacing.day_of(pacing.Dated(*date_), zone) for date_ in dates), time(0), zone)
 
 
 def release_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID) -> tuple[uuid.UUID, ...]:

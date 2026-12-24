@@ -459,7 +459,7 @@ def _move_one_off(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UU
         occurrences.save_date(conn, user_id, item_id, "on", pacing.Dated(day, day))
         return None
     zone = zone_of(conn, user_id)
-    old = occurrences.day_of(dates[role], zone)
+    old = pacing.day_of(dates[role], zone)
     occurrences.save_date(conn, user_id, item_id, role, occurrences.shifted(dates[role], day - old, zone))
     return old
 
@@ -621,11 +621,11 @@ def _first_occurrence(
     role = next((role for role in occurrences.ROLES if role in dates), None)
     if up_to is None:
         if role:
-            return occurrences.day_of(dates[role], zone)
+            return pacing.day_of(dates[role], zone)
         occurrences.save_date(conn, user_id, item_id, "on", pacing.Dated(today, today))
         return today
     # «2 o 3 días»: a `start` and a `due`, and no `on`.
-    day = occurrences.day_of(dates[role], zone) if role else today
+    day = pacing.day_of(dates[role], zone) if role else today
     gap = occurrences.slack(Repeat(every, unit, up_to, "done", day))
     start, due = (day - gap, day) if role == "due" else (day, day + gap)
     # Both ends come from the date the item had.
