@@ -179,7 +179,8 @@ def test_a_tap_during_an_edit_marks_the_row_again(database, conn, admin, user, q
         return answer
 
     channel.edit = edit_with_a_tap
-    edit(queue, channel)
+    # A tap that did not wait fails in here, where `_answer_of` would turn it into a `Transient`.
+    assert edit(queue, channel).answer == Sent("1")
     tap.join()
     channel.edit = send_edit
 
@@ -198,3 +199,65 @@ def test_a_user_who_cannot_be_sent_to_is_skipped(conn, admin, user, queue, chann
     assert edit(queue, channel).answer is None
     assert edits(channel) == []
     assert sent_row(queue, row)[3] == EVENING
+
+
+def test_an_edit_keeps_the_order_of_lines_due_at_once(conn, user, queue, channel):
+    item_ids = [create(conn, user) for _ in range(8)]
+    for item_id in item_ids:
+        queue.row(item_id, at(18))
+    send(queue, channel)
+    states.done(conn, user, item_ids[0], "k", EVENING)
+
+    edit(queue, channel)
+
+    sent, edited = [[line.item_id for line in message.lines] for *_, message in channel.calls]
+    assert edited == sent
+
+
+def test_a_second_worker_edits_nothing_during_an_edit(database, conn, admin, user, queue, channel):
+    _, first = marked_row(conn, user, queue, channel)
+    item_id = create(conn, user)
+    second_row = queue.row(item_id)
+    send(queue, channel)
+    send_edit = channel.edit
+    seen = []
+
+    with connect(database, "app") as second:
+
+        def edit_with_a_second_worker(*args):
+            channel.edit = send_edit
+            # Marked longer than the first: a worker that got in would take this one.
+            admin.execute("UPDATE outbox SET stale_at = %s WHERE id = %s", [at(18), second_row])
+            seen.append(delivery.edit_next(second, user, FixedClock(EVENING), channel))
+            return send_edit(*args)
+
+        channel.edit = edit_with_a_second_worker
+        edit(queue, channel)
+
+    assert seen == [delivery.Outcome()]
+    assert sent_row(queue, first)[3] is None
+    assert sent_row(queue, second_row)[3] == at(18)
+
+
+def test_a_wait_on_an_edit_holds_the_pending_rows(conn, user, queue, channel):
+    marked_row(conn, user, queue, channel)
+    pending = queue.row(create(conn, user))
+    channel.answers = [Wait(30)]
+
+    edit(queue, channel)
+
+    assert queue.stored(pending) == ("pending", EVENING + timedelta(seconds=30))
+
+
+def test_a_blocked_edit_notes_when(conn, admin, user, queue, channel):
+    admin.execute(
+        "INSERT INTO user_identity (user_id, channel, external_id, linked_at) VALUES (%s, 'telegram', %s, %s)",
+        [user, str(user), MADE],
+    )
+    marked_row(conn, user, queue, channel)
+    channel.answers = [Blocked()]
+
+    edit(queue, channel)
+
+    query = "SELECT blocked_at FROM user_identity WHERE user_id = %s"
+    assert admin.execute(query, [user]).fetchone() == (EVENING,)

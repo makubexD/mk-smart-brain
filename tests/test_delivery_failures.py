@@ -6,6 +6,7 @@ from datetime import timedelta
 from brain import delivery, items, states
 from brain.channel import Blocked, Misconfigured, Rejected, Sent, Transient, Wait
 from brain.clock import FixedClock
+from conftest import connect
 from test_delivery_due import EVENING, FRIDAY, MADE, MON, admin, at, conn, create, no_holidays, queue, user  # noqa: F401
 from test_delivery_send import RETRY, channel, lines_of, messages_stored, send  # noqa: F401
 
@@ -187,6 +188,27 @@ def test_a_rejected_check_fails(conn, user, queue, channel):
 
     assert outcome.rejected_lines == ()
     assert state_of(queue, check) == ("failed", 0, None, "400")
+
+
+def test_a_single_line_is_not_sent_to_a_disabled_user(conn, admin, user, queue, channel):
+    row = queue.row(create(conn, user))
+    admin.execute("UPDATE app_user SET status = 'disabled' WHERE id = %s", [user])
+
+    assert send_single(queue, channel, [row]) == delivery.Outcome()
+    assert channel.calls == []
+    assert state_of(queue, row)[0] == "pending"
+
+
+def test_a_single_line_is_not_sent_while_another_worker_sends(database, conn, user, queue, channel):
+    row = queue.row(create(conn, user))
+
+    with connect(database, "app") as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"send:{user}"])
+
+        assert send_single(queue, channel, [row]) == delivery.Outcome()
+
+    assert channel.calls == []
+    assert state_of(queue, row)[0] == "pending"
 
 
 def test_the_logs_hold_no_title(conn, admin, user, queue, channel, caplog):

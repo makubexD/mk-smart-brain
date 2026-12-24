@@ -107,15 +107,23 @@ def test_e10_a_crash_after_the_send_repeats_that_message_once(conn, user, queue,
 
 def test_e11_a_second_worker_sends_nothing_during_a_send(database, conn, user, queue, channel):
     rows = [queue.row(create(conn, user), at(18, minute)) for minute in range(9)]
-    seen = []
+    new_item = create(conn, user)
+    late, seen = [], []
 
     with connect(database, "app") as second:
-        channel.during_send = lambda: seen.append(send(queue, channel, conn=second))
+
+        def second_worker():
+            channel.during_send = None
+            # Queued after the first worker locked its rows, so only the lock on sending keeps the second off it.
+            late.append(queue.row(new_item))
+            seen.append(send(queue, channel, conn=second))
+
+        channel.during_send = second_worker
         send(queue, channel)
 
     assert seen == [delivery.Outcome()]
     assert lines_of(channel) == [rows[:8]]
-    assert sent_row(queue, rows[8])[0] == "pending"
+    assert [sent_row(queue, row)[0] for row in (rows[8], *late)] == ["pending", "pending"]
 
 
 def test_only_the_old_line_of_an_item_sent_again_is_marked(conn, user, queue, channel):

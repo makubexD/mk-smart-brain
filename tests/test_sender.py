@@ -127,6 +127,21 @@ def test_a_failing_edit_leaves_sending_going(queue, other_queue, settings, chann
     assert (sent_row(first, new)[0], sent_row(second, other)[0]) == ("sent", "sent")
 
 
+def test_a_transient_send_still_runs_the_edits(queue, settings, channel, slept):
+    item_id = create(queue.conn, queue.user_id)
+    marked = queue.row(item_id)
+    run_once(settings, channel)
+    states.done(queue.conn, queue.user_id, item_id, "k", EVENING)
+    new = row_of(queue)
+    channel.answers = [Transient("502")]
+
+    run_once(settings, channel)
+
+    assert [what for what, *_ in channel.calls] == ["send", "send", "edit"]
+    assert sent_row(queue, marked)[3] is None
+    assert sent_row(queue, new)[0] == "pending"
+
+
 class _Stop(BaseException):
     pass
 
@@ -142,7 +157,8 @@ def test_a_held_user_gets_nothing_until_the_instant(queue, settings, channel, mo
         if seconds != POLL_SECONDS:
             return
         if not later:
-            later.append(row_of(queue))  # queued during the wait, with nothing holding it in the table
+            # Queued during the wait, with nothing holding it in the table.
+            later.append(row_of(queue, EVENING + timedelta(seconds=30)))
         clock.advance(timedelta(seconds=seconds))
         if clock.now() > EVENING + timedelta(seconds=60):
             raise _Stop

@@ -36,6 +36,11 @@ def winner(rows: Sequence):
     return min(rows, key=lambda row: (_KINDS.index(row.kind), -row.scheduled_for.timestamp()))
 
 
+def line_order(rows: Sequence) -> tuple:
+    """The sort key of a line, by its rows: the same when a message is sent and when it is edited."""
+    return min(row.scheduled_for for row in rows), rows[0].item_id or rows[0].id
+
+
 def new_line(conn: psycopg.Connection, user_id: uuid.UUID, rows: Sequence, now: datetime) -> Line:
     """The line of one item about to be sent, from its rows."""
     require_aware(now)
@@ -61,14 +66,15 @@ def of_sent(conn: psycopg.Connection, user_id: uuid.UUID, message_id: uuid.UUID,
     with conn.cursor(row_factory=namedtuple_row) as cursor:
         rows = cursor.execute(
             "SELECT * FROM outbox WHERE user_id = %s AND message_id = %s AND item_id IS NOT NULL"
-            " AND status IN ('sent', 'merged') ORDER BY scheduled_for, item_id",
+            " AND status IN ('sent', 'merged')",
             [user_id, message_id],
         ).fetchall()
     by_item = {}
     for row in rows:
         by_item.setdefault(row.item_id, []).append(row)
     lines = []
-    for item_id, of_item in by_item.items():
+    for of_item in sorted(by_item.values(), key=line_order):
+        item_id = of_item[0].item_id
         row = next((row for row in of_item if row.status == "sent"), None) or winner(of_item)
         state = _state(conn, user_id, row, now)
         lines.append(_line(conn, user_id, item_id, row, of_item, row.delivered_at, now, row.kind, state))

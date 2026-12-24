@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 
-from brain import availability, delivery, follow_up, follow_up_store, items, settings, states
+from brain import availability, delivery, follow_up, follow_up_store, items, schedule, settings, states
 from brain.calendar_store import load_calendar_in
 from brain.db.session import as_user
 from conftest import connect
@@ -162,6 +162,24 @@ def test_a_row_of_an_item_that_is_not_to_be_told_is_voided(conn, admin, user, qu
 
     assert queue.next() == []
     assert queue.stored(row) == ("void", None)
+
+
+def test_a_waiting_item_far_from_its_deadline_is_voided(conn, admin, user, queue):
+    april = date(2026, 4, 30)
+    item_id = items.create(conn, user, MADE, "x", dates={"due": items.Day(april, april)}).item_id
+    waiting(conn, admin, user, item_id)
+    row = queue.row(item_id)
+
+    assert queue.next() == []
+    assert queue.stored(row) == ("void", None)
+
+
+def test_with_no_allowed_instant_a_row_is_held_for_a_while(conn, user, queue, monkeypatch):
+    monkeypatch.setattr(schedule.Calendar, "is_allowed", lambda *args, **kwargs: False)
+    row = queue.row(create(conn, user))
+
+    assert queue.next() == []
+    assert queue.stored(row) == ("pending", EVENING + delivery.NO_INSTANT_DELAY)
 
 
 def test_a_waiting_item_near_its_deadline_is_told(conn, admin, user, queue):

@@ -426,7 +426,7 @@ def next_group_in(
     lines += [[row] for row in checks if _is_check_sendable(conn, user_id, row, at, calendar)]
     if not lines:
         return []
-    lines.sort(key=lambda rows: (min(row.scheduled_for for row in rows), rows[0].id))
+    lines.sort(key=messages.line_order)
     if _is_alone(lines[0]):
         return lines[:1]
     limit = settings.registry.value(conn, user_id, "group_max_items")
