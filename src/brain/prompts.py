@@ -20,7 +20,7 @@ _KEYS = {
     "ask.title": ("title",), "ask.again": ("question",), "answer.answered": (), "answer.title": ("title",),
     "ask.snooze_date": ("title",), "ask.snooze_all_date": (), "answer.snoozed": ("day",),
     "ask.new_date": ("title",), "answer.moved": ("day", "old"), "answer.moved_new": ("day",),
-    "ask.trip": (), "ask.pay_day": (),
+    "ask.trip": (), "ask.pay_day": (), "ask.amount": ("title",),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(_name, *_placeholders)

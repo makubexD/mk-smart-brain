@@ -123,10 +123,10 @@ def test_one_live_line():
     assert keyboard == [ONE_LIVE]
 
 
-def test_one_live_bill_has_no_done():
+def test_one_live_bill_has_its_done():
     _, keyboard = render(line(), facts=replace(FACTS, repeats=True, bill=True))
 
-    assert keyboard == [ONE_LIVE[1:]]
+    assert keyboard == [ONE_LIVE]
 
 
 def test_several_live_lines_have_titled_rows_and_snooze_all():
@@ -140,12 +140,12 @@ def test_several_live_lines_have_titled_rows_and_snooze_all():
     ]
 
 
-def test_a_bill_among_several_has_no_done():
+def test_a_bill_among_several_has_its_done():
     _, keyboard = render(line(), line(OTHER, "Luz"), facts=replace(FACTS, repeats=True, bill=True))
 
     assert keyboard == [
-        [button("⏰ Arreglar el foco", callbacks.MORE, ITEM)],
-        [button("⏰ Luz", callbacks.MORE, OTHER)],
+        [done("✓ Arreglar el foco"), button("⏰ Arreglar el foco", callbacks.MORE, ITEM)],
+        [button("✓ Luz", callbacks.DONE, OTHER, 2), button("⏰ Luz", callbacks.MORE, OTHER)],
     ]
 
 

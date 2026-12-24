@@ -305,14 +305,18 @@ def _keep(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: 
 def _done(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, count: int, at: datetime, rest: str | None
 ) -> Result:
-    # A repeating bill needs the amount of this time, which no button asks yet.
-    if line_facts.is_bill(conn, user_id, item_id):
+    bill = line_facts.is_bill(conn, user_id, item_id)
+    # The buttons about money left are not of a bill: it has no balance.
+    if bill and rest:
         return Result(layout.say("gone"))
     if _state(conn, user_id, item_id) == "dropped":
         return Result(layout.say("gone"))
     already = Result(layout.say("already"))
     if line_facts.done_count(conn, user_id, item_id) != count:
         return already
+    if bill:  # The amount of this time is asked in words.
+        asked = prompts.say("ask.amount", title=_title(conn, user_id, item_id))
+        return Result(asks=(prompts.Question("amount", asked, item_id=item_id, seen=count),))
     return _record_done(conn, user_id, item_id, at, f"tg:done:{item_id}:{count}", count, rest)
 
 

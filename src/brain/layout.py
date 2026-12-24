@@ -164,7 +164,7 @@ def _line_buttons(line: Line, facts: Facts, alone: bool) -> list[Button]:
             _button(say("drop"), callbacks.DROP, item),
         ]
     done_text = say("done") if alone else say("done_group", title=short(line.title))
-    done = [] if facts.bill else [_button(done_text, callbacks.DONE, item, facts.count)]
+    done = [_button(done_text, callbacks.DONE, item, facts.count)]
     if line.kind == "turn":
         anchor = facts.turn_anchor
         swap = [_button(say("swap"), callbacks.SWAP_TURN, item, anchor.toordinal())] if anchor else []

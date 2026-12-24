@@ -12,8 +12,8 @@ from datetime import UTC, date, datetime
 import psycopg
 
 from brain import (
-    callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, messages, occurrences,
-    outbox_store, pacing, prompts, read_answers, replies, states,
+    callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
+    messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, states,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
@@ -259,6 +259,45 @@ def _part_said(answer: _Answer) -> Outgoing:
     return Outgoing((say(answer.chat_id, text, keyboard),), redraw=True)
 
 
+def _amount_apply(answer: _Answer) -> Outgoing | str:
+    """This time's payment of a repeating bill."""
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    found = read_answers.amount(answer.text)
+    if found is None:
+        raise ValueError("no amount in the answer")
+    value, currency = found
+    states.lock_item(conn, user_id, item_id)
+    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
+    state = conn.execute(query, [user_id, item_id]).fetchone()[0]
+    if state == "dropped" or not line_facts.is_bill(conn, user_id, item_id):
+        return "gone"
+    # Paid since the question was asked.
+    if line_facts.done_count(conn, user_id, item_id) != answer.prompt.seen:
+        return "already"
+    ledger.record_in(conn, user_id, item_id, answer.at, "occurrence_payment", value, _paid_key(answer), currency)
+    outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _amount_said(answer)
+
+
+def _paid_key(answer: _Answer) -> str:
+    return f"tg:paid:{answer.prompt.id}"
+
+
+def _amount_said(answer: _Answer) -> Outgoing:
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    value, currency = read_answers.amount(answer.text)
+    currency = currency or ledger.balance_in(conn, user_id, item_id).currency
+    number, name = replies.money_words(value, currency)
+    query = "SELECT id FROM completion WHERE user_id = %s AND item_id = %s AND request_key = %s"
+    completion = conn.execute(query, [user_id, item_id, f"ledger:{_paid_key(answer)}"]).fetchone()
+    keyboard = []
+    if completion:
+        data = callbacks.pack(callbacks.UNDO_DONE, item_id, completion[0])
+        keyboard = [[{"text": layout.say("undo"), "callback_data": data}]]
+    said = layout.say("recorded", amount=number, currency=name)
+    return Outgoing((say(answer.chat_id, said, keyboard),), redraw=True)
+
+
 def _lines(answer: _Answer) -> tuple[Line, ...]:
     return messages.of_sent(
         answer.conn, answer.user_id, answer.prompt.sent_message_id, answer.at
@@ -315,7 +354,9 @@ def _snooze_all_said(answer: _Answer) -> Outgoing:
 _PART_KINDS = {"trip": "trip", "pay_item": "pay_day"}
 # The text of each question that names no item, and of each about an item.
 _PLAIN_QUESTIONS = {"snooze": "ask.snooze_all_date", "trip": "ask.trip", "pay_day": "ask.pay_day"}
-_QUESTIONS = {"title": "ask.title", "snooze": "ask.snooze_date", "reschedule": "ask.new_date"}
+_QUESTIONS = {
+    "title": "ask.title", "snooze": "ask.snooze_date", "reschedule": "ask.new_date", "amount": "ask.amount",
+}  # fmt: skip
 # What each kind does with an answer, and how its reply is built again.
 _KINDS = {
     "title": (_title_apply, _title_said),
@@ -323,4 +364,5 @@ _KINDS = {
     "reschedule": (_reschedule_apply, _moved_said),
     "trip": (_trip_apply, _part_said),
     "pay_day": (_pay_day_apply, _part_said),
+    "amount": (_amount_apply, _amount_said),
 }
