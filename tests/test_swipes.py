@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+import httpx
 import pytest
 
 from brain import callbacks, follow_up, items, layout, ledger, lists, states
@@ -35,6 +36,15 @@ def buttons(chat):
     """Of the last message sent with any."""
     sent = [params for method, params in chat.fake.calls if method == "sendMessage" and params.get("reply_markup")]
     return [button for row in sent[-1]["reply_markup"]["inline_keyboard"] for button in row] if sent else []
+
+
+def buttons_of_edit(chat):
+    [markup] = [
+        params["reply_markup"]
+        for method, params in chat.fake.calls
+        if method == "editMessageText" and params["message_id"] == QUESTION
+    ]
+    return [button for row in markup["inline_keyboard"] for button in row]
 
 
 def paused(admin, item_id):
@@ -303,3 +313,175 @@ def test_a_long_line_is_cut_in_the_reply_and_kept_whole(chat, conn, admin, user,
     assert layout.fits(said) and said.endswith("…")
     assert note(admin, item_id) == text.strip()
     assert "secreto" not in caplog.text
+
+
+WHICH = "¿Para cuál?"
+QUESTION = 50  # the message id of «¿Para cuál?» in the taps
+
+
+@pytest.fixture
+def group(admin, conn, user, queue):
+    """One reminder of two items, sent as the message `REMINDER`."""
+
+    def group(make=create):
+        item_ids = [make(conn, user, "Foco"), make(conn, user, "Pan")]
+        sent = queue.send(*(queue.row(item_id) for item_id in item_ids))
+        admin.execute("UPDATE sent_message SET provider_message_id = %s WHERE id = %s", [str(REMINDER), sent])
+        return item_ids
+
+    return group
+
+
+def repeating_titled(conn, user, title):
+    item_id = create(conn, user, title)
+    follow_up.set_repeat(conn, user, item_id, NOW, 1, "week")
+    return item_id
+
+
+def ask_which(chat, text):
+    """Write `text` to the group: the asked buttons by title, and the replied message a tap carries."""
+    chat.write(text, to=REMINDER)
+    [(method, params)] = chat.fake.calls[1:]
+    assert (method, params["text"]) == ("sendMessage", WHICH)
+    said = params["reply_parameters"]["message_id"]
+    replied = {"message_id": said, "date": int(LATER.timestamp()), "text": text}
+    return {button["text"]: button["callback_data"] for button in buttons(chat)}, replied
+
+
+def picking(chat, data, replied):
+    """The update of a tap on «¿Para cuál?»."""
+    person = {"id": chat.sender_id}
+    message = {"message_id": QUESTION, "chat": person | {"type": "private"}}
+    if replied:
+        message["reply_to_message"] = replied
+    return {"id": "cb", "from": person, "message": message, "data": data}
+
+
+def pick(chat, data, replied):
+    chat._deliver("callback_query", picking(chat, data, replied))
+
+
+def edited(chat):
+    """What «¿Para cuál?» was edited to."""
+    return [
+        params.get("text")
+        for method, params in chat.fake.calls
+        if method.startswith("editMessage") and params["message_id"] == QUESTION
+    ]
+
+
+@pytest.mark.parametrize("text", ["listo", "mañana", "comprar pan"])
+def test_a_reply_to_a_group_asks_which_and_writes_nothing(chat, admin, user, group, text):
+    foco, pan = group()
+
+    asked, replied = ask_which(chat, text)
+
+    assert set(asked) == {"Foco", "Pan"}
+    assert replied["message_id"] == chat.last["message"]["message_id"]
+    for item_id in (foco, pan):
+        assert (state(admin, item_id), paused(admin, item_id), note(admin, item_id)) == ("open", None, None)
+    assert prompts_of(admin, user) == []
+    assert titles(admin, user) == ["Foco", "Pan"]
+
+
+def test_the_tap_changes_that_item_only_and_a_second_does_nothing(chat, admin, group):
+    foco, pan = group()
+    asked, replied = ask_which(chat, "listo")
+
+    pick(chat, asked["Pan"], replied)
+
+    assert edited(chat) == [DONE]
+    assert [button["text"] for button in buttons_of_edit(chat)] == ["Deshacer"]
+    assert (state(admin, foco), state(admin, pan)) == ("open", "done")
+
+    pick(chat, asked["Foco"], replied)
+    assert edited(chat) == [DONE]
+    assert (state(admin, foco), completions(admin, pan)) == ("open", (1, 1))
+
+
+@pytest.mark.parametrize("text", ["mañana", "comprar pan"])
+def test_the_tap_snoozes_or_notes_that_item_only(chat, admin, group, text):
+    foco, pan = group()
+    asked, replied = ask_which(chat, text)
+
+    pick(chat, asked["Foco"], replied)
+
+    assert edited(chat) == ["Pospuesto para mar 3 mar" if text == "mañana" else "Anotado en «Foco»: comprar pan"]
+    assert (paused(admin, foco) is not None) == (text == "mañana")
+    assert note(admin, foco) == (None if text == "mañana" else text)
+    assert (paused(admin, pan), note(admin, pan)) == (None, None)
+
+
+def test_a_group_with_one_item_open_is_not_asked_about(chat, conn, admin, user, group):
+    foco, pan = group()
+    states.done(conn, user, foco, "other:1", LATER)
+
+    chat.write("listo", to=REMINDER)
+
+    assert chat.said() == [DONE]
+    assert state(admin, pan) == "done"
+
+
+def test_a_pick_on_an_old_group_leaves_the_next_occurrence_open(chat, conn, admin, user, group):
+    foco, _ = group(repeating_titled)
+    states.done(conn, user, foco, "other:1", LATER)
+    asked, replied = ask_which(chat, "listo")
+
+    pick(chat, asked["Foco"], replied)
+
+    assert edited(chat) == [ALREADY]
+    assert completions(admin, foco) == (1, 1)
+
+
+@pytest.mark.parametrize("close, refusal", [(states.done, ALREADY), (states.drop, GONE)], ids=["done", "dropped"])
+def test_a_closed_group_refuses_but_takes_a_note(chat, conn, admin, user, group, close, refusal):
+    foco, pan = group()
+    for count, item_id in enumerate((foco, pan)):
+        close(conn, user, item_id, *([f"other:{count}"] if close is states.done else []), LATER)
+
+    for text in ("listo", "mañana"):
+        chat.write(text, to=REMINDER)
+        assert chat.said() == [refusal]
+
+    asked, replied = ask_which(chat, "llegó tarde")
+    pick(chat, asked["Pan"], replied)
+    assert (note(admin, foco), note(admin, pan)) == (None, "llegó tarde")
+
+
+def test_a_pick_that_asks_takes_the_buttons_off(chat, conn, admin, user, group):
+    foco, _ = group()
+    asked, replied = ask_which(chat, "hoy")
+
+    pick(chat, asked["Foco"], replied)
+
+    assert chat.said() == ["¿Para qué día? Foco"]
+    [(_, params)] = [call for call in chat.fake.calls if call[0] == "editMessageReplyMarkup"]
+    assert (params["message_id"], params["reply_markup"]) == (QUESTION, {"inline_keyboard": []})
+    assert paused(admin, foco) is None
+
+
+def test_a_pick_without_the_words_is_gone(chat, admin, group):
+    foco, _ = group()
+    asked, _ = ask_which(chat, "listo")
+
+    pick(chat, asked["Foco"], None)
+
+    assert toasts(chat) == [GONE]
+    assert state(admin, foco) == "open"
+
+
+def test_a_failed_send_after_a_pick_has_one_effect_and_edits_the_question(chat, admin, group):
+    foco, _ = group()
+    asked, replied = ask_which(chat, "listo")
+    update = {"update_id": 9, "callback_query": picking(chat, asked["Foco"], replied)}
+    ok = {"ok": True, "result": True}
+    chat.last, chat.fake.updates = update, [update]
+    served = httpx.Response(200, json={"ok": True, "result": [update]})
+    chat.fake.replies = [served, httpx.Response(200, json=ok), httpx.Response(502)]
+    with pytest.raises(Unreachable):
+        chat.listener.poll_once(9)
+
+    chat.again()
+
+    assert edited(chat) == [DONE]
+    assert completions(admin, foco) == (1, 1)

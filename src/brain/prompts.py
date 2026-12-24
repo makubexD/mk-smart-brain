@@ -21,7 +21,7 @@ _KEYS = {
     "ask.snooze_date": ("title",), "ask.snooze_all_date": (), "answer.snoozed": ("day",),
     "ask.new_date": ("title",), "answer.moved": ("day", "old"), "answer.moved_new": ("day",),
     "ask.trip": (), "ask.pay_day": (), "ask.amount": ("title",),
-    "answer.noted": ("title", "line"), "answer.note_removed": (), "answer.note_full": (),
+    "answer.noted": ("title", "line"), "answer.note_removed": (), "answer.note_full": (), "answer.which": (),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(_name, *_placeholders)
