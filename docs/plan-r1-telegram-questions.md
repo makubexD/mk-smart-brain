@@ -74,6 +74,9 @@ What the specs leave open. Change any of them here before `/next`.
 
 ## Step 1: `bot_prompt` `[inline: worker unavailable]`
 
+**Before this step:** this plan has not had its review. Spawn one reviewer (`model: opus`, high effort) on it, fix its
+findings in one round, commit as `docs: plan r1 telegram questions edits`, and remove this paragraph in that commit.
+
 Files: `src/brain/migrations/0015_bot_prompt.sql`, `src/brain/prompts.py`, `tests/seed.py`, `tests/test_prompts.py`.
 
 `bot_prompt(id uuid, user_id, provider_message_id text NOT NULL, kind text CHECK in title, snooze, reschedule, trip,
@@ -250,7 +253,9 @@ Files: `src/brain/swipes.py`, `src/brain/answers.py`, `src/brain/bot.py`, `src/b
 `src/brain/text/es.toml`, `tests/test_swipes.py`.
 
 When `answers` gives None and the replied message is a `sent_message` that is not a morning check, `swipes.reply` acts
-on the one item of its lines (several: step 14). A closed item: `bot.gone`, or `bot.already` when done. The operation
+on the one item of its lines (several: step 14). A closed item: `bot.gone`, or `bot.already` when done. A done word
+on a reminder sent before the item's latest completion says `bot.already` (`sent_message.sent_at` against
+`completion`), so an old reminder never closes the next occurrence (G3). The operation
 and `prompts.claim_in` share one transaction; a claimed id answers nothing.
 
 - Done word: the path of the ✓ button with the key `tg:reply:{chat}:{message_id}` instead of the count, so «Con saldo»
@@ -259,7 +264,8 @@ and `prompts.claim_in` share one transaction; a claimed id answers nothing.
 - Anything else: captured as before until step 13.
 
 Cases (G14): «listo» closes and can be undone; the same update again closes nothing more, also on a repeating item;
-«mañana» snoozes and can be undone; a money item with a balance asks; a reply to a list or check is captured.
+«listo» on a reminder older than the item's last ✓ says
+`bot.already` and the next occurrence stays open; «mañana» snoozes and can be undone; a money item with a balance asks; a reply to a list or check is captured.
 
 Test: `tests/test_swipes.py tests/test_telegram_acceptance.py`
 
