@@ -145,6 +145,23 @@ before_date = [
 # Written before the number.
 symbols = { PEN = ["s/.", "s/"], USD = ["us$", "$"] }
 
+# A message that starts with one of these makes a locked item (spec section 5).
+[lock]
+marks = ["🔒"]
+words = ["privado"]
+
+# The words around a name that give the person's role; with money and none of them, the counterparty.
+[person]
+from_before = ["preguntar a", "preguntarle a"]
+from_after = ["me debe devolver", "me deben devolver", "me diga"]
+for_before = ["escribir a", "escribirle a", "recordarle a", "para"]
+with_before = ["con"]
+# May come between those words and the name: «a mi mamá».
+possessive = ["mi"]
+# An unknown capitalised name after or before these is offered as a new person.
+unknown_before = ["a", "con", "para"]
+unknown_after = ["me debe", "me deben", "me diga"]
+
 [numbers]
 un = 1
 una = 1

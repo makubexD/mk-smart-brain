@@ -1,31 +1,14 @@
 """How a message asks to be followed up: when, how often and with whom (spec section 4)."""
 
 import re
-from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import timedelta
 
 from brain import words
+from brain.words import Found
 
 # The longest repeat or pace `follow-up` takes.
 _MOST_UNITS = 1000
 _TURN_DAYS = 7
-
-
-@dataclass(frozen=True)
-class Found:
-    """One thing read: its kind, its value, and where its words are.
-
-    A span with nothing in it leaves the words in the title. `on` is the first day «cada lunes» means. A turn has
-    its second phrase in `also` and the other person's name in `name`.
-    """
-
-    kind: str
-    value: object = field(repr=False)
-    start: int
-    end: int
-    on: date | None = None
-    also: tuple[tuple[int, int], ...] = ()
-    name: tuple[int, int] | None = None
 
 
 def _turn(folded, turn, today):

@@ -3,12 +3,31 @@
 import re
 import tomllib
 import unicodedata
+from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 ES = Path(__file__).parent / "rules" / "es.toml"
 
 # «», "" and “” quotes, then web addresses. An unclosed quote matches nothing.
 _HIDDEN = re.compile(r'«[^«»]*»|"[^"]*"|“[^“”]*”|(?i:\b(?:https?://|www\.))\S+')
+
+
+@dataclass(frozen=True)
+class Found:
+    """One thing read: its kind, its value, and where its words are.
+
+    A span with nothing in it leaves the words in the title. `on` is the first day «cada lunes» means. A turn has
+    its second phrase in `also` and the other person's name in `name`.
+    """
+
+    kind: str
+    value: object = field(repr=False)
+    start: int
+    end: int
+    on: date | None = None
+    also: tuple[tuple[int, int], ...] = ()
+    name: tuple[int, int] | None = None
 
 
 def load():
