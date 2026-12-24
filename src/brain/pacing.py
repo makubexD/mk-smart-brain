@@ -121,13 +121,15 @@ class _Pacing:
 
     def next(self):
         begin, clock = self._start()
+        repeats = bool(clock and self.facts.repeat and self.facts.repeat.repeat_from == "date")
+        window = None
         waiting = _is_waiting(self.facts)
         if waiting:
             due = self.facts.dates["due"]
             # A deadline is not hidden by a wait.
             window = self._midnight(self._day_of(due) - timedelta(days=self.settings.due_lead_days))
             begin = max(begin, window)
-            if clock and clock < window:
+            if clock and clock < window and not repeats:
                 clock = None
         elif self.facts.waits_since:
             begin = max(begin, self.facts.awaited_done_at)
@@ -143,10 +145,52 @@ class _Pacing:
             # By a later day, today's message is one more ignored day.
             tomorrow = today + timedelta(days=1)
             at, kind = self._ordinary(max(begin, self._midnight(tomorrow)), tomorrow)
+        if repeats:
+            return self._fire_repeat(clock, window, at, kind)
         # The clock time the user gave is one message of its own, whatever the moment and the turn.
         if clock and not any(a.fired_at >= clock for a in self.facts.attempts) and (at is None or at >= clock):
             return self._fire(self._settle(clock, clock), "reminder")
         return self._fire(at, kind)
+
+    def _fire_repeat(self, clock, window, at, kind):
+        """The clock time of a `date` repeat is the day's message of each occurrence, else the paced one goes."""
+        occurrence = self._occurrence_clock(clock, window)
+        if not occurrence or (at and self._local_day(at) < self._local_day(occurrence)):
+            # Looking for the clock time left the stage of another day.
+            if at:
+                self._enter_stage(self._local_day(at))
+            return self._fire(at, kind)
+        self._enter_stage(self._local_day(occurrence))
+        settled = self._settle(occurrence, occurrence)
+        if not settled:
+            return None
+        self._enter_stage(self._local_day(settled))
+        question = self._question(self._local_day(settled))
+        return self._fire(settled, "ask" if question == "ask" else "reminder")
+
+    def _occurrence_clock(self, clock, window):
+        """The clock time to send next: of the latest arrived open occurrence, else of the next one.
+
+        It keeps its distance in days from the repeating role's date. None if there is none within `_TURNS`.
+        """
+        repeat, dates = self.facts.repeat, self.facts.dates
+        local = clock.astimezone(self.calendar.zone)
+        role_day = next(self._day_of(dates[role]) for role in ("due", "on", "start") if role in dates)
+        offset = local.date() - role_day
+        own = repeat.slot(role_day) or repeat.anchor
+        if own != role_day and own in self.facts.closed:
+            own = repeat.after(own)  # the item stands on the next one, moved earlier
+        arrived = repeat.slot(self._local_day(self.now) - offset)
+        slot = max(own, arrived) if arrived else own
+        for _ in range(_TURNS):
+            instant = clock if slot == own else datetime.combine(slot + offset, local.time(), self.calendar.zone)
+            day = self._local_day(instant)
+            self._enter_stage(day)
+            gone = slot in self.facts.closed or any(a.fired_at >= instant for a in self.facts.attempts)
+            if not (gone or (window and instant < window) or self._question(day) == "quiet"):
+                return instant
+            slot = repeat.after(slot)
+        return None
 
     def skipped(self, scheduled_for):
         self._enter_stage(self._local_day(scheduled_for))
@@ -170,13 +214,15 @@ class _Pacing:
         """(the instant, the kind if it is not the usual one) of the message that the pace gives, for `day`."""
         self._enter_stage(day)
         at = self._settle(self._candidate(begin))
-        if not at or self.stage not in ("ask", "asked"):
-            return at, None
-        if self.stage == "asked":
-            sent_on = self._local_day(at)
-            if sent_on < self._ask_again_on() or self._is_near_due(sent_on):
-                return at, None
-        return at, "ask"
+        return at, "ask" if at and self._question(self._local_day(at)) == "ask" else None
+
+    def _question(self, day):
+        """What the question makes of a message on `day`: "ask", "quiet" for none between two, or None."""
+        if self.stage == "ask":
+            return "ask"
+        if self.stage != "asked" or self._is_near_due(day):
+            return None
+        return "quiet" if day < self._ask_again_on() else "ask"
 
     def _enter_stage(self, day):
         """What has happened by `day` for want of a response: paced, daily, escalate, ask or asked."""

@@ -269,3 +269,76 @@ def test_an_item_never_reminded_is_not_late_for_the_time_before_an_edit():
     item = facts(urgent=True, last_response_at=at(FRI, 19))
 
     assert when(item, at(FRI, 19)) == at(FRI, 19)
+
+
+def over_18_days(item):
+    """Every message delivered and none answered, from Monday 2 March."""
+    now, fires = at(MON, 8), []
+    while (found := next_fire(item, CALENDAR, Settings(), now)) and found.at < at(date(2026, 3, 20), 0):
+        fires.append((found.at.astimezone(LIMA), found.kind))
+        item = replace(item, attempts=(*item.attempts, Attempt(found.at, found.at, found.kind, found.at)))
+        now = found.at + timedelta(minutes=1)
+    return fires
+
+
+def march(number, hour):
+    return at(date(2026, 3, number), hour)
+
+
+def clock_repeat(hour, unit="day", first=TUE, **fields):
+    return facts(dates={"on": Dated(at=at(first, hour))}, repeat=Repeat(1, unit, None, "date", first), **fields)
+
+
+@pytest.mark.parametrize("hour", [7, 20])
+def test_a_daily_clock_time_is_the_days_message_and_still_asks(hour):
+    reminders = [(march(number, hour), "reminder") for number in range(3, 10)]
+
+    assert over_18_days(clock_repeat(hour)) == [*reminders, (march(10, hour), "ask"), (march(17, hour), "ask")]
+
+
+def test_a_weekly_clock_time_leaves_the_days_between_to_the_pace():
+    paced = [(march(n, 18), "reminder") for n in (3, 4, 5, 6)] + [(march(n, 9), "reminder") for n in (7, 8)]
+
+    assert over_18_days(clock_repeat(20, "week", MON)) == [
+        (march(2, 20), "reminder"),
+        *paced,
+        (march(9, 20), "ask"),
+        (march(16, 20), "ask"),
+    ]
+
+
+def test_a_daily_clock_time_that_never_gives_up():
+    assert over_18_days(clock_repeat(7, on_ignore="never")) == [(march(n, 7), "reminder") for n in range(3, 20)]
+
+
+def test_an_escalating_clock_time_starts_each_day_at_it():
+    fires = over_18_days(clock_repeat(7, on_ignore="escalate"))
+    days = {}
+    for instant, kind in fires:
+        days.setdefault(instant.day, []).append((instant, kind))
+
+    assert [days[n][0] for n in range(3, 10)] == [(march(n, 7), "reminder") for n in range(3, 10)]
+    assert [len(days[n]) for n in (3, 4)] == [1, 1]
+    assert [instant.hour for instant, _ in days[5]] == [7, 13, 18, 21]  # every 3 hours, where allowed
+    assert days[10] == [(march(10, 7), "ask")]
+
+
+def test_a_paid_bill_waits_for_the_clock_time_of_the_next_month():
+    april = date(2026, 4, 1)
+    bill = facts(
+        dates={"start": Dated(at=at(april, 9)), "due": day(date(2026, 4, 15))},
+        money="owe",
+        repeat=Repeat(1, "month", None, "date", date(2026, 3, 15)),
+        closed=frozenset({date(2026, 3, 15)}),
+    )
+
+    assert fire(bill, at(date(2026, 3, 16), 10)) == (at(april, 9), "reminder")
+
+
+def test_a_clock_time_keeps_its_distance_from_the_due_day():
+    item = facts(dates={"on": Dated(at=at(MON, 20)), "due": day(WED)}, repeat=Repeat(1, "week", None, "date", WED))
+
+    fires = [instant for instant, _ in over_18_days(item)]
+
+    assert march(9, 20) in fires
+    assert [instant for instant in fires if instant.weekday() == 2 and instant.hour == 20] == []

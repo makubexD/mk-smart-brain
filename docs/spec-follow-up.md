@@ -116,6 +116,8 @@ done on Tuesday closes Tuesday, and a morning-check tick closes Monday and leave
 - Missed occurrences do not pile up, **except money** (F5): each unpaid month of a bill stays owed, a payment closes the
   oldest, and the message names them all. The `due` of each new month counts as a `due` for section 4.
 - Undo moves the date back to the occurrence that completion closed.
+- A clock time of a `date` repeat is the day's message on each occurrence, as many days from the repeat's date (`due`,
+  else `on`, else `start`) as it was given. It is the question on the day the question is due.
 - «Saltar esta vez» moves to the next occurrence with no completion. Drop ends the whole series.
 - An interval of months or years keeps the anchor's day, or the month's last day if shorter.
 - «Cada 2 o 3 días» is a `done` repeat of 2 days that sets `start` to `done_on` plus `repeat_every` and `due` to
