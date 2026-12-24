@@ -1,0 +1,97 @@
+import uuid
+
+import pytest
+
+from brain import callbacks
+from brain.callbacks import pack, to_id, to_int, unpack
+
+ITEM = uuid.UUID("ffffffff-ffff-ffff-ffff-ffffffffffff")
+OTHER = uuid.UUID("12345678-1234-5678-1234-567812345678")
+COUNT = 999_999
+DAY = 3_000_000
+
+# Every code with the longest parts it takes.
+LONGEST = [
+    (callbacks.DONE, ITEM, COUNT),
+    (callbacks.DONE_PAID, ITEM, COUNT),
+    (callbacks.DONE_FORGIVEN, ITEM, COUNT),
+    (callbacks.UNDO_DONE, ITEM, OTHER),
+    (callbacks.SNOOZE, ITEM, callbacks.SNOOZE_TOMORROW, COUNT),
+    (callbacks.UNDO_SNOOZE, ITEM, COUNT),
+    (callbacks.KEEP_OPEN, ITEM),
+    (callbacks.UNDO_TICK, OTHER, ITEM, DAY),
+    (callbacks.SHOW_SNOOZE_ALL,),
+    (callbacks.SNOOZE_ALL, callbacks.SNOOZE_TOMORROW),
+    (callbacks.MORE, ITEM),
+    (callbacks.BACK,),
+    (callbacks.DROP, ITEM),
+    (callbacks.DROP_KEEPING_BALANCE, ITEM),
+    (callbacks.DROP_FORGIVING, ITEM),
+    (callbacks.UNDO_DROP, ITEM),
+    (callbacks.KEEP, ITEM, COUNT),
+    (callbacks.SKIP, ITEM, DAY),
+    (callbacks.SWAP_TURN, ITEM, DAY),
+    (callbacks.TICK, OTHER, ITEM, COUNT, DAY),
+    (callbacks.REMOVE_PART, OTHER),
+    (callbacks.CHOOSE_PART, OTHER, ITEM),
+]
+
+
+def test_the_codes_are_the_ones_of_the_plan():
+    codes = "d dp df du s su n tu sa sA m b x xk xf xu k sk w t pr pc".split()
+    assert [code for code, *_ in LONGEST] == codes
+
+
+@pytest.mark.parametrize("code, parts", [(code, parts) for code, *parts in LONGEST])
+def test_a_code_round_trips_within_64_bytes(code, parts):
+    data = pack(code, *parts)
+    assert len(data.encode()) <= 64
+    unpacked_code, texts = unpack(data)
+    assert unpacked_code == code
+    readers = {uuid.UUID: to_id, int: to_int, str: str}
+    assert [readers[type(part)](text) for part, text in zip(parts, texts, strict=True)] == parts
+
+
+def test_a_uuid_is_22_url_safe_characters():
+    assert pack("m", ITEM) == "m:_____________________w"
+
+
+def test_64_bytes_pass_and_65_raise():
+    assert pack("x", "a" * 62) == "x:" + "a" * 62
+    with pytest.raises(ValueError):
+        pack("x", "a" * 63)
+
+
+def test_the_limit_counts_bytes():
+    with pytest.raises(ValueError):
+        pack("x", "ñ" * 32)
+
+
+def test_a_part_with_a_colon_raises():
+    with pytest.raises(ValueError):
+        pack("pc", OTHER, "09:30")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "_" * 21,
+        "_" * 23,
+        "+" * 22,  # base64, but not URL-safe
+        "=" * 22,
+        "_" * 21 + "ñ",
+        "_" * 22,  # sets bits a uuid does not have
+    ],
+)
+def test_a_bad_id_raises_without_quoting_it(text):
+    with pytest.raises(ValueError) as caught:
+        to_id(text)
+    assert str(caught.value) == "not an id"
+
+
+@pytest.mark.parametrize("text", ["", "x", "-1", "+1", " 1", "1_000", "1.5", "²", "١"])
+def test_a_non_number_raises_without_quoting_it(text):
+    with pytest.raises(ValueError) as caught:
+        to_int(text)
+    assert str(caught.value) == "not a number"

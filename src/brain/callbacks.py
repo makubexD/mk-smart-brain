@@ -1,0 +1,80 @@
+"""A button's `callback_data` to an action and back. Pure.
+
+The data is the action's code and its parts, joined by `:`. Telegram takes at most 64 bytes of it.
+"""
+
+import base64
+import uuid
+
+# The parts of each code follow it.
+DONE = "d"  # item count
+DONE_PAID = "dp"  # item count
+DONE_FORGIVEN = "df"  # item count
+UNDO_DONE = "du"  # item completion
+SNOOZE = "s"  # item choice revision
+UNDO_SNOOZE = "su"  # item revision
+KEEP_OPEN = "n"  # item
+UNDO_TICK = "tu"  # outbox item day
+SHOW_SNOOZE_ALL = "sa"
+SNOOZE_ALL = "sA"  # choice
+MORE = "m"  # item
+BACK = "b"
+DROP = "x"  # item
+DROP_KEEPING_BALANCE = "xk"  # item
+DROP_FORGIVING = "xf"  # item
+UNDO_DROP = "xu"  # item
+KEEP = "k"  # item revision
+SKIP = "sk"  # item day
+SWAP_TURN = "w"  # item day
+TICK = "t"  # outbox item count day
+REMOVE_PART = "pr"  # part
+CHOOSE_PART = "pc"  # part choice
+
+# The choices of a snooze.
+SNOOZE_HOUR = "h"
+SNOOZE_LATER = "l"
+SNOOZE_TOMORROW = "t"
+
+MAX_DATA_BYTES = 64
+_SEPARATOR = ":"
+_ID_CHARS = 22  # 16 bytes in base64, without the padding
+
+
+def pack(code: str, *parts: uuid.UUID | int | str) -> str:
+    texts = [_text(part) for part in parts]
+    if any(_SEPARATOR in text for text in texts):
+        raise ValueError("a part holds the separator")
+    data = _SEPARATOR.join([code, *texts])
+    if len(data.encode()) > MAX_DATA_BYTES:
+        raise ValueError("callback data is too long")
+    return data
+
+
+def unpack(data: str) -> tuple[str, list[str]]:
+    code, *parts = data.split(_SEPARATOR)
+    return code, parts
+
+
+def to_id(text: str) -> uuid.UUID:
+    if len(text) == _ID_CHARS and text.isascii():
+        try:
+            value = uuid.UUID(bytes=base64.urlsafe_b64decode(text + "=="))
+        except ValueError:
+            pass
+        else:
+            # The decoder skips foreign characters and spare bits, so only the exact form counts.
+            if _text(value) == text:
+                return value
+    raise ValueError("not an id")
+
+
+def to_int(text: str) -> int:
+    if text.isascii() and text.isdigit():
+        return int(text)
+    raise ValueError("not a number")
+
+
+def _text(part: uuid.UUID | int | str) -> str:
+    if isinstance(part, uuid.UUID):
+        return base64.urlsafe_b64encode(part.bytes).decode().rstrip("=")
+    return str(part)
