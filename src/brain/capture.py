@@ -8,6 +8,7 @@ import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal
 
 from psycopg import Connection
 
@@ -34,7 +35,7 @@ from brain.schedule import Calendar
 
 log = logging.getLogger(__name__)
 
-APPLIED, OFFERED, REMOVED = "applied", "offered", "removed"
+APPLIED, OFFERED, REMOVED, CONFIRMED = "applied", "offered", "removed", "confirmed"
 # What is set after the item exists, in the order it is set: a turn needs the people, a repeat the dates, and the
 # money record is refused or not according to the repeat.
 _AFTER_CREATE_KINDS = ("repeat", "pace", "on_ignore", "turn", "moment", "money", "wait")
@@ -280,10 +281,7 @@ def remove_part(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: da
 def remove_part_in(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime) -> Stored:
     require_aware(at)
     require_user(conn, user_id)
-    key = capture_store.part_in(conn, user_id, part_id).source_key
-    # Every part of the message, in order, so that two taps on one message take turns.
-    parts = capture_store.parts_in(conn, user_id, key, lock=True)
-    part = next(each for each in parts if each.id == part_id)
+    part, parts = _locked(conn, user_id, part_id)
     if part.status not in (APPLIED, OFFERED):
         return part
     if part.kind == "wait":
@@ -304,6 +302,104 @@ def remove_part_in(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at:
     if part.item_id:
         _retitle(conn, user_id, at, part, parts, {each.id for each in gone})
     return capture_store.part_in(conn, user_id, part_id)
+
+
+def _locked(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID) -> tuple[Stored, list[Stored]]:
+    """The part, and every part of its message locked in order, so that two taps on one message take turns."""
+    key = capture_store.part_in(conn, user_id, part_id).source_key
+    parts = capture_store.parts_in(conn, user_id, key, lock=True)
+    return next(each for each in parts if each.id == part_id), parts
+
+
+def confirm_part(
+    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, choice: str | uuid.UUID | None = None
+) -> Stored:
+    """Apply an offered part. `choice` is what the tap picked: a currency, a direction or an item.
+
+    A refusal is raised as the module that refuses raises it, and the part stays offered.
+    """
+    with as_user(conn, user_id):
+        return confirm_part_in(conn, user_id, part_id, at, choice)
+
+
+def confirm_part_in(
+    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, choice: str | uuid.UUID | None = None
+) -> Stored:
+    require_aware(at)
+    require_user(conn, user_id)
+    part, _ = _locked(conn, user_id, part_id)
+    if part.status != OFFERED:
+        return part
+    confirm = _CONFIRM.get(part.kind)
+    if not confirm:
+        raise ValueError("this part is not confirmed with a tap")
+    confirm(conn, user_id, at, part, choice)
+    capture_store.set_status_in(conn, user_id, part.id, CONFIRMED)
+    return capture_store.part_in(conn, user_id, part.id)
+
+
+def _record(
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    part: Stored,
+    item_id: uuid.UUID,
+    entry_type: str,
+    currency: str | None = None,
+) -> None:
+    """Write the part's amount in the ledger, once however often it is asked."""
+    amount = Decimal(part.value["amount"])
+    ledger.record_in(conn, user_id, item_id, at, entry_type, amount, f"capture:{part.id}", currency)
+
+
+def _confirm_amount(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, currency: str | None) -> None:
+    states.lock_item(conn, user_id, part.item_id)
+    if currency:
+        record = _row(conn, user_id, part.item_id, "money", "direction")
+        _require(record is not None)
+        ledger.set_money_in(conn, user_id, part.item_id, at, record[0], currency)
+    # No currency: the record's, which may have changed since.
+    _record(conn, user_id, at, part, part.item_id, "principal")
+
+
+def _confirm_direction(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, direction: str | None
+) -> None:
+    states.lock_item(conn, user_id, part.item_id)
+    # The ledger takes a record on a dropped item, and the amount could then never be recorded.
+    if _row(conn, user_id, part.item_id, "item", "state") == ("dropped",):
+        raise ValueError("the item is dropped")
+    ledger.set_money_in(conn, user_id, part.item_id, at, direction, part.value["currency"])
+
+
+def _confirm_deposit(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
+    states.lock_item(conn, user_id, part.item_id)
+    # The currency that was shown: a record that changed since refuses it.
+    _record(conn, user_id, at, part, part.item_id, "principal", part.value["currency"])
+
+
+def _confirm_payment(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+) -> None:
+    """The part offers the open items the payment may be for, and `choice` names one."""
+    offered = {each["item_id"]: each["currency"] for each in part.value["items"]}
+    if choice is None and len(offered) == 1:
+        [choice] = offered
+    if str(choice) not in offered:
+        raise ValueError("pick one of the items offered")
+    item_id = uuid.UUID(str(choice))
+    states.lock_item(conn, user_id, item_id)
+    repeats = occurrences.occurrence_of(conn, user_id, item_id)
+    entry_type = "occurrence_payment" if repeats else "repayment"
+    _record(conn, user_id, at, part, item_id, entry_type, offered[str(choice)])
+
+
+_CONFIRM = {
+    "amount": _confirm_amount,
+    "direction": _confirm_direction,
+    "deposit": _confirm_deposit,
+    "payment": _confirm_payment,
+}
 
 
 def _retitle(
