@@ -19,7 +19,10 @@ _REST = {callbacks.DONE_PAID: "paid", callbacks.DONE_FORGIVEN: "forgive"}
 _CHOICES = {callbacks.SNOOZE_HOUR: "hour", callbacks.SNOOZE_LATER: "later", callbacks.SNOOZE_TOMORROW: "tomorrow"}
 _DROPS = {callbacks.DROP: None, callbacks.DROP_KEEPING_BALANCE: "keep", callbacks.DROP_FORGIVING: "forgive"}
 # The buttons that only work on an open item.
-_NEED_OPEN = frozenset({*_DROPS, callbacks.ASK_TITLE, callbacks.MORE, callbacks.KEEP, callbacks.SKIP, callbacks.SWAP_TURN})
+_NEED_OPEN = frozenset({
+    *_DROPS, callbacks.ASK_TITLE, callbacks.ASK_SNOOZE_DATE, callbacks.MORE, callbacks.KEEP, callbacks.SKIP,
+    callbacks.SWAP_TURN,
+})  # fmt: skip
 
 
 def _to_day(text: str) -> date:
@@ -44,6 +47,8 @@ _PARTS = {
     callbacks.DROP_FORGIVING: (callbacks.to_id,),
     callbacks.UNDO_DROP: (callbacks.to_id,),
     callbacks.ASK_TITLE: (callbacks.to_id,),
+    callbacks.ASK_SNOOZE_DATE: (callbacks.to_id, callbacks.to_int),
+    callbacks.ASK_SNOOZE_ALL_DATE: (),
     callbacks.KEEP: (callbacks.to_id, callbacks.to_int),
     callbacks.SKIP: (callbacks.to_id, _to_day),
     callbacks.SWAP_TURN: (callbacks.to_id, _to_day),
@@ -54,7 +59,7 @@ _PARTS = {
 _CHECK_CODES = frozenset({callbacks.TICK, callbacks.UNDO_TICK})
 CODES = frozenset(_PARTS)
 # The buttons that are also on a message the bot sends itself, which no redraw reaches.
-_ON_NOTICES = frozenset({callbacks.UNDO_DONE, callbacks.DROP})
+_ON_NOTICES = frozenset({callbacks.UNDO_DONE, callbacks.UNDO_SNOOZE, callbacks.DROP})
 # The buttons of the question about money left: a tap on one takes them all off their message.
 _MONEY_CODES = frozenset({*_REST, callbacks.KEEP_OPEN, callbacks.DROP_KEEPING_BALANCE, callbacks.DROP_FORGIVING})
 
@@ -102,6 +107,8 @@ def tap(
             return Result(keyboard=[])
         case callbacks.BACK:
             return _back(conn, user_id, at, message_id)
+        case callbacks.ASK_SNOOZE_ALL_DATE:
+            return _ask_day_for_all(conn, user_id, at, message_id)
 
     item_id = values[1] if code in _CHECK_CODES else values[0]
 
@@ -126,6 +133,9 @@ def tap(
             case callbacks.ASK_TITLE:
                 asked = prompts.say("ask.title", title=_title(conn, user_id, item_id))
                 return Result(asks=(prompts.Question("title", asked, item_id=item_id),))
+            case callbacks.ASK_SNOOZE_DATE:
+                asked = prompts.say("ask.snooze_date", title=_title(conn, user_id, item_id))
+                return Result(asks=(prompts.Question("snooze", asked, item_id=item_id, seen=values[1]),))
             case callbacks.MORE:
                 return _more(conn, user_id, item_id, at, message_id)
             case callbacks.DROP | callbacks.DROP_KEEPING_BALANCE | callbacks.DROP_FORGIVING:
@@ -156,7 +166,8 @@ def tap(
         return replace(result, keyboard=[])
     if code in _ON_NOTICES and message_id and not _was_sent(conn, user_id, message_id):
         # An undo that worked would otherwise show nothing on the message tapped.
-        toast = result.toast or (layout.say("undone") if code == callbacks.UNDO_DONE else None)
+        undo = code in (callbacks.UNDO_DONE, callbacks.UNDO_SNOOZE)
+        toast = result.toast or (layout.say("undone") if undo else None)
         return replace(result, toast=toast, keyboard=[])
     return result
 
@@ -246,6 +257,17 @@ def _back(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message_id
         facts, tick_counts = line_facts.facts(conn, user_id, message)
         _, keyboard = layout.render(message, facts, tick_counts, zone_of(conn, user_id))
     return Result(keyboard=keyboard)
+
+
+def _ask_day_for_all(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message_id: str) -> Result:
+    """The message gets its own buttons back, and the question keeps which message it is."""
+    back = _back(conn, user_id, at, message_id)
+    if back.keyboard is None:
+        return back
+    with as_user(conn, user_id):
+        sent_id = _sent_id(conn, user_id, message_id)
+    question = prompts.Question("snooze", prompts.say("ask.snooze_all_date"), sent_message_id=sent_id)
+    return replace(back, asks=(question,))
 
 
 def _drop(

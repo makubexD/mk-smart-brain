@@ -30,6 +30,7 @@ def follow(admin, item_id):
 def test_one_tap_snoozes_and_the_line_offers_the_undo(press, conn, admin, user, queue):
     item_id = create(conn, user)
     queue.send(queue.row(item_id))
+    admin.execute("UPDATE sent_message SET provider_message_id = '7' WHERE user_id = %s", [user])
 
     calls = press(callbacks.pack(callbacks.SNOOZE, item_id, callbacks.SNOOZE_HOUR, 0))
 
@@ -100,7 +101,7 @@ def test_later_is_offered_only_while_there_is_time_left(conn, admin, user):
     assert snooze(conn, user, item_id, choice=callbacks.SNOOZE_LATER, when=night).toast == GONE
     row, _back = tap(conn, user, callbacks.SHOW_SNOOZE_ALL, when=night).keyboard
 
-    assert [button["text"] for button in row] == ["1 hora", "Mañana"]
+    assert [button["text"] for button in row] == ["1 hora", "Mañana", "Otra fecha"]
     assert follow(admin, item_id)[0] is None
 
 
@@ -110,7 +111,7 @@ def test_more_shows_only_the_snoozes_offered():
 
     snoozes, _ = layout.options(line, facts, ("hour", "tomorrow", "date"))
 
-    assert [button["text"] for button in snoozes] == ["1 hora", "Mañana"]
+    assert [button["text"] for button in snoozes] == ["1 hora", "Mañana", "Otra fecha"]
 
 
 def test_snooze_all_leaves_a_line_already_done(press, conn, admin, user, queue):

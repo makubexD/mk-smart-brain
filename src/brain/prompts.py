@@ -18,6 +18,7 @@ _COLUMNS = (
 # Every question and every reply to an answer, with its placeholders. Here so that whoever asks has them.
 _KEYS = {
     "ask.title": ("title",), "ask.again": ("question",), "answer.answered": (), "answer.title": ("title",),
+    "ask.snooze_date": ("title",), "ask.snooze_all_date": (), "answer.snoozed": ("day",),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(_name, *_placeholders)

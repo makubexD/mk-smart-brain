@@ -1,0 +1,156 @@
+"""«Otra fecha»: the question it asks and the day that answers it, through the bot."""
+
+from datetime import date, timedelta
+
+import pytest
+
+from brain import callbacks, follow_up, states
+from brain.bot_api import Unreachable
+from test_answers import chat, prompts_of  # noqa: F401  fixture
+from test_bot_updates import sender_id  # noqa: F401  fixture
+from test_messages import (  # noqa: F401  `admin` and the like are fixtures
+    LATER, MON, admin, conn, create, no_holidays, queue, repeating, user,
+)  # fmt: skip
+from test_tap_snooze import follow
+
+GONE, ALREADY, UNDONE = "Eso ya no aplica", "Ya estaba hecho", "Deshecho"
+ASKED, ASKED_ALL = "¿Para qué día? Foco", "¿Para qué día las pospongo?"
+SNOOZED = "Pospuesto para mié 4 mar"
+ASK = "Foco\nSigue pendiente, ¿qué hago?"
+WEDNESDAY = MON + timedelta(days=2)
+
+
+def held_until(admin, item_id):
+    until = follow(admin, item_id)[0]
+    return until and until.date()
+
+
+def ask(chat, admin, user, item_id, revision=0):
+    """Tap «Otra fecha», and give back the id of the question."""
+    chat.tap(callbacks.pack(callbacks.ASK_SNOOZE_DATE, item_id, revision))
+    assert chat.said() == [ASKED]
+    return prompts_of(admin, user)[-1][0]
+
+
+def buttons(chat):
+    return [params for method, params in chat.fake.calls if method == "sendMessage"][0]["reply_markup"]
+
+
+def test_a_date_snoozes_and_the_notice_undoes_it(chat, conn, admin, user):
+    item_id = create(conn, user)
+    question = ask(chat, admin, user, item_id)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [SNOOZED]
+    assert held_until(admin, item_id) == WEDNESDAY
+    assert prompts_of(admin, user) == [(question, True)]
+    [[undo]] = buttons(chat)["inline_keyboard"]
+
+    chat.tap(undo["callback_data"])
+
+    assert held_until(admin, item_id) is None
+    answer, edit = [params for method, params in chat.fake.calls if method != "getUpdates"]
+    assert (answer["text"], edit["reply_markup"]) == (UNDONE, {"inline_keyboard": []})
+
+
+@pytest.mark.parametrize("said", ["hoy", "ayer", "quizás"])
+def test_a_day_that_will_not_do_asks_again(chat, conn, admin, user, said):
+    item_id = create(conn, user)
+    question = ask(chat, admin, user, item_id)
+
+    chat.write(said, to=question)
+
+    assert chat.said() == [f"No entendí. {ASKED}"]
+    assert (held_until(admin, item_id), prompts_of(admin, user)[0]) == (None, (question, False))
+
+
+def test_a_snooze_since_the_question_is_gone(chat, conn, admin, user):
+    item_id = create(conn, user)
+    question = ask(chat, admin, user, item_id)
+    follow_up.snooze(conn, user, item_id, LATER, "hour", 0)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [GONE]
+    assert follow(admin, item_id)[1:] == (1, 1)
+
+
+def test_done_since_the_question_leaves_the_next_occurrence(chat, conn, admin, user):
+    item_id = repeating(conn, user)
+    question = ask(chat, admin, user, item_id)
+    chat.tap(callbacks.pack(callbacks.DONE, item_id, 0))
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [ALREADY]
+    assert held_until(admin, item_id) is None
+
+
+def test_a_skip_since_the_question_is_gone(chat, conn, admin, user):
+    item_id = repeating(conn, user)
+    question = ask(chat, admin, user, item_id)
+    admin.execute("UPDATE follow_up SET skipped_at = %s WHERE item_id = %s", [LATER + timedelta(days=1), item_id])
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [GONE]
+
+
+def test_after_the_limit_keep_or_drop_is_asked_also_on_a_repeat(chat, conn, admin, user):
+    item_id = create(conn, user)
+    for revision in range(2):
+        follow_up.snooze(conn, user, item_id, LATER, "hour", revision)
+    question = ask(chat, admin, user, item_id, revision=2)
+
+    chat.fails = True
+    with pytest.raises(Unreachable):
+        chat.write("el miércoles", to=question)
+    chat.again()
+
+    assert chat.said() == [SNOOZED, ASK]
+    assert follow(admin, item_id)[1:] == (3, 3)
+
+
+def grouped(chat, conn, admin, user, queue):
+    """Two items in one message, whose «Posponer todo» asks a day: their ids and the question."""
+    items = [create(conn, user), create(conn, user, "Pan", on=date(2026, 3, 6))]
+    queue.send(*[queue.row(item_id) for item_id in items])
+    admin.execute("UPDATE sent_message SET provider_message_id = '7' WHERE user_id = %s", [user])
+    chat.tap(callbacks.pack(callbacks.ASK_SNOOZE_ALL_DATE))
+    assert chat.said() == [ASKED_ALL]
+    return items, prompts_of(admin, user)[-1][0]
+
+
+def test_a_date_for_all_snoozes_every_line_once(chat, conn, admin, user, queue):
+    items, question = grouped(chat, conn, admin, user, queue)
+
+    chat.fails = True
+    with pytest.raises(Unreachable):
+        chat.write("el miércoles", to=question)
+    chat.again()
+
+    assert chat.said() == [SNOOZED]
+    assert [follow(admin, item_id)[1] for item_id in items] == [1, 1]
+    assert [held_until(admin, item_id) for item_id in items] == [WEDNESDAY] * 2
+    assert prompts_of(admin, user) == [(question, True)]
+
+
+def test_today_for_all_asks_again(chat, conn, admin, user, queue):
+    items, question = grouped(chat, conn, admin, user, queue)
+
+    chat.write("hoy", to=question)
+
+    assert chat.said() == [f"No entendí. {ASKED_ALL}"]
+    assert [held_until(admin, item_id) for item_id in items] == [None, None]
+
+
+def test_a_date_for_all_of_closed_lines_is_gone(chat, conn, admin, user, queue):
+    items, question = grouped(chat, conn, admin, user, queue)
+    for number, item_id in enumerate(items):
+        states.done(conn, user, item_id, f"other:{number}", LATER)
+
+    chat.write("el miércoles", to=question)
+
+    assert chat.said() == [GONE]
+    assert prompts_of(admin, user) == [(question, False)]

@@ -270,6 +270,7 @@ def test_more_options(repeats, bill, skip):
             button("1 hora", callbacks.SNOOZE, ITEM, "h", 5),
             button("Más tarde", callbacks.SNOOZE, ITEM, "l", 5),
             button("Mañana", callbacks.SNOOZE, ITEM, "t", 5),
+            button("Otra fecha", callbacks.ASK_SNOOZE_DATE, ITEM, 5),
         ],
         [
             button("Editar", callbacks.ASK_TITLE, ITEM),
@@ -277,6 +278,19 @@ def test_more_options(repeats, bill, skip):
             *skip_button,
             button("Volver", callbacks.BACK),
         ],
+    ]
+
+
+def test_snooze_all_options():
+    keyboard = layout.snooze_all_options(("hour", "tomorrow"))
+
+    assert keyboard == [
+        [
+            button("1 hora", callbacks.SNOOZE_ALL, "h"),
+            button("Mañana", callbacks.SNOOZE_ALL, "t"),
+            button("Otra fecha", callbacks.ASK_SNOOZE_ALL_DATE),
+        ],
+        [button("Volver", callbacks.BACK)],
     ]
 
 

@@ -34,6 +34,7 @@ above_balance = "El pago es mayor que el saldo: quedan {amount} {currency}"
 tap_failed = "No pude hacer eso. Inténtalo otra vez."
 undone = "Deshecho"
 edit = "Editar"
+other_date = "Otra fecha"
 saved = "Guardado"
 done_group = "✓ {title}"
 more_group = "⏰ {title}"
@@ -153,7 +154,10 @@ remove_day_off = "✕ Día libre"
 [ask]
 title = "Escribe el nuevo título de: {title}"
 again = "No entendí. {question}"
+snooze_date = "¿Para qué día? {title}"
+snooze_all_date = "¿Para qué día las pospongo?"
 
 [answer]
 answered = "Esa pregunta ya está respondida"
 title = "Título cambiado: {title}"
+snoozed = "Pospuesto para {day}"

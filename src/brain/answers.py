@@ -1,53 +1,103 @@
 """What a reply to one of the bot's questions does. It calls an operation of its module and holds no rule of its own.
 
-An answer and whether it was used are one transaction, so a question is answered once.
+An answer and whether it was used are one transaction, so a question is answered once. The one exception is the date
+for «Posponer todo», whose lines each have their own, as `item_taps` snoozes them.
 """
 
 import uuid
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 
 import psycopg
 
-from brain import item_taps, items, layout, outbox_store, prompts, states
+from brain import (
+    callbacks, follow_up, follow_up_store, item_taps, items, layout, messages, outbox_store, prompts, read_answers,
+    states,
+)  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
 from brain.outgoing import Outgoing, say
 
 
+@dataclass(frozen=True)
+class _Answer:
+    """A reply and the question it replies to."""
+
+    conn: psycopg.Connection
+    user_id: uuid.UUID
+    at: datetime
+    chat_id: int
+    message_id: str
+    text: str = field(repr=False)
+    said_at: datetime  # its days are read from here
+    prompt: prompts.Prompt
+
+
 def reply(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message: dict) -> Outgoing | None:
     """None when the message it replies to is no question."""
-    chat_id, message_id = message["chat"]["id"], str(message["message_id"])
     with as_user(conn, user_id):
         prompt = prompts.find_in(conn, user_id, str(message["reply_to_message"]["message_id"]))
         if prompt is None or prompt.kind not in _KINDS:
             return None
-        apply, rebuild = _KINDS[prompt.kind]
+        answer = _Answer(
+            conn,
+            user_id,
+            at,
+            message["chat"]["id"],
+            str(message["message_id"]),
+            message["text"],
+            datetime.fromtimestamp(message["date"], UTC),
+            prompt,
+        )
+        every_line = prompt.kind == "snooze" and prompt.item_id is None
+        apply, rebuild = (_snooze_all_apply, _snooze_all_said) if every_line else _KINDS[prompt.kind]
         if prompt.used_at:
             # The same message again: the send failed after the commit, so it is said again.
-            if prompt.answer_message_id == message_id:
-                return rebuild(conn, user_id, chat_id, prompt)
-            return Outgoing((say(chat_id, prompts.say("answer.answered")),))
-        try:
-            # A savepoint: an operation that refuses expects its caller to roll back.
-            with conn.transaction():
-                answered = apply(conn, user_id, at, chat_id, prompt, message["text"])
-        except ValueError:
-            return _again(conn, user_id, prompt)
-        except NotFound:
-            answered = None
-        if answered is None:
-            return Outgoing((say(chat_id, layout.say("gone")),))
-        prompts.use_in(conn, user_id, prompt.id, at, message_id)
-        return answered
+            if prompt.answer_message_id == answer.message_id:
+                return rebuild(answer)
+            return _said(answer, prompts.say("answer.answered"))
+        if not every_line:
+            return _once(answer, apply)
+    # It opens a transaction for each line.
+    return apply(answer)
 
 
-def _again(conn: psycopg.Connection, user_id: uuid.UUID, prompt: prompts.Prompt) -> Outgoing:
+def _once(answer: _Answer, apply) -> Outgoing:
+    """The operation and the use of the question, in the open transaction."""
+    try:
+        # A savepoint: an operation that refuses expects its caller to roll back.
+        with answer.conn.transaction():
+            done = apply(answer)
+    except ValueError:
+        return _again(answer)
+    except NotFound:
+        done = "gone"
+    # What wrote nothing is named by its text, and leaves the question to be answered.
+    if isinstance(done, str):
+        return _said(answer, layout.say(done))
+    _use(answer)
+    return done
+
+
+def _use(answer: _Answer) -> None:
+    prompts.use_in(answer.conn, answer.user_id, answer.prompt.id, answer.at, answer.message_id)
+
+
+def _said(answer: _Answer, text: str) -> Outgoing:
+    return Outgoing((say(answer.chat_id, text),))
+
+
+def _again(answer: _Answer) -> Outgoing:
     """The same question, which stays open."""
-    title = item_taps._title(conn, user_id, prompt.item_id)
-    question = prompts.say("ask.again", question=prompts.say(f"ask.{prompt.kind}", title=title))
+    prompt = answer.prompt
+    if prompt.item_id is None:
+        question = prompts.say("ask.snooze_all_date")
+    else:
+        title = item_taps._title(answer.conn, answer.user_id, prompt.item_id)
+        question = prompts.say(_QUESTIONS[prompt.kind], title=title)
     asked = prompts.Question(
         prompt.kind,
-        question,
+        prompts.say("ask.again", question=question),
         item_id=prompt.item_id,
         part_id=prompt.part_id,
         sent_message_id=prompt.sent_message_id,
@@ -57,31 +107,126 @@ def _again(conn: psycopg.Connection, user_id: uuid.UUID, prompt: prompts.Prompt)
     return Outgoing(asks=(asked,))
 
 
-def _title_apply(
-    conn: psycopg.Connection,
-    user_id: uuid.UUID,
-    at: datetime,
-    chat_id: int,
-    prompt: prompts.Prompt,
-    text: str,
-) -> Outgoing | None:
-    """None, with nothing written, if the item is gone or closed."""
-    states.lock_item(conn, user_id, prompt.item_id)
+def _title_apply(answer: _Answer) -> Outgoing | str:
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    states.lock_item(conn, user_id, item_id)
     query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
-    if conn.execute(query, [user_id, prompt.item_id]).fetchone()[0] != "open":
-        return None
-    items.edit_in(conn, user_id, prompt.item_id, at, title=text)
+    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+        return "gone"
+    items.edit_in(conn, user_id, item_id, answer.at, title=answer.text)
     # Last, as `outbox` rows are locked last.
-    outbox_store.mark_stale(conn, user_id, [prompt.item_id], at)
-    return _title_said(conn, user_id, chat_id, prompt)
+    outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _title_said(answer)
 
 
-def _title_said(
-    conn: psycopg.Connection, user_id: uuid.UUID, chat_id: int, prompt: prompts.Prompt
-) -> Outgoing:
-    title = item_taps._title(conn, user_id, prompt.item_id)
-    return Outgoing((say(chat_id, prompts.say("answer.title", title=title)),), redraw=True)
+def _title_said(answer: _Answer) -> Outgoing:
+    title = item_taps._title(answer.conn, answer.user_id, answer.prompt.item_id)
+    return Outgoing((say(answer.chat_id, prompts.say("answer.title", title=title)),), redraw=True)
 
 
-# What each kind of question does with an answer, and how its reply is built again.
-_KINDS = {"title": (_title_apply, _title_said)}
+def _day(answer: _Answer) -> tuple[date | None, date]:
+    """The day the answer names, and today."""
+    calendar = follow_up_store.calendar_in(answer.conn, answer.user_id, answer.at)
+    day = read_answers.day(answer.text, answer.said_at, calendar.zone, calendar.is_asleep)
+    return day, answer.at.astimezone(calendar.zone).date()
+
+
+def _since(answer: _Answer, item_id: uuid.UUID) -> str | None:
+    """What a done or a skip since the question says. Neither changes the revision a snooze is checked by, so an old
+    question would move the next occurrence.
+    """
+    conn, user_id, asked_at = answer.conn, answer.user_id, answer.prompt.created_at
+    query = "SELECT 1 FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND recorded_at >= %s"
+    if conn.execute(query, [user_id, item_id, asked_at]).fetchone():
+        return "already"
+    query = "SELECT 1 FROM follow_up WHERE user_id = %s AND item_id = %s AND skipped_at >= %s"
+    return "gone" if conn.execute(query, [user_id, item_id, asked_at]).fetchone() else None
+
+
+def _snooze_apply(answer: _Answer) -> Outgoing | str:
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    day, _ = _day(answer)
+    if day is None:
+        raise ValueError("no day in the answer")
+    states.lock_item(conn, user_id, item_id)
+    if refused := _since(answer, item_id):
+        return refused
+    if not follow_up.snooze_in(conn, user_id, item_id, answer.at, "date", answer.prompt.seen, day):
+        return "gone"
+    outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _snooze_said(answer)
+
+
+def _snoozed_text(answer: _Answer) -> str:
+    day, today = _day(answer)
+    return prompts.say("answer.snoozed", day=layout.day_text(day, today.year))
+
+
+def _snooze_said(answer: _Answer) -> Outgoing:
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    # The revision this answer's snooze made.
+    revision = answer.prompt.seen + 1
+    data = callbacks.pack(callbacks.UNDO_SNOOZE, item_id, revision)
+    calls = [say(answer.chat_id, _snoozed_text(answer), [[{"text": layout.say("undo"), "callback_data": data}]])]
+    standing = follow_up.standing_snooze_in(conn, user_id, item_id, answer.at)
+    if standing and standing.ask and standing.revision == revision:
+        calls.append(say(answer.chat_id, *item_taps._question(conn, user_id, item_id, revision)))
+    return Outgoing(tuple(calls), redraw=True)
+
+
+def _lines(answer: _Answer) -> tuple:
+    return messages.of_sent(
+        answer.conn, answer.user_id, answer.prompt.sent_message_id, answer.at
+    ).lines
+
+
+def _snooze_all_apply(answer: _Answer) -> Outgoing:
+    conn, user_id = answer.conn, answer.user_id
+    with as_user(conn, user_id):
+        day, today = _day(answer)
+        if day is None or day <= today:
+            return _again(answer)
+        live = [line.item_id for line in _lines(answer) if line.state == "live"]
+    query = "SELECT snooze_revision FROM follow_up WHERE user_id = %s AND item_id = %s"
+    try:
+        for item_id in live:
+            with as_user(conn, user_id):
+                states.lock_item(conn, user_id, item_id)
+                if _since(answer, item_id):
+                    continue
+                (revision,) = conn.execute(query, [user_id, item_id]).fetchone()
+                if follow_up.snooze_in(conn, user_id, item_id, answer.at, "date", revision, day):
+                    outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    except ValueError:
+        # No instant is allowed from that day.
+        with as_user(conn, user_id):
+            return _again(answer)
+    with as_user(conn, user_id):
+        said = _snooze_all_said(answer)
+        if said.redraw:
+            _use(answer)
+    return said
+
+
+def _snooze_all_said(answer: _Answer) -> Outgoing:
+    """From the lines held back now, so that a repeat says the same. Keep or drop is asked again for those due it."""
+    conn, user_id = answer.conn, answer.user_id
+    held = []
+    for line in _lines(answer):
+        if standing := follow_up.standing_snooze_in(conn, user_id, line.item_id, answer.at):
+            held.append((line.item_id, standing))
+    if not held:
+        return _said(answer, layout.say("gone"))
+    calls = [say(answer.chat_id, _snoozed_text(answer))]
+    calls += [
+        say(answer.chat_id, *item_taps._question(conn, user_id, item_id, standing.revision))
+        for item_id, standing in held
+        if standing.ask
+    ]
+    return Outgoing(tuple(calls), redraw=True)
+
+
+# The text of each kind of question about an item.
+_QUESTIONS = {"title": "ask.title", "snooze": "ask.snooze_date"}
+# What each kind does with an answer, and how its reply is built again.
+_KINDS = {"title": (_title_apply, _title_said), "snooze": (_snooze_apply, _snooze_said)}
