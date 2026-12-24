@@ -2,22 +2,113 @@
 
 It locks `outbox` rows and never an `item` or a `follow_up` row, and writes nothing on either.
 
-Every operation is a pair: `name` opens the user's transaction and `name_in` works inside one.
+Every operation is a pair: `name` opens the user's transaction and `name_in` works inside one. `send_next` is the
+sender's own: it commits each message by itself.
 """
 
 import uuid
-from collections.abc import Sequence
-from datetime import datetime, timedelta
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime, timedelta
 
 import psycopg
 from psycopg.rows import namedtuple_row
 
-from brain import follow_up_store, messages, pacing, schedule, settings
-from brain.clock import require_aware
+from brain import channel, follow_up_store, messages, outbox_store, pacing, schedule, settings
+from brain.calendar_store import load_calendar_in
+from brain.clock import Clock, require_aware
 from brain.db.session import as_user, require_user
 
 # How long a row is held when no instant is allowed at all: the default cap of the retry delay.
 NO_INSTANT_DELAY = timedelta(minutes=30)
+
+
+def send_next(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    clock: Clock,
+    chat: channel.Channel,
+    holidays: Mapping[date, str],
+) -> channel.Answer | None:
+    """Send the user's next message, in one transaction, and return the channel's answer; `None` if nothing was sent.
+
+    At least once: a crash between the send and the commit repeats that message. An answer other than `Sent` leaves
+    every row as it was.
+    """
+    answer = None
+    with as_user(conn, user_id):
+        if not _can_be_sent_to(conn, user_id, chat) or not _lock_sending(conn, user_id):
+            return None
+        now = clock.now()
+        calendar = load_calendar_in(conn, user_id, now, holidays)
+        group = next_group_in(conn, user_id, now, calendar)
+        if not group:
+            return None
+        group, message = _cut_to_fit(conn, user_id, group, now, chat)
+        answer = chat.send(user_id, message)
+        if not isinstance(answer, channel.Sent):
+            raise psycopg.Rollback
+        _record_sent(conn, user_id, group, chat.name, answer.provider_message_id, now)
+    return answer
+
+
+def _can_be_sent_to(conn: psycopg.Connection, user_id: uuid.UUID, chat: channel.Channel) -> bool:
+    """Not a disabled user, a blocked identity, or a user the channel cannot reach now."""
+    refused = (
+        "SELECT 1 FROM app_user WHERE id = %(user)s AND status = 'disabled'"
+        " UNION ALL SELECT 1 FROM user_identity"
+        " WHERE user_id = %(user)s AND channel = %(channel)s AND blocked_at IS NOT NULL"
+    )
+    if conn.execute(refused, {"user": user_id, "channel": chat.name}).fetchone():
+        return False
+    return chat.can_send(user_id)
+
+
+def _lock_sending(conn: psycopg.Connection, user_id: uuid.UUID) -> bool:
+    """One worker at a time sends to a user, to the end of its transaction. It does not wait for the other."""
+    query = "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))"
+    return conn.execute(query, [f"send:{user_id}"]).fetchone()[0]
+
+
+def _cut_to_fit(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    group: list[list],
+    now: datetime,
+    chat: channel.Channel,
+) -> tuple[list[list], channel.Message]:
+    """The lines that fit in one message, the newest left for the next. One line, or a check, goes whole."""
+    # shortcut: a check is one row, so it is not cut: one too long for the channel is left to its answer.
+    if group[0][0].item_id is None:
+        return group, messages.new_check(conn, user_id, group[0][0], now)
+    lines = [messages.new_line(conn, user_id, rows, now) for rows in group]
+    message = messages.message(tuple(lines))
+    while len(lines) > 1 and not chat.fits(message):
+        lines.pop()
+        message = messages.message(tuple(lines))
+    return group[: len(lines)], message
+
+
+def _record_sent(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    group: list[list],
+    channel_name: str,
+    provider_message_id: str,
+    now: datetime,
+) -> None:
+    message_id = uuid.uuid4()
+    conn.execute(
+        "INSERT INTO sent_message (id, user_id, channel, provider_message_id, sent_at) VALUES (%s, %s, %s, %s, %s)",
+        [message_id, user_id, channel_name, provider_message_id, now],
+    )
+    # Before these rows become `sent`, so that the earlier message of each item is the one marked (S1).
+    outbox_store.mark_stale(conn, user_id, [rows[0].item_id for rows in group if rows[0].item_id], now)
+    winners = [messages.winner(rows).id if rows[0].item_id else rows[0].id for rows in group]
+    conn.execute(
+        "UPDATE outbox SET status = CASE WHEN id = ANY(%s) THEN 'sent' ELSE 'merged' END,"
+        " delivered_at = %s, message_id = %s WHERE user_id = %s AND id = ANY(%s)",
+        [winners, now, message_id, user_id, [row.id for rows in group for row in rows]],
+    )
 
 
 def next_group(
