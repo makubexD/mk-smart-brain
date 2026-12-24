@@ -430,13 +430,16 @@ def _confirm_buttons(ctx: _Context, part: Stored) -> list[Button]:
             return [_choose(say("add_person", name=short(part.value["name"])), part)]
         case "pay_item":
             pay_items = capture_store.known_in(ctx.conn, ctx.user_id).pay_items
-            return [_choose(short(_name(ctx, "item", each)), part, each) for each in pay_items]
+            buttons = [_choose(short(_name(ctx, "item", each)), part, each) for each in pay_items]
+            return [*buttons, _button(layout.say("pay_day"), callbacks.ASK_PART, part.id)]
         case "payment":
             offered = [uuid.UUID(each["item_id"]) for each in part.value["items"]]
             return [_choose(short(_name(ctx, "item", each)), part, each) for each in offered]
         case "deposit" | "week" | "day_off" | "timezone":
             return [_choose(say("confirm"), part)]
-        case _:  # A trip waits for the day of the return, which is asked in words.
+        case "trip":  # The day of the return is asked in words.
+            return [_button(layout.say("trip_return"), callbacks.ASK_PART, part.id)]
+        case _:
             return []
 
 

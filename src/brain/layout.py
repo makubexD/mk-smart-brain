@@ -29,7 +29,7 @@ _KEYS = {
     "drop": (), "keep": (), "skip": (), "swap": (), "snooze_all": (), "write_whatsapp": (), "write_telegram": (),
     "undo_named": ("title",), "not_close": (), "forgave": (), "returned": (), "kept": (), "swapped": (),
     "settled": ("title",), "released": ("title", "titles"), "above_balance": ("amount", "currency"),
-    "tap_failed": (), "undone": (), "edit": (), "other_date": (), "saved": (), "done_group": ("title",), "more_group": ("title",), "late": ("time",),
+    "tap_failed": (), "undone": (), "edit": (), "other_date": (), "trip_return": (), "pay_day": (), "saved": (), "done_group": ("title",), "more_group": ("title",), "late": ("time",),
     "late_many": ("time", "count"), "below": (), "state_done": (), "state_dropped": (), "state_snoozed": (),
     "state_skipped": (), "owed": ("dates",), "ask": (), "check_top": (), "check_bottom": (), "turn": ("title",),
     "already": (), "gone": (), "money_left": ("amount", "currency"), "paid": (), "forgiven": (), "keep_money": (),

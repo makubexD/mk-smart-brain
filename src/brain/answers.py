@@ -5,16 +5,18 @@ for «Posponer todo», whose lines each have their own, as `item_taps` snoozes t
 """
 
 import uuid
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
 import psycopg
 
 from brain import (
-    callbacks, follow_up, follow_up_store, item_taps, items, layout, messages, occurrences, outbox_store, pacing,
-    prompts, read_answers, states,
+    callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, messages, occurrences,
+    outbox_store, pacing, prompts, read_answers, replies, states,
 )  # fmt: skip
 from brain.calendar_store import zone_of
+from brain.channel import Line
 from brain.db.session import as_user
 from brain.errors import NotFound
 from brain.outgoing import Outgoing, say
@@ -63,7 +65,23 @@ def reply(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message: d
     return apply(answer)
 
 
-def _once(answer: _Answer, apply) -> Outgoing:
+def ask_part(conn: psycopg.Connection, user_id: uuid.UUID, parts: Sequence[str]) -> Outgoing:
+    """The question of a part that only words can confirm."""
+    gone = Outgoing(toast=layout.say("gone"))
+    try:
+        (packed,) = parts
+        with as_user(conn, user_id):
+            part = capture_store.part_in(conn, user_id, callbacks.to_id(packed))
+    except (ValueError, NotFound):
+        return gone
+    if part.status != capture.OFFERED or part.kind not in _PART_KINDS:
+        return gone
+    kind = _PART_KINDS[part.kind]
+    question = prompts.Question(kind, prompts.say(_PLAIN_QUESTIONS[kind]), part_id=part.id)
+    return Outgoing(asks=(question,))
+
+
+def _once(answer: _Answer, apply: Callable[[_Answer], Outgoing | str]) -> Outgoing:
     """The operation and the use of the question, in the open transaction."""
     try:
         # A savepoint: an operation that refuses expects its caller to roll back.
@@ -92,7 +110,7 @@ def _again(answer: _Answer) -> Outgoing:
     """The same question, which stays open."""
     prompt = answer.prompt
     if prompt.item_id is None:
-        question = prompts.say("ask.snooze_all_date")
+        question = prompts.say(_PLAIN_QUESTIONS[prompt.kind])
     else:
         title = item_taps._title(answer.conn, answer.user_id, prompt.item_id)
         question = prompts.say(_QUESTIONS[prompt.kind], title=title)
@@ -212,7 +230,36 @@ def _moved_said(answer: _Answer) -> Outgoing:
     return _said(answer, prompts.say("answer.moved_new", day=layout.day_text(day, year)))
 
 
-def _lines(answer: _Answer) -> tuple:
+def _trip_apply(answer: _Answer) -> Outgoing | str:
+    day, _ = _day(answer)
+    if day is None:
+        raise ValueError("no day in the answer")
+    return _confirm_part(answer, day)
+
+
+def _pay_day_apply(answer: _Answer) -> Outgoing | str:
+    number = read_answers.day_of_month(answer.text)
+    if number is None:
+        raise ValueError("no day of the month in the answer")
+    return _confirm_part(answer, number)
+
+
+def _confirm_part(answer: _Answer, choice: date | int) -> Outgoing | str:
+    conn, user_id, part_id = answer.conn, answer.user_id, answer.prompt.part_id
+    if capture_store.part_in(conn, user_id, part_id).status != capture.OFFERED:
+        return "gone"
+    capture.confirm_part_in(conn, user_id, part_id, answer.at, choice)
+    return _part_said(answer)
+
+
+def _part_said(answer: _Answer) -> Outgoing:
+    """The reply of the part's message as it stands now, as a new message."""
+    part = capture_store.part_in(answer.conn, answer.user_id, answer.prompt.part_id)
+    text, keyboard = replies.of_source(answer.conn, answer.user_id, part.source_key)
+    return Outgoing((say(answer.chat_id, text, keyboard),), redraw=True)
+
+
+def _lines(answer: _Answer) -> tuple[Line, ...]:
     return messages.of_sent(
         answer.conn, answer.user_id, answer.prompt.sent_message_id, answer.at
     ).lines
@@ -264,11 +311,16 @@ def _snooze_all_said(answer: _Answer) -> Outgoing:
     return Outgoing(tuple(calls), redraw=True)
 
 
-# The text of each kind of question about an item.
+# The kind of question each kind of part is asked with.
+_PART_KINDS = {"trip": "trip", "pay_item": "pay_day"}
+# The text of each question that names no item, and of each about an item.
+_PLAIN_QUESTIONS = {"snooze": "ask.snooze_all_date", "trip": "ask.trip", "pay_day": "ask.pay_day"}
 _QUESTIONS = {"title": "ask.title", "snooze": "ask.snooze_date", "reschedule": "ask.new_date"}
 # What each kind does with an answer, and how its reply is built again.
 _KINDS = {
     "title": (_title_apply, _title_said),
     "snooze": (_snooze_apply, _snooze_said),
     "reschedule": (_reschedule_apply, _moved_said),
+    "trip": (_trip_apply, _part_said),
+    "pay_day": (_pay_day_apply, _part_said),
 }
