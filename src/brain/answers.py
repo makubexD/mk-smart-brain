@@ -112,7 +112,7 @@ def _again(answer: _Answer) -> Outgoing:
     if prompt.item_id is None:
         question = prompts.say(_PLAIN_QUESTIONS[prompt.kind])
     else:
-        title = item_taps._title(answer.conn, answer.user_id, prompt.item_id)
+        title = item_taps.item_title(answer.conn, answer.user_id, prompt.item_id)
         question = prompts.say(_QUESTIONS[prompt.kind], title=title)
     asked = prompts.Question(
         prompt.kind,
@@ -139,15 +139,22 @@ def _title_apply(answer: _Answer) -> Outgoing | str:
 
 
 def _title_said(answer: _Answer) -> Outgoing:
-    title = item_taps._title(answer.conn, answer.user_id, answer.prompt.item_id)
+    title = item_taps.item_title(answer.conn, answer.user_id, answer.prompt.item_id)
     return Outgoing((say(answer.chat_id, prompts.say("answer.title", title=title)),), redraw=True)
 
 
 def _day(answer: _Answer) -> tuple[date | None, date]:
     """The day the answer names, and today."""
-    calendar = follow_up_store.calendar_in(answer.conn, answer.user_id, answer.at)
-    day = read_answers.day(answer.text, answer.said_at, calendar.zone, calendar.is_asleep)
-    return day, answer.at.astimezone(calendar.zone).date()
+    return read_day(answer.conn, answer.user_id, answer.at, answer.text, answer.said_at)
+
+
+def read_day(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, text: str, said_at: datetime
+) -> tuple[date | None, date]:
+    """The day `text` names as said at `said_at`, and the user's today."""
+    calendar = follow_up_store.calendar_in(conn, user_id, at)
+    day = read_answers.day(text, said_at, calendar.zone, calendar.is_asleep)
+    return day, at.astimezone(calendar.zone).date()
 
 
 def _since(answer: _Answer, item_id: uuid.UUID) -> str | None:
@@ -176,21 +183,34 @@ def _snooze_apply(answer: _Answer) -> Outgoing | str:
     return _snooze_said(answer)
 
 
-def _snoozed_text(answer: _Answer) -> str:
-    day, today = _day(answer)
+def _snoozed_text(day: date, today: date) -> str:
     return prompts.say("answer.snoozed", day=layout.day_text(day, today.year))
+
+
+def snoozed_lines(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    revision: int,
+    day: date,
+    today: date,
+) -> list[tuple[str, layout.Keyboard]]:
+    """What is said of a snooze to a day, with its undo, and keep or drop if due. `revision` is the one it made."""
+    data = callbacks.pack(callbacks.UNDO_SNOOZE, item_id, revision)
+    lines = [(_snoozed_text(day, today), [[{"text": layout.say("undo"), "callback_data": data}]])]
+    standing = follow_up.standing_snooze_in(conn, user_id, item_id, at)
+    if standing and standing.ask and standing.revision == revision:
+        lines.append(item_taps._question(conn, user_id, item_id, revision))
+    return lines
 
 
 def _snooze_said(answer: _Answer) -> Outgoing:
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     # The revision this answer's snooze made.
     revision = answer.prompt.seen + 1
-    data = callbacks.pack(callbacks.UNDO_SNOOZE, item_id, revision)
-    calls = [say(answer.chat_id, _snoozed_text(answer), [[{"text": layout.say("undo"), "callback_data": data}]])]
-    standing = follow_up.standing_snooze_in(conn, user_id, item_id, answer.at)
-    if standing and standing.ask and standing.revision == revision:
-        calls.append(say(answer.chat_id, *item_taps._question(conn, user_id, item_id, revision)))
-    return Outgoing(tuple(calls), redraw=True)
+    lines = snoozed_lines(conn, user_id, answer.at, item_id, revision, *_day(answer))
+    return Outgoing(tuple(say(answer.chat_id, *each) for each in lines), redraw=True)
 
 
 def _reschedule_apply(answer: _Answer) -> Outgoing | str:
@@ -368,7 +388,7 @@ def _snooze_all_said(answer: _Answer) -> Outgoing:
             held.append((line.item_id, standing))
     if not held:
         return _said(answer, layout.say("gone"))
-    calls = [say(answer.chat_id, _snoozed_text(answer))]
+    calls = [say(answer.chat_id, _snoozed_text(*_day(answer)))]
     calls += [
         say(answer.chat_id, *item_taps._question(conn, user_id, item_id, standing.revision))
         for item_id, standing in held

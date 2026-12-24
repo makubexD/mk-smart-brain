@@ -15,7 +15,9 @@ from typing import Protocol
 
 import psycopg
 
-from brain import accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, prompts, replies
+from brain import (
+    accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, prompts, replies, swipes,
+)  # fmt: skip
 from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable
 from brain.clock import Clock
 from brain.db.session import as_user
@@ -79,6 +81,8 @@ class ChatHandlers:
                 # None: a reply to anything that is not a question, which is captured.
                 if answered := answers.reply(conn, user_id, self._clock.now(), message):
                     return answered
+                if acted := swipes.reply(conn, user_id, self._clock.now(), message):
+                    return acted
             return Outgoing((self._capture(conn, user_id, message, text),))
         calls = [say(chat_id, layout.say("no_files"))]
         if caption := message.get("caption"):

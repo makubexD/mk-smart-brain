@@ -132,13 +132,13 @@ def tap(
             case callbacks.UNDO_SNOOZE:
                 return _undo_snooze(conn, user_id, item_id, at, values[1])
             case callbacks.ASK_TITLE:
-                asked = prompts.say("ask.title", title=_title(conn, user_id, item_id))
+                asked = prompts.say("ask.title", title=item_title(conn, user_id, item_id))
                 return Result(asks=(prompts.Question("title", asked, item_id=item_id),))
             case callbacks.ASK_SNOOZE_DATE:
-                asked = prompts.say("ask.snooze_date", title=_title(conn, user_id, item_id))
+                asked = prompts.say("ask.snooze_date", title=item_title(conn, user_id, item_id))
                 return Result(asks=(prompts.Question("snooze", asked, item_id=item_id, seen=values[1]),))
             case callbacks.ASK_NEW_DATE:
-                asked = prompts.say("ask.new_date", title=_title(conn, user_id, item_id))
+                asked = prompts.say("ask.new_date", title=item_title(conn, user_id, item_id))
                 question = prompts.Question("reschedule", asked, item_id=item_id, seen=values[1])
                 return Result(asks=(question,), keyboard=[])
             case callbacks.MORE:
@@ -149,7 +149,7 @@ def tap(
                 return Result() if ledger.undo_drop_in(conn, user_id, item_id, at) else gone
             case callbacks.KEEP:
                 kept = _keep(conn, user_id, item_id, at, values[1])
-                if not message_id or _sent_id(conn, user_id, message_id):
+                if not message_id or sent_id_of(conn, user_id, message_id):
                     return kept
                 # The question of a third snooze is the bot's own: the reminder it answers is edited at once.
                 return replace(kept, keyboard=None)
@@ -163,7 +163,7 @@ def tap(
                 return _done(conn, user_id, item_id, values[1], at, _REST.get(code))
 
     # Who waits for whom is locked before the item, as a drop takes the two.
-    result = _on_item(conn, user_id, item_id, at, act, waits=code in _DROPS)
+    result = on_item(conn, user_id, item_id, at, act, waits=code in _DROPS)
     if code in _CHECK_CODES and shown is not None:
         return replace(result, keyboard=_check_buttons(conn, user_id, shown))
     # Keep or drop is answered once, so its buttons go as those of the money question do.
@@ -179,16 +179,16 @@ def tap(
 
 def _was_sent(conn: psycopg.Connection, user_id: uuid.UUID, message_id: str) -> bool:
     with as_user(conn, user_id):
-        return _sent_id(conn, user_id, message_id) is not None
+        return sent_id_of(conn, user_id, message_id) is not None
 
 
-def _sent_id(conn: psycopg.Connection, user_id: uuid.UUID, message_id: str) -> uuid.UUID | None:
+def sent_id_of(conn: psycopg.Connection, user_id: uuid.UUID, message_id: str) -> uuid.UUID | None:
     query = "SELECT id FROM sent_message WHERE user_id = %s AND channel = 'telegram' AND provider_message_id = %s"
     row = conn.execute(query, [user_id, message_id]).fetchone()
     return row[0] if row else None
 
 
-def _on_item(
+def on_item(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
     item_id: uuid.UUID,
@@ -226,7 +226,7 @@ def _state(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> 
     return conn.execute("SELECT state FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone()[0]
 
 
-def _title(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str:
+def item_title(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str:
     """Cut as a line's title is."""
     query = "SELECT title FROM item WHERE user_id = %s AND id = %s"
     (title,) = conn.execute(query, [user_id, item_id]).fetchone()
@@ -238,7 +238,7 @@ def _sent_message(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message_id: str
 ) -> Message | None:
     """The tapped message as it should read now, if it is one the sender sent."""
-    sent_id = _sent_id(conn, user_id, message_id)
+    sent_id = sent_id_of(conn, user_id, message_id)
     return messages.of_sent(conn, user_id, sent_id, at) if sent_id else None
 
 
@@ -270,7 +270,7 @@ def _ask_day_for_all(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime,
     if back.keyboard is None:
         return back
     with as_user(conn, user_id):
-        sent_id = _sent_id(conn, user_id, message_id)
+        sent_id = sent_id_of(conn, user_id, message_id)
     question = prompts.Question("snooze", prompts.say("ask.snooze_all_date"), sent_message_id=sent_id)
     return replace(back, asks=(question,))
 
@@ -286,8 +286,8 @@ def _drop(
     if not dropped.released:
         return Result()
     # shortcut: nothing stored says who was released, so a send that fails here loses this notice on the retry.
-    titles = ", ".join(_title(conn, user_id, each) for each in dropped.released)
-    said = layout.say("released", title=_title(conn, user_id, item_id), titles=titles)
+    titles = ", ".join(item_title(conn, user_id, each) for each in dropped.released)
+    said = layout.say("released", title=item_title(conn, user_id, item_id), titles=titles)
     return Result(follow_ups=((said, []),))
 
 
@@ -323,7 +323,7 @@ def _ask_amount(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, seen: int, outbox_id: uuid.UUID | None = None
 ) -> Result:
     """The amount of this time of a bill is asked in words. `seen` is a count, or with a check the day it closes."""
-    asked = prompts.say("ask.amount", title=_title(conn, user_id, item_id))
+    asked = prompts.say("ask.amount", title=item_title(conn, user_id, item_id))
     question = prompts.Question("amount", asked, item_id=item_id, seen=seen, outbox_id=outbox_id)
     return Result(asks=(question,))
 
@@ -336,6 +336,18 @@ def check_day(conn: psycopg.Connection, user_id: uuid.UUID, outbox_id: uuid.UUID
     )
     row = conn.execute(query, [user_id, outbox_id]).fetchone()
     return row[0] if row else None
+
+
+def done_by_words(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, key: str
+) -> Result:
+    """The «✓» of an open item said in words, under its lock: `key` stands where the button has the count.
+    An empty result is a done that was written.
+    """
+    count = line_facts.done_count(conn, user_id, item_id)
+    if line_facts.is_bill(conn, user_id, item_id):
+        return _ask_amount(conn, user_id, item_id, count)
+    return _record_done(conn, user_id, item_id, at, key, count, None)
 
 
 def _record_done(
@@ -424,7 +436,7 @@ def _check_buttons(conn: psycopg.Connection, user_id: uuid.UUID, shown: layout.K
                 continue
             outbox_id, item_id = callbacks.to_id(parts[0]), callbacks.to_id(parts[1])
             days[item_id] = callbacks.to_int(parts[-1])
-            title = _title(conn, user_id, item_id)
+            title = item_title(conn, user_id, item_id)
             lines.append(Line(item_id, outbox_id, "check", title, "live", None, 1, (), ()))
         message = Message("check", tuple(lines), False)
         facts, tick_counts = line_facts.facts(conn, user_id, message)
@@ -485,7 +497,7 @@ def _snooze_all(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, choi
             (revision,) = conn.execute(query, [user_id, item_id]).fetchone()
             return _snooze(conn, user_id, item_id, at, choice, revision)
 
-        done.append(_on_item(conn, user_id, item_id, at, act))
+        done.append(on_item(conn, user_id, item_id, at, act))
     if not done:
         return gone
     return Result(redraw=done[0].redraw, follow_ups=tuple(each for result in done for each in result.follow_ups))
@@ -495,7 +507,7 @@ def _question(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, revision: int
 ) -> tuple[str, layout.Keyboard]:
     """Keep or drop, as the line of a question reads."""
-    title = _title(conn, user_id, item_id)
+    title = item_title(conn, user_id, item_id)
     buttons = [
         _button("keep", callbacks.KEEP, item_id, revision),
         _button("other_date", callbacks.ASK_NEW_DATE, item_id, revision),

@@ -10,7 +10,7 @@ from psycopg.rows import class_row
 from brain.texts import texts
 
 # A swipe-reply or a picked item the bot acted on, so that a repeat of its update has one effect.
-_HANDLED = "handled"
+HANDLED = "handled"
 _COLUMNS = (
     "id, kind, item_id, part_id, sent_message_id, outbox_id, seen, created_at, used_at, answer_message_id"
 )
@@ -110,7 +110,7 @@ def claim_in(
         "INSERT INTO bot_prompt (id, user_id, provider_message_id, kind, item_id, created_at)"
         " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (user_id, provider_message_id) DO NOTHING RETURNING id"
     )
-    row = conn.execute(query, [uuid.uuid4(), user_id, message_id, _HANDLED, item_id, at]).fetchone()
+    row = conn.execute(query, [uuid.uuid4(), user_id, message_id, HANDLED, item_id, at]).fetchone()
     return row[0] if row else None
 
 
