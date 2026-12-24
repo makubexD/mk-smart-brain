@@ -29,7 +29,7 @@ def number_of(phone):
         ("0034600000000", "34600000000"),
     ],
 )
-def test_a_phone_becomes_the_full_international_number(phone, number):
+def test_e13_a_phone_becomes_the_full_international_number(phone, number):
     assert number_of(phone) == number
 
 
@@ -38,7 +38,7 @@ def test_what_cannot_be_read_is_no_phone(phone):
     assert urls(phone) == urls()
 
 
-def test_a_username_opens_telegram():
+def test_e13_a_username_opens_telegram():
     (link,) = links("with", "Foco", None, "@ana_perez", "51", False)
 
     assert link.kind == "telegram"
@@ -50,7 +50,7 @@ def test_what_is_not_a_username_is_none(username):
     assert urls(username=username) == urls()
 
 
-def test_a_person_with_both_has_both_and_with_neither_is_asked_which_contact():
+def test_e13_a_person_with_both_has_both_and_with_neither_is_asked_which_contact():
     both = links("with", "Foco", "987654321", "ana_perez", "51", False)
     neither = links("with", "Foco", None, None, "51", False)
 
@@ -60,7 +60,7 @@ def test_a_person_with_both_has_both_and_with_neither_is_asked_which_contact():
     assert [link.kind for link in links("with", "Foco", "987654321", None, "51", False)] == ["whatsapp"]
 
 
-def test_a_private_item_has_no_text():
+def test_e13_a_private_item_has_no_text():
     assert urls("987654321", "ana_perez", private=True) == [
         "https://wa.me/51987654321?text=",
         "https://t.me/ana_perez?text=",

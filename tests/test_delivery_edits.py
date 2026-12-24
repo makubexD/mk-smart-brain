@@ -56,7 +56,7 @@ class Tap:
 
 
 @pytest.mark.parametrize("repeats", [False, True], ids=["a one-off", "a repeating item"])
-def test_done_during_the_send_waits_and_the_message_is_edited(database, conn, admin, user, queue, channel, repeats):
+def test_e4_done_during_the_send_waits_and_the_message_is_edited(database, conn, admin, user, queue, channel, repeats):
     item_id = create(conn, user)
     if repeats:
         follow_up.set_repeat(conn, user, item_id, MADE, 1, "week")
@@ -74,7 +74,7 @@ def test_done_during_the_send_waits_and_the_message_is_edited(database, conn, ad
     assert sent_row(queue, row)[3] is None
 
 
-def test_the_old_line_points_down_and_the_others_stay(conn, user, queue, channel):
+def test_e17_the_old_line_points_down_and_the_others_stay(conn, user, queue, channel):
     again, other = create(conn, user), create(conn, user)
     queue.row(again, at(18))
     queue.row(other, at(18, 10))
@@ -87,7 +87,7 @@ def test_the_old_line_points_down_and_the_others_stay(conn, user, queue, channel
     assert edits(channel) == [{again: "below", other: "live"}]
 
 
-def test_a_rejected_edit_leaves_the_new_message_and_the_rows(conn, user, queue, channel):
+def test_e18_a_rejected_edit_leaves_the_new_message_and_the_rows(conn, user, queue, channel):
     item_id = create(conn, user)
     old = queue.row(item_id, at(18))
     send(queue, channel)
@@ -102,7 +102,7 @@ def test_a_rejected_edit_leaves_the_new_message_and_the_rows(conn, user, queue, 
     assert edit(queue, channel, at(19, 30)).answer is None
 
 
-def test_the_check_keeps_its_tick(conn, user, queue, channel):
+def test_e19_the_check_keeps_its_tick(conn, user, queue, channel):
     item_id = create(conn, user)
     queue.reminded(item_id)
     queue.check(MON, at(18))

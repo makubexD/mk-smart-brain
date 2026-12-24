@@ -39,7 +39,7 @@ def lines_of(channel):
     return [[line.outbox_id for line in message.lines] for _, _, _, message in channel.calls]
 
 
-def test_due_rows_go_in_one_message(conn, user, queue, channel):
+def test_e1_due_rows_go_in_one_message(conn, user, queue, channel):
     rows = [queue.row(create(conn, user), at(18, minute)) for minute in (0, 10, 20)]
 
     assert send(queue, channel).answer == Sent("1")
@@ -53,7 +53,7 @@ def test_due_rows_go_in_one_message(conn, user, queue, channel):
     assert len(channel.calls) == 1
 
 
-def test_more_than_the_limit_goes_in_two_messages(conn, user, queue, channel):
+def test_e2_more_than_the_limit_goes_in_two_messages(conn, user, queue, channel):
     rows = [queue.row(create(conn, user), at(18, minute)) for minute in range(9)]
 
     send(queue, channel)
@@ -73,7 +73,7 @@ def test_a_group_is_cut_until_it_fits(conn, user, queue, channel):
     assert sent_row(queue, rows[2])[0] == "pending"
 
 
-def test_the_rows_of_one_item_go_as_one_late_line(conn, user, queue, channel):
+def test_e5_the_rows_of_one_item_go_as_one_late_line(conn, user, queue, channel):
     item_id = create(conn, user)
     rows = [queue.row(item_id, at(hour)) for hour in (12, 15, 18)]
 
@@ -89,7 +89,7 @@ def test_the_rows_of_one_item_go_as_one_late_line(conn, user, queue, channel):
     ]
 
 
-def test_a_crash_after_the_send_repeats_that_message_once(conn, user, queue, channel):
+def test_e10_a_crash_after_the_send_repeats_that_message_once(conn, user, queue, channel):
     row = queue.row(create(conn, user))
     channel.crash = KeyboardInterrupt()
 
@@ -105,7 +105,7 @@ def test_a_crash_after_the_send_repeats_that_message_once(conn, user, queue, cha
     assert sent_row(queue, row)[0] == "sent"
 
 
-def test_a_second_worker_sends_nothing_during_a_send(database, conn, user, queue, channel):
+def test_e11_a_second_worker_sends_nothing_during_a_send(database, conn, user, queue, channel):
     rows = [queue.row(create(conn, user), at(18, minute)) for minute in range(9)]
     seen = []
 

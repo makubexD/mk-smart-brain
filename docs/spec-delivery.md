@@ -29,6 +29,7 @@ Every table has `id` and `user_id`, left out below. References between them are 
 | | `tries`, `next_try_at`, `error_code` | no provider text, no titles |
 | | `delivered_at` | set on each row sent, also when one message carries several |
 | | `message_id` | the `sent_message` that carried it; set on `merged` rows too |
+| | `stale_at` | set when a sent message has to be edited; the sender clears it |
 | `sent_message` | `channel`, `provider_message_id`, `sent_at` | one per chat message; many outbox rows point to it |
 
 No message text is stored: it is built at send time from the item as it is then.
@@ -38,8 +39,8 @@ No message text is stored: it is built at send time from the item as it is then.
 | `ticker` | insert and read `outbox` (as F9) |
 | `app` | read and update `outbox`; read, insert and update `sent_message`; neither deletes |
 
-No new role or grant to `ticker`. The worker asks as `ticker` only which users have pending rows, then does the rest as
-`app`, one user at a time. Locking rows needs `UPDATE`, which `ticker` does not have. The worker sets `app.user_id` from
+No new role or grant to `ticker`. The worker asks as `ticker` only which users have due pending rows or marked rows,
+then does the rest as `app`, one user at a time. Locking rows needs `UPDATE`, which `ticker` does not have. The worker sets `app.user_id` from
 the outbox row's `user_id`, through the same transaction-local function as `accounts` section 3: that row is its second
 allowed source, beside a resolved identity.
 
@@ -60,6 +61,17 @@ For each user with pending rows that are due (`next_try_at` empty or past), in o
 Delivery writes nothing on items or follow-up, so a failure never closes, snoozes or counts as ignored. It is
 at-least-once: a crash between send and commit repeats that one message. A repeated tap does nothing (`request_key`).
 
+Each message has its own transaction, with a non-waiting lock per user, so two workers send each row once.
+`delivered_at` is the instant read before the send, so a tap during it counts as after. A tap during a send waits on the
+row locks until the commit.
+
+- All pending rows of an item go in one line when one is due, also those still backing off. Only the sent row of each
+  line is checked for the instant.
+- A clock time is a `scheduled_for` with the local time of an `at` date of the item. A one-off's clock time is the
+  user's own: it goes outside the user's turn too.
+- A morning check is held only by sleep, and is void after its day.
+- A channel says whether a message fits; a group that does not is cut shorter. A morning check is not cut.
+
 **Grouping.** Reminders and turns pending together go in one message, up to `group_max_items` and the channel's text
 length, then a next message. It does not wait for more. Each question (`ask`) and the morning check are their own message.
 
@@ -79,7 +91,8 @@ Arreglar el foco
 (atrasado: era para las 09:00; se juntaron 3 avisos)
 ```
 
-A message held for sleep is not late: `follow-up` schedules it for the first allowed instant.
+A message held for sleep is not late: `follow-up` schedules it for the first allowed instant. Lateness is measured
+from the oldest `scheduled_for` of the line, and the count is its rows plus what each `skipped`.
 
 **Replacing (S1).** When an item is sent again, its earlier lines that still have buttons lose them and point down, so
 each item has one live set of buttons. This covers `reminder`, `ask` and `turn` lines. A morning check is left as it is:
@@ -94,8 +107,15 @@ The edit happens after the new message is committed, so a failed send removes no
 keep their lines and buttons; «Posponer todo» covers those and goes when none is left. If an edit fails, the new message
 stands and ids and code are logged. A button left behind acts on the item as it is now.
 
+**Edits.** The transaction that changes an item only sets `stale_at` on the latest sent row of the item; the sender
+edits after that commit, up to one poll later, so the bot and the API need no channel. The text of each line is derived
+then: `below`, `dropped`, `done`, `skipped`, `snoozed` or `live`. Messages go first, then edits. A rejected edit clears
+the mark. Any other failure keeps it and ends that user's edits of the pass; after 24 h the mark is cleared and logged.
+
 **Voiding.** Done, snooze and drop set the item's pending rows to `void` in their own transaction, and messages already
-sent with a live line for the item are edited: the line is marked, its buttons give way to undo. A tap that arrives while the
+sent with a live line for the item are edited: the line is marked, its buttons give way to undo. Skip, a wait and the
+other person's turn void the pending row the same way. Undoing a snooze does not bring a voided message back: the next
+firing reminds. A tap that arrives while the
 worker is sending waits for it, so at most one stale message gets out, and it is edited the same way.
 
 ## 4. Channels
@@ -110,6 +130,11 @@ One interface per channel: `can_send(user)`, `send(user, message)`, `edit(sent_m
 | misconfigured | 401, bad token | rows stay pending; `operations` is alerted |
 | blocked | 403, the user blocked the bot | set `blocked_at`; rows stay pending |
 | rejected | other 4xx | a group is resent line by line; only a rejected line is `failed`, ids and code logged; the next firing tries again |
+
+- `wait` holds every pending row of the user, and the sender holds the user until then, rows queued meanwhile included.
+- `transient`, which an adapter that raises also counts as, ends that user's messages in this pass.
+- `misconfigured` leaves rows and marks as they are, records the code and ends the pass.
+- A rejected group commits nothing; each line is then checked and sent in a transaction of its own.
 
 After a block or an outage, what piled up goes out as one line per item, grouped, with the late notice.
 

@@ -32,7 +32,7 @@ def send_singles(queue, channel, outcome):
     return answers
 
 
-def test_a_wait_then_a_server_error_then_one_message(conn, user, queue, channel):
+def test_e7_a_wait_then_a_server_error_then_one_message(conn, user, queue, channel):
     row = queue.row(create(conn, user))
     channel.answers = [Wait(30), Transient("502")]
 
@@ -66,7 +66,7 @@ def test_an_adapter_that_raises_is_tried_again(conn, user, queue, channel):
     assert state_of(queue, row) == ("pending", 1, EVENING + RETRY.first, None)
 
 
-def test_every_send_failing_changes_no_item(conn, user, queue, channel):
+def test_e9_every_send_failing_changes_no_item(conn, user, queue, channel):
     item_id = create(conn, user)
     row = queue.row(item_id)
     stored = "SELECT i, f FROM item AS i JOIN follow_up AS f ON f.item_id = i.id WHERE i.id = %s"
@@ -91,7 +91,7 @@ def test_a_misconfigured_channel_leaves_only_the_code(conn, user, queue, channel
     assert state_of(queue, row) == ("pending", 0, None, "401")
 
 
-def test_nothing_goes_while_blocked_then_one_line_per_item(conn, admin, user, queue, channel):
+def test_e8_nothing_goes_while_blocked_then_one_line_per_item(conn, admin, user, queue, channel):
     admin.execute(
         "INSERT INTO user_identity (user_id, channel, external_id, linked_at) VALUES (%s, 'telegram', %s, %s)",
         [user, str(user), MADE],
@@ -113,7 +113,7 @@ def test_nothing_goes_while_blocked_then_one_line_per_item(conn, admin, user, qu
     assert lines_of(channel)[1] == [rows[1], rows[2]]
 
 
-def test_a_rejected_group_is_sent_line_by_line_and_only_one_line_fails(conn, user, queue, channel):
+def test_e16_a_rejected_group_is_sent_line_by_line_and_only_one_line_fails(conn, user, queue, channel):
     item_ids = [create(conn, user) for _ in range(3)]
     first = queue.row(item_ids[0], at(18))
     merged, bad = queue.row(item_ids[1], at(12)), queue.row(item_ids[1], at(18, 10))

@@ -127,7 +127,7 @@ def test_a_due_row_is_a_line(conn, user, queue):
     assert queue.stored(row) == ("pending", None)
 
 
-def test_an_item_done_before_the_send_is_left_out(conn, user, queue):
+def test_e3_an_item_done_before_the_send_is_left_out(conn, user, queue):
     closed, open_item = create(conn, user), create(conn, user)
     states.done(conn, user, closed, "k", at(18))
     late_row, other = queue.row(closed), queue.row(open_item)
@@ -173,7 +173,7 @@ def test_a_waiting_item_near_its_deadline_is_told(conn, admin, user, queue):
 
 
 @pytest.mark.parametrize("answer", ["keep", "edit"])
-def test_a_question_answered_after_it_was_queued_is_not_sent(conn, user, queue, answer):
+def test_e15_a_question_answered_after_it_was_queued_is_not_sent(conn, user, queue, answer):
     item_id = create(conn, user)
     row = queue.row(item_id, at(18), "ask")
     if answer == "keep":
@@ -185,7 +185,7 @@ def test_a_question_answered_after_it_was_queued_is_not_sent(conn, user, queue, 
     assert queue.stored(row)[0] == "void"
 
 
-def test_a_retry_that_reached_sleep_is_held_to_the_next_allowed_instant(conn, user, queue):
+def test_e6_a_retry_that_reached_sleep_is_held_to_the_next_allowed_instant(conn, user, queue):
     row = queue.row(create(conn, user), at(21, 55), tries=2)
 
     assert queue.next(at(22, 30)) == []
@@ -229,7 +229,7 @@ def test_a_check_is_held_only_by_sleep(conn, user, queue):
 
 
 @pytest.mark.parametrize("day, done", [(MON, True), (SUN, False)], ids=["all done", "yesterday's"])
-def test_a_check_with_nothing_left_or_past_its_day_is_voided(conn, user, queue, day, done):
+def test_e12_a_check_with_nothing_left_or_past_its_day_is_voided(conn, user, queue, day, done):
     item_id = create(conn, user)
     queue.reminded(item_id, day - timedelta(days=1))
     if done:
