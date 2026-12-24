@@ -29,6 +29,14 @@ SWAP_TURN = "w"  # item day
 TICK = "t"  # outbox item count day
 REMOVE_PART = "pr"  # part
 CHOOSE_PART = "pc"  # part choice
+ASK_TITLE = "et"  # item
+ASK_SNOOZE_DATE = "ad"  # item revision
+ASK_SNOOZE_ALL_DATE = "aa"
+ASK_NEW_DATE = "ar"  # item revision
+ASK_PART = "ap"  # part
+REDRAW_REPLY = "pv"  # part
+PICK_ITEM = "pq"  # outbox, the row of the item's line in the reminder replied to
+UNDO_NOTE = "un"  # item handled-row hash, the hash being the CRC-32 of the added line
 
 # The choices of a snooze.
 SNOOZE_HOUR = "h"

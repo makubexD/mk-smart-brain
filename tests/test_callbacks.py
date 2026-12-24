@@ -9,6 +9,7 @@ ITEM = uuid.UUID("ffffffff-ffff-ffff-ffff-ffffffffffff")
 OTHER = uuid.UUID("12345678-1234-5678-1234-567812345678")
 COUNT = 999_999
 DAY = 3_000_000
+HASH = 4_294_967_295
 
 # Every code with the longest parts it takes.
 LONGEST = [
@@ -34,11 +35,19 @@ LONGEST = [
     (callbacks.TICK, OTHER, ITEM, COUNT, DAY),
     (callbacks.REMOVE_PART, OTHER),
     (callbacks.CHOOSE_PART, OTHER, ITEM),
+    (callbacks.ASK_TITLE, ITEM),
+    (callbacks.ASK_SNOOZE_DATE, ITEM, COUNT),
+    (callbacks.ASK_SNOOZE_ALL_DATE,),
+    (callbacks.ASK_NEW_DATE, ITEM, COUNT),
+    (callbacks.ASK_PART, OTHER),
+    (callbacks.REDRAW_REPLY, OTHER),
+    (callbacks.PICK_ITEM, OTHER),
+    (callbacks.UNDO_NOTE, ITEM, OTHER, HASH),
 ]
 
 
 def test_the_codes_are_the_ones_of_the_plan():
-    codes = "d dp df du s su n tu sa sA m b x xk xf xu k sk w t pr pc".split()
+    codes = "d dp df du s su n tu sa sA m b x xk xf xu k sk w t pr pc et ad aa ar ap pv pq un".split()
     assert [code for code, *_ in LONGEST] == codes
 
 
