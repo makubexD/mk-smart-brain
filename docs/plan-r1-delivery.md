@@ -315,3 +315,75 @@ sender makes the edits, that a one-off clock time goes off turn (section 3) and 
 spec did not hold.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_delivery_acceptance.py`
+
+## Review fixes (steps 14-18)
+
+The full-tier review (code and security) of the branch up to `f04b520` is done: 3 High, the rest Medium and Low. The
+finish after step 18 does **not** review the whole feature again: one Opus medium re-review of `git diff f04b520..HEAD`,
+then the full suite, roadmap, memory and PR (`Review: full`).
+
+## Step 14: Ticking yesterday leaves today's reminder `[inline: worker unavailable]`
+
+Files: `src/brain/follow_up_store.py`, `src/brain/outbox_store.py`, `src/brain/messages.py`,
+`tests/test_delivery_voiding.py`.
+
+High, confirmed: a daily item reminded on Sunday and Monday, Sunday ticked from the morning check (`done_on` Sunday),
+voids Monday's pending row, or edits Monday's message to `done`. **Owner: check this rule**, it changes step 3 and
+decision 55: after a done on a repeating item, a row whose `scheduled_for` is on or after the first day (user's zone)
+of the occurrence the item now stands on is about that occurrence: it is not voided, not marked, and `_state` does not
+call its line `done`.
+
+Cases: the scenario above with the row pending and with it sent (both stay live); Monday's own done still silences it; a
+weekly bill overdue and done is silenced; the old cases of the file are unchanged.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_delivery_voiding.py tests/test_messages.py tests/test_follow_up_repeats.py`
+
+## Step 15: Line order and tests that miss breakage `[inline: worker unavailable]`
+
+Files: `src/brain/messages.py`, `src/brain/delivery.py`, `tests/test_sender.py`, `tests/test_delivery_edits.py`,
+`tests/test_delivery_send.py`, `tests/test_delivery_failures.py`, `tests/test_delivery_due.py`.
+
+- High: `test_a_held_user_gets_nothing_until_the_instant` fails about half the time (equal `scheduled_for`, order by
+  random row id). Give the later row a later instant.
+- High: an edit reorders the lines of a group: the send sorts by (oldest `scheduled_for`, row id), `of_sent` by
+  (`scheduled_for`, item id). One shared sort key; case: eight items due at the same instant keep their order.
+- `test_a_tap_during_an_edit_marks_the_row_again` passes without `FOR UPDATE`: the tap's assertion is swallowed by
+  `_answer_of`. Assert the edit answered `Sent`.
+- E11 passes without the advisory lock: queue a new row inside `during_send` before the second worker; add two workers
+  editing.
+- One case each: a far-off wait is void; no allowed instant holds 30 minutes; edits still run after a `Transient` send;
+  a `Wait` on an edit holds pending rows; a `Blocked` on an edit sets `blocked_at`; `send_single` checks user and lock.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_delivery_*.py tests/test_sender.py`
+
+## Step 16: Mark what a change leaves wrong in the chat `[inline: worker unavailable]`
+
+Files: `src/brain/follow_up.py`, `src/brain/items.py`, `tests/test_delivery_voiding.py`.
+
+`keep_in` and `reschedule_in` that clear a pause call `mark_stale` (the message still says `snoozed`). Locking an item
+(`is_private` becomes true) calls `mark_stale`: the sent button still carries the title in its link.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_delivery_voiding.py tests/test_follow_up_snooze.py`
+
+## Step 17: Small hardening `[inline: worker unavailable]`
+
+Files: `src/brain/channel.py`, `src/brain/delivery.py`, `src/brain/config.py`, `src/brain/db/session.py`,
+`tests/test_channel.py`, `tests/test_config.py`, `tests/test_delivery_failures.py`.
+
+- `Link.url`, `Line.title`, `Line.links`: `field(repr=False)`, so titles and phones stay out of logs.
+- `_back_off` stores the transient code in `error_code`; a successful send clears it.
+- `load_numbers`: refuse below 0.001 and above 86400 (`1e-9` is a zero pause, `1e300` an `OverflowError`).
+- Annotate `check_dsn`, `connect_as`, `load_numbers`, `_read`.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_channel.py tests/test_config.py tests/test_delivery_failures.py`
+
+## Step 18: Notes for later phases `[inline: worker unavailable]`
+
+Files: `docs/plan-r1.md`.
+
+Under «Work that crosses phases»: phase 8's adapter sets `send_timeout` on its calls (rows are locked meanwhile),
+returns short codes only, never provider text, and the `sender` command silences the `psycopg` logger as `ticker`'s
+does; a changed phone or username does not update links already sent; `failed` lists the oldest 100 and nothing removes
+a failed row of a done item (phase 9 or 10).
+
+Test: `plan-next --check docs/plan-r1-delivery.md`
