@@ -341,3 +341,52 @@ def test_an_item_that_does_not_repeat_is_not_skipped(conn: psycopg.Connection) -
     item_id = create(conn, on=day(3))
 
     assert follow_up.skip_once(conn, USER_A, item_id, NOW, day(3)) is False
+
+
+def test_an_overdue_repeat_takes_another_day_and_one_skip_of_this_week(
+    conn: psycopg.Connection, database: str
+) -> None:
+    moved = repeating(conn, 1, "week", on=MON)
+    skipped = repeating(conn, 1, "week", on=MON)
+    later = at(day(10))
+
+    follow_up.reschedule(conn, USER_A, moved, later, day(12))
+    assert follow_up.skip_once(conn, USER_A, skipped, later, MON)
+
+    with psycopg.connect(database) as admin:
+        query = "SELECT first_day FROM item_date WHERE item_id = %s"
+        assert admin.execute(query, [moved]).fetchone() == (day(12),)
+        assert admin.execute(query, [skipped]).fetchone() == (day(16),)
+
+
+@pytest.mark.parametrize("answer", ["keep", "reschedule"])
+def test_keep_or_another_date_ends_a_snooze(conn: psycopg.Connection, database: str, answer: str) -> None:
+    item_id = create(conn, on=day(5))
+    follow_up.snooze(conn, USER_A, item_id, NOW, "date", 0, day(25))
+
+    if answer == "keep":
+        follow_up.keep(conn, USER_A, item_id, at(MON, 11))
+    else:
+        follow_up.reschedule(conn, USER_A, item_id, at(MON, 11), day(6))
+
+    assert follow_up.next_reminder(conn, USER_A, item_id) < at(day(25))
+
+
+def test_a_retried_payment_and_reversal_are_no_new_response(conn: psycopg.Connection, database: str) -> None:
+    item_id = create(conn, on=day(5))
+    ledger.set_money(conn, USER_A, item_id, NOW, "owe", "PEN")
+    ledger.record(conn, USER_A, item_id, NOW, "principal", 500, "principal")
+    paid = ledger.record(conn, USER_A, item_id, NOW, "repayment", 100, "pay")
+    ledger.record(conn, USER_A, item_id, at(day(4)), "repayment", 100, "pay")
+
+    def responded_at():
+        with psycopg.connect(database) as admin:
+            query = "SELECT last_response_at FROM follow_up WHERE item_id = %s"
+            return admin.execute(query, [item_id]).fetchone()[0]
+
+    assert responded_at() == NOW
+
+    ledger.reverse(conn, USER_A, paid.entry_id, at(day(4)), "back")
+    ledger.reverse(conn, USER_A, paid.entry_id, at(day(5)), "back")
+
+    assert responded_at() == at(day(4))

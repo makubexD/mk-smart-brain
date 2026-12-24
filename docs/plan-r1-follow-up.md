@@ -61,7 +61,7 @@ What the specs leave open. Change any of them here before `/next`.
 | `completion.occurrence_on` | `date` repeat, money included: the slot closed, also when the date was moved; `done` repeat: the item's date before the move |
 | All dates of a repeating item | move by the same number of days, except a «2 o 3 días» repeat: `start` and `due` are set from `done_on`; an `at` keeps its wall-clock time in the user's zone |
 | A repeat on an item with no date | it gets `on` = today, which is the anchor |
-| «Otra fecha» on a repeating item | on a `date` repeat only within [slot, next slot); no bound on a `done` repeat. `items.set_date` refuses the repeating role of a repeating item |
+| «Otra fecha» on a repeating item | on a `date` repeat only within [slot, next slot), the slot being the latest arrived one (a bill: its own, as it stays owed); no bound on a `done` repeat. `items.set_date` refuses the repeating role of a repeating item |
 | Money repeats | only `owe` and `owed`, and only `occurrence_payment` entries. The item's date is the oldest unpaid occurrence; owed = open series dates from `slot(item_date)` up to today. No new table |
 | Which row of the section 3 table wins (**owner: confirm**) | a clock time on `on` or `start`: that instant. A `due` with a clock time: from `due_lead_days` before, as any `due`, and at the instant. Otherwise `start`, then `on`, then `due` |
 | What silences a snooze | a closed, `held` or `advance` item, a wait or the other person's turn. A pause earlier than the start of reminding the dates give (section 3) is ignored |

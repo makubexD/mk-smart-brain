@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from brain.repeats import Repeat, is_users_turn, next_turn_start
+from brain.repeats import MAX_OWED, Repeat, is_users_turn, next_turn_start
 
 # 2 March 2026 is a Monday.
 MONDAY, TUESDAY, WEDNESDAY = date(2026, 3, 2), date(2026, 3, 3), date(2026, 3, 4)
@@ -149,3 +149,12 @@ def test_weekly_turns_before_and_after_the_anchor(days, mine):
 @pytest.mark.parametrize("days, start", [(-15, -14), (-14, 0), (-1, 0), (0, 14), (6, 14), (13, 14), (14, 28)])
 def test_the_next_turn_starts_after_the_day(days, start):
     assert next_turn_start(MONDAY + timedelta(days=days), 7, MONDAY) == MONDAY + timedelta(days=start)
+
+
+def test_owed_of_a_very_old_date_is_bounded():
+    daily = Repeat(1, "day", None, "date", date(5, 1, 1))
+
+    owed = daily.owed(date(5, 1, 1), date(2026, 3, 2), ())
+
+    assert len(owed) == MAX_OWED + 1
+    assert owed[-1] == date(2026, 3, 2)

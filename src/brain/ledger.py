@@ -7,6 +7,7 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 
 import re
 import uuid
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -143,7 +144,7 @@ def record_in(conn, user_id, item_id, at, entry_type, amount, request_key, curre
     # An exact type: datetime is a subclass of date.
     if type(occurred_on) is not date or occurred_on > today:
         raise ValueError("the day it happened is a day, not after today")
-    with changing(conn, user_id, at, item_id):
+    with _responding(conn, user_id, at, item_id, request_key):
         record_currency = _record_currency(conn, user_id, item_id)
         currency = currency or record_currency
         occurrence = closing = None
@@ -170,8 +171,17 @@ def reverse_in(conn, user_id, entry_id, at, request_key):
     row = conn.execute(query, [user_id, entry_id]).fetchone()
     if not row:
         raise NotFound
-    with changing(conn, user_id, at, row[0]):
+    with _responding(conn, user_id, at, row[0], request_key):
         return _reverse(conn, user_id, row[0], entry_id, at, request_key, _today(conn, user_id, at))
+
+
+@contextmanager
+def _responding(conn, user_id, at, item_id, request_key):
+    """`items.changing` for a new entry. A repeated request is no new response to the item's reminders."""
+    with conn.transaction():
+        states.lock_item(conn, user_id, item_id)
+        with nullcontext() if _entry_by_key(conn, user_id, request_key) else changing(conn, user_id, at, item_id):
+            yield
 
 
 def done(conn, user_id, item_id, request_key, at, done_on=None, rest=None):

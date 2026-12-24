@@ -11,6 +11,9 @@ from datetime import date, timedelta
 
 _DAYS = {"day": 1, "week": 7}
 _MONTHS = {"month": 1, "year": 12}
+# shortcut: a bill left unpaid for longer lists only its latest dates, so that a mistyped year cannot make a pass
+# walk millions of days.
+MAX_OWED = 400
 
 
 def _add_months(day, months):
@@ -69,6 +72,9 @@ class Repeat:
     def owed(self, item_date, today, closed: Collection[date] = ()):
         """The open series dates from the item's own up to today."""
         day = self.slot(item_date) or self.anchor
+        latest = self._number(today)
+        if latest is not None:
+            day = max(day, self.occurrence(max(latest - MAX_OWED, 0)))
         owed = []
         while day <= today:
             if day not in closed:

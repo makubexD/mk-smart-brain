@@ -165,7 +165,7 @@ def skip_once_in(
         return False
     with _changing(conn, user_id, at, item_id):
         # Each unpaid month of a bill stays owed.
-        if conn.execute("SELECT 1 FROM money WHERE user_id = %s AND item_id = %s", [user_id, item_id]).fetchone():
+        if _has_money(conn, user_id, item_id):
             raise ValueError("an occurrence with money is not skipped")
         follow_up_store.clear_pause(conn, user_id, item_id)
         _skip(conn, user_id, item_id, occurrence, at.astimezone(occurrence.zone).date())
@@ -267,6 +267,7 @@ def keep(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: d
 def keep_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> None:
     with _changing(conn, user_id, at, item_id):
         conn.execute("UPDATE follow_up SET snooze_count = 0 WHERE user_id = %s AND item_id = %s", [user_id, item_id])
+        follow_up_store.clear_pause(conn, user_id, item_id)
 
 
 def reschedule(
@@ -287,12 +288,15 @@ def reschedule_in(
         # An exact type: datetime is a subclass of date.
         if type(day) is not date:
             raise ValueError("not a day")
+        follow_up_store.clear_pause(conn, user_id, item_id)
         occurrence = occurrences.occurrence_of(conn, user_id, item_id)
         if not occurrence:
             return _move_one_off(conn, user_id, item_id, day)
         repeat = occurrence.repeat
-        if repeat.repeat_from == "date" and not occurrence.slot <= day < repeat.after(occurrence.slot):
-            raise ValueError("another date stays before the next occurrence")
+        if repeat.repeat_from == "date":
+            current = _current_slot(conn, user_id, item_id, occurrence, at.astimezone(occurrence.zone).date())
+            if not current <= day < repeat.after(current):
+                raise ValueError("another date stays before the next occurrence")
         occurrences.move_all(conn, user_id, item_id, occurrence, day)
         return occurrence.day
 
@@ -418,8 +422,7 @@ def owed_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at
     require_user(conn, user_id)
     states.lock_item(conn, user_id, item_id)
     occurrence = occurrences.occurrence_of(conn, user_id, item_id)
-    money = conn.execute("SELECT 1 FROM money WHERE user_id = %s AND item_id = %s", [user_id, item_id]).fetchone()
-    if not occurrence or not money:
+    if not occurrence or not _has_money(conn, user_id, item_id):
         raise ValueError("not a repeating bill")
     today = at.astimezone(occurrence.zone).date()
     return occurrence.repeat.owed(occurrence.day, today, follow_up_store.closed_of(conn, user_id, item_id))
@@ -444,6 +447,26 @@ def _move_one_off(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UU
     old = occurrences.day_of(dates[role], zone)
     occurrences.save_date(conn, user_id, item_id, role, occurrences.shifted(dates[role], day - old, zone))
     return old
+
+
+def _has_money(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+    query = "SELECT 1 FROM money WHERE user_id = %s AND item_id = %s"
+    return conn.execute(query, [user_id, item_id]).fetchone() is not None
+
+
+def _current_slot(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    occurrence: occurrences.Occurrence,
+    today: date,
+) -> date:
+    """The series date a `date` repeat is at: the latest that arrived, also when the item still stands on an
+    earlier one. A bill stays on its own, as each unpaid date is owed.
+    """
+    if _has_money(conn, user_id, item_id):
+        return occurrence.slot
+    return max(occurrence.slot, occurrence.repeat.slot(today) or occurrence.slot)
 
 
 def _later_today(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> datetime | None:
@@ -618,7 +641,8 @@ def _skip(
     repeat = occurrence.repeat
     if repeat.repeat_from == "date":
         closed = follow_up_store.closed_of(conn, user_id, item_id)
-        following = repeat.next_date(occurrence.slot, today, closed)
+        current = _current_slot(conn, user_id, item_id, occurrence, today)
+        following = repeat.next_date(current, today, closed)
         occurrences.move_all(conn, user_id, item_id, occurrence, following)
         return
     # A `done` repeat has no series: it counts from today, or from a date still to come.
