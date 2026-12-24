@@ -1,0 +1,7 @@
+# The Spanish words the capture rules look for, apart from the reply texts. Read every time, so an edit applies at once.
+
+# Days of the month for «principios de», «mediados de» and «fines de»; last = 31 means the end of the month.
+[ranges]
+early = { words = ["principios de", "los primeros días de"], first = 1, last = 7 }
+mid = { words = ["mediados de"], first = 12, last = 18 }
+late = { words = ["fines de", "finales de"], first = 25, last = 31 }
