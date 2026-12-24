@@ -11,7 +11,7 @@ from datetime import date, datetime, time, timedelta
 
 import psycopg
 
-from brain import follow_up_store, items, occurrences, pacing, settings, states
+from brain import follow_up_store, items, occurrences, outbox_store, pacing, settings, states
 from brain.calendar_store import item_rules_in, zone_of
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
@@ -170,6 +170,7 @@ def skip_once_in(
         follow_up_store.clear_pause(conn, user_id, item_id)
         _skip(conn, user_id, item_id, occurrence, at.astimezone(occurrence.zone).date())
         conn.execute("UPDATE follow_up SET skipped_at = %s WHERE user_id = %s AND item_id = %s", [at, user_id, item_id])
+    follow_up_store.silence_messages(conn, user_id, at, [item_id])
     return True
 
 
@@ -255,6 +256,7 @@ def undo_snooze_in(
         _save_snooze(
             conn, user_id, item_id, snoozed.previous_paused_until, snoozed.previous_count, snoozed.revision + 1
         )
+    outbox_store.mark_stale(conn, user_id, [item_id], at)
     return True
 
 

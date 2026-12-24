@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
-from brain import follow_up_store, occurrences
+from brain import follow_up_store, occurrences, outbox_store
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound, refusals
@@ -140,6 +140,7 @@ def _reopen(conn, user_id, item_id, completion_id, at):
         if occurrence and completion_id:
             move_after_undo(conn, user_id, item_id, occurrence, completion_id)
         follow_up_store.recompute_in(conn, user_id, at, [item_id])
+        outbox_store.mark_stale(conn, user_id, [item_id], at)
     return changed
 
 

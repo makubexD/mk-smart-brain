@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 from psycopg.rows import namedtuple_row
 
-from brain import holidays, pacing, schedule, settings
+from brain import holidays, outbox_store, pacing, schedule, settings
 from brain.calendar_store import item_rules_in, load_calendar_in
 from brain.clock import require_aware
 from brain.db.session import require_user
@@ -139,12 +139,15 @@ def respond_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_
         [at, user_id, list(item_ids)],
     )
     _write(conn, user_id, at, locked)
+    _silence(conn, user_id, at, item_ids)
 
 
 def complete_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID) -> None:
     """The item was done: a response that also starts the snooze count over."""
     respond_in(conn, user_id, at, [item_id])
     conn.execute("UPDATE follow_up SET snooze_count = 0 WHERE user_id = %s AND item_id = %s", [user_id, item_id])
+    # A repeating item stays open, so `respond_in` alone leaves its messages.
+    silence_messages(conn, user_id, at, [item_id])
 
 
 def release_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID) -> tuple[uuid.UUID, ...]:
@@ -161,7 +164,26 @@ def release_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_
         "UPDATE follow_up SET last_response_at = %s WHERE user_id = %s AND item_id = %s", [at, user_id, item_id]
     )
     _write(conn, user_id, at, locked)
+    _silence(conn, user_id, at, [item_id])
     return tuple(sorted(row[0] for row in released))
+
+
+def silence_messages(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_ids: Collection[uuid.UUID]
+) -> None:
+    """Void what is not sent yet and mark what was, for editing. The `follow_up` rows are locked first."""
+    outbox_store.void_pending(conn, user_id, item_ids)
+    outbox_store.mark_stale(conn, user_id, item_ids, at)
+
+
+def _silence(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_ids: Collection[uuid.UUID]) -> None:
+    """`silence_messages` for those of the items that are closed or snoozed."""
+    rows = conn.execute(
+        "SELECT i.id FROM item AS i LEFT JOIN follow_up AS f ON f.user_id = i.user_id AND f.item_id = i.id"
+        " WHERE i.user_id = %s AND i.id = ANY(%s) AND (i.state <> 'open' OR f.paused_until > %s)",
+        [user_id, list(item_ids), at],
+    ).fetchall()
+    silence_messages(conn, user_id, at, [row for (row,) in rows])
 
 
 def lock_rows(
