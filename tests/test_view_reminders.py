@@ -1,14 +1,18 @@
 """«Avisos» of an item's view: how often it reminds, its repeat and what ignoring leads to."""
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
 
-from brain import callbacks, items, ledger, states, view_taps
+from brain import callbacks, follow_up, items, ledger, lists, settings, states, view_taps
+from brain.db.session import as_user
 from test_messages import LATER, NOW, admin, conn, create, no_holidays, queue, user  # noqa: F401  fixtures
 from test_view_taps import BACK, DATE, DONE, DROP, EDIT, GONE, REMIND, SNOOZE, open_view  # noqa: F401  fixture
 
 PACE, REPEAT, IGNORE = "Cada cuánto", "Repetir", "Si lo ignoro"
+TURNS, WAIT, LINK = "Turnos", "Esperar a", "Relacionar"
+NO_TURNS, NO_WAIT, NEXT, PREVIOUS = "Sin turnos", "No esperar", "Siguiente ›", "‹ Anterior"
 FROM_DATE, FROM_DONE, NO_REPEAT = "Desde la fecha", "Desde que lo hago", "No se repite"
 
 
@@ -36,7 +40,7 @@ def test_the_menus_change_only_the_buttons(open_view, conn, user):
     before = view.text
 
     view.press(REMIND)
-    assert (view.text, view.labels) == (before, [[PACE, REPEAT, IGNORE], [BACK]])
+    assert (view.text, view.labels) == (before, [[PACE, REPEAT, IGNORE], [TURNS, WAIT], [BACK]])
     view.press(PACE)
     assert view.labels == [
         ["cada hora", "cada 2 horas", "cada 4 horas"], ["cada día", "cada 3 días", "cada 7 días"],
@@ -159,6 +163,183 @@ def test_a_closed_item_is_gone(open_view, conn, admin, user):
 
 @pytest.mark.parametrize("values", [(callbacks.SET_IGNORE, "often"), (callbacks.SET_REPEAT, "1w", "when")])
 def test_a_bad_value_is_gone(open_view, conn, user, values):
+    view = open_view(create(conn, user))
+
+    out = view.send(callbacks.pack(callbacks.VIEW_ACT, view.item_id, *values))
+
+    assert (out.toast, out.calls) == (GONE, ())
+
+
+def turns(admin, item_id):
+    return follow(admin, item_id, "turn_days, turn_anchor")
+
+
+def awaited(admin, item_id):
+    return follow(admin, item_id, "waits_for_item_id")[0]
+
+
+def linked(admin, item_id):
+    query = "SELECT item_a, item_b FROM item_link WHERE %s IN (item_a, item_b)"
+    return {other for pair in admin.execute(query, [item_id]) for other in pair if other != item_id}
+
+
+def link_menu(view):
+    view.press(EDIT)
+    view.press(LINK)
+
+
+def with_ana(conn, user, item_id):
+    person_id = lists.add(conn, user, "person", "Ana")
+    items.add_person(conn, user, item_id, NOW, person_id, "with")
+
+
+def test_turns_on_changed_and_off(open_view, conn, admin, user):
+    item_id = create(conn, user)
+    with_ana(conn, user, item_id)
+    view = open_view(item_id)
+    menu(view, TURNS)
+    assert view.labels == [["cada 7 días", "cada 14 días"], [NO_TURNS], [BACK]]
+
+    view.press("cada 7 días")
+    assert turns(admin, item_id) == (7, LATER.date())
+    menu(view, TURNS)
+    view.press("cada 14 días")
+    assert turns(admin, item_id) == (14, LATER.date())
+    menu(view, TURNS)
+    view.press(NO_TURNS)
+    assert turns(admin, item_id) == (None, None)
+
+
+def test_the_same_turns_keep_whose_turn_it_is(open_view, conn, admin, user):
+    item_id = create(conn, user)
+    with_ana(conn, user, item_id)
+    follow_up.set_turn(conn, user, item_id, NOW, 7, date(2026, 1, 1))
+    view = open_view(item_id)
+    menu(view, TURNS)
+
+    view.press("cada 7 días")
+
+    assert turns(admin, item_id) == (7, date(2026, 1, 1))
+
+
+def test_turns_with_nobody_offer_the_people(open_view, conn, admin, user):
+    ana = lists.add(conn, user, "person", "Ana")
+    view = open_view(create(conn, user))
+
+    menu(view, TURNS)
+
+    assert view.labels[0] == ["Ana"]
+    view.press("Ana")
+    query = "SELECT person_id, role FROM item_person WHERE item_id = %s"
+    assert admin.execute(query, [view.item_id]).fetchall() == [(ana, "with")]
+
+
+def test_a_wait_is_set_and_cleared(open_view, conn, admin, user):
+    other = create(conn, user, "Cobrar")
+    view = open_view(create(conn, user))
+    menu(view, WAIT)
+    assert view.labels == [["Cobrar"], [NO_WAIT], [BACK]]
+
+    view.press("Cobrar")
+    assert awaited(admin, view.item_id) == other
+    menu(view, WAIT)
+    assert view.labels == [["✓ Cobrar"], [NO_WAIT], [BACK]]
+    view.press(NO_WAIT)
+    assert awaited(admin, view.item_id) is None
+
+
+def test_a_wait_that_would_form_a_circle_is_gone(open_view, conn, admin, user):
+    other = create(conn, user, "Cobrar")
+    view = open_view(create(conn, user))
+    follow_up.set_wait(conn, user, other, NOW, view.item_id)
+    menu(view, WAIT)
+
+    out = view.press("Cobrar")
+
+    assert (out.toast, awaited(admin, view.item_id)) == (GONE, None)
+
+
+def test_an_awaited_item_dropped_since_is_gone(open_view, conn, admin, user):
+    other = create(conn, user, "Cobrar")
+    view = open_view(create(conn, user))
+    menu(view, WAIT)
+    states.drop(conn, user, other, LATER)
+
+    out = view.press("Cobrar")
+
+    assert (out.toast, awaited(admin, view.item_id)) == (GONE, None)
+
+
+def test_link_and_unlink_with_a_double_tap(open_view, conn, admin, user):
+    other = create(conn, user, "Maleta")
+    view = open_view(create(conn, user))
+    link_menu(view)
+    assert view.labels == [["Maleta"], [BACK]]
+    add = view.data("Maleta")
+
+    view.send(add)
+    view.send(add)
+    assert linked(admin, view.item_id) == {other}
+
+    link_menu(view)
+    assert view.labels == [["✓ Maleta · Quitar"], [BACK]]
+    remove = view.data("✓ Maleta · Quitar")
+    view.send(remove)
+    assert linked(admin, view.item_id) == set()
+    assert view.send(remove).toast == GONE
+
+
+def test_a_closed_item_is_listed_first_and_can_be_unlinked(open_view, conn, admin, user):
+    create(conn, user, "Abierto")
+    closed = create(conn, user, "Cerrado")
+    view = open_view(create(conn, user))
+    items.link(conn, user, view.item_id, NOW, closed)
+    states.done(conn, user, closed, "closed", NOW)
+    link_menu(view)
+    assert view.labels == [["✓ Cerrado · Quitar"], ["Abierto"], [BACK]]
+
+    view.press("✓ Cerrado · Quitar")
+
+    assert linked(admin, view.item_id) == set()
+
+
+def test_money_held_for_someone_is_not_offered(open_view, conn, user):
+    held = create(conn, user, "Guardado")
+    ledger.set_money(conn, user, held, NOW, "held", "PEN")
+    ledger.record(conn, user, held, NOW, "principal", Decimal(50), "principal:held")
+    view = open_view(create(conn, user))
+
+    menu(view, WAIT)
+
+    assert view.labels == [[NO_WAIT], [BACK]]
+
+
+@pytest.mark.parametrize("path", [(REMIND, WAIT), (EDIT, LINK)])
+def test_two_full_pages(open_view, conn, user, path):
+    with as_user(conn, user):
+        size = settings.registry.value(conn, user, "list_page_size")
+    others = [create(conn, user, f"item {number:02}") for number in range(size + 2)]
+    view = open_view(create(conn, user))
+    if path[1] == LINK:
+        items.link(conn, user, view.item_id, NOW, others[0])
+    for label in path:
+        view.press(label)
+
+    first = [row[0] for row in view.labels[:size]]
+    assert view.labels[size] == [NEXT]
+    view.press(NEXT)
+    rest = [row[0] for row in view.labels if row[0].startswith(("item", "✓"))]
+
+    assert (len(first), len(rest)) == (size, 2)
+    assert not set(first) & set(rest)
+    assert [PREVIOUS] in view.labels
+
+
+@pytest.mark.parametrize(
+    "values",
+    [(callbacks.SET_TURN, "8"), (callbacks.SET_TURN, "7"), (callbacks.SET_WAIT, "x"), (callbacks.LINK, "x")],
+)
+def test_a_bad_turn_wait_or_link_is_gone(open_view, conn, user, values):
     view = open_view(create(conn, user))
 
     out = view.send(callbacks.pack(callbacks.VIEW_ACT, view.item_id, *values))

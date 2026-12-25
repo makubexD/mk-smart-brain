@@ -442,7 +442,7 @@ def test_swap_turns_once(open_view, conn, admin, user):
 
 
 EDIT_MENU = [
-    [TITLE, NOTE, "Categoría"], ["Proyecto", "Personas"], ["Urgente: no", "Privado: no"],
+    [TITLE, NOTE, "Categoría"], ["Proyecto", "Personas", "Relacionar"], ["Urgente: no", "Privado: no"],
     ["Cuándo: tiempo libre", "En viaje: ?"], [BACK],
 ]  # fmt: skip
 

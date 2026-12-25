@@ -181,6 +181,16 @@ def test_a_filter_that_makes_no_sense_is_refused(conn, filters):
         views.listing(conn, USER_A, AT, **filters)
 
 
+def test_excluded_items_leave_no_short_page(conn):
+    ids = sorted(add(conn, f"item {number}") for number in range(5))
+    skipped = {ids[0], ids[2]}
+
+    pages = [views.listing(conn, USER_A, AT, exclude=skipped, limit=2, offset=offset) for offset in (0, 2)]
+
+    assert [[item.id for item in page] for page in pages] == [[ids[1], ids[3]], [ids[4]]]
+    assert views.count(conn, USER_A, exclude=skipped) == 3
+
+
 def test_a_link_is_seen_from_both_sides(conn):
     first, second = add(conn, "Pasaje"), add(conn, "Maleta")
     items.link(conn, USER_A, first, AT, second)

@@ -73,6 +73,13 @@ REPEAT_FROM_MENU = "mf"  # date or done
 SET_REPEAT = "sr"  # a preset such as 1w and date or done, both empty to end it
 IGNORE_MENU = "mi"
 SET_IGNORE = "si"  # ask, never or escalate
+TURNS_MENU = "mt"
+SET_TURN = "st"  # days, empty to end them
+WAIT_MENU = "mw"  # page
+SET_WAIT = "sw"  # item, empty to stop waiting
+LINK_MENU = "mk"  # page
+LINK = "ka"  # item
+UNLINK = "kr"  # item
 
 # The lists of a screen.
 TODAY_LIST = "t"

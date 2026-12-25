@@ -249,16 +249,19 @@ def on_item(
     at: datetime,
     act: Callable[[], Result],
     waits: bool = False,
+    other_id: uuid.UUID | None = None,
 ) -> Result:
     """One transaction: `act` under the item's lock, then its message marked for editing, unless the tap sets the
-    buttons itself.
+    buttons itself. `other_id` is a second item `act` changes.
     """
     with as_user(conn, user_id):
         if waits:
             follow_up_store.lock_waits(conn, user_id)
         try:
             # Before anything is read of the item, and outside the savepoint of a refused call.
-            states.lock_item(conn, user_id, item_id)
+            # Two items are locked in id order, so that the tapped one does not always go first.
+            for locked_id in sorted({item_id, other_id} - {None}):
+                states.lock_item(conn, user_id, locked_id)
             result = act()
         except (ValueError, NotFound):
             result = Result(layout.say("gone"))

@@ -33,6 +33,10 @@ _SOURCE_OR_NONE = {source: source for source in (*follow_up.REPEAT_FROM, "")}.__
 _IGNORE = {way: way for way in follow_up.ON_IGNORE}.__getitem__
 
 
+def _id_or_none(text: str) -> uuid.UUID | None:
+    return callbacks.to_id(text) if text else None
+
+
 def _page(text: str) -> int:
     number = callbacks.to_int(text)
     if not number:
@@ -79,6 +83,13 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.SET_REPEAT: (str, _SOURCE_OR_NONE),
     callbacks.IGNORE_MENU: (),
     callbacks.SET_IGNORE: (_IGNORE,),
+    callbacks.TURNS_MENU: (),
+    callbacks.SET_TURN: (str,),
+    callbacks.WAIT_MENU: (_page,),
+    callbacks.SET_WAIT: (_id_or_none,),
+    callbacks.LINK_MENU: (_page,),
+    callbacks.LINK: (callbacks.to_id,),
+    callbacks.UNLINK: (callbacks.to_id,),
     callbacks.SNOOZE: (item_taps._CHOICES.__getitem__, callbacks.to_int),
     callbacks.UNDO_SNOOZE: (callbacks.to_int,),
     callbacks.ASK_SNOOZE_DATE: (callbacks.to_int,),
@@ -91,8 +102,11 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
 _MENUS = frozenset({
     callbacks.SNOOZE_MENU, callbacks.EDIT_MENU, callbacks.MOMENT_MENU, callbacks.TRIP_MENU, callbacks.PEOPLE_MENU,
     callbacks.PICK_MENU, callbacks.DATE_MENU, callbacks.DATE_ROLE, callbacks.REMIND_MENU, callbacks.PACE_MENU,
-    callbacks.REPEAT_MENU, callbacks.REPEAT_FROM_MENU, callbacks.IGNORE_MENU,
+    callbacks.REPEAT_MENU, callbacks.REPEAT_FROM_MENU, callbacks.IGNORE_MENU, callbacks.TURNS_MENU,
+    callbacks.WAIT_MENU, callbacks.LINK_MENU,
 })
+# The actions whose value is a second item they change or wait for.
+_ON_OTHER = frozenset({callbacks.SET_WAIT, callbacks.LINK, callbacks.UNLINK})
 # The actions of a closed item; every other one needs it open.
 _UNDOS = frozenset({callbacks.UNDO_DONE, callbacks.UNDO_DROP})
 _DONES = {callbacks.DONE: None, callbacks.DONE_PAID: "paid", callbacks.DONE_FORGIVEN: "forgive"}
@@ -139,7 +153,9 @@ def tap(
         return result
 
     # Who waits for whom is locked before the item, as a drop takes the two.
-    result = item_taps.on_item(conn, user_id, item_id, at, act, waits=action in _DROPS)
+    waits = action in _DROPS or action == callbacks.SET_WAIT
+    other_id = values[0] if action in _ON_OTHER else None
+    result = item_taps.on_item(conn, user_id, item_id, at, act, waits=waits, other_id=other_id)
     # A second tap says so and leaves the view, with its «Deshacer», as the first one drew it.
     if result.toast in (layout.say("gone"), layout.say("already")):
         return Outgoing(toast=result.toast, redraw=result.redraw is not None)
@@ -216,6 +232,15 @@ def _menu_keyboard(
             return view_edit_text.repeat_from_menu(item_id, values[0], _choices("repeat"), place)
         case callbacks.IGNORE_MENU:
             return view_edit_text.ignore_menu(item_id, follow_up.ON_IGNORE, place)
+        case callbacks.TURNS_MENU:
+            # Turns are taken with the `with` person: with nobody there, one is picked first.
+            if not _held(conn, user_id, item_id, "person_with"):
+                return _picker(conn, user_id, item_id, "person_with", 1, place)
+            return view_edit_text.turns_menu(item_id, _turn_choices(), place)
+        case callbacks.WAIT_MENU:
+            return _wait_menu(conn, user_id, at, item_id, values[0], place)
+        case callbacks.LINK_MENU:
+            return _link_menu(conn, user_id, at, item_id, values[0], place)
         case callbacks.DATE_MENU:
             dates = occurrences.dates_of(conn, user_id, item_id)
             offered = _offered_roles(conn, user_id, item_id)
@@ -232,10 +257,13 @@ def _menu_keyboard(
             return view_edit_text.snooze_menu(item_id, offered, revision, place)
 
 
+def _listed_presets(name: str) -> list:
+    return tomllib.loads(PRESETS.read_text(encoding="utf-8"))[name]
+
+
 def _presets(name: str) -> dict[str, tuple[int, str]]:
     """Each preset of `name` as the file writes it, with its number and unit."""
-    listed = tomllib.loads(PRESETS.read_text(encoding="utf-8"))[name]
-    return {preset: (int(preset[:-1]), _UNITS[preset[-1]]) for preset in listed}
+    return {preset: (int(preset[:-1]), _UNITS[preset[-1]]) for preset in _listed_presets(name)}
 
 
 def _choices(name: str) -> list[tuple[str, str]]:
@@ -243,6 +271,82 @@ def _choices(name: str) -> list[tuple[str, str]]:
         (preset, replies.every_words({"every": every, "unit": unit, "up_to": None}))
         for preset, (every, unit) in _presets(name).items()
     ]
+
+
+def _turn_choices() -> list[tuple[int, str]]:
+    return [
+        (days, replies.every_words({"every": days, "unit": "day", "up_to": None})) for days in _listed_presets("turns")
+    ]
+
+
+def _set_turn(tapped: _Tap, preset: str) -> item_taps.Result:
+    conn, user_id, item_id = tapped.conn, tapped.user_id, tapped.item_id
+    offered = {str(days): days for days in _listed_presets("turns")} | {"": None}
+    if preset not in offered:
+        return item_taps.Result(layout.say("gone"))
+    turns = follow_up.rhythm_in(conn, user_id, item_id)[2]
+    # The same length again would start the turns over, and lose whose turn it is.
+    if offered[preset] != (turns[0] if turns else None):
+        follow_up.set_turn_in(conn, user_id, item_id, tapped.at, offered[preset])
+    return item_taps.Result()
+
+
+def _wait_menu(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    requested: int,
+    place: list[str],
+) -> layout.Keyboard:
+    size = settings.registry.value(conn, user_id, screens.PAGE_SIZE_KEY)
+    filters = {"without_held": True, "exclude": {item_id}}
+    page = screen_text.page_of(requested, views.count_in(conn, user_id, **filters), size)
+    moves = screen_text.moves(page, callbacks.VIEW_ACT, item_id, callbacks.WAIT_MENU)
+    shown = views.listing_in(conn, user_id, at, **filters, limit=size, offset=page.offset)
+    query = "SELECT waits_for_item_id FROM follow_up WHERE user_id = %s AND item_id = %s"
+    row = conn.execute(query, [user_id, item_id]).fetchone()
+    others = [(other.id, other.title) for other in shown]
+    return view_edit_text.wait_menu(item_id, others, row[0] if row else None, moves, place)
+
+
+def _link_menu(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    requested: int,
+    place: list[str],
+) -> layout.Keyboard:
+    """The pages run over the linked items, whatever their state, and then the open ones."""
+    linked = views.get_in(conn, user_id, item_id).links
+    size = settings.registry.value(conn, user_id, screens.PAGE_SIZE_KEY)
+    filters = {"without_held": True, "exclude": {item_id, *(other.id for other in linked)}}
+    page = screen_text.page_of(requested, len(linked) + views.count_in(conn, user_id, **filters), size)
+    moves = screen_text.moves(page, callbacks.VIEW_ACT, item_id, callbacks.LINK_MENU)
+    shown = linked[page.offset : page.offset + size]
+    offset = max(0, page.offset - len(linked))
+    others = views.listing_in(conn, user_id, at, **filters, limit=size - len(shown), offset=offset)
+    return view_edit_text.link_menu(
+        item_id,
+        [(other.id, other.title) for other in shown],
+        [(other.id, other.title) for other in others],
+        moves,
+        place,
+    )
+
+
+def _link(tapped: _Tap, other_id: uuid.UUID) -> item_taps.Result:
+    """A link already made or already removed writes nothing."""
+    conn, user_id, item_id, at = tapped.conn, tapped.user_id, tapped.item_id, tapped.at
+    linked = other_id in {other.id for other in views.get_in(conn, user_id, item_id).links}
+    if tapped.action == callbacks.UNLINK:
+        if not linked:
+            return item_taps.Result(layout.say("gone"))
+        items.unlink_in(conn, user_id, item_id, at, other_id)
+    elif not linked:
+        items.link_in(conn, user_id, item_id, at, other_id)
+    return item_taps.Result()
 
 
 def _set_pace(tapped: _Tap, preset: str) -> item_taps.Result:
@@ -492,6 +596,13 @@ def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
         case callbacks.SET_IGNORE:
             follow_up.set_on_ignore_in(conn, user_id, item_id, at, tapped.values[0])
             return item_taps.Result()
+        case callbacks.SET_TURN:
+            return _set_turn(tapped, *tapped.values)
+        case callbacks.SET_WAIT:
+            follow_up.set_wait_in(conn, user_id, item_id, at, tapped.values[0])
+            return item_taps.Result()
+        case callbacks.LINK | callbacks.UNLINK:
+            return _link(tapped, *tapped.values)
         case callbacks.ASK_DATE:
             return _ask_date(tapped, *tapped.values)
         case callbacks.REMOVE_DATE:

@@ -5,6 +5,7 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 
 import re
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -166,13 +167,14 @@ def listing_in(
     person_id: uuid.UUID | None = None,
     between: tuple[date, date] | None = None,
     without_held: bool = False,
+    exclude: Collection[uuid.UUID] = (),
     limit: int | None = None,
     offset: int = 0,
 ) -> list[Item]:
     """Open items by date, undated last; closed ones by when they closed, newest first.
 
     `closed` is done and dropped together. `between` is a pair of days and keeps the items with a date touching it.
-    `without_held` leaves out the open items that hold money for someone.
+    `without_held` leaves out the open items that hold money for someone, `exclude` the items of those ids.
     """
     require_aware(at)
     where, params = _filtered(
@@ -184,6 +186,7 @@ def listing_in(
         person_id=person_id,
         between=between,
         without_held=without_held,
+        exclude=exclude,
     )
     join, order = "", "i.closed_at DESC, i.id"
     if state == "open":
@@ -206,6 +209,7 @@ def count_in(
     person_id: uuid.UUID | None = None,
     between: tuple[date, date] | None = None,
     without_held: bool = False,
+    exclude: Collection[uuid.UUID] = (),
 ) -> int:
     """How many items `listing_in` finds with the same filters."""
     where, params = _filtered(
@@ -217,6 +221,7 @@ def count_in(
         person_id=person_id,
         between=between,
         without_held=without_held,
+        exclude=exclude,
     )
     return _count(conn, where, params)
 
@@ -263,6 +268,7 @@ def _filtered(
     person_id: uuid.UUID | None,
     between: tuple[date, date] | None,
     without_held: bool,
+    exclude: Collection[uuid.UUID] = (),
 ) -> tuple[list[str], dict[str, Any]]:
     """The conditions on `item AS i` that the filters ask for, and their parameters."""
     if state not in _STATES:
@@ -294,6 +300,9 @@ def _filtered(
         params["first"], params["last"] = between
     if without_held and state == "open":
         where.append(_NOT_HELD)
+    if exclude:
+        where.append("i.id <> ALL(%(exclude)s)")
+        params["exclude"] = list(exclude)
     return where, params
 
 

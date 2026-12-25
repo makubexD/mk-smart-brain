@@ -16,6 +16,7 @@ for _name in (
     "date", "due", "on", "start", "change", "people", "new", "snooze", "title", "note", "remove",
     "trip_pauses", "trip_goes_on", "trip_unknown", "reminders", "pace", "repeat", "ignore", "normal", "no_repeat",
     "from_date", "from_done", "ignore_ask", "ignore_never", "ignore_escalate",
+    "link", "turns", "wait", "no_turns", "no_wait",
 ):  # fmt: skip
     texts.declare(f"edit.{_name}")
 for _name in availability.MOMENTS:
@@ -106,6 +107,7 @@ def edit_menu(
     links_row = [
         _named(texts.render("screen.project"), item_id, callbacks.PICK_MENU, CODES["project"], 1),
         _named(_say("people"), item_id, callbacks.PEOPLE_MENU),
+        _named(_say("link"), item_id, callbacks.LINK_MENU, 1),
     ]
     switches = [
         _named(_say("urgent", value=_yes_no(urgent)), item_id, callbacks.SET_URGENT, int(not urgent)),
@@ -191,7 +193,11 @@ def remind_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
         _named(_say("repeat"), item_id, callbacks.REPEAT_MENU),
         _named(_say("ignore"), item_id, callbacks.IGNORE_MENU),
     ]
-    return [row, [_back(texts.render("screen.back"), item_id, place)]]
+    links_row = [
+        _named(_say("turns"), item_id, callbacks.TURNS_MENU),
+        _named(_say("wait"), item_id, callbacks.WAIT_MENU, 1),
+    ]
+    return [row, links_row, [_back(texts.render("screen.back"), item_id, place)]]
 
 
 def pace_menu(item_id: uuid.UUID, choices: Sequence[tuple[str, str]], place: Sequence[str]) -> layout.Keyboard:
@@ -221,6 +227,47 @@ def repeat_from_menu(
 def ignore_menu(item_id: uuid.UUID, ways: Sequence[str], place: Sequence[str]) -> layout.Keyboard:
     row = [_named(_say(f"ignore_{way}"), item_id, callbacks.SET_IGNORE, way) for way in ways]
     return [row, [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def turns_menu(item_id: uuid.UUID, choices: Sequence[tuple[int, str]], place: Sequence[str]) -> layout.Keyboard:
+    """`choices` are the days of a turn and what it is called."""
+    buttons = [_named(words, item_id, callbacks.SET_TURN, days) for days, words in choices]
+    none = _named(_say("no_turns"), item_id, callbacks.SET_TURN, "")
+    return [*_rows(buttons), [none], [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def wait_menu(
+    item_id: uuid.UUID,
+    others: Sequence[tuple[uuid.UUID, str]],
+    awaited: uuid.UUID | None,
+    moves: layout.Keyboard,
+    place: Sequence[str],
+) -> layout.Keyboard:
+    """One page of the items that can be waited for, as id and title."""
+    rows = []
+    for other_id, title in others:
+        name = layout.short(title)
+        if other_id == awaited:
+            name = _say("marked", name=name)
+        rows.append([_named(name, item_id, callbacks.SET_WAIT, other_id)])
+    none = _named(_say("no_wait"), item_id, callbacks.SET_WAIT, "")
+    return [*rows, *moves, [none], [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def link_menu(
+    item_id: uuid.UUID,
+    linked: Sequence[tuple[uuid.UUID, str]],
+    others: Sequence[tuple[uuid.UUID, str]],
+    moves: layout.Keyboard,
+    place: Sequence[str],
+) -> layout.Keyboard:
+    """One page: the linked items, whose buttons unlink, then those that can be linked, as id and title."""
+    rows = [
+        [_named(_say("marked_remove", name=layout.short(title)), item_id, callbacks.UNLINK, other_id)]
+        for other_id, title in linked
+    ]
+    rows += [[_named(layout.short(title), item_id, callbacks.LINK, other_id)] for other_id, title in others]
+    return [*rows, *moves, [_back(texts.render("screen.back"), item_id, place)]]
 
 
 def moment_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
