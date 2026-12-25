@@ -30,7 +30,7 @@ def database(fresh_database: str) -> str:
 @pytest.fixture
 def state(tmp_path: Path) -> Path:
     directory = tmp_path / "recorded"
-    directory.mkdir()
+    directory.mkdir(mode=0o700)
     return directory
 
 

@@ -216,3 +216,27 @@ def test_another_error_empties_what_was_seen_and_gives_no_answer(passes, admin, 
     assert passes.seen == {}
     assert "ValueError" in caplog.text
     assert "Secreto" not in caplog.text
+
+
+def test_a_failing_alive_says_which_process(caplog):
+    health.alive(True, cycles(EVENING, ticker={}, sender={}), EVENING, STALE)
+    assert "vivo fails, no recent cycle: ticker, sender" in caplog.text
+
+
+def test_a_failing_alive_says_the_database_is_down(caplog):
+    health.alive(False, cycles(EVENING), EVENING, STALE)
+    assert "vivo fails, the database is down" in caplog.text
+
+
+def test_a_failing_telegram_says_why(passes, admin, queue, linked, caplog):  # noqa: F811
+    row = row_of(queue, admin, linked)
+    states = cycles(EVENING, sender={"problem": "cannot_send"})
+    passes(EVENING, states=states)
+    assert passes(EVENING + STUCK + MINUTE, states=states) is False
+    assert f"telegram fails, sender=cannot_send, stuck={row}" in caplog.text
+
+
+def test_a_blocked_identity_is_named_as_the_reason(passes, admin, linked, caplog):  # noqa: F811
+    admin.execute("UPDATE user_identity SET blocked_at = %s WHERE user_id = %s", [EVENING, linked])
+    assert passes(EVENING) is False
+    assert "telegram fails, blocked" in caplog.text

@@ -67,6 +67,7 @@ From ADR-13, tested in `spikes/tenancy/`.
 | `redeem_link(code, channel, external_id)` | `user_id`, or nothing |
 | `create_link_code()` | a new code for the current user |
 | `unlink_identity(channel)` | removes the current user's identity, unless it is the last one |
+| `owner_id()` | `user_id` of the active owner, or nothing |
 
    They belong to `resolver`, not `owner`: with RLS forced, a function owned by `owner` sees no rows.
    Only `app` may execute them.

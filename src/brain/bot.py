@@ -39,7 +39,6 @@ _DEFAULT_NUMBERS = {
 }
 _CHANNEL = "telegram"
 _TOO_MANY = 429
-_BAD_TOKEN = "bad_token"
 _KINDS = ("message", "callback_query")
 # `getUpdates` answers after the long poll, so its HTTP timeout is this much longer.
 _POLL_MARGIN_SECONDS = 10
@@ -258,7 +257,7 @@ class Bot:
 
     def _note_refusal(self, refused: Refused) -> None:
         if self.record and refused.code in BAD_TOKEN_CODES:
-            self.record.problem(_BAD_TOKEN)
+            self.record.problem(run_state.BAD_TOKEN)
 
     def _confirm(self) -> None:
         """Without a last `getUpdates`, the last update handled is delivered again."""

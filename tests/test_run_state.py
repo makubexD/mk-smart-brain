@@ -19,7 +19,7 @@ def clock():
 @pytest.fixture
 def state(tmp_path):
     directory = tmp_path / "state"
-    directory.mkdir()
+    directory.mkdir(mode=0o700)
     yield directory
     directory.chmod(0o700)
 
@@ -95,13 +95,19 @@ def test_the_directory_comes_from_the_variable(state, monkeypatch):
     assert run_state.directory() == state
 
 
-@pytest.mark.parametrize("case", ["unset", "file", "read_only"])
+@pytest.mark.parametrize("case", ["unset", "file", "read_only", "open_to_others", "in_a_repository"])
 def test_a_directory_that_cannot_be_used_is_named_by_its_variable_only(state, monkeypatch, case):
     if case == "unset":
         monkeypatch.delenv("BRAIN_STATE_DIR", raising=False)
     elif case == "file":
         (state / "plain").write_text("")
         monkeypatch.setenv("BRAIN_STATE_DIR", str(state / "plain"))
+    elif case == "open_to_others":
+        state.chmod(0o770)
+        monkeypatch.setenv("BRAIN_STATE_DIR", str(state))
+    elif case == "in_a_repository":
+        (state.parent / ".git").mkdir()
+        monkeypatch.setenv("BRAIN_STATE_DIR", str(state))
     else:
         state.chmod(0o500)
         monkeypatch.setenv("BRAIN_STATE_DIR", str(state))
@@ -109,3 +115,20 @@ def test_a_directory_that_cannot_be_used_is_named_by_its_variable_only(state, mo
         run_state.directory()
     assert "BRAIN_STATE_DIR" in str(error.value)
     assert str(state) not in str(error.value)
+
+
+def test_a_file_that_cannot_be_read_is_logged_by_type_only(state, caplog):
+    (state / "bot.json").mkdir()
+    assert run_state.read(state, "bot") == {}
+    assert "IsADirectoryError" in caplog.text
+    assert str(state) not in caplog.text
+
+
+def test_an_interrupted_write_leaves_no_temporary_file(state, clock, monkeypatch):
+    def interrupted(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run_state.json, "dump", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run_state.Recorder(state, "bot", clock).cycle()
+    assert list(state.iterdir()) == []

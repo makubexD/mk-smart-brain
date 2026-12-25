@@ -20,6 +20,7 @@ from brain.telegram_channel import chat_id_of
 log = logging.getLogger(__name__)
 
 _SINCE, _UNTIL = "lost_since", "lost_until"
+_NOT_BEFORE = "lost_not_before"  # the end of the wait Telegram asked for
 # A refusal that another try may not get: a bad token, a blocked bot, a limit. Any other would come again.
 _KEPT_CODES = (*BAD_TOKEN_CODES, 403, 429)
 
@@ -47,6 +48,9 @@ def send_notice(
     until = run_state.instant(record.get(_UNTIL))
     if since is None or until is None:
         return
+    not_before = run_state.instant(record.get(_NOT_BEFORE))
+    if not_before is not None and now < not_before:
+        return
     try:
         owner = accounts.owner_id(conn)
         if owner is None:
@@ -64,6 +68,8 @@ def send_notice(
     except Refused as error:
         log.warning("lost updates notice refused, code=%s", error.code)
         if error.code in _KEPT_CODES:
+            if error.retry_after:
+                record.update(**{_NOT_BEFORE: now + timedelta(seconds=error.retry_after)})
             return
     except Exception as error:
         # A lost connection is for the loop to open again; nothing else here may stop the bot.
@@ -71,7 +77,7 @@ def send_notice(
             raise
         log.error("lost updates notice failed, error=%s", type(error).__name__)
         return
-    record.update(**{_SINCE: None, _UNTIL: None})
+    record.update(**{_SINCE: None, _UNTIL: None, _NOT_BEFORE: None})
 
 
 def _text(since: datetime, until: datetime, now: datetime, zone: ZoneInfo) -> str:

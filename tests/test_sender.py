@@ -257,7 +257,7 @@ def config_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("BRAIN_CONFIG_DIR", str(tmp_path))
     monkeypatch.delenv("BRAIN_BOT_TOKEN", raising=False)
     state = tmp_path / "state"
-    state.mkdir()
+    state.mkdir(mode=0o700)
     monkeypatch.setenv("BRAIN_STATE_DIR", str(state))
     return tmp_path
 

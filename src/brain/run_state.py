@@ -3,17 +3,20 @@
 import json
 import logging
 import os
+import stat
 import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from brain.clock import Clock, require_aware
-from brain.config import ConfigError
+from brain.config import ConfigError, is_in_repository
 
 DIRECTORY_VARIABLE = "BRAIN_STATE_DIR"
 LAST_CYCLE = "last_cycle"
 PROBLEM = "problem"
+# The problem codes that stop Telegram.
+BAD_TOKEN, CANNOT_SEND = "bad_token", "cannot_send"
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +28,11 @@ def directory() -> Path:
     path = Path(value)
     if not path.is_dir() or not os.access(path, os.W_OK | os.X_OK):
         raise ConfigError(f"{DIRECTORY_VARIABLE} is not a writable directory")
+    # Another account could fake a cycle; a repository could publish the files.
+    if path.stat().st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise ConfigError(f"{DIRECTORY_VARIABLE} is writable by group or others")
+    if is_in_repository(path.resolve()):
+        raise ConfigError(f"{DIRECTORY_VARIABLE} is inside a git repository")
     return path
 
 
@@ -36,7 +44,12 @@ def read(directory: Path, process: str) -> dict[str, Any]:
     """Empty when there is nothing usable: the next change writes the file again."""
     try:
         values = json.loads(_file(directory, process).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return {}
+    except OSError as error:
+        log.warning("state file not read: %s", type(error).__name__)
+        return {}
+    except ValueError:
         return {}
     return values if isinstance(values, dict) else {}
 
@@ -52,7 +65,7 @@ def instant(text: object) -> datetime | None:
     return at if at.utcoffset() is not None else None
 
 
-def _as_written(value):
+def _as_written(value: object) -> object:
     if isinstance(value, datetime):
         require_aware(value)
         return value.isoformat()
@@ -87,17 +100,25 @@ class Recorder:
             self._write()
 
     def _write(self) -> None:
-        temporary = None
         try:
-            # Beside the file, so that the replacement is atomic and a reader never sees half of it.
-            with tempfile.NamedTemporaryFile(
-                "w", encoding="utf-8", dir=self._path.parent, suffix=".tmp", delete=False
-            ) as file:
-                temporary = Path(file.name)
-                json.dump(self._values, file)
-            temporary.replace(self._path)
+            self._replace_file()
         except OSError as error:
             # The type only: the message holds the path.
             log.warning("state file not written: %s", type(error).__name__)
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+
+    def _replace_file(self) -> None:
+        # Beside the file, so that the replacement is atomic and a reader never sees half of it.
+        file = tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=self._path.parent, suffix=".tmp", delete=False
+        )
+        temporary = Path(file.name)
+        try:
+            with file:
+                json.dump(self._values, file)
+                # On disk before the rename, so that a power cut cannot leave an empty file.
+                file.flush()
+                os.fsync(file.fileno())
+            temporary.replace(self._path)
+        finally:
+            # Already gone after a replacement; left over after an error or an interrupt.
+            temporary.unlink(missing_ok=True)

@@ -1,7 +1,7 @@
 """The two checks `jobs` reports (spec-operations.md section 5): the processes are alive, and Telegram gets through.
 
 The database is read as `backup`, which bypasses row security: every query says whose rows it reads. Nothing is pinged
-or written here. Logs carry error types only.
+or written here. Logs carry process names, problem codes, row ids and error types only.
 """
 
 import logging
@@ -19,19 +19,24 @@ log = logging.getLogger(__name__)
 
 # The processes that record cycles, and the problem of each that stops Telegram.
 PROCESSES = ("bot", "ticker", "sender")
-_PROBLEMS = {"bot": "bad_token", "sender": "cannot_send"}
+_PROBLEMS = {"bot": run_state.BAD_TOKEN, "sender": run_state.CANNOT_SEND}
 
 
 def alive(database_up: bool, states: Mapping[str, dict], now: datetime, stale: timedelta) -> bool:
     """The database answers and each process completed a cycle within `stale` of now."""
     if not database_up:
+        log.warning("vivo fails, the database is down")
         return False
-    for process in PROCESSES:
-        last = run_state.instant(states.get(process, {}).get(run_state.LAST_CYCLE))
-        # Far ahead of now: the clock went back, and the age says nothing.
-        if last is None or not -stale <= now - last <= stale:
-            return False
-    return True
+    silent = [process for process in PROCESSES if not _cycled(states.get(process, {}), now, stale)]
+    if silent:
+        log.warning("vivo fails, no recent cycle: %s", ", ".join(silent))
+    return not silent
+
+
+def _cycled(state: dict, now: datetime, stale: timedelta) -> bool:
+    last = run_state.instant(state.get(run_state.LAST_CYCLE))
+    # Far ahead of now: the clock went back, and the age says nothing.
+    return last is not None and -stale <= now - last <= stale
 
 
 def overdue(conn: psycopg.Connection, now: datetime, holidays: Mapping[date, str]) -> set[uuid.UUID]:
@@ -74,7 +79,11 @@ def telegram_ok(
     read the rows empties it, so `stuck` measures only how long delivery was seen to fail. A `psycopg.Error` is the
     caller's.
     """
-    problem = any(states.get(process, {}).get(run_state.PROBLEM) == code for process, code in _PROBLEMS.items())
+    problems = [
+        f"{process}={code}"
+        for process, code in _PROBLEMS.items()
+        if states.get(process, {}).get(run_state.PROBLEM) == code
+    ]
     rows = None
     try:
         if conn is not None:
@@ -86,9 +95,17 @@ def telegram_ok(
         log.error("the outbox was not read, error=%s", type(error).__name__)
     if rows is None:
         seen.clear()
-        return False if problem else None
+        return _verdict(problems) if problems else None
     for outbox_id in seen.keys() - rows:
         del seen[outbox_id]
     for outbox_id in rows:
         seen.setdefault(outbox_id, now)
-    return not (problem or blocked or any(now - first > stuck for first in seen.values()))
+    stuck_ids = sorted(str(outbox_id) for outbox_id, first in seen.items() if now - first > stuck)
+    reasons = problems + (["blocked"] if blocked else []) + [f"stuck={outbox_id}" for outbox_id in stuck_ids]
+    return _verdict(reasons)
+
+
+def _verdict(reasons: list[str]) -> bool:
+    if reasons:
+        log.warning("telegram fails, %s", ", ".join(reasons))
+    return not reasons

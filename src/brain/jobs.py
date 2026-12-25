@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import psycopg
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from brain import config, health, run_state
 from brain.clock import Clock
@@ -124,9 +124,11 @@ class _Watch:
     started: datetime
     once: bool
     seen: dict[uuid.UUID, datetime] = field(default_factory=dict)  # the overdue rows, kept between passes
+    last_pass: datetime | None = None
 
     def check(self) -> None:
         now = self.clock.now()
+        self._forget_after_a_pause(now)
         states = {process: run_state.read(self.directory, process) for process in health.PROCESSES}
         database_up, telegram = self._ask_database(states, now)
         alive = health.alive(database_up, states, now, self.settings.stale)
@@ -135,6 +137,13 @@ class _Watch:
             self._ping(_ALIVE, self.settings.ping_vivo, alive)
         if telegram is not None:
             self._ping(_TELEGRAM, self.settings.ping_telegram, telegram)
+
+    def _forget_after_a_pause(self, now: datetime) -> None:
+        """A suspended machine or a moved clock: nothing watched the rows in between."""
+        longest = self.settings.health_every + self.settings.stale
+        if self.last_pass is not None and abs(now - self.last_pass) > longest:
+            self.seen.clear()
+        self.last_pass = now
 
     def _ask_database(self, states: Mapping[str, dict], now: datetime) -> tuple[bool, bool | None]:
         """Whether the database answered, and what the `telegram` check says."""
@@ -150,10 +159,12 @@ class _Watch:
     def _dsn(self) -> str:
         """The configured one with the timeouts, so that a database that hangs cannot stop the pings."""
         statement_ms = int(self.settings.statement_timeout.total_seconds() * 1000)
+        # A keyword replaces the DSN's own, so its options are carried over.
+        configured = conninfo_to_dict(self.settings.backup_dsn).get("options", "")
         return make_conninfo(
             self.settings.backup_dsn,
             connect_timeout=math.ceil(self.settings.connect_timeout.total_seconds()),
-            options=f"-c statement_timeout={statement_ms}",
+            options=f"{configured} -c statement_timeout={statement_ms}".strip(),
         )
 
     def _ping(self, name: str, address: str, good: bool) -> None:

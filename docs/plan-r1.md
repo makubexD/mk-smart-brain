@@ -144,6 +144,12 @@ integration needs.
   `user_identity.external_id` (0001): narrow those grants to columns. Give the ticker connection `connect_timeout`,
   `statement_timeout` and `lock_timeout`. Mount only `ticker.toml` for it, apart from `config.toml`.
 
+- Phase 9d, from the 9a review: `jobs` holds back a failing `vivo` for `stale_minutes` after it starts, but not
+  `telegram`, so a problem left in a state file by the previous run can mail a false «down» on restart. Owner to decide.
+  State files are 0600: the Compose services run as one user.
+- Before a second user exists, from the 9a audit: `telegram` fails on any user's blocked bot or stuck rows, so a guest
+  could mute the owner's alert. Limit both to the owner.
+
 ## Delivery
 
 Each phase is one branch, `feat/r1-<phase>`, and one pull request; 8a to 8f are six phases (`feat/r1-telegram`,

@@ -68,7 +68,7 @@ def database(fresh_database: str) -> str:
 @pytest.fixture
 def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     directory = tmp_path / "state"
-    directory.mkdir()
+    directory.mkdir(mode=0o700)
     monkeypatch.setenv("BRAIN_STATE_DIR", str(directory))
     return directory
 
@@ -239,6 +239,33 @@ def test_the_timeouts_reach_the_connection(database):
     with psycopg.connect(watch._dsn()) as conn:
         assert conn.execute("SHOW statement_timeout").fetchone()[0] == "30s"
         assert conn.info.get_parameters()["connect_timeout"] == "2"
+
+
+def test_the_options_of_the_dsn_are_kept(database):
+    backup_dsn = make_conninfo(dsn(database, "backup"), options="-c default_transaction_read_only=on")
+    watch = jobs._Watch(settings_for(backup_dsn), Path(), FixedClock(EVENING), {}, None, EVENING, True)
+
+    with psycopg.connect(watch._dsn()) as conn:
+        assert conn.execute("SHOW statement_timeout").fetchone()[0] == "30s"
+        assert conn.execute("SHOW default_transaction_read_only").fetchone()[0] == "on"
+
+
+@pytest.mark.parametrize("gap, kept", [(6, True), (7, False)])
+def test_what_was_seen_is_forgotten_after_a_pause(gap, kept, database, state, clock, client, pinged, monkeypatch):
+    seen = []
+
+    def remember(conn, states, now, stuck, holidays, rows):
+        seen.append(dict(rows))
+        rows["row"] = now
+        return True
+
+    monkeypatch.setattr(health, "telegram_ok", remember)
+    # `health_every` passes by itself: the pause is what is added to it, up to `gap` minutes in all.
+    pause = (gap - 1) * MINUTE
+
+    run_passes(settings_for(dsn(database, "backup"), vivo=""), clock, client, monkeypatch, 2, lambda _: clock.advance(pause))
+
+    assert bool(seen[1]) is kept
 
 
 def test_the_command_checks_once(database, state, tmp_path, monkeypatch, pinged, capsys):

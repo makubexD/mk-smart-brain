@@ -20,7 +20,6 @@ log = logging.getLogger(__name__)
 
 _FILE = "sender.toml"
 _TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"
-_CANNOT_SEND = "cannot_send"
 _DEFAULT_SECONDS = {
     "poll_seconds": 10,
     "retry_first_seconds": 60,
@@ -174,7 +173,7 @@ class _Sender:
             return
         match answer:
             case channel.Misconfigured():
-                self.record.problem(_CANNOT_SEND)
+                self.record.problem(run_state.CANNOT_SEND)
             case channel.Sent() | channel.Rejected() | channel.Blocked() | channel.Wait():
                 self.record.solved()
 

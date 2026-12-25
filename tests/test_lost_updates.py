@@ -5,10 +5,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
+import psycopg
 import pytest
 
-from brain import layout, run_state
+from brain import layout, lost_updates, run_state
+from brain.bot_api import BotApi
 from brain.clock import FixedClock
+from conftest import connect
 from test_bot_updates import fake, handlers, make, refusal, sender_id, sent_texts  # noqa: F401  fixtures
 from test_delivery_due import EVENING, MON, TUE, admin, at, conn, user  # noqa: F401  fixtures
 
@@ -116,7 +119,9 @@ def test_two_gaps_before_waking_make_one_notice(owner, fake, start, clock):  # n
 
 
 @pytest.mark.parametrize(
-    "failure", [httpx.ConnectError("invented"), refusal(401), refusal(403)], ids=["unreachable", "401", "403"]
+    "failure",
+    [httpx.ConnectError("invented"), refusal(401), refusal(403), refusal(404), refusal(429)],
+    ids=["unreachable", "401", "403", "404", "429"],
 )
 def test_a_notice_that_did_not_go_is_sent_on_the_next_poll(failure, owner, fake, start, clock):  # noqa: F811
     loop = last_polled(start, clock, EVENING - OFF)
@@ -127,6 +132,41 @@ def test_a_notice_that_did_not_go_is_sent_on_the_next_poll(failure, owner, fake,
     poll(loop, clock, EVENING + timedelta(minutes=2))
 
     assert sent_texts(fake) == [NOTICE] * 2
+
+
+def test_a_limit_is_waited_out(owner, fake, start, clock):  # noqa: F811
+    loop = last_polled(start, clock, EVENING - OFF)
+    limit = refusal(429, parameters={"retry_after": 300})
+    fake.replies = [httpx.Response(200, json={"ok": True, "result": []}), limit]
+
+    poll(loop, clock, EVENING)
+    poll(loop, clock, EVENING + timedelta(minutes=4))
+    assert sent_texts(fake) == [NOTICE]
+    poll(loop, clock, EVENING + timedelta(minutes=5))
+
+    assert sent_texts(fake) == [NOTICE] * 2
+
+
+def test_with_no_linked_chat_it_waits(owner, fake, start, clock, admin):  # noqa: F811
+    loop = last_polled(start, clock, EVENING - OFF)
+    admin.execute("DELETE FROM user_identity")
+
+    poll(loop, clock, EVENING)
+
+    assert sent_texts(fake) == []
+    assert loop.record.get("lost_since") is not None
+
+
+def test_a_closed_connection_is_the_loops(owner, fake, clock, tmp_path, database):  # noqa: F811
+    record = run_state.Recorder(tmp_path, "bot", clock)
+    record.update(lost_since=EVENING - OFF, lost_until=EVENING)
+    closed = connect(database, "app")
+    closed.close()
+
+    with fake.client() as client, pytest.raises(psycopg.OperationalError):
+        lost_updates.send_notice(record, closed, BotApi("invented", client), EVENING, {}, 10)
+
+    assert record.get("lost_since") is not None
 
 
 def test_another_refusal_drops_it(owner, fake, start, clock, caplog):  # noqa: F811

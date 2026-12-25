@@ -63,7 +63,7 @@ def configuration(database: str, tmp_path: Path) -> Path:
     directory = tmp_path / "config"
     directory.mkdir(mode=0o700)
     write(directory, ticker_dsn(database))
-    (tmp_path / "state").mkdir()
+    (tmp_path / "state").mkdir(mode=0o700)
     return directory
 
 

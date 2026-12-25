@@ -24,8 +24,8 @@ Make a private directory outside any repository (`chmod 700`) and copy these fil
 | `bot.example.toml` | `bot.toml` | `app_dsn`, `bot_token` |
 | `jobs.example.toml` | `jobs.toml` | `backup_dsn`; `ping_vivo` and `ping_telegram` to be told when something stops |
 
-Make a second directory, writable, where `ticker`, `sender`, `bot` and `jobs` share how they are doing. It holds codes
-and instants only.
+Make a second directory, also outside any repository (`chmod 700`), where `ticker`, `sender`, `bot` and `jobs` share how
+they are doing. It holds codes and instants only; none of them starts if others can write to it.
 
 ```sh
 export BRAIN_CONFIG_DIR=<that directory>

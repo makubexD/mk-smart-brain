@@ -21,8 +21,12 @@ def _check_private(path, label):
         raise ConfigError(f"{label} is open to group or others")
 
 
+def is_in_repository(directory: Path) -> bool:
+    return any((parent / ".git").exists() for parent in (directory, *directory.parents))
+
+
 def _check_outside_repository(directory):
-    if any((parent / ".git").exists() for parent in (directory, *directory.parents)):
+    if is_in_repository(directory):
         raise ConfigError("the configuration is inside a git repository")
 
 

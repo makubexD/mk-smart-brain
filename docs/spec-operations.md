@@ -123,7 +123,8 @@ keeps what it still has to send in its state file. Recovery and backup notices w
 (`availability`).
 
 **State files.** `ticker`, `sender`, `bot` and `jobs` share a directory, named by the environment variable
-`BRAIN_STATE_DIR`; none starts without it. Each of the first three writes there one file with its last good cycle and
+`BRAIN_STATE_DIR`; none starts without it, or when group or others can write to it, or when it is inside a git
+repository. Each of the first three writes there one file with its last good cycle and
 its current problem (a code). A file that cannot be written is logged and the process goes on, so `vivo` fails on its
 own. A `ticker` pass in which a user's step or an item failed records no cycle: reminders have stopped for someone.
 
@@ -136,6 +137,9 @@ own. A `ticker` pass in which a user's step or an item failed records no cycle: 
 - **Stuck** measures how long delivery has been failing, not how old the message is. Overdue means pending, for an
   active and awake user with a Telegram identity that is not blocked, and either due or with a failed last try
   (`delivery` section 2). A pass that cannot read the database forgets what it had seen.
+- A pause longer than `health_every_minutes` plus `stale_minutes` between passes (a suspended machine, a moved clock)
+  also forgets what had been seen.
+- `jobs` logs why a check fails: the process, the problem code, `blocked` or the ids of the stuck rows.
 - While the database is down, `vivo` fails and `telegram` is not pinged unless a process reports a problem, so the
   service may mail for both once it has waited too long.
 
@@ -156,7 +160,7 @@ Si escribiste algo en ese tiempo, puede que no lo tenga: envíalo otra vez.
 
 This needs no outside service. A first start, with no earlier poll, says nothing. Late reminders already carry their
 own notice (`delivery` section 3). A second gap before the notice went makes one notice, from the start of the first to
-the end of the second. A send that may work later is tried again at the next poll; any other refusal drops the notice.
+the end of the second. A send that may work later is tried again at the next poll, or after the wait Telegram asks for; any other refusal drops the notice.
 
 ## 6. Export (later, not R1)
 
