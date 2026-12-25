@@ -28,8 +28,8 @@ The bot holds no rules of its own: every button and command calls the operation 
 | Table | Field | Rule |
 |---|---|---|
 | `bot_prompt` | `provider_message_id` | the question the bot asked, or a swipe-reply it acted on (`handled`), unique per user |
-| | `kind`, `item_id`, `used_at` | «Otra fecha», an amount, a new title, a note (`note`), the day of one of the item's dates (`date`), the name of a new category, project or person (`new_name`) |
-| | `subject` | what an answer from a view is about, or empty: `view`, a date role, or what a new name is for (`category`, `project`, `person_<role>`). A code name, never what the user typed |
+| | `kind`, `item_id`, `used_at` | «Otra fecha», an amount, a new title, a note (`note`), the day of one of the item's dates (`date`), the name of a new category, project or person, or of whose money to keep (`new_name`), an amount typed from a view's money buttons (`money`) |
+| | `subject` | what an answer from a view is about, or empty: `view`, a date role, or what a new name is for (`category`, `project`, `person_<role>`, `held`), or what a typed amount is (an entry type, `agreed_total`, `usual_amount`). A code name, never what the user typed |
 | | `part_id`, `sent_message_id`, `outbox_id`, `seen` | what the question is about, and what its button named |
 | | `answer_message_id` | the reply that answered it, so a repeat of its update gets its answer again |
 
@@ -50,6 +50,10 @@ answer typed plain, it is captured as a new item, which the capture reply lets y
   next occurrence. Count and completion are checked in one transaction, under the item's `follow_up` lock.
 - Every tap is answered at once (`answerCallbackQuery`), and the message is edited to show the new state.
 - Every done, snooze and drop offers undo.
+- A button that settles or forgives a balance, or records an amount above it, carries the revision of the money (how
+  many entries the item has). If it changed since, nothing is written and it is asked again with the balance now.
+- An amount in a button is whole cents. ✓ on a repeating bill with a usual amount asks «¿Cuánto fue?» with a button for
+  that amount and «Otro monto»; the morning-check tick asks in words.
 - A tap on something that no longer applies says so and redraws the line.
 
 ```
@@ -135,14 +139,17 @@ when it reminds, pauses on a trip, what ignoring does, turns and what it waits f
 `start`); whose next reminder is before the end of today; with a message still queued for today; or reminded today and
 not answered since. Money `held` is in neither «Hoy» nor «Pendientes»: it is under `/guardado`.
 
-Lists, the week and `/ajustes` only show. Changing money from an item's view is phase 8e; `/ajustes`, the time zone and
-editing the week are phase 8f.
+Lists, the week and `/ajustes` only show. `/ajustes`, the time zone and editing the week are phase 8f.
+
+`/guardado` numbers its lines, and a number opens the item. Its «Nuevo…» asks whose money it is (several people of the
+name: pick one) and opens the open `held` item of that person in `default_currency`, or creates «Dinero de {name}».
 
 **An item's view** changes the item. A closed one has only «Deshacer» and «Volver».
 
 | Button | Does |
 |---|---|
-| «✓ Hecho», «Dejar» | done or drop. With money left, the reminder's choices, plus «No cerrar»; `held` money is never forgiven. A repeating bill asks the amount |
+| «✓ Hecho», «Dejar» | done or drop. With money left, the reminder's choices, plus «No cerrar»; `held` money is never forgiven and its ✓ is «Cerrar». A repeating bill asks the amount |
+| «Dinero» | the money record (below). Not on an item that repeats from when it is done and has no record |
 | «Posponer» | the snooze choices of `spec-follow-up.md` section 5 |
 | «Editar» | title, note, category, project, people by role, links, urgent, private, when it reminds, pauses on a trip |
 | «Fecha» | «Vence», «Es el», «Empieza»: an empty one asks for the day, one with a date offers «Cambiar» (a clock time keeps its hour, a range its length) or «Quitar» |
@@ -161,6 +168,18 @@ editing the week are phase 8f.
 - A money item's counterparty is replaced, never removed. Removing the last «con» person ends the turns.
 - The choices of how often, repeat and turns are in `data/presets.toml`.
 - Renaming and archiving categories, projects and people has no screen.
+
+**«Dinero»** replaces the buttons:
+
+- With no record: the direction («Debo», «Me deben», «Lo guardo», «Adelanté»; only the first two on a repeating item).
+- With one: the entries its direction takes (with no principal, only that one), each asking its amount in words; «Total
+  acordado» (advance) and «Monto habitual» (repeating) to set, change or remove; «Moneda», «Dirección» and «Quitar
+  dinero» where `spec-ledger.md` allows them; «Historial».
+- A payment, a discount or a forgiving above the balance writes nothing and offers «Anotar solo {left}», for a payment
+  on a debt «Subir la deuda y anotar {amount}», and «No anotar».
+
+«Historial» shows the entries in pages, newest first, reversed ones marked, on open and closed items. «Anular» reverses
+one. A dropped item, or one closed by anything other than an entry, shows no «Anular»: «Deshacer» first.
 
 ## 6. Texts and settings
 

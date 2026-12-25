@@ -74,6 +74,7 @@ For `owe`, `owed` and `held` items that do not repeat. The first two rows are fo
 | the user taps done while there is a balance | ask: record the rest as paid, forgive it (`write_off`, not `held`), or «no cerrar» |
 | done while the amount is missing | closes as any item, no entry |
 | the user taps drop while there is a balance | ask: forgive it (not `held`), drop it anyway, or «no cerrar» |
+| «paid» or «forgive», and the entries changed since the balance was shown | refused; asked again with the balance now |
 | drop | the entries stay; the item leaves the totals; undo brings both back |
 
 - An item closed by hand is not reopened or completed again by an entry.
@@ -95,7 +96,8 @@ Each is reachable by command, button, API and tool.
 
 | Operation | Notes |
 |---|---|
-| set money | add the record, or change direction, currency, agreed total or usual amount |
+| set money | add the record, or change direction, currency or agreed total |
+| set usual amount | set it on a repeating item, or clear it; a change of currency clears it |
 | remove money | only while the item has no entry at all |
 | record entry | any type in section 3 |
 | reverse entry | |
@@ -108,8 +110,9 @@ Each is reachable by command, button, API and tool.
   `principal`, a wrong currency is fixed in one step: it is reversed, the currency set and it is written again, in one
   transaction. Otherwise the user reverses the entries first.
 - **Payment by person** («le pagué 200 a Juan»). The verb gives the direction. Exactly one open money item with that
-  `counterparty`, direction and currency (if said) gets the entry. Several: ask which. None: say so and offer to create
-  one. An entry understood from free text is recorded only after the user confirms.
+  `counterparty`, direction and currency (if said) gets the entry. Several: ask which. None: the message is saved as an
+  item and, for `owe` and `owed`, offers «Anotar como pagado»: the counterparty, the record, a `principal` and a
+  `repayment`, which closes it. An entry understood from free text is recorded only after the user confirms.
 - **A retry is not a second payment.** The function locks the `money` row, then looks up `request_key`, and returns the
   entry already written. This order also covers the retry of the payment that settled the debt (Phase 0, finding 1).
 
