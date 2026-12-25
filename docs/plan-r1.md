@@ -165,3 +165,5 @@ Each phase is one branch, `feat/r1-<phase>`, and one pull request; 8a to 8f are 
   its `bot_prompt` row before the schedule lock, the reverse of `remove_trip_in` with its cascade (a possible deadlock).
 - Owner to decide (8f review): «Día libre» and «Viajes» show the first `list_page_size` entries with no paging, so a
   later day or trip cannot be seen or removed until an earlier one passes.
+- Phase 9, from the 8f re-review: the typed message «ahora trabajo de 9 a 0» still proposes 9:00 to 12:00
+  (`read_about._hours` calls `afternoon_end`; only the typed answer of `/horario` keeps midnight).
