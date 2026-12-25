@@ -899,3 +899,126 @@ def test_a_field_the_item_lost_since_the_question_is_gone(chat, conn, admin, use
     chat.write("20", to=question)
 
     assert texts_of(chat) == [GONE]
+
+
+HELD_QUESTION = "¿De quién es el dinero?"
+
+
+def held_name_asked(chat, admin, user):
+    chat.tap(callbacks.pack(callbacks.NEW_HELD))
+    assert texts_of(chat) == [HELD_QUESTION]
+    return prompts_of(admin, user)[-1][0]
+
+
+def held_of(admin, user):
+    """The title, person and currency of each held item."""
+    query = (
+        "SELECT i.title, ip.person_id, m.currency FROM money AS m JOIN item AS i ON i.id = m.item_id"
+        " JOIN item_person AS ip ON ip.item_id = m.item_id AND ip.role = 'counterparty'"
+        " WHERE m.user_id = %s AND m.direction = 'held' ORDER BY i.created_at, i.title"
+    )
+    return admin.execute(query, [user]).fetchall()
+
+
+def keyboards(chat):
+    sent = [params for method, params in chat.fake.calls if method == "sendMessage"]
+    return [params["reply_markup"]["inline_keyboard"] for params in sent]
+
+
+@pytest.mark.parametrize("known", [False, True], ids=["a new name", "a known name"])
+def test_a_name_opens_the_money_kept_for_them_and_a_repeat_makes_one_item(chat, conn, admin, user, known):
+    person_id = lists.add(conn, user, "person", "Ana") if known else None
+    question = held_name_asked(chat, admin, user)
+
+    chat.write("Ana", to=question)
+
+    [(title, given, currency)] = held_of(admin, user)
+    assert (title, currency) == ("Dinero de Ana", "PEN")
+    assert person_id in (None, given)
+    [said] = texts_of(chat)
+    assert said.startswith("Dinero de Ana")
+    [keyboard] = keyboards(chat)
+    assert keyboard[-1][0]["callback_data"] == callbacks.pack(callbacks.LIST, callbacks.HELD_LIST, "", "", "1")
+
+    chat.again()
+
+    assert texts_of(chat) == [said]
+    assert len(held_of(admin, user)) == 1
+
+
+def held_for(conn, user_id, person_id, title, currency="PEN"):
+    item_id = items.create(conn, user_id, NOW, title, people=[(person_id, "counterparty")]).item_id
+    ledger.set_money(conn, user_id, item_id, NOW, "held", currency)
+    return item_id
+
+
+def test_the_item_that_keeps_their_money_is_opened(chat, conn, admin, user):
+    person_id = lists.add(conn, user, "person", "Ana")
+    held_for(conn, user, person_id, "Junta")
+
+    chat.write("Ana", to=held_name_asked(chat, admin, user))
+
+    [said] = texts_of(chat)
+    assert said.startswith("Junta\n")
+    assert held_of(admin, user) == [("Junta", person_id, "PEN")]
+    assert admin.execute("SELECT count(*) FROM item WHERE user_id = %s", [user]).fetchone() == (1,)
+
+
+def test_money_kept_in_another_currency_gets_an_item_in_the_default(chat, conn, admin, user):
+    person_id = lists.add(conn, user, "person", "Ana")
+    held_for(conn, user, person_id, "Junta", "USD")
+
+    chat.write("Ana", to=held_name_asked(chat, admin, user))
+
+    assert sorted(held_of(admin, user)) == [("Dinero de Ana", person_id, "PEN"), ("Junta", person_id, "USD")]
+
+
+def two_anas(conn, admin, user):
+    first, second = lists.add(conn, user, "person", "Ana"), lists.add(conn, user, "person", "Otra")
+    admin.execute("UPDATE person SET name = 'Ana' WHERE id = %s", [second])
+    return first, second
+
+
+def test_a_name_of_two_people_is_picked_once(chat, conn, admin, user):
+    _, second = two_anas(conn, admin, user)
+    question = held_name_asked(chat, admin, user)
+
+    chat.write("Ana", to=question)
+
+    assert texts_of(chat) == ["¿Para cuál?"]
+    [keyboard] = keyboards(chat)
+    assert [button["text"] for row in keyboard for button in row] == ["Ana", "Ana"]
+    assert held_of(admin, user) == []
+    chat.again()
+    assert texts_of(chat) == ["¿Para cuál?"]
+    datas = [row[0]["callback_data"] for row in keyboard]
+    picks = {callbacks.to_id(callbacks.unpack(data)[1][1]): data for data in datas}
+
+    for _ in range(2):
+        chat.tap(picks[second])
+
+        [said] = texts_of(chat)
+        assert said.startswith("Dinero de Ana")
+        assert held_of(admin, user) == [("Dinero de Ana", second, "PEN")]
+
+
+@pytest.mark.parametrize("parts", [("x", "y"), (), ("unknown person",)], ids=["no ids", "no parts", "unknown person"])
+def test_an_invented_pick_writes_nothing(chat, conn, admin, user, parts):
+    two_anas(conn, admin, user)
+    chat.write("Ana", to=held_name_asked(chat, admin, user))
+    if parts == ("unknown person",):
+        [keyboard] = keyboards(chat)
+        prompt_id = callbacks.to_id(callbacks.unpack(keyboard[0][0]["callback_data"])[1][0])
+        parts = (prompt_id, user)
+
+    chat.tap(callbacks.pack(callbacks.PICK_HELD, *parts))
+
+    assert (texts_of(chat), held_of(admin, user)) == ([], [])
+
+
+@pytest.mark.parametrize("name", ["   ", "a" * 201], ids=["blank", "too long"])
+def test_a_name_that_cannot_be_kept_is_asked_again(chat, conn, admin, user, name):
+    chat.write(name, to=held_name_asked(chat, admin, user))
+
+    assert texts_of(chat) == [f"No entendí. {HELD_QUESTION}"]
+    assert admin.execute("SELECT count(*) FROM person WHERE user_id = %s", [user]).fetchone() == (0,)

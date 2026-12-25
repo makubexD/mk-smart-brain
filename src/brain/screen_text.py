@@ -312,7 +312,8 @@ def held_screen(rows: Sequence[Held], page: Page) -> tuple[str, Keyboard]:
 
     text = _longest_that_fits(text_with, _TITLE_CHARS)
     keyboard = _numbers([row.item_id for row in rows], callbacks.HELD_LIST, "", "", page.number)
-    return text, keyboard + moves(page, callbacks.LIST, callbacks.HELD_LIST, "", "")
+    moving = moves(page, callbacks.LIST, callbacks.HELD_LIST, "", "")
+    return text, [*keyboard, *moving, view_money_text.new_held()]
 
 
 def week_screen(

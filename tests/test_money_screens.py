@@ -42,7 +42,8 @@ def person(conn: psycopg.Connection, user_id: uuid.UUID, name: str) -> uuid.UUID
 
 def test_nothing_says_so_on_both_screens(send: Send) -> None:
     assert send("/dinero") == (NO_MONEY, [])
-    assert send("/guardado") == (NOTHING_HELD, [])
+    text, keyboard = send("/guardado")
+    assert (text, [[button["text"] for button in row] for row in keyboard]) == (NOTHING_HELD, [["Nuevo…"]])
 
 
 def test_each_number_opens_its_item_and_volver_returns_to_the_page(
@@ -153,7 +154,7 @@ def test_long_names_are_cut_and_every_held_row_stays() -> None:
     text, keyboard = screen_text.held_screen([row] * 20, screen_text.Page(1, 1, 0))
 
     assert layout.fits(text) and len(text.split("\n")) == 21
-    assert len([button for each in keyboard for button in each]) == 20
+    assert len([button for each in keyboard for button in each]) == 21
 
 
 def test_a_returned_advance_leaves_no_zero_line(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:

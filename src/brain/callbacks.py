@@ -106,6 +106,10 @@ OTHER_AMOUNT = "yw"  # item count, the amount is asked in words
 PAY_REST = "yr"  # entry type letter, cents, revision
 PAY_RAISE = "yu"  # entry type letter, cents, revision
 
+# «Nuevo…» of the held money, which has no item yet, and the pick among several people of the typed name.
+NEW_HELD = "gn"
+PICK_HELD = "gp"  # prompt person
+
 # The lists of a screen.
 TODAY_LIST = "t"
 PENDING_LIST = "p"

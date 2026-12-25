@@ -8,8 +8,8 @@ from decimal import Decimal
 import psycopg
 
 from brain import (
-    calendar_store, callbacks, follow_up_store, item_taps, layout, ledger, prompts, screen_text, settings,
-    view_money_text, words,
+    calendar_store, callbacks, follow_up_store, item_taps, items, layout, ledger, lists, prompts, screen_text,
+    settings, view_money_text, words,
 )  # fmt: skip
 from brain.errors import AboveBalance, HeldOpen, NotFound
 
@@ -107,6 +107,29 @@ def set_field_in(
         ledger.set_money_in(conn, user_id, item_id, at, record.direction, agreed_total=amount)
     else:
         ledger.set_usual_amount_in(conn, user_id, item_id, at, amount)
+
+
+def held_item_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, person_id: uuid.UUID, request_key: str
+) -> uuid.UUID:
+    """The item that keeps the person's money in the default currency: the open one, or a new one.
+
+    The same `request_key` gives the same item.
+    """
+    [name] = [
+        entry.name for entry in lists.entries_in(conn, user_id, "person", archived=True) if entry.id == person_id
+    ]
+    try:
+        # The ledger's pair check says who already holds it: the item made for that is rolled back.
+        with conn.transaction():
+            title = view_money_text.say("held_title", name=name)
+            people = [(person_id, "counterparty")]
+            created = items.create_in(conn, user_id, at, title, people=people, source_key=request_key)
+            if created.new:
+                ledger.set_money_in(conn, user_id, created.item_id, at, "held")
+    except HeldOpen as held:
+        return held.item_id
+    return created.item_id
 
 
 def menu_in(

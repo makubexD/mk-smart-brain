@@ -67,6 +67,56 @@ def reply(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message: d
     return apply(answer)
 
 
+def ask_held() -> Outgoing:
+    """«Nuevo…» of the held money: whose it is."""
+    question = prompts.Question("new_name", prompts.say("ask.held_name"), subject=_HELD)
+    return Outgoing(asks=(question,))
+
+
+def pick_held(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message: dict, parts: Sequence[str]
+) -> Outgoing:
+    """The person picked among those of the typed name, and the view of the money kept for them."""
+    gone = Outgoing(toast=layout.say("gone"))
+    try:
+        prompt_id, person_id = map(callbacks.to_id, parts)
+    except ValueError:
+        return gone
+    with as_user(conn, user_id):
+        # Before the item lock, as `take_in` asks.
+        lists.take_turns_adding(conn, user_id)
+        prompt = prompts.get_in(conn, user_id, prompt_id)
+        people = lists.entries_in(conn, user_id, "person", archived=True)
+        asked = prompt is not None and (prompt.kind, prompt.subject) == ("new_name", _HELD)
+        if not asked or person_id not in {entry.id for entry in people}:
+            return gone
+        lists.restore_in(conn, user_id, "person", person_id)
+        view = _held_view(conn, user_id, at, person_id, prompt_id)
+    return Outgoing((say(message["chat"]["id"], *view),))
+
+
+def _held_view(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, person_id: uuid.UUID, prompt_id: uuid.UUID
+) -> tuple[str, layout.Keyboard]:
+    """The view of the money kept for the person, which goes back to `/guardado`."""
+    item_id = view_money.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}")
+    return screens.item_view_in(conn, user_id, at, item_id, [callbacks.HELD_LIST, "", "", "1"])
+
+
+def _held_apply(answer: _Answer) -> Outgoing:
+    """A typed name for money to keep. A repeat finds the same person and item, so it also says it again."""
+    conn, user_id = answer.conn, answer.user_id
+    try:
+        person_id = lists.take_in(conn, user_id, "person", answer.text)
+    except SeveralPeople as several:
+        entries = lists.entries_in(conn, user_id, "person", archived=True)
+        offered = [(entry.id, entry.name) for entry in entries if entry.id in several.people]
+        keyboard = view_money_text.held_people(answer.prompt.id, offered)
+        return Outgoing((say(answer.chat_id, prompts.say("answer.which"), keyboard),))
+    view = _held_view(conn, user_id, answer.at, person_id, answer.prompt.id)
+    return Outgoing((say(answer.chat_id, *view),))
+
+
 def ask_part(conn: psycopg.Connection, user_id: uuid.UUID, parts: Sequence[str]) -> Outgoing:
     """The question of a part that only words can confirm."""
     gone = Outgoing(toast=layout.say("gone"))
@@ -112,7 +162,9 @@ def _again(answer: _Answer) -> Outgoing:
     """The same question, which stays open."""
     prompt = answer.prompt
     # The question for a new name is about an item, but its text does not name it.
-    if prompt.item_id is None or prompt.kind == "new_name":
+    if prompt.subject == _HELD:
+        question = prompts.say("ask.held_name")
+    elif prompt.item_id is None or prompt.kind == "new_name":
         question = prompts.say(_PLAIN_QUESTIONS[prompt.kind])
     elif prompt.kind == "money":
         question = view_money.question_in(answer.conn, answer.user_id, prompt.item_id, prompt.subject)
@@ -168,6 +220,8 @@ def _note_apply(answer: _Answer) -> Outgoing | str:
 
 def _name_apply(answer: _Answer) -> Outgoing | str:
     """A typed name for the item's category, project or person, added if it is new."""
+    if answer.prompt.subject == _HELD:
+        return _held_apply(answer)
     conn, user_id, item_id, field = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt.subject
     # Before the item lock, as `take_in` asks.
     lists.take_turns_adding(conn, user_id)
@@ -202,6 +256,8 @@ def _which(answer: _Answer, people: Sequence[uuid.UUID]) -> Outgoing:
 
 
 def _name_said(answer: _Answer) -> Outgoing:
+    if answer.prompt.subject == _HELD:
+        return _held_apply(answer)
     conn, user_id = answer.conn, answer.user_id
     if answer.prompt.subject.startswith("person_"):
         people = lists.named_in(conn, user_id, "person", answer.text)
@@ -584,6 +640,8 @@ def _held_to(answer: _Answer, item_id: uuid.UUID, day: date) -> bool:
     return until == wanted
 
 
+# The subject of the «Nuevo…» question of the held money: a new name with no item.
+_HELD = "held"
 # The kind of question each kind of part is asked with.
 _PART_KINDS = {"trip": "trip", "pay_item": "pay_day"}
 # The text of each question that names no item, and of each about an item.

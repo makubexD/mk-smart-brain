@@ -103,6 +103,10 @@ class ChatHandlers:
             return view_taps.tap(conn, user_id, self._clock.now(), parts, callback["message"])
         if code in item_taps.CODES:
             return self._item_tap(conn, user_id, callback["message"], code, parts)
+        if code == callbacks.NEW_HELD:
+            return answers.ask_held()
+        if code == callbacks.PICK_HELD:
+            return answers.pick_held(conn, user_id, self._clock.now(), callback["message"], parts)
         if code == callbacks.ASK_PART:
             return answers.ask_part(conn, user_id, parts)
         if code == callbacks.PICK_ITEM:

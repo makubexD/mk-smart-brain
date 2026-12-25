@@ -15,6 +15,8 @@ for _name in (
 ):  # fmt: skip
     texts.declare(f"money.{_name}")
 texts.declare("money.held_open", "name", "title")
+texts.declare("money.new_held")
+texts.declare("money.held_title", "name")
 texts.declare("money.usual_line", "sum")
 texts.declare("money.history_title", "title")
 texts.declare("money.history_line", "number", "day", "name", "amount")
@@ -170,6 +172,19 @@ def held_open(item_id: uuid.UUID, name: str, title: str, place: Sequence[str]) -
     """What is said when `item_id` already holds the person's money, with the way to its view."""
     button = {"text": layout.short(title), "callback_data": callbacks.pack(callbacks.VIEW, item_id, *place)}
     return say("held_open", name=name, title=title), [[button]]
+
+
+def new_held() -> list[layout.Button]:
+    """The row that starts keeping someone's money."""
+    return [{"text": say("new_held"), "callback_data": callbacks.pack(callbacks.NEW_HELD)}]
+
+
+def held_people(prompt_id: uuid.UUID, people: Sequence[tuple[uuid.UUID, str]]) -> layout.Keyboard:
+    """The people a typed name may mean, as (id, name)."""
+    return [
+        [{"text": layout.short(name), "callback_data": callbacks.pack(callbacks.PICK_HELD, prompt_id, person_id)}]
+        for person_id, name in people
+    ]
 
 
 def _directions(item_id: uuid.UUID, action: str, directions: Sequence[str]) -> list[layout.Button]:
