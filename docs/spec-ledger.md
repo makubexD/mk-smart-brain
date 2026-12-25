@@ -119,7 +119,7 @@ Each is reachable by command, button, API and tool.
 ## 6. Database rules
 
 - `app` can read `money`, `ledger_entry` and `item_balance`, and write none of them.
-- Writes go through `set_money`, `remove_money`, `record_entry` and `reverse_entry`: `SECURITY DEFINER`, owned by
+- Writes go through `set_money`, `set_usual_amount`, `remove_money`, `record_entry` and `reverse_entry`: `SECURITY DEFINER`, owned by
   `owner`, so forced RLS still applies; fixed `search_path` with `pg_temp` last; `TEMP` revoked from `PUBLIC`.
 - A trigger refuses `UPDATE` and `DELETE` on `ledger_entry` for every role.
 - The functions require `read committed` and refuse other isolation levels.
@@ -191,7 +191,7 @@ Shape check against the roadmap's examples (invented amounts):
 
 ## 9. Boundaries
 
-- **Always:** write through the four functions; compute balances; keep currencies apart.
+- **Always:** write through the database functions; compute balances; keep currencies apart.
 - **Ask first:** a new direction or entry type; conversion between currencies.
 - **Never:** edit or delete an entry; record an entry from AI without a tap; close an advance on an amount.
 

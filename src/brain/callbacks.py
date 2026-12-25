@@ -9,8 +9,8 @@ from decimal import Decimal
 
 # The parts of each code follow it.
 DONE = "d"  # item count
-DONE_PAID = "dp"  # item count [outbox], with the outbox for a morning-check tick
-DONE_FORGIVEN = "df"  # item count [outbox]
+DONE_PAID = "dp"  # item count revision [outbox], with the outbox for a morning-check tick
+DONE_FORGIVEN = "df"  # item count revision [outbox]
 UNDO_DONE = "du"  # item completion
 SNOOZE = "s"  # item choice revision
 UNDO_SNOOZE = "su"  # item revision
@@ -22,7 +22,7 @@ MORE = "m"  # item
 BACK = "b"
 DROP = "x"  # item
 DROP_KEEPING_BALANCE = "xk"  # item
-DROP_FORGIVING = "xf"  # item
+DROP_FORGIVING = "xf"  # item revision
 UNDO_DROP = "xu"  # item
 KEEP = "k"  # item revision
 SKIP = "sk"  # item day

@@ -1,6 +1,7 @@
 """What a money tap on a view does. It calls `ledger` and holds no rule of its own."""
 
 import uuid
+import zlib
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
@@ -9,12 +10,14 @@ import psycopg
 
 from brain import (
     calendar_store, callbacks, follow_up_store, item_taps, items, layout, ledger, lists, prompts, screen_text,
-    settings, view_money_text, words,
+    settings, view_money_text, views, words,
 )  # fmt: skip
 from brain.errors import AboveBalance, HeldOpen, NotFound
 
 # The directions a repeating item takes: each of its dates is money that goes one way or the other.
 _REPEATING = ("owe", "owed")
+# `bot_prompt.seen` is a signed 32-bit integer.
+_MAX_SEEN = 2**31 - 1
 
 
 def _direction(text: str) -> str:
@@ -111,10 +114,10 @@ def set_field_in(
 
 def held_item_in(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, person_id: uuid.UUID, request_key: str
-) -> uuid.UUID:
+) -> uuid.UUID | None:
     """The item that keeps the person's money in the default currency: the open one, or a new one.
 
-    The same `request_key` gives the same item.
+    The same `request_key` gives the same item. None when the item it made no longer keeps their money.
     """
     [name] = [
         entry.name for entry in lists.entries_in(conn, user_id, "person", archived=True) if entry.id == person_id
@@ -127,9 +130,22 @@ def held_item_in(
             created = items.create_in(conn, user_id, at, title, people=people, source_key=request_key)
             if created.new:
                 ledger.set_money_in(conn, user_id, created.item_id, at, "held")
+            elif not _keeps_in(conn, user_id, created.item_id, person_id):
+                return None
     except HeldOpen as held:
         return held.item_id
     return created.item_id
+
+
+def _keeps_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, person_id: uuid.UUID) -> bool:
+    """Whether the item is open `held` money of the person."""
+    view = views.get_in(conn, user_id, item_id)
+    return (
+        view.item.state == "open"
+        and ledger.has_money_in(conn, user_id, item_id)
+        and ledger.balance_in(conn, user_id, item_id).direction == "held"
+        and any(person.id == person_id for person, role in view.people if role == "counterparty")
+    )
 
 
 def menu_in(
@@ -353,4 +369,11 @@ def _question(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, subject: str
 ) -> prompts.Question:
     asked = question_in(conn, user_id, item_id, subject)
-    return prompts.Question("money", asked, item_id=item_id, subject=subject)
+    seen = asked_as_in(conn, user_id, item_id)
+    return prompts.Question("money", asked, item_id=item_id, seen=seen, subject=subject)
+
+
+def asked_as_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> int:
+    """The record's direction and currency as a number a question keeps: its answer is good for those only."""
+    record = ledger.balance_in(conn, user_id, item_id)
+    return zlib.crc32(f"{record.direction}:{record.currency}".encode()) & _MAX_SEEN

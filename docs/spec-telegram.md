@@ -144,7 +144,7 @@ Lists, the week and `/ajustes` only show. `/ajustes`, the time zone and editing 
 `/guardado` numbers its lines, and a number opens the item. Its «Nuevo…» asks whose money it is (several people of the
 name: pick one) and opens the open `held` item of that person in `default_currency`, or creates «Dinero de {name}».
 
-**An item's view** changes the item. A closed one has only «Deshacer» and «Volver».
+**An item's view** changes the item. A closed one has only «Deshacer», «Volver» and, with money, «Historial».
 
 | Button | Does |
 |---|---|

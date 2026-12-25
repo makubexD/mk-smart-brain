@@ -1022,3 +1022,58 @@ def test_a_name_that_cannot_be_kept_is_asked_again(chat, conn, admin, user, name
 
     assert texts_of(chat) == [f"No entendí. {HELD_QUESTION}"]
     assert admin.execute("SELECT count(*) FROM person WHERE user_id = %s", [user]).fetchone() == (0,)
+
+
+def picks_of(chat):
+    """The data of each person's button, by person."""
+    [keyboard] = keyboards(chat)
+    datas = [row[0]["callback_data"] for row in keyboard]
+    return {callbacks.to_id(callbacks.unpack(data)[1][1]): data for data in datas}
+
+
+def test_picking_the_other_person_of_the_name_opens_their_money(chat, conn, admin, user):
+    first, second = two_anas(conn, admin, user)
+    chat.write("Ana", to=held_name_asked(chat, admin, user))
+    picks = picks_of(chat)
+
+    chat.tap(picks[first])
+    chat.tap(picks[second])
+
+    assert [given for _, given, _ in held_of(admin, user)] == [first, second]
+
+
+def test_an_old_pick_does_not_show_money_closed_since(chat, conn, admin, user):
+    _, second = two_anas(conn, admin, user)
+    chat.write("Ana", to=held_name_asked(chat, admin, user))
+    pick = picks_of(chat)[second]
+    chat.tap(pick)
+    [(item_id,)] = admin.execute("SELECT id FROM item WHERE user_id = %s", [user]).fetchall()
+    ledger.done(conn, user, item_id, "done:1", LATER)
+
+    chat.tap(pick)
+
+    assert texts_of(chat) == [GONE]
+    assert len(held_of(admin, user)) == 1
+
+
+@pytest.mark.parametrize("change", [("owed", "PEN"), ("owe", "USD")], ids=["direction", "currency"])
+def test_an_answer_to_a_question_of_the_record_as_it_was_is_gone(chat, conn, admin, user, change):
+    item_id = money_item(conn, user, "owe", 0)
+    question = asked_entry(chat, admin, user, item_id, "principal")
+    ledger.set_money(conn, user, item_id, LATER, *change)
+
+    chat.write("20", to=question)
+
+    assert texts_of(chat) == [GONE]
+    assert admin.execute("SELECT count(*) FROM ledger_entry WHERE item_id = %s", [item_id]).fetchone() == (0,)
+
+
+def test_a_repeat_of_a_refused_name_says_who_holds_again(chat, conn, admin, user):
+    held(conn, user, lists.add(conn, user, "person", "Ana"))
+    item_id = held(conn, user, lists.add(conn, user, "person", "Beto"))
+    named(chat, admin, user, item_id, "o", "Ana")
+
+    chat.again()
+
+    assert texts_of(chat) == ["Ya guardas dinero de Ana en «Foco»"]
+    assert counterparties(admin, item_id) == [("Beto",)]

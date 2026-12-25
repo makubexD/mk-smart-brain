@@ -225,3 +225,24 @@ def test_an_edit_of_a_waiter_does_not_deadlock_with_done_on_the_awaited_item(
         edit.result(timeout=10)
 
     assert stored(database, waiter, "pace_every") == 2
+
+
+def test_a_usual_amount_does_not_deadlock_with_an_edit_of_a_waiter(
+    conn: psycopg.Connection, database: str
+) -> None:
+    awaited, waiter = create(conn), create(conn)
+    follow_up.set_repeat(conn, USER_A, awaited, NOW, 1, "month")
+    ledger.set_money(conn, USER_A, awaited, NOW, "owe", "PEN")
+    follow_up.set_wait(conn, USER_A, waiter, NOW, awaited)
+
+    with connect(database, "app") as other, ThreadPoolExecutor(max_workers=1) as pool:
+        with as_user(conn, USER_A):
+            states.lock_item(conn, USER_A, awaited)
+            edit = pool.submit(follow_up.set_pace, other, USER_A, waiter, LATER, 2, "day")
+            deadline = monotonic() + 3
+            while not edit.done() and monotonic() < deadline:
+                sleep(0.05)
+            ledger.set_usual_amount_in(conn, USER_A, awaited, LAST, 50)
+        edit.result(timeout=10)
+
+    assert stored(database, waiter, "pace_every") == 2

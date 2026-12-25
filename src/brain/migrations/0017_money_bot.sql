@@ -11,7 +11,7 @@ DECLARE
     record public.money;
 BEGIN
     PERFORM public.require_read_committed();
-    SELECT * INTO found_item FROM public.item AS i WHERE i.id = set_usual_amount.item_id FOR UPDATE;
+    SELECT * INTO found_item FROM public.item AS i WHERE i.id = set_usual_amount.item_id FOR NO KEY UPDATE;
     IF NOT FOUND THEN
         RETURN NULL;
     END IF;

@@ -83,9 +83,9 @@ def pick_held(
     except ValueError:
         return gone
     with as_user(conn, user_id):
-        # Before the item lock, as `take_in` asks.
-        lists.take_turns_adding(conn, user_id)
+        # The prompt row first, as `reply` takes them; both before the item lock, as `take_in` asks.
         prompt = prompts.get_in(conn, user_id, prompt_id)
+        lists.take_turns_adding(conn, user_id)
         people = lists.entries_in(conn, user_id, "person", archived=True)
         asked = prompt is not None and (prompt.kind, prompt.subject) == ("new_name", _HELD)
         if not asked or person_id not in {entry.id for entry in people}:
@@ -99,7 +99,9 @@ def _held_view(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, person_id: uuid.UUID, prompt_id: uuid.UUID
 ) -> tuple[str, layout.Keyboard]:
     """The view of the money kept for the person, which goes back to `/guardado`."""
-    item_id = view_money.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}")
+    item_id = view_money.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}:{person_id}")
+    if item_id is None:
+        return layout.say("gone"), []
     return screens.item_view_in(conn, user_id, at, item_id, [callbacks.HELD_LIST, "", "", "1"])
 
 
@@ -239,11 +241,28 @@ def _name_apply(answer: _Answer) -> Outgoing | str:
         return _which(answer, several.people)
     except HeldOpen as held:
         # The name was read: asking it again would only be refused again, so the question is used.
-        said, keyboard = item_taps.held_open_in(conn, user_id, held.item_id, screens.place_in([]))
-        return Outgoing((say(answer.chat_id, said, keyboard),))
+        return _held_open_said(answer, held.item_id)
     # Last, as `outbox` rows are locked last.
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
     return _view(answer)
+
+
+def _held_open_said(answer: _Answer, holder_id: uuid.UUID) -> Outgoing:
+    said, keyboard = item_taps.held_open_in(answer.conn, answer.user_id, holder_id, screens.place_in([]))
+    return Outgoing((say(answer.chat_id, said, keyboard),))
+
+
+def _refused_holder(answer: _Answer, person_id: uuid.UUID) -> uuid.UUID | None:
+    """The item that still holds the money the named person would get here. Writes nothing."""
+    conn, user_id, item_id, field = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt.subject
+    states.lock_item(conn, user_id, item_id)
+    try:
+        with conn.transaction():
+            view_taps.give_in(conn, user_id, item_id, answer.at, field, person_id)
+            raise psycopg.Rollback
+    except HeldOpen as held:
+        return held.item_id
+    return None
 
 
 def _which(answer: _Answer, people: Sequence[uuid.UUID]) -> Outgoing:
@@ -263,6 +282,8 @@ def _name_said(answer: _Answer) -> Outgoing:
         people = lists.named_in(conn, user_id, "person", answer.text)
         if len(people) > 1:
             return _which(answer, people)
+        if people and (holder_id := _refused_holder(answer, people[0])):
+            return _held_open_said(answer, holder_id)
     return _view(answer)
 
 
@@ -476,7 +497,7 @@ def _money_apply(answer: _Answer) -> Outgoing | str:
         takes = view_money.fields_in(conn, user_id, item_id)
     else:
         takes = ledger.entry_types_in(conn, user_id, item_id)
-    if prompt.subject not in takes:
+    if prompt.subject not in takes or prompt.seen != view_money.asked_as_in(conn, user_id, item_id):
         return "gone"
     found = read_answers.amount(answer.text)
     if found is None:

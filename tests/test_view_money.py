@@ -545,3 +545,15 @@ def test_the_longest_history_fits_one_message(open_view, conn, admin, user):
     view = history_of(open_view, item_id)
 
     assert len(shown(view)) == 20 and layout.fits(view.text)
+
+
+def test_a_bill_closed_by_hand_after_a_payment_has_no_reverse(open_view, conn, admin, user):
+    item_id = bill(conn, user)
+    ledger.record(conn, user, item_id, NOW, "occurrence_payment", Decimal(50), "paid:1")
+    follow_up.set_repeat(conn, user, item_id, NOW, None, None)
+    ledger.done(conn, user, item_id, "done:1", NOW + timedelta(days=1))
+
+    view = open_view(item_id)
+    view.press(HISTORY)
+
+    assert view.labels == [[BACK]]

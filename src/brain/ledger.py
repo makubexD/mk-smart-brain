@@ -207,7 +207,14 @@ def record_in(conn, user_id, item_id, at, entry_type, amount, request_key, curre
     return recorded
 
 
-def pay_above_in(conn, user_id, item_id, at, amount, request_key):
+def pay_above_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    amount: Decimal,
+    request_key: str,
+) -> Recorded:
     """A payment above the balance of a debt: it is raised by the difference, then paid, both or neither. The raise
     has the key `<request_key>:up`. A repeated request writes nothing.
     """
@@ -265,12 +272,12 @@ def _responding(conn, user_id, at, item_id, request_key):
             yield
 
 
-def done(conn, user_id, item_id, request_key, at, done_on=None, rest=None, seen=None):
+def done(conn, user_id, item_id, request_key, at, done_on=None, rest=None, seen: int | None = None):
     with as_user(conn, user_id):
         return done_in(conn, user_id, item_id, request_key, at, done_on, rest, seen)
 
 
-def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None, seen=None):
+def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None, seen: int | None = None):
     """`states.done_in`, asking first what happens to a balance: `rest` is "paid" or "forgive". `seen` is the
     revision of the entries the user was shown; a rest of any other balance is refused.
     """
@@ -316,12 +323,12 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None, se
         return states.done_in(conn, user_id, item_id, request_key, at, done_on)
 
 
-def drop(conn, user_id, item_id, request_key, at, balance=None, seen=None):
+def drop(conn, user_id, item_id, request_key, at, balance=None, seen: int | None = None):
     with as_user(conn, user_id):
         return drop_in(conn, user_id, item_id, request_key, at, balance, seen)
 
 
-def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen=None):
+def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen: int | None = None):
     """`states.drop_in`, asking first what happens to a balance: `balance` is "keep" or "forgive". `seen` is as
     in `done_in`, for "forgive".
     """
@@ -471,10 +478,11 @@ def reversible_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UU
     if state != "done":
         return state == "open"
     query = (
-        "SELECT 1 FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL"
-        " AND starts_with(request_key, 'ledger:')"
+        "SELECT starts_with(request_key, 'ledger:') FROM completion"
+        " WHERE user_id = %s AND item_id = %s AND undone_at IS NULL ORDER BY recorded_at DESC LIMIT 1"
     )
-    return conn.execute(query, [user_id, item_id]).fetchone() is not None
+    latest = conn.execute(query, [user_id, item_id]).fetchone()
+    return latest is not None and latest[0]
 
 
 def entry_types_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[str, ...]:
