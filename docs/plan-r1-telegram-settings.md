@@ -27,8 +27,13 @@ from free text. **Change this here if you want any of them.**
   `src/brain/text/es.toml` in the same step. Every step's files include `src/brain/texts.py`, `src/brain/text/es.toml`,
   `src/brain/callbacks.py`, `src/brain/bot.py`, `tests/test_callbacks.py` and `tests/test_texts.py` when it needs them.
 - A text the bot already has is reused, not copied.
-- A new question kind is added to `answers._KINDS` and to `_PLAIN_QUESTIONS`, so a refused answer is asked again. The
-  operations already raise `ValueError` for bad values.
+- A new question kind is added to `answers._KINDS`, and `answers._again` asks it again. `setting` and `days` are built
+  from the prompt's `subject` there (as `money` and `held` are), since their text has a placeholder or two wordings;
+  `zone`, `hours` and `trip_days` go in `_PLAIN_QUESTIONS`.
+- The operations raise `ValueError` for a wrong type or an inverted range only. The bot's taps and answers check the
+  rest: a range must end today or later (one already under way is accepted), a trip being shown or changed must not
+  have ended, an item tapped must be open (as `view_taps.tap` checks), and a setting key must be in
+  `screen_text.SETTING_KEYS`.
 - One migration (step 2). No new role.
 
 ## Modules
@@ -58,7 +63,9 @@ What the specs leave open. **Owner: change any of them here before `/next`.**
 | Choosing days of the week | «Todos», «Lun a vie», «Sáb y dom», or one button per day that adds or removes it |
 | Saving new hours | what you type («23 a 7») is shown back and saved only on «Guardar». Only the days chosen change |
 | «8 a 5» | for work and lunch it means 8:00 to 17:00, as typed messages already do. For sleep the hours are read as written: «23 a 7» |
+| Lunch typed as «1 a 2» | means 13:00 to 14:00: for lunch, a start before 7 is in the afternoon |
 | Lunch outside work hours | not checked, as today |
+| A range that already started | «del 20 al 26 de diciembre» typed on the 22nd is this year's, not next year's |
 | A trip | asked as one answer, «del 10 al 15 de marzo». No name; editing keeps a name it has |
 | When the review opens | after adding or editing a trip, from the trip's own screen, and after you confirm a trip read from a message |
 | Pausing an item with a deadline | one more tap, «Pausar», as the spec asks |
@@ -96,7 +103,8 @@ A number:   Avisar antes de vencer (días)
             [Elegir días]
             [‹ Volver]
 
-Days:       Trabajas: lun, mié
+Days:       Trabajas: lun a vie, 9:00 a 18:00
+
             [✓ Lun] [Mar] [✓ Mié] [Jue]
             [Vie] [Sáb] [Dom]
             [Poner hora] [No en estos días]
@@ -147,7 +155,7 @@ Review:      Viaje: 10 al 15 mar
 | Key | Text |
 |---|---|
 | `config.now` / `config.default` | `Ahora: {value}` / `Predeterminado: {value}` |
-| `config.change` / `config.reset` / `config.other` | `Cambiar` / `Volver al predeterminado` / `Otra…` |
+| `config.reset` / `config.other` | `Volver al predeterminado` / `Otra…` |
 | `config.ask` / `config.ask_zone` | `¿Nuevo valor de «{name}»?` / `¿En qué ciudad estás? (o «Europe/Paris»)` |
 | `week.sleep` / `week.work` / `week.lunch` | `Sueño` / `Trabajo` / `Almuerzo` |
 | `week.which` | `¿Qué días cambias?` |
@@ -158,16 +166,18 @@ Review:      Viaje: 10 al 15 mar
 | `week.no_awake` | `Así no te quedaría ninguna hora despierto` |
 | `week.day_off` / `week.trip` | `Día libre` / `Viaje` |
 | `week.days_title` / `week.no_days` | `Días libres` / `No hay ninguno` |
-| `week.today` / `week.tomorrow` / `week.other_days` / `week.work_day` | `Hoy` / `Mañana` / `Otras fechas…` / `Trabajo un día…` |
+| `week.tomorrow` / `week.other_days` / `week.work_day` | `Mañana` / `Otras fechas…` / `Trabajo un día…` |
 | `week.work_mark` / `week.remove` | `(trabajo)` / `Quitar {number}` |
 | `week.ask_off` / `week.ask_work` | `¿Qué día o fechas no trabajas?` / `¿Qué día o fechas trabajas?` |
 | `trip.title` / `trip.none` / `trip.new` | `Viajes` / `No tienes viajes` / `Nuevo viaje…` |
 | `trip.one` | `Viaje: {days}` |
-| `trip.review` / `trip.change` / `trip.remove` | `Revisar` / `Cambiar fechas…` / `Quitar` |
+| `trip.review` / `trip.change` | `Revisar` / `Cambiar fechas…` |
 | `trip.ask` | `¿Qué fechas? (p. ej. «del 10 al 15 de marzo»)` |
 | `trip.due_inside` / `trip.paused` / `trip.continues` | `Vence en el viaje (sigue)` / `Pausa` / `Sigue` |
 | `trip.hint` / `trip.empty` | `Toca uno para cambiarlo.` / `No tienes pendientes` |
 | `trip.confirm` / `trip.pause` / `trip.keep` | `«{title}» vence el {day}. ¿Pausarlo en este viaje?` / `Pausar` / `No` |
+
+Reused, not copied: `edit.change` («Cambiar»), `edit.remove` («Quitar»), `screen.today` («Hoy»).
 
 ## Step 1: a name typed again for held money `[inline: worker unavailable]`
 
@@ -186,13 +196,15 @@ Test: `tests/test_view_money.py`.
 
 ## Step 2: what the database needs `[inline: worker unavailable]`
 
-Files: `src/brain/migrations/0018_settings_bot.sql` (new), `src/brain/prompts.py`, `tests/test_prompts.py`,
+Files: `src/brain/migrations/0018_settings_bot.sql` (new), `src/brain/prompts.py`, `src/brain/answers.py`,
+`src/brain/bot.py`, `tests/test_prompts.py`,
 `tests/seed.py` only if the isolation tests need it.
 
 `bot_prompt.kind` gains `setting` (`subject` is the key), `zone`, `hours` (`subject` is the block kind, `seen` the
 weekdays as seven bits, Monday the lowest), `days` (`subject` is `off` or `work`) and `trip_days` (`trip_id` set when
 a trip is edited). New column `trip_id uuid`, foreign key `(user_id, trip_id)` to `trip (user_id, id)`
-`ON DELETE CASCADE`. `prompts.Prompt`, `Question`, `add_in` and `bot.Bot._ask` carry `trip_id`.
+`ON DELETE CASCADE`. `prompts.Prompt`, `Question`, `add_in`, `bot.Bot._ask` and `answers._again` carry `trip_id`
+(without it in `_again`, a second answer to «Cambiar fechas…» would add a trip).
 
 Cases: each new kind saves and is read back with its `subject`, `seen` and `trip_id`; an unknown kind is refused; a
 `trip_id` of another user is refused; removing a trip removes its questions; the isolation tests stay green.
@@ -202,11 +214,14 @@ Test: `tests/test_prompts.py tests/test_isolation.py tests/test_migrate.py`.
 ## Step 3: `/ajustes` opens its settings `[inline: worker unavailable]`
 
 Files: `src/brain/settings_taps.py`, `src/brain/settings_text.py`, `src/brain/screens.py`, `src/brain/screen_text.py`,
-`tests/test_settings_screen.py` (new), `tests/test_screen_text.py`.
+`tests/test_settings_screen.py` (new), `tests/test_screen_text.py`, `tests/test_week_settings.py` (its two
+`/ajustes` tests expect no buttons and unnumbered lines).
 
 `/ajustes` lists the zone and every setting of `screen_text.SETTING_KEYS`, numbered, with a button per number (five a
 row). A number edits the message into that setting's screen. Yes or no: «Sí», «No». Every setting: «Volver al
 predeterminado» (`registry.reset_in`). Buttons carry the key, never its number. The default comes from the `Setting`.
+The zone is not a `Setting`: its screen has «Ahora» and «‹ Volver» only, with no default and no reset (step 5 adds the
+cities).
 
 Cases:
 
@@ -215,10 +230,12 @@ Cases:
    «No» again changes nothing.
 3. «Volver al predeterminado» removes the stored row; «Ahora» shows the default.
 4. `lunch_is_personal` set to yes recomputes the next reminder of a `free` item (`next_fire_at` moves into lunch).
-5. A tap with an unknown key, or «Sí» for a number setting: «Eso ya no aplica», nothing written.
+5. A tap with an unknown key (checked before the registry, which raises `KeyError`), or «Sí» for a number setting:
+   «Eso ya no aplica», nothing written.
 6. «‹ Volver» draws the list again.
 
-Test: `tests/test_settings_screen.py tests/test_screen_text.py tests/test_callbacks.py tests/test_texts.py`.
+Test: `tests/test_settings_screen.py tests/test_week_settings.py tests/test_screen_text.py tests/test_callbacks.py
+tests/test_texts.py`.
 
 ## Step 4: typing a value `[inline: worker unavailable]`
 
@@ -263,7 +280,8 @@ Files: `src/brain/week_taps.py`, `src/brain/week_text.py`, `src/brain/screens.py
 
 `/horario` gains the five buttons. «Sueño», «Trabajo» and «Almuerzo» show that kind's lines and the day groups;
 «Elegir días» shows a button per weekday. The chosen days travel in `callback_data` as seven bits, and each day
-button carries the bits after its tap. «No en estos días» removes the kind from the chosen days
+button carries the bits after its tap. 0 is a valid choice in the day picker (the last day can be unmarked). The picker
+keeps the saved lines above the buttons; only the ✓ marks show the choice. «No en estos días» removes the kind from the chosen days
 (`availability.set_blocks_in` with the other days' blocks).
 
 Cases:
@@ -272,8 +290,9 @@ Cases:
 2. «Trabajo», «Lun a vie», «No en estos días» on the preset: no work block is left; the screen shows no «Trabajas».
 3. «Elegir días», «Lun», «Mié»: the marks show both; tapping the same «Lun» button twice gives one result.
 4. «No en estos días» on Wednesday only: work stays on the other four days with their hours.
-5. No day chosen: «No en estos días» answers with the toast `week.which` and writes nothing.
-6. Bits of 0 or above 127, or an unknown kind: «Eso ya no aplica».
+5. No day chosen (bits 0): «No en estos días», and «Poner hora» from step 7, answer with the toast `week.which` and
+   write nothing.
+6. Bits above 127, or an unknown kind: «Eso ya no aplica».
 
 Test: `tests/test_week_settings.py tests/test_screen_text.py tests/test_callbacks.py tests/test_texts.py`.
 
@@ -285,12 +304,14 @@ Files: `src/brain/week_taps.py`, `src/brain/week_text.py`, `src/brain/read_about
 «Poner hora» asks `week.ask_hours` (kind `hours`). `read_answers.hours(text, afternoon)` reads «23 a 7», «de 8 a 5»,
 «9:00-18:00»; with `afternoon` (work, lunch) it uses the rule of `read_about._hours`, moved so both use it. The answer
 shows the new line with «Guardar» and «Cancelar»; nothing is written yet. «Guardar» carries kind, days, start and end,
-and replaces the chosen days only.
+and replaces the chosen days only. Times travel as `0930`, since a part cannot hold `:`; «Guardar» with bits 0 is
+«Eso ya no aplica». For lunch, a start before 7 is moved to the afternoon.
 
 Cases:
 
 1. Parsing: `23 a 7` sleep → 23:00-07:00; `de 8 a 5` work → 08:00-17:00; `de 11 a 7` sleep → 11:00-07:00;
-   `13:30 a 14:15` → itself; `9`, `25 a 3`, `de 8 a 8`, `hola` → none.
+   `13:30 a 14:15` → itself; `1 a 2` lunch → 13:00-14:00; `de 8 a 8` work → 08:00-20:00, sleep → none;
+   `9`, `25 a 3`, `hola` → none.
 2. The answer alone writes nothing; «Guardar» writes; «Guardar» twice leaves one set of blocks.
 3. Saturday only, `10 a 13` for work: Monday to Friday keep 9:00-18:00, Saturday is added.
 4. Sleep that leaves no minute awake: Monday saved as `23 a 12`, then Tuesday `12 a 11`. «Guardar» answers with the
@@ -307,16 +328,20 @@ Files: `src/brain/week_taps.py`, `src/brain/week_text.py`, `src/brain/read_answe
 
 «Día libre» lists the coming day changes with «Quitar». «Hoy» and «Mañana» carry the day itself (ordinal), so a tap on
 an old message never takes another day off. «Otras fechas…» and «Trabajo un día…» ask (kind `days`);
-`read_answers.days(text, said_at, zone)` returns the first and last day when the whole answer is a date or a range.
+`read_answers.days(text, said_at, zone)` returns the first and last day when the whole answer is a date or a range. It also takes what `read_dates` does not:
+a range across months («del 28 de diciembre al 2 de enero»), one without «del» («10 al 15 de marzo», as the bot shows
+it), and one already started, which stays in this year when its end is today or later. «Días libres» shows the soonest
+`list_page_size` entries, with no paging.
 
 Cases:
 
 1. Parsing at Tuesday 2026-12-22: `del 24 al 26 de diciembre` → 24..26; `el viernes` → 25; `mañana` → 23;
-   `vacaciones`, `ayer` and a range ending before it starts → none.
-2. «Hoy» adds today off; twice adds one. «Hoy» tapped the next day on the old message adds the day on the button.
+   `del 28 de diciembre al 2 de enero` → 28 December 2026..2 January 2027; `10 al 15 de marzo` → March 2027;
+   `del 20 al 26 de diciembre` → 20..26 December 2026; `vacaciones`, `ayer` and a range ending before it starts → none.
+2. «Hoy» adds today off; twice adds one. «Hoy» tapped the next day on the old message: «Eso ya no aplica».
 3. A work day on a Saturday appears as `(trabajo)`.
 4. «Quitar 1» removes that change; again: «Eso ya no aplica».
-5. A past day is refused and asked again.
+5. A range that ended before today is refused and asked again.
 
 Test: `tests/test_week_settings.py tests/test_read_answers.py tests/test_callbacks.py`.
 
@@ -327,13 +352,13 @@ Files: `src/brain/trip_taps.py`, `src/brain/trip_text.py`, `src/brain/week_taps.
 
 «Viaje» lists the coming trips by number; a trip's screen has «Cambiar fechas…» (kind `trip_days`), «Quitar» and, from
 step 10, «Revisar». «Nuevo viaje…» asks `trip.ask`, read with `read_answers.days`. Editing passes the trip's name
-back to `edit_trip_in`.
+back to `edit_trip_in`. «Viajes» shows the soonest `list_page_size` trips, with no paging.
 
 Cases:
 
 1. «Nuevo viaje…», `del 10 al 15 de marzo`: one trip 10..15 March; the same update again adds none.
-2. A range in the past or unreadable text: asked again.
-3. «Cambiar fechas…» changes the days and keeps the name.
+2. A range that ended before today (typed with its year) or unreadable text: asked again.
+3. «Cambiar fechas…» changes the days and keeps the name; a bad answer and then a good one leave one trip, edited.
 4. «Quitar» removes it; a tap on its old screen: «Eso ya no aplica»; an answer to its old question: captured as text,
    since the question went with the trip.
 5. A `needs_home` item is not reminded during the added trip (V12).
@@ -344,10 +369,13 @@ Test: `tests/test_trip_screens.py tests/test_callbacks.py tests/test_texts.py`.
 
 Files: `src/brain/trip_taps.py`, `src/brain/trip_text.py`, `tests/test_trip_screens.py`.
 
-`availability.review_in` in the three lists, numbered through, `list_page_size` rows a page. A number carries the
+`availability.review_in` in the three lists, `list_page_size` rows a page, numbered from 1 on each page. A number carries the
 trip, the item, the value it sets and the page: a paused item is set to go on, another to pause
 (`set_needs_home_in(trip_id=…)`). `NeedsConfirmation` edits the message into `trip.confirm` with «Pausar», which
-carries the due day, and «No». The review opens after adding or editing a trip and from «Revisar».
+carries the due day, and «No». «Pausar» calls `set_needs_home_in` with `confirm=False`, catches `NeedsConfirmation`
+(before any branch for `ValueError`, its parent), compares `due[1]` with the button's day and only then calls with
+`confirm=True`, in one transaction and without locking the item first (the operation takes the schedule lock first).
+The page in a button has 4 digits at most, so the longest «Pausar» is 64 bytes. The review opens after adding or editing a trip and from «Revisar».
 
 Cases:
 
@@ -364,16 +392,16 @@ Test: `tests/test_trip_screens.py tests/test_callbacks.py tests/test_texts.py`.
 
 ## Step 11: the review after a trip read from a message `[inline: worker unavailable]`
 
-Files: `src/brain/capture.py`, `src/brain/capture_store.py`, `src/brain/answers.py`, `src/brain/trip_taps.py`,
-`tests/test_answers_parts.py`, `tests/test_capture_confirm.py`.
+Files: `src/brain/answers.py`, `src/brain/trip_taps.py`, `tests/test_answers_parts.py`.
 
-`_confirm_trip` keeps the id of the trip in the part's value (as `day_off` does). Answering «¿Cuándo vuelves?» sends
-the message's reply as today, then the review as a second message. A repeat of the update sends both again.
+Answering «¿Cuándo vuelves?» sends the message's reply as today, then the review as a second message. Nothing new is
+stored (`app` may only update a part's status): the trip is found by its two days, the part's `day` and the day read
+from the answer. A repeat of the update reads the answer again and sends both.
 
 Cases: example P5's message, then the trip button and its answer: the trip exists, the review lists the item; the same
 answer again sends both and adds nothing; a trip already saved for those days: its review is still shown.
 
-Test: `tests/test_answers_parts.py tests/test_capture_confirm.py tests/test_trip_screens.py`.
+Test: `tests/test_answers_parts.py tests/test_trip_screens.py`.
 
 ## Step 12: replay of examples 1 to 8 `[inline: worker unavailable]`
 
@@ -382,18 +410,19 @@ Files: `tests/test_examples_replay.py` (new); source files only for a bug the re
 On `test_telegram_acceptance.World`, with the preset week, no holidays, the people, project and pay item of
 `test_capture_acceptance.py`, and the clock at Tuesday 2026-12-22 12:00 in Lima: each message is typed, its offered
 parts are confirmed by tapping their buttons, then `ticker` and `sender` run forward until the item's first message.
+P6 and P10 never remind (`pacing.is_silent`): they assert an empty `next_fire_at` instead.
 The expected instant is written in the test from `spec-follow-up.md` and `spec-availability.md`, not copied from the
 output.
 
 | Case | Must happen |
 |---|---|
-| P1 | first reminder before 25 January, in the lunch block of a working day |
+| P1 | first reminder on Monday 25 January at 13:00 |
 | P2 | a reminder before 31 December, outside work and sleep |
 | P3 | no reminder before 5 January; one on the 5th; the amount 900 USD is on the item |
 | P4 | silent while «Cobrar sueldo» is open; after its ✓, a reminder |
 | P5 | trip saved by its button and answer; a reminder on 26 December |
-| P6 | the amount is confirmed; `/guardado` shows 2000 PEN for mamá; asking «¿cuánto guardo de mamá?» answers it |
-| P7 | a reminder that starts inside 1 to 7 January, or before it |
+| P6 | the amount is confirmed; no reminder; `/guardado` shows 2000 PEN for mamá; «¿cuánto le guardo a mamá?» answers it |
+| P7 | first reminder on Friday 1 January at 18:00 |
 | P8 | a reminder; ✓ moves the next one 15 days on |
 
 If a case cannot pass without a rule the specs do not have, stop and tell the owner which one and why. Do not weaken
@@ -409,13 +438,13 @@ As step 12.
 
 | Case | Must happen |
 |---|---|
-| P9 | a reminder for the item, under its project |
-| P10 | the advance of 4000 PEN is recorded after its tap and shows on the item |
+| P9 | a reminder for the item; its view shows the project |
+| P10 | the advance of 4000 PEN is recorded after its tap and shows on the item; no reminder |
 | P11 | a reminder, another an hour later, none between 22:00 and 9:00 |
-| P12 | a reminder before 31 December; `/dinero` shows Rosa owes 80 soles |
+| P12 | a reminder before 31 December; `/dinero` says «Te deben: 80 soles»; the item's view names Rosa |
 | P13 | a reminder inside work hours; ✓, then one the next working day |
 | P14 | a reminder 2 to 3 days after ✓ |
-| P15 | the reminder of this week is the user's turn; a week later it says it is Ana's |
+| P15 | a `turn` message this week; nothing from 28 December to 3 January; one `turn` message on 4 January |
 | P16 | a reminder today, ahead of a normal undated item |
 | P17 | a reminder that keeps coming until ✓ |
 
