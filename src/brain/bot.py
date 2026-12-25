@@ -18,6 +18,7 @@ import psycopg
 from brain import (
     accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, prompts,
     replies, screen_text, screens, settings_taps, swipes, view_taps,
+    trip_taps,
     week_taps,
 )  # fmt: skip
 from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable
@@ -104,6 +105,8 @@ class ChatHandlers:
             return settings_taps.tap(conn, user_id, self._clock.now(), parts, callback["message"])
         if code == callbacks.WEEK:
             return week_taps.tap(conn, user_id, self._clock.now(), self._holidays, parts, callback["message"])
+        if code == callbacks.TRIP:
+            return trip_taps.tap(conn, user_id, self._clock.now(), parts, callback["message"])
         if code == callbacks.VIEW_ACT:
             return view_taps.tap(conn, user_id, self._clock.now(), parts, callback["message"])
         if code in item_taps.CODES:

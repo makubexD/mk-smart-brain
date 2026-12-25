@@ -15,6 +15,7 @@ MODULES = [
     "brain.replies",
     "brain.screen_text",
     "brain.settings_text",
+    "brain.trip_text",
     "brain.view_edit_text",
     "brain.view_money_text",
     "brain.week_text",

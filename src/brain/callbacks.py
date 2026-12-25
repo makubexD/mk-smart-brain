@@ -136,6 +136,10 @@ ASK_DAYS = "a"  # off or work
 REMOVE_DAY = "r"  # change
 TRIP = "tp"
 TRIP_LIST = "l"
+SHOW_TRIP = "s"  # trip
+NEW_TRIP = "n"
+CHANGE_TRIP = "c"  # trip
+REMOVE_TRIP = "x"  # trip
 
 # The lists of a screen.
 TODAY_LIST = "t"

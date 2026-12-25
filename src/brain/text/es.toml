@@ -313,6 +313,14 @@ ask_work = "¿Qué día o fechas trabajas?"
 day_off = "Día libre"
 trip = "Viaje"
 
+[trip]
+title = "Viajes"
+none = "No tienes viajes"
+new = "Nuevo viaje…"
+one = "Viaje: {days}"
+change = "Cambiar fechas…"
+ask = "¿Qué fechas? (p. ej. «del 10 al 15 de marzo»)"
+
 [edit]
 snooze = "Posponer"
 title = "Título"

@@ -1,0 +1,121 @@
+"""What a tap and a typed answer of «Viaje» do. `availability` says what a trip may be."""
+
+import uuid
+from datetime import date, datetime
+
+import psycopg
+
+from brain import (
+    availability, callbacks, calendar_store, layout, prompts, read_answers, screen_text, settings, trip_text,
+)  # fmt: skip
+from brain.db.session import as_user
+from brain.errors import NotFound
+from brain.outgoing import Outgoing, edit
+
+
+def tap(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[str], message: dict
+) -> Outgoing:
+    """What the tapped message turns into."""
+    gone = Outgoing(toast=layout.say("gone"))
+    with as_user(conn, user_id):
+        match parts:
+            case [callbacks.TRIP_LIST]:
+                screen = _list_in(conn, user_id, at)
+            case [callbacks.NEW_TRIP]:
+                return Outgoing(asks=(prompts.Question("trip_days", trip_text.say("ask")),))
+            case [callbacks.SHOW_TRIP | callbacks.CHANGE_TRIP | callbacks.REMOVE_TRIP as action, packed]:
+                trip = _named(conn, user_id, at, packed)
+                if trip is None:
+                    return gone
+                if action == callbacks.CHANGE_TRIP:
+                    question = prompts.Question("trip_days", trip_text.say("ask"), trip_id=trip.id)
+                    return Outgoing(asks=(question,))
+                if action == callbacks.SHOW_TRIP:
+                    screen = _trip_screen(conn, user_id, at, trip)
+                else:
+                    availability.remove_trip_in(conn, user_id, at, trip.id)
+                    screen = _list_in(conn, user_id, at)
+            case _:
+                return gone
+    return Outgoing((edit(message, *screen),))
+
+
+def answer_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    trip_id: uuid.UUID | None,
+    text: str,
+    said_at: datetime,
+) -> None:
+    """Add the typed trip, or with `trip_id` move that one. Raises ValueError for no date and for one that is over,
+    NotFound for a trip that ended since the question.
+    """
+    days = _typed_days(conn, user_id, text, said_at)
+    if days is None or days[1] < _today(conn, user_id, at):
+        raise ValueError("not a day to come")
+    if trip_id is None:
+        availability.add_trip_in(conn, user_id, at, *days)
+        return
+    trip = _coming(conn, user_id, at).get(trip_id)
+    if trip is None:
+        raise NotFound
+    availability.edit_trip_in(conn, user_id, at, trip.id, *days, trip.name)
+
+
+def answered_screen_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    trip_id: uuid.UUID | None,
+    text: str,
+    said_at: datetime,
+) -> tuple[str, layout.Keyboard] | None:
+    """The screen of the trip an answer added or moved; None when it is gone."""
+    coming = _coming(conn, user_id, at)
+    if trip_id is None:
+        days = _typed_days(conn, user_id, text, said_at)
+        trip = next((each for each in coming.values() if (each.first_day, each.last_day) == days), None)
+    else:
+        trip = coming.get(trip_id)
+    return None if trip is None else _trip_screen(conn, user_id, at, trip)
+
+
+def _typed_days(
+    conn: psycopg.Connection, user_id: uuid.UUID, text: str, said_at: datetime
+) -> tuple[date, date] | None:
+    return read_answers.days(text, said_at, calendar_store.zone_of(conn, user_id))
+
+
+def _today(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> date:
+    return at.astimezone(calendar_store.zone_of(conn, user_id)).date()
+
+
+def _coming(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> dict[uuid.UUID, availability.TripEntry]:
+    """The trips not over yet, the soonest first."""
+    # The holidays do not change which trips there are.
+    return {trip.id: trip for trip in availability.week_in(conn, user_id, at, {}).trips}
+
+
+def _named(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, packed: str) -> availability.TripEntry | None:
+    """The trip the button names, while it is still coming."""
+    try:
+        trip_id = callbacks.to_id(packed)
+    except ValueError:
+        return None
+    return _coming(conn, user_id, at).get(trip_id)
+
+
+def _list_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> tuple[str, layout.Keyboard]:
+    """A page of the soonest trips."""
+    size = settings.registry.value(conn, user_id, screen_text.PAGE_SIZE_KEY)
+    trips = list(_coming(conn, user_id, at).values())[:size]
+    entries = [(trip.first_day, trip.last_day, trip.id) for trip in trips]
+    return trip_text.list_screen(entries, _today(conn, user_id, at).year)
+
+
+def _trip_screen(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip: availability.TripEntry
+) -> tuple[str, layout.Keyboard]:
+    return trip_text.trip_screen(trip.first_day, trip.last_day, trip.id, _today(conn, user_id, at).year)

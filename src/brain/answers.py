@@ -16,7 +16,7 @@ import psycopg
 from brain import (
     callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
     lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, settings_taps,
-    settings_text, states, view_edit_text, view_money, view_money_text, view_taps, week_taps, week_text,
+    settings_text, states, trip_taps, view_edit_text, view_money, view_money_text, view_taps, week_taps, week_text,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
@@ -348,6 +348,22 @@ def _days_apply(answer: _Answer) -> Outgoing:
 
 def _days_said(answer: _Answer) -> Outgoing:
     screen = week_taps.days_off_in(answer.conn, answer.user_id, answer.at)
+    return Outgoing((say(answer.chat_id, *screen),))
+
+
+def _trip_days_apply(answer: _Answer) -> Outgoing:
+    trip_taps.answer_in(
+        answer.conn, answer.user_id, answer.at, answer.prompt.trip_id, answer.text, answer.said_at
+    )
+    return _trip_days_said(answer)
+
+
+def _trip_days_said(answer: _Answer) -> Outgoing:
+    screen = trip_taps.answered_screen_in(
+        answer.conn, answer.user_id, answer.at, answer.prompt.trip_id, answer.text, answer.said_at
+    )
+    if screen is None:
+        return _said(answer, layout.say("gone"))
     return Outgoing((say(answer.chat_id, *screen),))
 
 
@@ -734,6 +750,7 @@ _PLAIN_QUESTIONS = {
     "snooze": "ask.snooze_all_date", "trip": "ask.trip", "pay_day": "ask.pay_day",
     "new_name": "ask.new_name", "zone": "config.ask_zone",
     "hours": "week.ask_hours",
+    "trip_days": "trip.ask",
 }  # fmt: skip
 _QUESTIONS = {
     "title": "ask.title", "snooze": "ask.snooze_date", "reschedule": "ask.new_date", "amount": "ask.amount",
@@ -755,4 +772,5 @@ _KINDS = {
     "zone": (_zone_apply, _zone_said),
     "hours": (_hours_said, _hours_said),
     "days": (_days_apply, _days_said),
+    "trip_days": (_trip_days_apply, _trip_days_said),
 }

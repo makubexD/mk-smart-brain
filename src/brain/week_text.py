@@ -44,7 +44,7 @@ def week_screen(
     coming = []
     for key, ranges in (("days_off", days_off), ("work_days", work_days), ("trips", trips)):
         if ranges:
-            days = ", ".join(_range_words(first, last, this_year) for first, last in ranges)
+            days = ", ".join(range_words(first, last, this_year) for first, last in ranges)
             coming.append(screen_text.say(key, days=days))
     if holiday:
         day, name = holiday
@@ -91,7 +91,7 @@ def days_off_screen(entries: Sequence[tuple[str, date, date, uuid.UUID]], today:
     lines, removals = [say("days_title")], []
     for number, (kind, first, last, change_id) in enumerate(entries, 1):
         mark = f" {say('work_mark')}" if kind == "work" else ""
-        lines.append(f"{number}. {_range_words(first, last, today.year)}{mark}")
+        lines.append(f"{number}. {range_words(first, last, today.year)}{mark}")
         label = texts.render("week.remove", number=number)
         removals.append(_week_button(label, callbacks.REMOVE_DAY, change_id))
     if not entries:
@@ -150,7 +150,7 @@ def _weekday_words(weekdays: Sequence[int]) -> str:
     return ", ".join(words)
 
 
-def _range_words(first: date, last: date, this_year: int) -> str:
+def range_words(first: date, last: date, this_year: int) -> str:
     """One day as «lun 8 feb»; more as «10 al 15 mar» or «28 mar al 2 abr», with no weekday."""
     if first == last:
         return day_text(first, this_year)
