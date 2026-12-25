@@ -172,11 +172,14 @@ def item_screen(
     place: Sequence[str],
     done_count: int = 0,
     undo: uuid.UUID | None = None,
+    undo_snooze: int | None = None,
+    skip_day: date | None = None,
+    turn_anchor: date | None = None,
 ) -> tuple[str, Keyboard]:
     """An item's view. A part with nothing to show has no line.
 
     `reminder` is the next one of an open item; `place` is the list, filter and page to go back to; `done_count` and
-    `undo` are of its buttons, as `view_edit_text.actions` takes them.
+    what follows are of its buttons, as `view_edit_text.actions` takes them.
     """
     item = view.item
     details = _date_lines(item, overdue, zone, this_year)
@@ -215,7 +218,9 @@ def item_screen(
     if item.state == "done":
         # The latest done not undone yet.
         undo = next((done.id for done in reversed(view.completions) if done.undone_at is None), None)
-    keyboard = view_edit_text.actions(item.id, item.state, done_count, undo)
+    keyboard = view_edit_text.actions(
+        item.id, item.state, done_count, undo, undo_snooze=undo_snooze, skip_day=skip_day, turn_anchor=turn_anchor
+    )
     keyboard.append([_button(say("back"), callbacks.LIST, *place)])
     return text, keyboard
 

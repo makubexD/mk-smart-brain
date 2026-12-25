@@ -7,8 +7,8 @@ from datetime import date, datetime
 import psycopg
 
 from brain import (
-    availability, calendar_store, callbacks, follow_up, layout, ledger, line_facts, lists, screen_text, settings,
-    views,
+    availability, calendar_store, callbacks, follow_up, item_taps, layout, ledger, line_facts, lists, occurrences,
+    screen_text, settings, view_edit_text, views,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
@@ -245,18 +245,35 @@ def item_view(
     item_id: uuid.UUID,
     place: list[str],
     undo: uuid.UUID | None = None,
+    undo_snooze: int | None = None,
 ) -> tuple[str, layout.Keyboard]:
-    """An item's view. `undo` is a completion that left it open."""
+    """An item's view. `undo` is a completion that left it open, `undo_snooze` the revision a snooze just made."""
     with as_user(conn, user_id):
-        view = views.get_in(conn, user_id, item_id)
-        zone = calendar_store.zone_of(conn, user_id)
-        # `balance_in` refuses an item without a money record.
-        balance = ledger.balance_in(conn, user_id, item_id) if ledger.has_money_in(conn, user_id, item_id) else None
-        pace, repeat = follow_up.rhythm_in(conn, user_id, item_id)
-        reminder, done_count = None, 0
-        if view.item.state == "open":
-            reminder = follow_up.next_reminder_in(conn, user_id, item_id)
-            done_count = line_facts.done_count(conn, user_id, item_id)
+        return item_view_in(conn, user_id, at, item_id, place, undo, undo_snooze)
+
+
+def item_view_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    place: list[str],
+    undo: uuid.UUID | None = None,
+    undo_snooze: int | None = None,
+) -> tuple[str, layout.Keyboard]:
+    view = views.get_in(conn, user_id, item_id)
+    zone = calendar_store.zone_of(conn, user_id)
+    # `balance_in` refuses an item without a money record.
+    balance = ledger.balance_in(conn, user_id, item_id) if ledger.has_money_in(conn, user_id, item_id) else None
+    pace, repeat, turns = follow_up.rhythm_in(conn, user_id, item_id)
+    reminder, done_count, skip_day = None, 0, None
+    if view.item.state == "open":
+        reminder = follow_up.next_reminder_in(conn, user_id, item_id)
+        done_count = line_facts.done_count(conn, user_id, item_id)
+        # Each unpaid date of a bill stays owed, so money is never skipped.
+        if repeat and balance is None:
+            occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+            skip_day = occurrence.day if occurrence else None
     return screen_text.item_screen(
         view,
         balance=balance,
@@ -269,4 +286,38 @@ def item_view(
         place=place,
         done_count=done_count,
         undo=undo,
+        undo_snooze=undo_snooze,
+        skip_day=skip_day,
+        turn_anchor=turns[1] if turns else None,
     )
+
+
+def snoozed_view(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    place: list[str],
+    revision: int,
+) -> tuple[str, layout.Keyboard]:
+    """The view after the snooze that made `revision`: keep or drop if it is due, else the view with its undo."""
+    with as_user(conn, user_id):
+        return snoozed_view_in(conn, user_id, at, item_id, place, revision)
+
+
+def snoozed_view_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    place: list[str],
+    revision: int,
+) -> tuple[str, layout.Keyboard]:
+    standing = follow_up.standing_snooze_in(conn, user_id, item_id, at)
+    if standing and standing.ask and standing.revision == revision:
+        title = item_taps.item_title(conn, user_id, item_id)
+        occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+        day = occurrence.day.toordinal() if occurrence else 0
+        keyboard = view_edit_text.keep_or_drop(item_id, revision, day, place)
+        return f"{title}\n{layout.say('ask')}", keyboard
+    return item_view_in(conn, user_id, at, item_id, place, undo_snooze=revision)

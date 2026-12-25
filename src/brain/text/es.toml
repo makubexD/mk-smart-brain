@@ -276,3 +276,6 @@ menu_guardado = "Dinero que guardas"
 menu_horario = "Tu semana"
 menu_ajustes = "Tus ajustes"
 menu_ayuda = "Qué puedes escribir"
+
+[edit]
+snooze = "Posponer"

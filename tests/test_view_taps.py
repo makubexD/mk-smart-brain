@@ -10,19 +10,20 @@ from brain import bot, callbacks, follow_up, items, ledger, lists, settings, sta
 from brain.clock import FixedClock
 from brain.screens import PAGE_SIZE_KEY
 from seed import SEEDS
-from test_messages import LATER, NOW, admin, conn, create, no_holidays, queue, user  # noqa: F401  fixtures
+from test_messages import LATER, NOW, admin, at, conn, create, no_holidays, queue, user  # noqa: F401  fixtures
 
 GONE, ALREADY = "Eso ya no aplica", "Ya estaba hecho"
 DONE, DROP, UNDO, BACK, NOT_CLOSE = "✓ Hecho", "Dejar", "Deshacer", "‹ Volver", "No cerrar"
+SNOOZE, SKIP, SWAP = "Posponer", "Saltar esta vez", "Cambiar turno"
 PLACE = ["p", "", "", "1"]
 
 
 class View:
     """An item's view as the chat has it: the latest text and buttons."""
 
-    def __init__(self, conn, user_id, item_id, place):
+    def __init__(self, conn, user_id, item_id, place, now=LATER):
         self._conn, self._user_id, self.item_id = conn, user_id, item_id
-        self._handlers = bot.ChatHandlers(FixedClock(LATER), {})
+        self._handlers = bot.ChatHandlers(FixedClock(now), {})
         self.text, self.keyboard = "", []
         self.send(callbacks.pack(callbacks.VIEW, item_id, *place))
 
@@ -49,7 +50,7 @@ class View:
 
 @pytest.fixture
 def open_view(conn, user):
-    return lambda item_id, place=PLACE: View(conn, user, item_id, place)
+    return lambda item_id, place=PLACE, now=LATER: View(conn, user, item_id, place, now)
 
 
 def money(conn, user_id, direction, amount=50):
@@ -79,7 +80,7 @@ def day_of(admin, item_id):
 
 def test_done_and_undo_draw_the_view_again(open_view, conn, admin, user):
     view = open_view(create(conn, user))
-    assert view.labels == [[DONE, DROP], [BACK]]
+    assert view.labels == [[DONE, SNOOZE, DROP], [BACK]]
 
     out = view.press(DONE)
 
@@ -89,7 +90,7 @@ def test_done_and_undo_draw_the_view_again(open_view, conn, admin, user):
 
     view.press(UNDO)
 
-    assert (state(admin, view.item_id), view.labels) == ("open", [[DONE, DROP], [BACK]])
+    assert (state(admin, view.item_id), view.labels) == ("open", [[DONE, SNOOZE, DROP], [BACK]])
 
 
 def test_a_double_tap_has_one_effect(open_view, conn, admin, user):
@@ -112,7 +113,7 @@ def test_done_on_a_repeating_item_moves_it_and_undoes(open_view, conn, admin, us
     view.send(data)
 
     assert (state(admin, item_id), day_of(admin, item_id)) == ("open", before + timedelta(days=7))
-    assert view.labels == [[DONE, DROP], [UNDO], [BACK]]
+    assert view.labels == [[DONE, SNOOZE, DROP], [SKIP], [UNDO], [BACK]]
     assert view.text != first_text
 
     # The first button again, as a double tap sends it: the view keeps its «Deshacer».
@@ -144,7 +145,7 @@ def test_drop_and_undo_draw_the_view_again(open_view, conn, admin, user):
 
     assert (state(admin, view.item_id), view.labels) == ("dropped", [[UNDO], [BACK]])
     view.press(UNDO)
-    assert (state(admin, view.item_id), view.labels) == ("open", [[DONE, DROP], [BACK]])
+    assert (state(admin, view.item_id), view.labels) == ("open", [[DONE, SNOOZE, DROP], [BACK]])
 
 
 def test_dropping_an_awaited_item_says_so(open_view, conn, user):
@@ -283,3 +284,155 @@ def test_the_reminder_message_is_marked_for_editing(open_view, conn, admin, user
 
     query = "SELECT count(*) FROM outbox WHERE item_id = %s AND stale_at IS NOT NULL"
     assert admin.execute(query, [item_id]).fetchone()[0] == 1
+
+
+SNOOZES = ["1 hora", "Más tarde", "Mañana", "Otra fecha"]
+ASK_ROW = ["Mantener", "Otra fecha", DROP]
+
+
+def follow(admin, item_id, columns="paused_until, snooze_count, snooze_revision"):
+    return admin.execute(f"SELECT {columns} FROM follow_up WHERE item_id = %s", [item_id]).fetchone()
+
+
+def snooze(view, choice="1 hora"):
+    view.press(SNOOZE)
+    return view.press(choice)
+
+
+def test_the_snooze_menu_changes_only_the_buttons(open_view, conn, admin, user):
+    view = open_view(create(conn, user))
+    before = view.text
+
+    out = view.press(SNOOZE)
+
+    assert (view.text, view.labels, out.redraw) == (before, [SNOOZES, [BACK]], False)
+    assert follow(admin, view.item_id) == (None, 0, 0)
+    view.press(BACK)
+    assert view.labels == [[DONE, SNOOZE, DROP], [BACK]]
+
+
+@pytest.mark.parametrize("choice", SNOOZES[:3])
+def test_each_snooze_and_its_undo(open_view, conn, admin, user, choice):
+    view = open_view(create(conn, user))
+    before = view.text
+
+    out = snooze(view, choice)
+
+    assert (follow(admin, view.item_id)[1:], out.redraw) == ((1, 1), True)
+    assert follow(admin, view.item_id)[0] > LATER
+    assert view.labels == [[DONE, SNOOZE, DROP], [UNDO], [BACK]]
+
+    view.press(UNDO)
+
+    assert follow(admin, view.item_id)[:2] == (None, 0)
+    assert (view.text, view.labels) == (before, [[DONE, SNOOZE, DROP], [BACK]])
+
+
+def test_later_is_hidden_once_no_free_time_starts_today(open_view, conn, user):
+    view = open_view(create(conn, user), now=at(23))
+
+    view.press(SNOOZE)
+
+    assert view.labels == [["1 hora", "Mañana", "Otra fecha"], [BACK]]
+
+
+def test_an_old_menu_is_gone(open_view, conn, admin, user):
+    view = open_view(create(conn, user))
+    view.press(SNOOZE)
+    data = view.data("1 hora")
+    view.send(data)
+    stored = follow(admin, view.item_id)
+
+    out = view.send(data)
+
+    assert (out.toast, out.calls, follow(admin, view.item_id)) == (GONE, (), stored)
+
+
+def test_the_third_snooze_asks_keep_or_drop_and_keep_answers(open_view, conn, admin, user):
+    view = open_view(create(conn, user))
+    for _ in range(3):
+        snooze(view)
+
+    assert view.text == "Foco\nSigue pendiente, ¿qué hago?"
+    assert view.labels == [ASK_ROW, [UNDO], [BACK]]
+
+    out = view.press("Mantener")
+
+    assert follow(admin, view.item_id)[:2] == (None, 0)
+    assert (out.toast, view.labels) == ("Se mantiene", [[DONE, SNOOZE, DROP], [BACK]])
+
+
+def test_another_date_of_keep_or_drop_asks_for_the_new_date(open_view, conn, user):
+    view = open_view(create(conn, user))
+    for _ in range(3):
+        snooze(view)
+
+    out = view.press("Otra fecha")
+
+    [question] = out.asks
+    assert (question.kind, question.subject, question.seen) == ("reschedule", "view", 3)
+
+
+def test_another_date_after_the_item_moved_on_is_gone(open_view, conn, user):
+    item_id = create(conn, user)
+    follow_up.set_repeat(conn, user, item_id, NOW, 1, "week")
+    view = open_view(item_id)
+    for _ in range(3):
+        snooze(view)
+    data = view.data("Otra fecha")
+    states.done(conn, user, item_id, "elsewhere", LATER)
+
+    out = view.send(data)
+
+    assert (out.toast, out.asks) == (GONE, ())
+
+
+def test_another_date_of_the_menu_asks_the_snooze(open_view, conn, user):
+    view = open_view(create(conn, user))
+    view.press(SNOOZE)
+
+    out = view.press("Otra fecha")
+
+    [question] = out.asks
+    assert (question.kind, question.subject, question.seen) == ("snooze", "view", 0)
+
+
+def test_skip_moves_a_repeating_item_once(open_view, conn, admin, user):
+    item_id = create(conn, user)
+    follow_up.set_repeat(conn, user, item_id, NOW, 1, "week")
+    before = day_of(admin, item_id)
+    view = open_view(item_id)
+    assert view.labels == [[DONE, SNOOZE, DROP], [SKIP], [BACK]]
+    data = view.data(SKIP)
+
+    view.send(data)
+    out = view.send(data)
+
+    assert (out.toast, day_of(admin, item_id)) == (GONE, before + timedelta(days=7))
+
+
+@pytest.mark.parametrize("bill", [True, False], ids=["a bill", "a one off"])
+def test_skip_is_not_offered(open_view, conn, user, bill):
+    item_id = create(conn, user)
+    if bill:
+        ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+        follow_up.set_repeat(conn, user, item_id, NOW, 1, "month")
+
+    assert open_view(item_id).labels == [[DONE, SNOOZE, DROP], [BACK]]
+
+
+def test_swap_turns_once(open_view, conn, admin, user):
+    item_id = create(conn, user)
+    person_id = lists.add(conn, user, "person", "Ana")
+    items.add_person(conn, user, item_id, NOW, person_id, "with")
+    follow_up.set_turn(conn, user, item_id, NOW, 7)
+    view = open_view(item_id)
+    assert view.labels == [[DONE, SNOOZE, DROP], [SWAP], [BACK]]
+    data = view.data(SWAP)
+
+    swapped = view.send(data)
+    anchor = follow(admin, item_id, "turn_anchor")
+    again = view.send(data)
+
+    assert (swapped.toast, again.toast) == ("Turno cambiado", GONE)
+    assert anchor == (NOW.date() + timedelta(days=7),) == follow(admin, item_id, "turn_anchor")

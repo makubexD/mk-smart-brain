@@ -189,6 +189,13 @@ def test_a_bad_value_is_refused(
     assert stored(database, item_id, "pace_every, turn_days, on_ignore") == (None, None, "ask")
 
 
+def test_the_rhythm_has_the_turns(conn: psycopg.Connection) -> None:
+    item_id = shared(conn)
+    follow_up.set_turn(conn, USER_A, item_id, NOW, 7, MON)
+
+    assert follow_up.rhythm(conn, USER_A, item_id)[2] == (7, MON)
+
+
 def test_a_turn_needs_a_person_to_take_turns_with(conn: psycopg.Connection) -> None:
     item_id = create(conn)
 
@@ -233,8 +240,8 @@ def test_the_rhythm_of_an_item(conn: psycopg.Connection) -> None:
     follow_up.set_pace(conn, USER_A, paced, NOW, 2, "hour")
     follow_up.set_repeat(conn, USER_A, repeating, NOW, 2, "day", "done", 3)
 
-    assert follow_up.rhythm(conn, USER_A, bare) == (None, None)
-    assert follow_up.rhythm(conn, USER_A, paced) == ((2, "hour"), None)
-    assert follow_up.rhythm(conn, USER_A, repeating) == (None, (2, "day", 3))
+    assert follow_up.rhythm(conn, USER_A, bare) == (None, None, None)
+    assert follow_up.rhythm(conn, USER_A, paced) == ((2, "hour"), None, None)
+    assert follow_up.rhythm(conn, USER_A, repeating) == (None, (2, "day", 3), None)
     with pytest.raises(NotFound):
         follow_up.rhythm(conn, USER_B, bare)

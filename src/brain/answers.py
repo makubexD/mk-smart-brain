@@ -13,7 +13,7 @@ import psycopg
 
 from brain import (
     callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
-    messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, states,
+    messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, states,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
@@ -208,8 +208,21 @@ def _snooze_said(answer: _Answer) -> Outgoing:
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     # The revision this answer's snooze made.
     revision = answer.prompt.seen + 1
+    if answer.prompt.subject == prompts.VIEW_SUBJECT:
+        view = screens.snoozed_view_in(conn, user_id, answer.at, item_id, screens.place_in([]), revision)
+        return _shown(answer, view)
     lines = snoozed_lines(conn, user_id, answer.at, item_id, revision, *_day(answer))
     return Outgoing(tuple(say(answer.chat_id, *each) for each in lines), redraw=True)
+
+
+def _shown(answer: _Answer, view: tuple[str, layout.Keyboard]) -> Outgoing:
+    """An item's view as a new message, which goes back to the first page of «Pendientes»."""
+    return Outgoing((say(answer.chat_id, *view),), redraw=True)
+
+
+def _view(answer: _Answer) -> Outgoing:
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    return _shown(answer, screens.item_view_in(conn, user_id, answer.at, item_id, screens.place_in([])))
 
 
 def _reschedule_apply(answer: _Answer) -> Outgoing | str:
@@ -229,6 +242,10 @@ def _reschedule_apply(answer: _Answer) -> Outgoing | str:
     if day is None:
         raise ValueError("no day in the answer")
     old = follow_up.reschedule_in(conn, user_id, item_id, answer.at, day)
+    if answer.prompt.subject == prompts.VIEW_SUBJECT:
+        # Last, as `outbox` rows are locked last.
+        outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+        return _view(answer)
     said = layout.day_text(day, today.year)
     if old is None:
         return _said(answer, prompts.say("answer.moved_new", day=said))
@@ -237,6 +254,8 @@ def _reschedule_apply(answer: _Answer) -> Outgoing | str:
 
 def _moved_said(answer: _Answer) -> Outgoing:
     """With the date the item has: the one before is not kept."""
+    if answer.prompt.subject == prompts.VIEW_SUBJECT:
+        return _view(answer)
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     zone = zone_of(conn, user_id)
     if occurrence := occurrences.occurrence_of(conn, user_id, item_id):

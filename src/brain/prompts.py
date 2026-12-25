@@ -11,6 +11,8 @@ from brain.texts import texts
 
 # A swipe-reply or a picked item the bot acted on, so that a repeat of its update has one effect.
 HANDLED = "handled"
+# The subject of a question asked from an item's view: its answer shows the view.
+VIEW_SUBJECT = "view"
 _COLUMNS = (
     "id, kind, item_id, part_id, sent_message_id, outbox_id, seen, subject, created_at, used_at,"
     " answer_message_id"

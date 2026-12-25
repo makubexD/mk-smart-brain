@@ -2,23 +2,81 @@
 
 import uuid
 from collections.abc import Sequence
+from datetime import date
 
 from brain import callbacks, layout
+from brain.texts import texts
+
+texts.declare("edit.snooze")
+# The snoozes of the menu: the choice as `follow_up` names it, the button's text and its code.
+_SNOOZES = (
+    ("hour", "hour", callbacks.SNOOZE_HOUR),
+    ("later", "later", callbacks.SNOOZE_LATER),
+    ("tomorrow", "tomorrow", callbacks.SNOOZE_TOMORROW),
+)
 
 
-def actions(item_id: uuid.UUID, state: str, done_count: int, undo: uuid.UUID | None) -> layout.Keyboard:
-    """What can be done to the item as it is. `done_count` goes with «✓ Hecho», so that a double tap has one effect;
-    `undo` is the completion that «Deshacer» takes back.
+def actions(
+    item_id: uuid.UUID,
+    state: str,
+    done_count: int,
+    undo: uuid.UUID | None,
+    *,
+    undo_snooze: int | None = None,
+    skip_day: date | None = None,
+    turn_anchor: date | None = None,
+) -> layout.Keyboard:
+    """What can be done to the item as it is. `done_count` goes with «✓ Hecho», so that a double tap has one effect.
+    `undo` is the completion that «Deshacer» takes back and `undo_snooze` the revision of the snooze it takes back.
+    `skip_day` is the occurrence that can be skipped, `turn_anchor` the turns that can be swapped.
     """
     if state == "dropped":
         return [[_button("undo", item_id, callbacks.UNDO_DROP)]]
     rows = []
     if state == "open":
         done = _button("done", item_id, callbacks.DONE, done_count)
-        rows.append([done, _button("drop", item_id, callbacks.DROP)])
+        snooze = _named(texts.render("edit.snooze"), item_id, callbacks.SNOOZE_MENU)
+        rows.append([done, snooze, _button("drop", item_id, callbacks.DROP)])
+        others = []
+        if skip_day:
+            others.append(_button("skip", item_id, callbacks.SKIP, skip_day.toordinal()))
+        if turn_anchor:
+            others.append(_button("swap", item_id, callbacks.SWAP_TURN, turn_anchor.toordinal()))
+        if others:
+            rows.append(others)
     if undo:
         rows.append([_button("undo", item_id, callbacks.UNDO_DONE, undo)])
+    elif undo_snooze is not None:
+        rows.append([_button("undo", item_id, callbacks.UNDO_SNOOZE, undo_snooze)])
     return rows
+
+
+def snooze_menu(
+    item_id: uuid.UUID, offered: Sequence[str], revision: int, place: Sequence[str]
+) -> layout.Keyboard:
+    """`offered` are the choices `follow_up` gives now; `revision` is the snooze's, so that an old menu is refused."""
+    row = [
+        _button(name, item_id, callbacks.SNOOZE, code, revision)
+        for choice, name, code in _SNOOZES
+        if choice in offered
+    ]
+    row.append(_button("other_date", item_id, callbacks.ASK_SNOOZE_DATE, revision))
+    return [row, [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def keep_or_drop(
+    item_id: uuid.UUID, revision: int, day: int, place: Sequence[str]
+) -> layout.Keyboard:
+    """The question of an item snoozed many times, with the undo of the last one. `day` is the occurrence's ordinal,
+    or 0: a new date asked from here is refused once the item moved on.
+    """
+    question = [
+        _button("keep", item_id, callbacks.KEEP, revision),
+        _button("other_date", item_id, callbacks.ASK_NEW_DATE, revision, day),
+        _button("drop", item_id, callbacks.DROP),
+    ]
+    undo = _button("undo", item_id, callbacks.UNDO_SNOOZE, revision)
+    return [question, [undo], [_back(texts.render("screen.back"), item_id, place)]]
 
 
 def money_question(item_id: uuid.UUID, offered: layout.Keyboard, place: Sequence[str]) -> layout.Keyboard:
@@ -29,9 +87,17 @@ def money_question(item_id: uuid.UUID, offered: layout.Keyboard, place: Sequence
         if code != callbacks.KEEP_OPEN:
             data = callbacks.pack(callbacks.VIEW_ACT, item_id, code, *parts[1:])
             row.append({"text": button["text"], "callback_data": data})
-    back = callbacks.pack(callbacks.VIEW, item_id, *place)
-    return [[*row, {"text": layout.say("not_close"), "callback_data": back}]]
+    return [[*row, _back(layout.say("not_close"), item_id, place)]]
 
 
-def _button(name: str, item_id: uuid.UUID, action: str, *values: uuid.UUID | int) -> layout.Button:
-    return {"text": layout.say(name), "callback_data": callbacks.pack(callbacks.VIEW_ACT, item_id, action, *values)}
+def _back(text: str, item_id: uuid.UUID, place: Sequence[str]) -> layout.Button:
+    """The button that draws the view again."""
+    return {"text": text, "callback_data": callbacks.pack(callbacks.VIEW, item_id, *place)}
+
+
+def _button(name: str, item_id: uuid.UUID, action: str, *values: uuid.UUID | int | str) -> layout.Button:
+    return _named(layout.say(name), item_id, action, *values)
+
+
+def _named(text: str, item_id: uuid.UUID, action: str, *values: uuid.UUID | int | str) -> layout.Button:
+    return {"text": text, "callback_data": callbacks.pack(callbacks.VIEW_ACT, item_id, action, *values)}

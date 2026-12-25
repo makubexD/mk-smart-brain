@@ -10,7 +10,12 @@ from datetime import datetime
 
 import psycopg
 
-from brain import callbacks, item_taps, layout, ledger, line_facts, screens, view_edit_text
+from brain import (
+    callbacks, follow_up, item_taps, layout, ledger, occurrences, prompts, screens, states,
+    view_edit_text,
+)  # fmt: skip
+from brain.db.session import as_user
+from brain.errors import NotFound
 from brain.outgoing import Call, Outgoing, say
 
 # What each value of an action is read with.
@@ -23,6 +28,14 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.DROP_KEEPING_BALANCE: (),
     callbacks.DROP_FORGIVING: (),
     callbacks.UNDO_DROP: (),
+    callbacks.SNOOZE_MENU: (),
+    callbacks.SNOOZE: (item_taps._CHOICES.__getitem__, callbacks.to_int),
+    callbacks.UNDO_SNOOZE: (callbacks.to_int,),
+    callbacks.ASK_SNOOZE_DATE: (callbacks.to_int,),
+    callbacks.KEEP: (callbacks.to_int,),
+    callbacks.ASK_NEW_DATE: (callbacks.to_int, callbacks.to_int),
+    callbacks.SKIP: (item_taps._to_day,),
+    callbacks.SWAP_TURN: (item_taps._to_day,),
 }
 # The actions of a closed item; every other one needs it open.
 _UNDOS = frozenset({callbacks.UNDO_DONE, callbacks.UNDO_DROP})
@@ -49,8 +62,10 @@ def tap(
         packed, action, *texts = parts
         item_id = callbacks.to_id(packed)
         values = [read(text) for read, text in zip(_VALUES[action], texts, strict=True)]
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, OverflowError):
         return gone
+    if action == callbacks.SNOOZE_MENU:
+        return _snooze_menu(conn, user_id, at, item_id, message)
     tapped = _Tap(conn, user_id, at, item_id, action, values)
     undo, title = None, None
 
@@ -79,6 +94,45 @@ def tap(
     return replace(out, calls=_calls(tapped, result, undo, title, message))
 
 
+def _snooze_menu(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, message: dict
+) -> Outgoing:
+    """It changes nothing: only the buttons under the view."""
+    gone = Outgoing(toast=layout.say("gone"))
+    place = _place(message)
+    try:
+        with as_user(conn, user_id):
+            # Another user's item is not found.
+            states.lock_item(conn, user_id, item_id)
+            if item_taps._state(conn, user_id, item_id) != "open":
+                return gone
+            offered = follow_up.snooze_choices_in(conn, user_id, at)
+            revision = item_taps._revision(conn, user_id, item_id)
+    except NotFound:
+        return gone
+    text, _ = screens.item_view(conn, user_id, at, item_id, place)
+    return Outgoing(calls=(_edit(message, text, view_edit_text.snooze_menu(item_id, offered, revision, place)),))
+
+
+def _ask(tapped: _Tap) -> item_taps.Result:
+    """The day of a snooze or of the date itself, asked in words; the answer shows the view."""
+    conn, user_id, item_id = tapped.conn, tapped.user_id, tapped.item_id
+    revision, *day = tapped.values
+    gone = item_taps.Result(layout.say("gone"))
+    if item_taps._revision(conn, user_id, item_id) != revision:
+        return gone
+    kind, key = "snooze", "ask.snooze_date"
+    if tapped.action == callbacks.ASK_NEW_DATE:
+        # A done or a skip leaves the revision, and the question would move the next occurrence.
+        occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+        if day != [occurrence.day.toordinal() if occurrence else 0]:
+            return gone
+        kind, key = "reschedule", "ask.new_date"
+    asked = prompts.say(key, title=item_taps.item_title(conn, user_id, item_id))
+    question = prompts.Question(kind, asked, item_id=item_id, seen=revision, subject=prompts.VIEW_SUBJECT)
+    return item_taps.Result(asks=(question,))
+
+
 def _apply(tapped: _Tap) -> item_taps.Result:
     conn, user_id, item_id, at = tapped.conn, tapped.user_id, tapped.item_id, tapped.at
     match tapped.action:
@@ -88,6 +142,25 @@ def _apply(tapped: _Tap) -> item_taps.Result:
         case callbacks.UNDO_DROP:
             undone = ledger.undo_drop_in(conn, user_id, item_id, at)
             return item_taps.Result() if undone else item_taps.Result(layout.say("gone"))
+        case callbacks.SNOOZE:
+            choice, revision = tapped.values
+            # The reminder's snooze takes a stale button for a repeat; a view refuses it.
+            if item_taps._revision(conn, user_id, item_id) != revision:
+                return item_taps.Result(layout.say("gone"))
+            return item_taps._snooze(conn, user_id, item_id, at, choice, revision)
+        case callbacks.UNDO_SNOOZE:
+            return item_taps._undo_snooze(conn, user_id, item_id, at, tapped.values[0])
+        case callbacks.KEEP:
+            return item_taps._keep(conn, user_id, item_id, at, tapped.values[0])
+        case callbacks.ASK_SNOOZE_DATE | callbacks.ASK_NEW_DATE:
+            return _ask(tapped)
+        case callbacks.SKIP:
+            skipped = follow_up.skip_once_in(conn, user_id, item_id, at, tapped.values[0])
+            return item_taps.Result() if skipped else item_taps.Result(layout.say("gone"))
+        case callbacks.SWAP_TURN:
+            if not follow_up.swap_turn_in(conn, user_id, item_id, at, tapped.values[0]):
+                return item_taps.Result(layout.say("gone"))
+            return item_taps.Result(layout.say("swapped"))
         case action if action in _DROPS:
             return item_taps._drop(conn, user_id, item_id, at, _DROPS[action])
         case action:
@@ -110,13 +183,24 @@ def _calls(
 ) -> tuple[Call, ...]:
     """The view as it reads now, or the question in its place, then what else is said."""
     chat_id = message["chat"]["id"]
-    # Telegram leaves the buttons out of a message it no longer gives.
-    place = screens.place_in(message.get("reply_markup", {}).get("inline_keyboard", []))
-    if question := _question_of(result):
+    place = _place(message)
+    if tapped.action == callbacks.SNOOZE:
+        revision = tapped.values[1] + 1
+        text, keyboard = screens.snoozed_view(tapped.conn, tapped.user_id, tapped.at, tapped.item_id, place, revision)
+    elif question := _question_of(result):
         asked, offered = question
         text, keyboard = f"{title}\n{asked}", view_edit_text.money_question(tapped.item_id, offered, place)
     else:
         text, keyboard = screens.item_view(tapped.conn, tapped.user_id, tapped.at, tapped.item_id, place, undo)
-    params = {"chat_id": chat_id, "message_id": message["message_id"], "text": text}
-    edit = Call("editMessageText", params | {"reply_markup": {"inline_keyboard": keyboard}})
-    return edit, *(say(chat_id, said) for said, buttons in result.follow_ups if not buttons)
+    said = (say(chat_id, words) for words, buttons in result.follow_ups if not buttons)
+    return _edit(message, text, keyboard), *said
+
+
+def _place(message: dict) -> list[str]:
+    # Telegram leaves the buttons out of a message it no longer gives.
+    return screens.place_in(message.get("reply_markup", {}).get("inline_keyboard", []))
+
+
+def _edit(message: dict, text: str, keyboard: layout.Keyboard) -> Call:
+    params = {"chat_id": message["chat"]["id"], "message_id": message["message_id"], "text": text}
+    return Call("editMessageText", params | {"reply_markup": {"inline_keyboard": keyboard}})

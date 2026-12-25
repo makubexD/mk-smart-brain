@@ -43,6 +43,8 @@ VIEW = "v"  # item list filter-kind filter-id page
 FILTERS = "lf"  # filter-kind page
 # Every button of an item's view and its menus: an action a reminder has too is named by its code.
 VIEW_ACT = "va"  # item action [value] [value]
+# The actions only a view has: a menu in place of its buttons.
+SNOOZE_MENU = "ms"
 
 # The lists of a screen.
 TODAY_LIST = "t"
