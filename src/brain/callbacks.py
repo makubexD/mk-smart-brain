@@ -37,6 +37,20 @@ ASK_PART = "ap"  # part
 REDRAW_REPLY = "pv"  # part
 PICK_ITEM = "pq"  # outbox, the row of the item's line in the reminder replied to
 UNDO_NOTE = "un"  # item handled-row hash, the hash being the CRC-32 of the added line
+# The screens. No filter is two empty parts.
+LIST = "ls"  # list filter-kind filter-id page
+VIEW = "v"  # item list filter-kind filter-id page
+FILTERS = "lf"  # filter-kind page
+
+# The lists of a screen.
+TODAY_LIST = "t"
+PENDING_LIST = "p"
+DONE_LIST = "d"
+
+# What a list is filtered by.
+BY_CATEGORY = "c"
+BY_PROJECT = "j"
+BY_PERSON = "p"
 
 # The choices of a snooze.
 SNOOZE_HOUR = "h"

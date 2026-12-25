@@ -108,25 +108,33 @@ unanswered until a newer reminder, and «Otra fecha» on a keep-or-drop notice o
 ## 5. Commands
 
 Four buttons stay under the text box (T1): «Hoy», «Pendientes», «Dinero» and «Ajustes», which run `/hoy`,
-`/pendientes`, `/dinero` and `/ajustes`. A message that is exactly one of those words is not captured. The command menu
-(`setMyCommands`) has every command. Whether the buttons stay after a `ForceReply` question is not documented; it is
-tried on a real phone. Telegram
-allows only lowercase letters, digits and underscores in a command name, so no accents.
+`/pendientes`, `/dinero` and `/ajustes`. A message that is exactly one of those words, spaces around it aside, is not
+captured; one that answers a question or a reminder is that answer first. They are sent with `/start`, `/ayuda` and a
+command's screen that has no buttons of its own, since a message takes either them or buttons on itself. The command
+menu (`setMyCommands`) has every command and is set each time `bot` starts. Whether the buttons stay after a
+`ForceReply` question is not documented; it is tried on a real phone. Telegram allows only lowercase letters, digits and
+underscores in a command name, so no accents.
 
 | Command | Shows |
 |---|---|
-| `/hoy` | open items overdue, due today or with a reminder today |
+| `/hoy` | what is for today (below) |
 | `/pendientes` | open items, filtered by category, project or person |
 | `/hechos` | done and dropped, latest first, with undo |
 | `/dinero` | totals by direction and currency, and missing amounts |
 | `/guardado` | money held for someone |
 | `/horario` | the week (`spec-availability.md` section 5) |
-| `/ajustes` | every setting and the time zone; tap one to change it |
+| `/ajustes` | every setting and the time zone |
 | `/ayuda` | what can be written, with examples |
 
-`/start` from a known user shows `/ayuda`. Lists are numbered, `list_page_size` per page; a tap on a number opens the
-item: its dates, people, money, note, links, unlinked mentions, pace and next reminder, with the buttons to change
-them.
+`/start` from a known user and an unknown command show `/ayuda`. Lists are numbered, `list_page_size` per page; a tap
+on a number opens the item: its dates, people, money, note, links, unlinked mentions, pace and next reminder.
+
+«Hoy» holds the open items that are overdue; dated today (`on`, any day of an `on` or `due` range, the first day of
+`start`); whose next reminder is before the end of today; with a message still queued for today; or reminded today and
+not answered since. Money `held` is in neither «Hoy» nor «Pendientes»: it is under `/guardado`.
+
+These screens only show, apart from «Deshacer» on a done or dropped item. Changing things from an item's view and from
+`/ajustes`, and editing the week, is phase 8d.
 
 ## 6. Texts and settings
 
@@ -135,7 +143,7 @@ unused key or a placeholder that does not match.
 
 | Per-user setting | Default |
 |---|---|
-| `list_page_size` | 8 |
+| `list_page_size` | 8, from 1 to 20 |
 
 | Server configuration | Default |
 |---|---|

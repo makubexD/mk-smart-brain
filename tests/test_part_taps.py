@@ -86,7 +86,7 @@ def test_volver_brings_the_buttons_back_and_writes_nothing(send, tap, conn, admi
     [button] = asked.edit[1][-1]
     callback = {"data": button["callback_data"], "message": {"message_id": 1, "chat": {"id": 5}}}
 
-    out = bot.ChatHandlers(FixedClock(AT)).tap(conn, user, callback)
+    out = bot.ChatHandlers(FixedClock(AT), {}).tap(conn, user, callback)
 
     [call] = out.calls
     assert call.method == "editMessageText"
@@ -215,7 +215,7 @@ def test_the_bot_answers_the_tap_and_edits_the_message(database, admin, user, se
             None,
             {},
             config,
-            bot.ChatHandlers(clock),
+            bot.ChatHandlers(clock, {}),
         )
         listener.poll_once(0)
         [(_, sent)] = [call for call in fake.calls if call[0] == "sendMessage"]

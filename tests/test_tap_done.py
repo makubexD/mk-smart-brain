@@ -177,7 +177,7 @@ def press(database, sender_id):
         chat = TelegramChannel(api, lambda: connect(database, "app"), 10)
         config = bot.Config(long_poll_seconds=30, update_tries=3, send_timeout_seconds=10)
         listener = bot.Bot(
-            api, lambda: connect(database, "app"), clock, chat, {}, config, bot.ChatHandlers(clock)
+            api, lambda: connect(database, "app"), clock, chat, {}, config, bot.ChatHandlers(clock, {})
         )
 
         def press(data, update_id=1):

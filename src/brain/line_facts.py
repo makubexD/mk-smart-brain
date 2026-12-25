@@ -10,7 +10,7 @@ from datetime import date, timedelta
 import psycopg
 from psycopg.rows import namedtuple_row
 
-from brain import messages, occurrences, pacing, states
+from brain import ledger, messages, occurrences, pacing, states
 from brain.calendar_store import zone_of
 from brain.channel import Line, Message
 from brain.layout import Facts
@@ -83,17 +83,12 @@ def ticked_completion(
 
 def is_bill(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
     """A repeating item with money."""
-    return occurrences.occurrence_of(conn, user_id, item_id) is not None and _has_money(conn, user_id, item_id)
+    return occurrences.occurrence_of(conn, user_id, item_id) is not None and ledger.has_money_in(conn, user_id, item_id)
 
 
 def _count(keys: Iterable[str]) -> int:
     """Completions, ticks left out and undone ones included."""
     return sum(_TICK_PREFIX not in key for key in keys)
-
-
-def _has_money(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
-    query = "SELECT 1 FROM money WHERE user_id = %s AND item_id = %s"
-    return conn.execute(query, [user_id, item_id]).fetchone() is not None
 
 
 def _facts(conn: psycopg.Connection, user_id: uuid.UUID, line: Line, completions: list[tuple]) -> Facts:
@@ -120,7 +115,7 @@ def _facts(conn: psycopg.Connection, user_id: uuid.UUID, line: Line, completions
         revision=revision,
         day=occurrence.day.toordinal() if occurrence else 0,
         repeats=occurrence is not None,
-        bill=occurrence is not None and _has_money(conn, user_id, item_id),
+        bill=occurrence is not None and ledger.has_money_in(conn, user_id, item_id),
         turn_anchor=turn_anchor,
         completion_id=_undoable(conn, user_id, row) if row and row.fired_at else None,
         closing=closing,

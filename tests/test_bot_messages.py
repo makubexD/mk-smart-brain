@@ -36,7 +36,7 @@ def make(fake, database):
                 None,
                 {},
                 config,
-                bot.ChatHandlers(clock),
+                bot.ChatHandlers(clock, {}),
             )
             bots.append(made)
             return made

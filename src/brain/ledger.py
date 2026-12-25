@@ -13,6 +13,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+import psycopg
+
 from brain import follow_up_store, occurrences, outbox_store, settings, states
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
@@ -70,6 +72,15 @@ class Balance:
 class Totals:
     sums: dict = field(repr=False)  # {(direction, currency): Decimal}
     missing: list  # ids of the items with no amount, which no sum includes
+
+
+@dataclass(frozen=True)
+class OpenBalance:
+    item_id: uuid.UUID
+    direction: str
+    currency: str
+    outstanding: Decimal = field(repr=False)
+    missing: bool  # as in `Balance`
 
 
 def _is_currency(code):
@@ -369,6 +380,12 @@ def balance(conn, user_id, item_id):
         return balance_in(conn, user_id, item_id)
 
 
+def has_money_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+    require_user(conn, user_id)
+    query = "SELECT 1 FROM money WHERE user_id = %s AND item_id = %s"
+    return conn.execute(query, [user_id, item_id]).fetchone() is not None
+
+
 def balance_in(conn, user_id, item_id):
     require_user(conn, user_id)
     if not conn.execute("SELECT 1 FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone():
@@ -403,6 +420,17 @@ def totals_in(conn, user_id, person_id=None, project_id=None):
         else:
             sums[direction, currency] = sums.get((direction, currency), 0) + outstanding
     return Totals(sums, missing)
+
+
+def open_balances(conn: psycopg.Connection, user_id: uuid.UUID) -> list[OpenBalance]:
+    with as_user(conn, user_id):
+        return open_balances_in(conn, user_id)
+
+
+def open_balances_in(conn: psycopg.Connection, user_id: uuid.UUID) -> list[OpenBalance]:
+    """The open money items with what each one holds, repeating ones left out, the oldest first."""
+    require_user(conn, user_id)
+    return [OpenBalance(*row) for row in _open_money(conn, user_id, repeating=False)]
 
 
 def open_with(conn, user_id, person_id, direction, currency=None):

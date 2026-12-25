@@ -63,7 +63,9 @@ _PARTS = {
 _CHECK_CODES = frozenset({callbacks.TICK, callbacks.UNDO_TICK})
 CODES = frozenset(_PARTS)
 # The buttons that are also on a message the bot sends itself, which no redraw reaches.
-_ON_NOTICES = frozenset({callbacks.UNDO_DONE, callbacks.UNDO_SNOOZE, callbacks.DROP, callbacks.UNDO_NOTE})
+_ON_NOTICES = frozenset(
+    {callbacks.UNDO_DONE, callbacks.UNDO_DROP, callbacks.UNDO_SNOOZE, callbacks.DROP, callbacks.UNDO_NOTE}
+)
 # The buttons of the question about money left: a tap on one takes them all off their message.
 _MONEY_CODES = frozenset({*_REST, callbacks.KEEP_OPEN, callbacks.DROP_KEEPING_BALANCE, callbacks.DROP_FORGIVING})
 
@@ -191,7 +193,7 @@ def tap(
         return replace(result, keyboard=[])
     if code in _ON_NOTICES and message_id and not _was_sent(conn, user_id, message_id):
         # An undo that worked would otherwise show nothing on the message tapped.
-        undo = code in (callbacks.UNDO_DONE, callbacks.UNDO_SNOOZE)
+        undo = code in (callbacks.UNDO_DONE, callbacks.UNDO_DROP, callbacks.UNDO_SNOOZE)
         toast = result.toast or (layout.say("undone") if undo else None)
         return replace(result, toast=toast, keyboard=[])
     return result

@@ -16,7 +16,8 @@ from typing import Protocol
 import psycopg
 
 from brain import (
-    accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, prompts, replies, swipes,
+    accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, prompts,
+    replies, screen_text, screens, swipes,
 )  # fmt: skip
 from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable
 from brain.clock import Clock
@@ -68,21 +69,26 @@ class Handlers(Protocol):
 class ChatHandlers:
     """What a message and a tap get back."""
 
-    def __init__(self, clock: Clock) -> None:
+    def __init__(self, clock: Clock, holidays: Mapping[date, str]) -> None:
         self._clock = clock
+        self._holidays = holidays
 
     def message(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict) -> Outgoing:
         chat_id = message["chat"]["id"]
         text = message.get("text")
         if text is not None:
             if text.startswith("/"):
-                return Outgoing((say(chat_id, layout.say("help")),))
+                name = text.split()[0].removeprefix("/").partition("@")[0]
+                return screens.command(conn, user_id, self._clock.now(), name, chat_id, self._holidays)
             if "reply_to_message" in message:
                 # None: a reply to anything that is not a question, which is captured.
                 if answered := answers.reply(conn, user_id, self._clock.now(), message):
                     return answered
                 if acted := swipes.reply(conn, user_id, self._clock.now(), message):
                     return acted
+            # After the answers, so that «Hoy» replied to a date question still means today.
+            if name := screen_text.bottom_command(text):
+                return screens.command(conn, user_id, self._clock.now(), name, chat_id, self._holidays)
             return Outgoing((self._capture(conn, user_id, message, text),))
         calls = [say(chat_id, layout.say("no_files"))]
         if caption := message.get("caption"):
@@ -91,6 +97,8 @@ class ChatHandlers:
 
     def tap(self, conn: psycopg.Connection, user_id: uuid.UUID, callback: dict) -> Outgoing:
         code, parts = callbacks.unpack(callback.get("data", ""))
+        if code in screens.CODES:
+            return screens.tap(conn, user_id, self._clock.now(), code, parts, callback["message"])
         if code in item_taps.CODES:
             return self._item_tap(conn, user_id, callback["message"], code, parts)
         if code == callbacks.ASK_PART:
@@ -183,11 +191,20 @@ class Bot:
             if once:
                 self.poll_once(self._offset)
             else:
+                self._set_menu()
                 self._poll_until_stopped()
         except KeyboardInterrupt:
             log.info("stopping")
         self._confirm()
         return self._handled_count
+
+    def _set_menu(self) -> None:
+        """The commands Telegram offers. The bot works without them, so a failure does not stop it."""
+        try:
+            params = {"commands": screen_text.command_menu()}
+            self.api.call("setMyCommands", params, timeout=self._settings.send_timeout_seconds)
+        except (Refused, Unreachable) as error:
+            log.warning("command menu not set, code=%s", error.code)
 
     def _poll_until_stopped(self) -> None:
         """Back off while Telegram or the database cannot be used."""

@@ -1,12 +1,14 @@
 """Viewing and listing items (spec-items.md sections 3 and 5)."""
 
 from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, items, lists, states, views
+from brain import accounts, follow_up, items, ledger, lists, states, views
 from brain.db.session import connect
 from brain.errors import NotFound
 from conftest import PASSWORDS, USER_A, USER_B
@@ -238,3 +240,269 @@ def test_another_user_sees_nothing(conn):
         views.get(conn, USER_B, item_id)
     assert item_id not in [item.id for item in views.listing(conn, USER_B, AT)]
     assert views.listing(conn, USER_B, AT, category_id=CATEGORY) == []
+
+
+TODAY = date(2026, 1, 10)  # of AT, in Lima
+TOMORROW = AT + timedelta(days=1)
+THIS_MORNING = AT - timedelta(hours=3)
+LAST_NIGHT = AT - timedelta(hours=15)
+
+
+@pytest.fixture
+def admin(fresh_database, conn):
+    with psycopg.connect(fresh_database, autocommit=True) as admin:
+        yield admin
+
+
+def next_at(admin, item_id, instant=None):
+    """What the item reminds next, whatever the real rules say: each case sets only what it is about."""
+    admin.execute("UPDATE follow_up SET next_fire_at = %s WHERE item_id = %s", [instant, item_id])
+
+
+def quiet(conn, admin, title="x", at=AT, **fields):
+    """An item with no reminder ahead."""
+    item_id = add(conn, title, at, **fields)
+    next_at(admin, item_id)
+    return item_id
+
+
+def message(admin, item_id, scheduled_for, status="pending", delivered_at=None, held_to=None, kind="reminder"):
+    attempt = uuid4()
+    admin.execute(
+        "INSERT INTO follow_up_attempt (id, user_id, follow_up_id, scheduled_for, kind, fired_at)"
+        " SELECT %s, user_id, id, %s, %s, %s FROM follow_up WHERE item_id = %s",
+        [attempt, scheduled_for, kind, scheduled_for, item_id],
+    )
+    admin.execute(
+        "INSERT INTO outbox (id, user_id, attempt_id, item_id, kind, scheduled_for, status, delivered_at, next_try_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        [uuid4(), USER_A, attempt, item_id, kind, scheduled_for, status, delivered_at, held_to],
+    )
+
+
+def hoy(conn, at=AT, **options):
+    return [item.title for item in views.today(conn, USER_A, at, **options)]
+
+
+@pytest.mark.parametrize(
+    "dates, found",
+    [
+        ({"due": day(1, 9)}, True),
+        ({"due": items.At(AT - timedelta(minutes=1))}, True),
+        ({"due": day(1, 10)}, True),
+        ({"due": day(1, 1, date(2026, 1, 31))}, True),
+        ({"due": day(1, 11)}, False),
+        ({"due": items.At(TOMORROW)}, False),
+        ({"on": day(1, 8, date(2026, 1, 12))}, True),
+        ({"on": day(1, 9)}, False),
+        ({"start": day(1, 10)}, True),
+        ({"start": day(1, 9)}, False),
+        ({"start": day(1, 10, date(2026, 1, 12))}, True),
+        ({"start": day(1, 9, date(2026, 1, 10))}, False),
+        ({}, False),
+    ],
+)
+def test_today_by_date(conn, admin, dates, found):
+    quiet(conn, admin, dates=dates)
+
+    assert hoy(conn) == (["x"] if found else [])
+
+
+@pytest.mark.parametrize(
+    "instant, found",
+    [(AT - timedelta(days=3), True), (AT + timedelta(hours=11), True), (TOMORROW, False)],
+    ids=["past", "tonight", "tomorrow"],
+)
+def test_today_by_the_next_reminder(conn, admin, instant, found):
+    next_at(admin, add(conn, "x"), instant)
+
+    assert hoy(conn) == (["x"] if found else [])
+
+
+@pytest.mark.parametrize(
+    "row, found",
+    [
+        (dict(scheduled_for=AT + timedelta(hours=9)), True),
+        (dict(scheduled_for=THIS_MORNING, held_to=TOMORROW), False),
+        (dict(scheduled_for=LAST_NIGHT, held_to=AT + timedelta(hours=1)), True),
+        (dict(scheduled_for=TOMORROW), False),
+        (dict(scheduled_for=THIS_MORNING, status="void"), False),
+        (dict(scheduled_for=THIS_MORNING, status="failed"), False),
+        (dict(scheduled_for=THIS_MORNING, status="sent", delivered_at=THIS_MORNING), True),
+        (dict(scheduled_for=THIS_MORNING, status="merged", delivered_at=THIS_MORNING, kind="ask"), True),
+        (dict(scheduled_for=THIS_MORNING, status="sent", delivered_at=THIS_MORNING, kind="turn"), True),
+        (dict(scheduled_for=LAST_NIGHT, status="sent", delivered_at=THIS_MORNING), True),
+        (dict(scheduled_for=LAST_NIGHT, status="sent", delivered_at=LAST_NIGHT), False),
+    ],
+    ids=["tonight", "held to tomorrow", "held to today", "for tomorrow", "void", "failed", "delivered", "merged ask",
+         "turn", "scheduled last night", "delivered yesterday"],
+)  # fmt: skip
+def test_today_by_a_message(conn, admin, row, found):
+    item_id = quiet(conn, admin)
+    next_at(admin, item_id, TOMORROW)
+    message(admin, item_id, **row)
+
+    assert hoy(conn) == (["x"] if found else [])
+
+
+def reminded(conn, admin, **fields):
+    """An item reminded this morning, not answered."""
+    item_id = quiet(conn, admin, at=LAST_NIGHT, **fields)
+    message(admin, item_id, THIS_MORNING, "sent", THIS_MORNING)
+    return item_id
+
+
+def test_a_morning_check_row_alone_does_not_count(conn, admin):
+    quiet(conn, admin)
+    check = uuid4()
+    admin.execute("INSERT INTO daily_check (id, user_id, day) VALUES (%s, %s, %s)", [check, USER_A, TODAY])
+    admin.execute(
+        "INSERT INTO outbox (id, user_id, daily_check_id, kind, scheduled_for) VALUES (%s, %s, %s, 'check', %s)",
+        [uuid4(), USER_A, check, THIS_MORNING],
+    )
+
+    assert hoy(conn) == []
+
+
+def test_an_answer_takes_a_reminded_item_out(conn, admin):
+    item_id = reminded(conn, admin)
+    assert hoy(conn) == ["x"]
+
+    done = states.done(conn, USER_A, item_id, "k1", AT)
+    states.undo_done(conn, USER_A, item_id, done.completion_id, AT)
+    next_at(admin, item_id, TOMORROW)
+
+    assert hoy(conn) == []
+
+
+def test_moved_to_next_week_is_out(conn, admin):
+    item_id = reminded(conn, admin, dates={"on": day(1, 10)})
+
+    follow_up.reschedule(conn, USER_A, item_id, AT, TODAY + timedelta(days=7))
+    next_at(admin, item_id, TOMORROW)
+
+    assert hoy(conn) == []
+
+
+@pytest.mark.parametrize("how", ["done", "skip"])
+def test_a_daily_item_answered_today_is_out(conn, how):
+    item_id = add(conn, "x", LAST_NIGHT, dates={"on": day(1, 10)})
+    follow_up.set_repeat(conn, USER_A, item_id, LAST_NIGHT, 1, "day")
+    assert hoy(conn) == ["x"]
+
+    if how == "done":
+        states.done(conn, USER_A, item_id, "k1", AT)
+    else:
+        assert follow_up.skip_once(conn, USER_A, item_id, AT, TODAY)
+
+    assert hoy(conn) == []
+
+
+@pytest.mark.parametrize("choice, found", [("tomorrow", False), ("hour", True)])
+def test_a_snoozed_undated_item(conn, admin, choice, found):
+    item_id = reminded(conn, admin)
+    follow_up.set_pace(conn, USER_A, item_id, LAST_NIGHT, 2, "hour")
+
+    follow_up.snooze(conn, USER_A, item_id, AT, choice, 0)
+
+    assert hoy(conn) == (["x"] if found else [])
+
+
+def test_an_item_due_today_stays_when_snoozed(conn):
+    item_id = add(conn, "x", dates={"due": day(1, 10)})
+
+    follow_up.snooze(conn, USER_A, item_id, AT, "tomorrow", 0)
+
+    assert hoy(conn) == ["x"]
+
+
+@pytest.mark.parametrize("state", ["done", "drop"])
+def test_a_closed_item_is_not_of_today(conn, state):
+    item_id = add(conn, "x", dates={"due": day(1, 10)})
+    if state == "done":
+        states.done(conn, USER_A, item_id, "k1", AT)
+    else:
+        states.drop(conn, USER_A, item_id, AT)
+
+    assert hoy(conn) == []
+    assert views.count_today(conn, USER_A, AT) == 0
+
+
+def test_held_money_is_left_out_only_when_asked(conn):
+    item_id = add(conn, "x", dates={"due": day(1, 10)}, people=[(PERSON, "for")])
+    ledger.set_money(conn, USER_A, item_id, AT, "held", "PEN")
+
+    for options, found in [({}, ["x"]), ({"without_held": True}, [])]:
+        assert hoy(conn, **options) == found
+        assert titles(conn, **options) == found
+        assert views.count_today(conn, USER_A, AT, **options) == len(found)
+        assert views.count(conn, USER_A, **options) == len(found)
+
+
+def test_another_user_has_no_item_of_mine_today(conn):
+    item_id = add(conn, "x", dates={"due": day(1, 10)})
+
+    assert item_id not in [item.id for item in views.today(conn, USER_B, AT)]
+
+
+@pytest.mark.parametrize(
+    "at, found",
+    [
+        (datetime(2026, 1, 11, 4, 30, tzinfo=UTC), ["del 10"]),
+        (datetime(2026, 1, 11, 5, 30, tzinfo=UTC), ["del 10", "del 11"]),
+    ],
+    ids=["23:30", "00:30"],
+)
+def test_today_turns_at_the_users_midnight(conn, admin, at, found):
+    quiet(conn, admin, "del 10", dates={"due": day(1, 10)})
+    quiet(conn, admin, "del 11", dates={"due": day(1, 11)})
+
+    assert hoy(conn, at) == found
+
+
+def test_the_order_of_today_its_overdue_flag_its_pages_and_its_count(conn, admin):
+    next_at(admin, add(conn, "sin fecha"), AT)
+    quiet(conn, admin, "hoy", dates={"on": day(1, 10)})
+    quiet(conn, admin, "hora de hoy, pasada", dates={"due": items.At(AT - timedelta(hours=1))})
+    quiet(conn, admin, "vencida", dates={"due": day(1, 2)})
+    next_at(admin, add(conn, "futura", dates={"on": day(2, 1)}), AT)
+    expected = ["vencida", "hora de hoy, pasada", "hoy", "futura", "sin fecha"]
+
+    found = views.today(conn, USER_A, AT)
+
+    assert [item.title for item in found] == expected
+    assert [item.overdue for item in found] == [True, True, False, False, False]
+    assert [t for offset in (0, 2, 4) for t in hoy(conn, limit=2, offset=offset)] == expected
+    assert views.count_today(conn, USER_A, AT) == 5
+
+
+def test_today_uses_the_zone_of_the_user(conn, admin):
+    quiet(conn, admin, dates={"due": day(1, 11)})
+    accounts.set_timezone(conn, USER_A, "Pacific/Auckland", AT)  # already the 11th there
+    next_at(admin, views.listing(conn, USER_A, AT)[0].id)
+
+    assert AT.astimezone(ZoneInfo("Pacific/Auckland")).date() == date(2026, 1, 11)
+    assert hoy(conn) == ["x"]
+
+
+def test_the_closed_list_mixes_done_and_dropped(conn):
+    first, second, third = add(conn, "uno"), add(conn, "dos"), add(conn, "tres")
+    add(conn, "abierto")
+    states.done(conn, USER_A, first, "k1", AT)
+    states.drop(conn, USER_A, second, AT + timedelta(hours=1))
+    states.done(conn, USER_A, third, "k2", AT + timedelta(hours=2))
+
+    assert titles(conn, state="closed") == ["tres", "dos", "uno"]
+    assert titles(conn, state="closed", limit=2, offset=2) == ["uno"]
+    assert views.count(conn, USER_A, state="closed") == 3
+
+
+def test_counts_take_the_filters_of_the_list(conn):
+    add(conn, "a", category_id=CATEGORY, project_id=PROJECT, people=[(PERSON, "for")], dates={"due": day(2, 1)})
+    add(conn, "b", category_id=CATEGORY)
+    add(conn, "c")
+    between = (date(2026, 2, 1), date(2026, 2, 1))
+
+    all_filters = ({}, {"category_id": CATEGORY}, {"project_id": PROJECT}, {"person_id": PERSON}, {"between": between})
+    for filters in all_filters:
+        assert views.count(conn, USER_A, **filters) == len(titles(conn, **filters))

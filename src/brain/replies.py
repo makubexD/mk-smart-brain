@@ -321,7 +321,7 @@ def _date_line(ctx: _Context, part: Stored) -> str:
     return say("date", role=_role(ctx, part), day=f"{day_text(local.date(), ctx.year)} {local:%H:%M}")
 
 
-def _every(value: dict) -> str:
+def every_words(value: dict) -> str:
     every, unit, up_to = value["every"], value["unit"], value.get("up_to")
     if unit == "hour":
         return say("hourly_one") if every == 1 else say("hourly_many", n=every)
@@ -380,7 +380,7 @@ def _line(ctx: _Context, part: Stored) -> str:
         case "urgent" | "lock" | "turn":
             line = say(part.kind)
         case "repeat" | "pace":
-            line = say(part.kind, words=_every(value))
+            line = say(part.kind, words=every_words(value))
         case "on_ignore":
             line = say(f"on_ignore_{value['on_ignore']}")
         case "moment":

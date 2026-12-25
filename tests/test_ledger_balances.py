@@ -6,7 +6,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
-from brain import items, ledger, lists, views
+from brain import follow_up, items, ledger, lists, views
 from brain.errors import NotFound
 from conftest import USER_A, USER_B, connect
 from seed import row_id
@@ -183,3 +183,31 @@ def test_an_advance_paid_above_its_total_has_nothing_left(conn, empty):
     balance = ledger.balance(conn, USER_A, item_id)
 
     assert (balance.outstanding, balance.left_to_pay) == (1200, 0)
+
+
+def test_open_balances_lists_each_open_money_item_oldest_first(conn, empty):
+    assert ledger.open_balances(conn, USER_A) == []
+
+    owe = money(conn, "owe", 100)
+    owed = money(conn, "owed", 80, at=AT + timedelta(minutes=1))
+    held = money(conn, "held", Decimal("2000.50"), "USD", at=AT + timedelta(minutes=2))
+    advance = money(conn, "advance", 300, at=AT + timedelta(minutes=3))
+    unknown = money(conn, at=AT + timedelta(minutes=4))
+    pay(conn, money(conn, "owe", 30), 30)  # done
+    bill = money(conn, "owe")
+    follow_up.set_repeat(conn, USER_A, bill, AT, 1, "month")
+
+    found = ledger.open_balances(conn, USER_A)
+
+    assert [(each.item_id, each.direction, each.currency, each.outstanding, each.missing) for each in found] == [
+        (owe, "owe", "PEN", 100, False),
+        (owed, "owed", "PEN", 80, False),
+        (held, "held", "USD", Decimal("2000.50"), False),
+        (advance, "advance", "PEN", 300, False),
+        (unknown, "owe", "PEN", 0, True),
+    ]
+    assert "2000.50" not in repr(found)
+
+
+def test_open_balances_hold_only_the_users_items(conn):
+    assert [each.item_id for each in ledger.open_balances(conn, USER_A)] == [SEEDED]
