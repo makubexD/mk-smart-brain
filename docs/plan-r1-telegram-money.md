@@ -70,11 +70,14 @@ A debt:      [Debo] [Pagué]                      (owed: [Me deben] [Me pagaron]
              [‹ Volver]
 Held:        [Guardé] [Devolví]
              [Historial] [Moneda] [Dirección]
+             [Quitar dinero]
              [‹ Volver]
 Advance:     [Adelanté] [Me devolvieron]
              [Total acordado] [Historial] [Moneda] [Dirección]
+             [Quitar dinero]
              [‹ Volver]
 A bill:      [Monto habitual] [Historial] [Moneda] [Dirección]
+             [Quitar dinero]
              [‹ Volver]
 ```
 
@@ -113,6 +116,7 @@ Historial: Luz
 | `money.reverse` / `money.cannot_reverse` | `Anular {number}` / `No se puede anular: el saldo quedaría negativo` |
 | `money.above` / `money.rest` / `money.raise` / `money.skip` | `Solo queda {left}. ¿Qué hago?` / `Anotar solo {left}` / `Subir la deuda y anotar {amount}` / `No anotar` |
 | `money.changed` | `El saldo cambió` |
+| `money.unknown` | `No sé cuánto es. Anota primero el monto` |
 | `money.refused` | `Ese cambio no se puede hacer` |
 | `money.held_open` | `Ya guardas dinero de {name} en «{title}»` |
 | `money.usual_line` | `💰 Monto habitual: {sum}` |
@@ -130,13 +134,13 @@ Files: `src/brain/migrations/0017_money_bot.sql` (new), `src/brain/ledger.py`, `
 - `set_usual_amount(item_id, amount)`: `SECURITY DEFINER`, fixed `search_path`, revoked from `PUBLIC`, granted to
   `app`, as the functions of `0006` to `0008`. It sets or clears (`NULL`) `money.usual_amount`; refused on an item that
   does not repeat or has no record, and on an amount the entry rules refuse. `set_money` already leaves the column
-  alone. `ledger.set_usual_amount` and `_in`; `Balance` gains `usual_amount`.
+  alone. `ledger.set_usual_amount` and `_in`; `Balance` gains `usual_amount`. `ledger.set_money_in` clears it when the currency changes, so «50 soles» never becomes «50 dólares».
 - `ledger.revision_in(conn, user_id, item_id)`: how many entries the item has. Entries are never removed, so it only
   grows.
 - `bot_prompt.kind` also takes `money`; its `subject` is an entry type, `agreed_total` or `usual_amount`.
 
 Cases: set, change, clear; refused on a one-off, without a record, with 0, a negative, three decimals, too large; a
-direct `UPDATE` by `app` still fails; another user's item; a change of currency keeps the usual amount; the revision
+direct `UPDATE` by `app` still fails; another user's item; a change of currency clears the usual amount, any other change keeps it; the revision
 after an entry and after its reversal; the new kind saved and read back.
 
 Test: `tests/test_ledger_money.py tests/test_ledger_money_schema.py tests/test_prompts.py tests/test_migrate.py`.
@@ -145,35 +149,35 @@ Test: `tests/test_ledger_money.py tests/test_ledger_money_schema.py tests/test_p
 
 Files: `src/brain/ledger.py`, `src/brain/errors.py`, `src/brain/item_taps.py`, `src/brain/view_taps.py`,
 `src/brain/view_edit_text.py`, `tests/test_ledger_close.py`, `tests/test_tap_done.py`, `tests/test_tap_check.py`,
-`tests/test_view_taps.py`.
+`tests/test_view_taps.py`, `tests/test_tap_more.py`, `tests/test_telegram_acceptance.py`.
 
 `ledger.done_in` and `drop_in` take an optional `seen`, the revision the question showed; with `rest` or «forgive» and
 a different revision they raise `errors.BalanceChanged`, a `HasBalance` with the balance now. A retry of a tap that
-already wrote is still the same request (check the key first). The buttons `DONE_PAID`, `DONE_FORGIVEN` and
-`DROP_FORGIVING` carry the revision after the count (`dp:item:count:revision[:outbox]`); the question is drawn again
-with `money.changed`. A button without it says `bot.gone`.
+already wrote is still the same request (check the key first). It raises that only while something is still due; with nothing due it stays today's `ValueError`. The buttons carry the revision: `dp:item:count:revision[:outbox]`, the same for `df`, and `xf:item:revision` for `DROP_FORGIVING`. The question is drawn again with `money.changed`. A button without it says `bot.gone`.
 
-Cases: paid and forgiven, from a reminder, a tick and a view, unchanged and changed; drop and forgive changed; an entry
-reversed since (same amount, still refused); a double tap has one effect; `callback_data` of the tick form.
+Cases: paid and forgiven, from a reminder, a tick and a view, unchanged and changed; drop and forgive changed; an entry reversed since (same amount, still refused); nothing left since the question (`bot.gone`); a double tap has one effect; `callback_data` of the tick form.
 
-Test: `tests/test_ledger_close.py tests/test_tap_done.py tests/test_tap_check.py tests/test_view_taps.py
-tests/test_callbacks.py tests/test_texts.py`.
+Test: `tests/test_ledger_close.py tests/test_tap_done.py tests/test_tap_check.py tests/test_view_taps.py tests/test_tap_more.py tests/test_telegram_acceptance.py tests/test_callbacks.py
+tests/test_texts.py`.
 
 ## Step 3: the money record on the view `[inline: worker unavailable]`
 
 Files: `src/brain/view_money.py` (new), `src/brain/view_money_text.py` (new), `src/brain/view_taps.py`,
 `src/brain/view_edit_text.py`, `src/brain/screens.py`, `tests/test_view_money.py` (new).
 
-«Dinero» on an open view, unless the item repeats from when it is done and has no record. Direction buttons call
-`ledger.set_money_in` with the default currency (only `owe` and `owed` on a repeating item); «Moneda» lists the
+«Dinero» on an open view, unless the item repeats from when it is done and has no record. Direction buttons call `ledger.set_money_in` (only `owe` and `owed` on a repeating item); «Moneda» lists the
 currencies of the words file and passes the record's other fields, so an advance keeps its agreed total; «Dirección»
 lists the directions, and leaving `advance` drops the total (`set_money` refuses one elsewhere). «Quitar dinero» calls `remove_money_in`. `errors.HeldOpen` says `money.held_open` and offers
 that item's view; a second counterparty and any other refusal say `money.refused`, nothing changed.
 
+The buttons of the «no record» menu pass no currency (the default of a new record) and say `bot.gone` when a record
+already exists, so an old message never rewrites one. `view_money` supplies the value readers of its own actions.
+`item_taps.Result` gets a field of its own for a ready-made screen or notice: today `view_taps` takes any follow-up
+with buttons for the question about money left and rewraps its buttons.
+
 Cases: each direction; the repeating item's two; currency changed with no entry and with a single principal (rewritten);
 an advance with a total keeps it on
-a currency change and drops it on a direction change; buttons left out with entries; remove; the held pair taken; two counterparties; a
-closed item; another user's id; «Volver» returns to the same list and page.
+a currency change and drops it on a direction change; buttons left out with entries; remove; the held pair taken; two counterparties; a closed item; an old «no record» menu after money was set; another user's id; «Volver» returns to the same list and page.
 
 Test: `tests/test_view_money.py tests/test_view_taps.py tests/test_item_view.py tests/test_callbacks.py
 tests/test_texts.py`.
@@ -186,8 +190,11 @@ Files: `src/brain/view_money.py`, `src/brain/view_money_text.py`, `src/brain/ans
 Each entry button asks `ask.money_amount` (kind `money`, subject the entry type). The buttons offered are exactly the
 types `record_entry` accepts for the direction. The answer is read by `read_answers.amount`, recorded with the key
 `tg:entry:<prompt id>`, and the view comes as a new message. An answer in another currency, or with no amount, is asked
-again. A payment that settles the debt shows the done view with «Deshacer»; an entry that reopens it shows it open.
+again. A payment that settles the debt shows the done view with «Deshacer».
 A repeating item has no entry buttons: its payment is ✓.
+
+With no live `principal` (the amount missing) only the principal button is offered: the others would leave a balance
+that never closes the item, or read the amount as zero.
 
 Cases: each type by direction; settle and «Deshacer»; a write-off to zero; an advance paid above its total; held to zero
 stays open; other currency; not a number; the same update twice; the item dropped since; reminders redrawn.
@@ -201,12 +208,15 @@ Files: `src/brain/ledger.py`, `src/brain/view_money.py`, `src/brain/view_money_t
 
 `errors.AboveBalance` on an answer shows `money.above` with «Anotar solo {left}», «Subir la deuda y anotar {amount}»
 (a `repayment` on `owe` or `owed` only) and «No anotar». `ledger.pay_above_in` records `adjustment_up` of the difference and then the
-payment in one transaction, with one caller key for both (`<key>:up` and `<key>`). The buttons carry the entry type,
-the amount in cents and the revision; a changed revision says `money.changed` and offers again. With nothing left
-(`left` 0) there is no «Anotar solo», and with the amount missing (no live `principal`) there is only «No anotar».
+payment in one transaction, with one caller key for both (`<key>:up` and `<key>`). A changed revision says `money.changed` and offers again. With nothing left (`left` 0) there is no «Anotar solo».
+
+The buttons name the item, a one-letter type, the cents and the revision. Their key is `tg:above:<item>:<revision>`,
+looked up before the revision is compared, so a second tap answers as already recorded. If the send of the offer fails
+and the update comes again, the rebuild finds no entry with `tg:entry:<prompt id>` and draws the offer again. With no
+live `principal` there are no buttons, only `money.unknown`.
 
 Cases: both buttons on a debt; held, advance, `write_off` and `adjustment_down` offer only the rest; a zero balance
-after a raise-free history; an amount missing; a double tap; a stale revision; the raise and payment undone together when the second fails; «Deshacer» after
+(principal 100, up 20, paid 100, the raise reversed): only the raise; an amount missing; the same update twice above the balance; a double tap; a stale revision; the raise and payment undone together when the second fails; «Deshacer» after
 the settling payment leaves the raise.
 
 Test: `tests/test_ledger_entries.py tests/test_view_money.py tests/test_view_answers.py tests/test_callbacks.py
@@ -217,9 +227,10 @@ tests/test_texts.py`.
 Files: `src/brain/capture.py`, `src/brain/replies.py`, `src/brain/bot.py`, `tests/test_capture_confirm.py`,
 `tests/test_part_taps.py`.
 
-A «Confirmar» above the balance (today only a toast) offers the choices of step 5 under the reply. They name the part
-and the item, and `capture.confirm_part` takes an optional `above` (`rest` or `raise`), so the part ends `confirmed`
+A «Confirmar» above the balance (today only a toast) offers the choices of step 5 under the reply. They name the part, the item, a one-letter choice and the revision; `capture.confirm_part` takes an optional `above` (`rest` or `raise`) and `seen`, so the part ends `confirmed`
 and a second «Confirmar» cannot record again. «No anotar» redraws the reply.
+
+A changed revision says `money.changed` and offers again. With the amount missing it says `money.unknown`.
 
 Cases: each choice; a part already confirmed; the balance changed between the offer and the tap; a payment on several
 items; a bill never offers it.
@@ -247,11 +258,12 @@ Files: `src/brain/item_taps.py`, `src/brain/view_taps.py`, `src/brain/view_money
 `tests/test_view_money.py`.
 
 ✓ on a bill with a usual amount, from a reminder or a view, sends «¿Cuánto fue?» with a button for that amount and
-«Otro monto» (which asks as today). The amount button names the item, the standing count and the cents, records an
-`occurrence_payment` with the key `tg:bill:<item>:<count>`, and says `bot.recorded` with «Deshacer». A count that moved
-says `bot.already`. Without a usual amount, and on a tick, nothing changes.
+«Otro monto» (which asks as today). The amount button names the item, that count and the cents, records an `occurrence_payment` with the key `tg:bill:<item>:<count>`, and says `bot.recorded` with «Deshacer». The count is `line_facts.completion_count` (undone ones and ticks included, so it never falls): with the standing count, paying again after «Deshacer» would reuse the key and record nothing. A count that moved, or a payment `ledger` reports as not new, says `bot.already`. Without a usual amount, and on a tick, nothing changes.
 
-Cases: both buttons; a double tap; a payment made meanwhile; the next occurrence shows; undo; the usual amount changed
+The payment function lives in `item_taps` (the views call it), so `item_taps` does not import `view_money`. A
+swipe-reply «hecho» goes the same way and gets the two buttons.
+
+Cases: both buttons; a double tap; pay, undo and pay again with the same amount (a second live payment); a swipe-reply «hecho»; a payment made meanwhile; the next occurrence shows; undo; the usual amount changed
 since (the button records what it shows); the longest `callback_data`.
 
 Test: `tests/test_tap_done.py tests/test_view_money.py tests/test_answers_bills.py tests/test_callbacks.py
@@ -260,15 +272,21 @@ tests/test_texts.py`.
 ## Step 9: history and «Anular» `[inline: worker unavailable]`
 
 Files: `src/brain/view_money.py`, `src/brain/view_money_text.py`, `src/brain/view_taps.py`, `src/brain/screens.py`,
-`src/brain/screen_text.py`, `tests/test_view_money.py`, `tests/test_item_view.py`.
+`src/brain/screen_text.py`, `src/brain/view_edit_text.py`, `src/brain/ledger.py`, `tests/test_view_money.py`,
+`tests/test_item_view.py`.
 
 «Historial» replaces the message with the entries, newest first, `list_page_size` a page, a reversed one marked and
 reversals not listed. Each live one has «Anular {number}», which calls `ledger.reverse_in` with `tg:rev:<entry id>` and
 draws the history again. The closed view of an item with money gains «Historial». A reversal that would go below zero
 says `money.cannot_reverse`.
 
+On a `done` item «Anular» is offered only when its standing completion's key starts with `ledger:`, which the reversal
+undoes. Any other closed item (held money closed with «Cerrar») shows the history without it: «Deshacer» first, or the
+money would come back on a closed item that no screen lists. `history_in` orders entries of one instant by type
+(reversal, then principal and raise, then the rest) before the id.
+
 Cases: empty; two pages with full pages; reverse a payment on a paid debt (opens); the only principal (amount missing);
-a bill's payment (the date moves back); a principal under repayments; a dropped item has no «Anular»; a double tap;
+a bill's payment (the date moves back); a principal under repayments; a dropped item and a closed held item have no «Anular»; raise and payment listed in order; a double tap;
 another user's entry; the longest text within Telegram's limit.
 
 Test: `tests/test_view_money.py tests/test_item_view.py tests/test_screens.py tests/test_callbacks.py
@@ -279,7 +297,7 @@ tests/test_texts.py`.
 Files: `src/brain/capture.py`, `src/brain/replies.py`, `tests/test_capture_money.py`, `tests/test_capture_confirm.py`,
 `tests/test_part_taps.py`.
 
-When `_offer_payment` finds no item, the message is still saved as an item, and gains an offered part `payment_new`
+When `_offer_payment` finds no item for an `owe` or `owed` payment, the message is still saved as an item, and gains an offered part `payment_new`
 (amount, direction, currency, name) worded `money.no_debt` with «Anotar como pagado». Confirming it, in one
 transaction: the person of that name (found or added) as counterparty, `set_money`, a `principal` and a `repayment` of
 the amount, which closes the item; the reply gets the `settled` notice with «Deshacer». Several people of that name:
@@ -287,7 +305,11 @@ pick one first, as for a new person.
 Any `money`, `amount` or `direction` part the line rules read from the same message is dropped, as for a deposit that
 says more, so the reply never holds two money offers.
 
-Cases: owe and owed, with and without a currency (no other money offer); a known and a new name; two people of the name; a double tap; the item given money meanwhile; a
+A `held` or `advance` payment («le devolví 200 a Ana») stays a plain item, as today: those never close by
+themselves. The repayment's key is `capture:<part id>` (the `settled` notice looks for it), the principal's
+`capture:<part id>:principal`.
+
+Cases: owe and owed, with and without a currency (no other money offer); held and advance offer nothing; a known and a new name; two people of the name; a double tap; the item given money meanwhile; a
 repeating item refused; the part removed with ✕; a payment that does match is unchanged.
 
 Test: `tests/test_capture_money.py tests/test_capture_confirm.py tests/test_part_taps.py tests/test_replies.py
@@ -295,7 +317,7 @@ tests/test_callbacks.py tests/test_texts.py`.
 
 ## Step 11: `/guardado` opens its items `[inline: worker unavailable]`
 
-Files: `src/brain/screens.py`, `src/brain/screen_text.py`, `src/brain/view_taps.py`, `src/brain/view_money_text.py`,
+Files: `src/brain/screens.py`, `src/brain/screen_text.py`, `src/brain/view_taps.py`, `src/brain/view_money_text.py`, `src/brain/view_edit_text.py`, `src/brain/answers.py`, `tests/test_view_answers.py`,
 `tests/test_money_screens.py`, `tests/test_screen_text.py`, `tests/test_view_money.py`.
 
 The lines are numbered, `list_page_size` a page, and each number opens the item. A new list code (`g`) makes «‹ Volver»
@@ -303,22 +325,27 @@ and `screens.place_in` come back to the page. A held view labels ✓ «Cerrar»;
 cerrar», as today. A «Deshacer» of «Cerrar» refused by `HeldOpen`, or a counterparty change on held money refused by
 it, says `money.held_open`.
 
+A typed counterparty name refused by `HeldOpen` is caught in `answers._name_apply` as `bot.gone` today; it says
+`money.held_open` instead.
+
 Cases: none, one, two pages; open from page 2 and «Volver»; close at zero and undo; close with a balance; the refused
 undo; a settled held item shows 0.
 
 Test: `tests/test_money_screens.py tests/test_screen_text.py tests/test_screens.py tests/test_view_money.py
-tests/test_callbacks.py tests/test_texts.py`.
+tests/test_view_answers.py tests/test_callbacks.py tests/test_texts.py`.
 
 ## Step 12: `/guardado` «Nuevo…» `[inline: worker unavailable]`
 
-Files: `src/brain/screens.py`, `src/brain/view_money.py`, `src/brain/answers.py`, `tests/test_view_answers.py`,
-`tests/test_money_screens.py`.
+Files: `src/brain/screens.py`, `src/brain/view_money.py`, `src/brain/answers.py`, `src/brain/bot.py`, `tests/test_view_answers.py`, `tests/test_money_screens.py`.
 
 The screen always has «Nuevo…», which asks `ask.held_name` (kind `new_name`, no item, subject `held`). The answer finds
 or adds the person as step 7 of 8d does (`lists`, archived restored), then opens their open held item in the default
 currency, or creates one with `items.create_in` (request key from the prompt), the counterparty and `set_money`, under
 the ledger's pair check. The view comes as a new message, its «Volver» going to `/guardado`. Several people of the
 name: pick one.
+
+There is no item yet, so these are not `VIEW_ACT`: two codes in `screens.CODES`, «Nuevo…» and the pick among several
+people (prompt id and person id). The pick runs the same find-or-create with the prompt's key.
 
 Cases: new and known name; an existing held item; one in another currency only; two people; a blank or too long name;
 the same update twice → one item.
