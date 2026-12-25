@@ -138,6 +138,10 @@ morning check. «Cambiar turno» swaps them.
 `waits_since` and this item's own last completion (F8). So a repeating item waits again each time. From `due_lead_days`
 before a `due` it reminds anyway. If the awaited item is dropped, the wait is removed and the user is told.
 
+When the wait ends, an item with a date still follows its date. One with no date, urgent or not, reminds at its next
+allowed moment, even if it was reminded less than a pace ago; that happens once per wait, then it goes on at its pace.
+«No esperar» and dropping the awaited item do not do this.
+
 "When I get paid" is a monthly repeating item «Cobrar sueldo»; other items wait for it.
 
 ## 7. Firing
