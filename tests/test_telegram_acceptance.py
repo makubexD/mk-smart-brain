@@ -82,7 +82,7 @@ class World:
             return connect(self.database, "app")
 
         config = bot.Config(long_poll_seconds=30, update_tries=3, send_timeout_seconds=10)
-        made = bot.Bot(self.api, open_conn, self.clock, self.chat, {}, config, bot.ChatHandlers(self.clock))
+        made = bot.Bot(self.api, open_conn, self.clock, self.chat, {}, config, bot.ChatHandlers(self.clock, {}))
         self.bots.append(made)
         return made
 

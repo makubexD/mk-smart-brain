@@ -95,6 +95,17 @@ def test_once_handles_what_there_is_confirms_it_and_exits(
     assert fake.calls[-1] == ("getUpdates", {"offset": 9, "timeout": 0})
 
 
+def test_the_command_lists_through_the_real_wiring(config_directory, database, sender_id, monkeypatch):
+    write_settings(config_directory, app_dsn=dsn(database, "app"), bot_token=TOKEN)
+    fake = FakeBotApi()
+    fake.updates = [message(7, sender_id, text="/hoy")]
+    start(monkeypatch, fake)
+
+    assert cli.main(["bot", "--once"]) == 0
+
+    assert sent_texts(fake) == ["Hoy\n\nNada para hoy"]
+
+
 class StopsOnTheSecondPoll(FakeBotApi):
     def __call__(self, request: httpx.Request) -> httpx.Response:
         methods_so_far = [method for method, _ in self.calls]
