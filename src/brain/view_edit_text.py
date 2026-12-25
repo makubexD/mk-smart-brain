@@ -1,19 +1,29 @@
 """The buttons of an item's view. Pure: every button has the code `VIEW_ACT`, or `VIEW` to draw the view again."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 
 from brain import availability, callbacks, layout
+from brain.lists import Entry
 from brain.texts import texts
 
 for _name in ("urgent", "private", "moment", "trip"):
     texts.declare(f"edit.{_name}", "value")
-for _name in ("snooze", "title", "note", "remove", "trip_pauses", "trip_goes_on", "trip_unknown"):
+for _name in ("marked", "marked_remove"):
+    texts.declare(f"edit.{_name}", "name")
+for _name in ("people", "new", "snooze", "title", "note", "remove", "trip_pauses", "trip_goes_on", "trip_unknown"):
     texts.declare(f"edit.{_name}")
 for _name in availability.MOMENTS:
     texts.declare(f"edit.moment_{_name}")
 _TRIPS = {True: "trip_pauses", False: "trip_goes_on", None: "trip_unknown"}
+# What a picker sets, by the letter its buttons carry. A question for a new name keeps it as its subject.
+FIELDS = {
+    "c": "category", "j": "project",
+    "o": "person_counterparty", "w": "person_with", "f": "person_for", "r": "person_from",
+}  # fmt: skip
+CODES = {field: code for code, field in FIELDS.items()}
+_PEOPLE_ROWS = (("counterparty", "with"), ("for", "from"))
 # The snoozes of the menu: the choice as `follow_up` names it, the button's text and its code.
 _SNOOZES = (
     ("hour", "hour", callbacks.SNOOZE_HOUR),
@@ -84,6 +94,11 @@ def edit_menu(
     texts_row = [
         _named(_say("title"), item_id, callbacks.ASK_TITLE),
         _named(_say("note"), item_id, callbacks.ASK_NOTE),
+        _named(texts.render("screen.category"), item_id, callbacks.PICK_MENU, CODES["category"], 1),
+    ]
+    links_row = [
+        _named(texts.render("screen.project"), item_id, callbacks.PICK_MENU, CODES["project"], 1),
+        _named(_say("people"), item_id, callbacks.PEOPLE_MENU),
     ]
     switches = [
         _named(_say("urgent", value=_yes_no(urgent)), item_id, callbacks.SET_URGENT, int(not urgent)),
@@ -95,7 +110,54 @@ def edit_menu(
         _named(when, item_id, callbacks.MOMENT_MENU),
         _named(_say("trip", value=_say(_TRIPS[needs_home])), item_id, callbacks.TRIP_MENU),
     ]
-    return [texts_row, switches, rules, [_back(texts.render("screen.back"), item_id, place)]]
+    return [texts_row, links_row, switches, rules, [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def people_menu(item_id: uuid.UUID, names: Mapping[str, str], place: Sequence[str]) -> layout.Keyboard:
+    """The role is picked first. `names` says what each role is called."""
+    rows = [
+        [_named(names[role], item_id, callbacks.PICK_MENU, CODES[f"person_{role}"], 1) for role in row]
+        for row in _PEOPLE_ROWS
+    ]
+    return [*rows, [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def picker(
+    item_id: uuid.UUID,
+    field: str,
+    entries: Sequence[Entry],
+    held: Collection[uuid.UUID],
+    moves: layout.Keyboard,
+    place: Sequence[str],
+    *,
+    removable: bool,
+) -> layout.Keyboard:
+    """One page of what `field` can be, the ones the item has marked. A category or a project has its own «Quitar»;
+    a marked person is removed by their button, unless not `removable`.
+    """
+    person = field.startswith("person_")
+    rows = []
+    for entry in entries:
+        name, action = layout.short(entry.name), callbacks.SET_ENTRY
+        if entry.id in held:
+            if person and removable:
+                name, action = _say("marked_remove", name=name), callbacks.REMOVE_ENTRY
+            else:
+                name = _say("marked", name=name)
+        rows.append([_named(name, item_id, action, CODES[field], entry.id)])
+    last = [_named(_say("new"), item_id, callbacks.ASK_NAME, CODES[field])]
+    if held and not person:
+        [current] = held
+        last.insert(0, _named(_say("remove"), item_id, callbacks.REMOVE_ENTRY, CODES[field], current))
+    return [*rows, *moves, last, [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def which_menu(item_id: uuid.UUID, field: str, people: Sequence[Entry], place: Sequence[str]) -> layout.Keyboard:
+    """The people a typed name may mean."""
+    rows = [
+        [_named(layout.short(each.name), item_id, callbacks.SET_NAMED, CODES[field], each.id)] for each in people
+    ]
+    return [*rows, [_back(texts.render("screen.back"), item_id, place)]]
 
 
 def moment_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
@@ -142,7 +204,7 @@ def money_question(item_id: uuid.UUID, offered: layout.Keyboard, place: Sequence
     return [[*row, _back(layout.say("not_close"), item_id, place)]]
 
 
-def _say(name: str, **values: object) -> str:
+def _say(name: str, /, **values: object) -> str:
     return texts.render(f"edit.{name}", **values)
 
 

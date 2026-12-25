@@ -54,6 +54,13 @@ MOMENT_MENU = "mm"
 SET_MOMENT = "mo"  # moment
 TRIP_MENU = "tm"
 SET_TRIP = "tr"  # 1 to pause, 0 to go on
+# The pickers of a category, a project and a person. A field is one letter, as `view_edit_text.FIELDS` names them.
+PEOPLE_MENU = "pm"
+PICK_MENU = "lm"  # field page
+SET_ENTRY = "se"  # field entry
+SET_NAMED = "sn"  # field entry, an archived one is restored
+REMOVE_ENTRY = "re"  # field entry
+ASK_NAME = "nn"  # field
 
 # The lists of a screen.
 TODAY_LIST = "t"

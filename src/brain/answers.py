@@ -13,12 +13,13 @@ import psycopg
 
 from brain import (
     callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
-    messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, states,
+    lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, states, view_edit_text,
+    view_taps,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
 from brain.db.session import as_user
-from brain.errors import NotFound
+from brain.errors import NotFound, SeveralPeople
 from brain.outgoing import Outgoing, say
 
 
@@ -159,6 +160,44 @@ def _note_apply(answer: _Answer) -> Outgoing | str:
     items.edit_in(conn, user_id, item_id, answer.at, note=answer.text)
     # Last, as `outbox` rows are locked last.
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _view(answer)
+
+
+def _name_apply(answer: _Answer) -> Outgoing | str:
+    """A typed name for the item's category, project or person, added if it is new."""
+    conn, user_id, item_id, field = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt.subject
+    # Before the item lock, as `take_in` asks.
+    lists.take_turns_adding(conn, user_id)
+    states.lock_item(conn, user_id, item_id)
+    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
+    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+        return "gone"
+    kind = "person" if field.startswith("person_") else field
+    try:
+        entry_id = lists.take_in(conn, user_id, kind, answer.text)
+    except SeveralPeople as several:
+        return _which(answer, several.people)
+    view_taps.give_in(conn, user_id, item_id, answer.at, field, entry_id)
+    # Last, as `outbox` rows are locked last.
+    outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _view(answer)
+
+
+def _which(answer: _Answer, people: Sequence[uuid.UUID]) -> Outgoing:
+    """The name is several people's: the tap picks one, so the item is unchanged yet."""
+    entries = lists.entries_in(answer.conn, answer.user_id, "person", archived=True)
+    offered = [entry for entry in entries if entry.id in people]
+    place = screens.place_in([])
+    keyboard = view_edit_text.which_menu(answer.prompt.item_id, answer.prompt.subject, offered, place)
+    return Outgoing((say(answer.chat_id, prompts.say("answer.which"), keyboard),))
+
+
+def _name_said(answer: _Answer) -> Outgoing:
+    conn, user_id = answer.conn, answer.user_id
+    if answer.prompt.subject.startswith("person_"):
+        people = lists.named_in(conn, user_id, "person", answer.text)
+        if len(people) > 1:
+            return _which(answer, people)
     return _view(answer)
 
 
@@ -473,6 +512,7 @@ _QUESTIONS = {
 _KINDS = {
     "title": (_title_apply, _title_said),
     "note": (_note_apply, _view),
+    "new_name": (_name_apply, _name_said),
     "snooze": (_snooze_apply, _snooze_said),
     "reschedule": (_reschedule_apply, _moved_said),
     "trip": (_trip_apply, _part_said),

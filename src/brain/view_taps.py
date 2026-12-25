@@ -11,8 +11,8 @@ from datetime import datetime
 import psycopg
 
 from brain import (
-    availability, calendar_store, callbacks, follow_up, item_taps, items, layout, ledger, occurrences, prompts, screens, states,
-    view_edit_text,
+    availability, calendar_store, callbacks, follow_up, item_taps, items, layout, ledger, lists, occurrences, prompts,
+    screen_text, screens, settings, states, view_edit_text, views,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
@@ -20,6 +20,16 @@ from brain.outgoing import Call, Outgoing, say
 
 _SWITCH = {"0": False, "1": True}.__getitem__
 _MOMENT = {moment: moment for moment in availability.MOMENTS}.__getitem__
+_FIELD = view_edit_text.FIELDS.__getitem__
+
+
+def _page(text: str) -> int:
+    number = callbacks.to_int(text)
+    if not number:
+        raise ValueError("pages count from 1")
+    return number
+
+
 # What each value of an action is read with.
 _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.DONE: (callbacks.to_int,),
@@ -41,6 +51,12 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.SET_MOMENT: (_MOMENT,),
     callbacks.TRIP_MENU: (),
     callbacks.SET_TRIP: (_SWITCH,),
+    callbacks.PEOPLE_MENU: (),
+    callbacks.PICK_MENU: (_FIELD, _page),
+    callbacks.SET_ENTRY: (_FIELD, callbacks.to_id),
+    callbacks.SET_NAMED: (_FIELD, callbacks.to_id),
+    callbacks.REMOVE_ENTRY: (_FIELD, callbacks.to_id),
+    callbacks.ASK_NAME: (_FIELD,),
     callbacks.SNOOZE: (item_taps._CHOICES.__getitem__, callbacks.to_int),
     callbacks.UNDO_SNOOZE: (callbacks.to_int,),
     callbacks.ASK_SNOOZE_DATE: (callbacks.to_int,),
@@ -50,9 +66,10 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.SWAP_TURN: (item_taps._to_day,),
 }
 # The actions that only change the buttons under the view.
-_MENUS = frozenset(
-    {callbacks.SNOOZE_MENU, callbacks.EDIT_MENU, callbacks.MOMENT_MENU, callbacks.TRIP_MENU}
-)
+_MENUS = frozenset({
+    callbacks.SNOOZE_MENU, callbacks.EDIT_MENU, callbacks.MOMENT_MENU, callbacks.TRIP_MENU, callbacks.PEOPLE_MENU,
+    callbacks.PICK_MENU,
+})
 # The actions of a closed item; every other one needs it open.
 _UNDOS = frozenset({callbacks.UNDO_DONE, callbacks.UNDO_DROP})
 _DONES = {callbacks.DONE: None, callbacks.DONE_PAID: "paid", callbacks.DONE_FORGIVEN: "forgive"}
@@ -81,7 +98,7 @@ def tap(
     except (KeyError, ValueError, OverflowError):
         return gone
     if action in _MENUS:
-        return _menu(conn, user_id, at, item_id, action, message)
+        return _menu(conn, user_id, at, item_id, action, values, message)
     tapped = _Tap(conn, user_id, at, item_id, action, values)
     undo, title = None, None
 
@@ -115,7 +132,13 @@ def tap(
 
 
 def _menu(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, action: str, message: dict
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    action: str,
+    values: list,
+    message: dict,
 ) -> Outgoing:
     """It changes nothing: only the buttons under the view."""
     gone = Outgoing(toast=layout.say("gone"))
@@ -127,14 +150,20 @@ def _menu(
             if item_taps._state(conn, user_id, item_id) != "open":
                 return gone
             text, _ = screens.item_view_in(conn, user_id, at, item_id, place)
-            keyboard = _menu_keyboard(conn, user_id, at, item_id, action, place)
+            keyboard = _menu_keyboard(conn, user_id, at, item_id, action, values, place)
     except NotFound:
         return gone
     return Outgoing(calls=(_edit(message, text, keyboard),))
 
 
 def _menu_keyboard(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, action: str, place: list[str]
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    action: str,
+    values: list,
+    place: list[str],
 ) -> layout.Keyboard:
     match action:
         case callbacks.EDIT_MENU:
@@ -148,10 +177,101 @@ def _menu_keyboard(
             return view_edit_text.moment_menu(item_id, place)
         case callbacks.TRIP_MENU:
             return view_edit_text.trip_menu(item_id, place)
+        case callbacks.PEOPLE_MENU:
+            direction = _direction(conn, user_id, item_id)
+            names = {role: screen_text.role_name(role, direction) for role in items.PERSON_ROLES}
+            return view_edit_text.people_menu(item_id, names, place)
+        case callbacks.PICK_MENU:
+            return _picker(conn, user_id, item_id, *values, place)
         case _:
             offered = follow_up.snooze_choices_in(conn, user_id, at)
             revision = item_taps._revision(conn, user_id, item_id)
             return view_edit_text.snooze_menu(item_id, offered, revision, place)
+
+
+def _picker(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, field: str, requested: int, place: list[str]
+) -> layout.Keyboard:
+    kind = _kind(field)
+    held = _held(conn, user_id, item_id, field)
+    # Archived ones are left out, except those the item has and can only lose here.
+    entries = [
+        entry
+        for entry in lists.entries_in(conn, user_id, kind, archived=True)
+        if entry.archived_at is None or (kind == "person" and entry.id in held)
+    ]
+    size = settings.registry.value(conn, user_id, screens.PAGE_SIZE_KEY)
+    page = screen_text.page_of(requested, len(entries), size)
+    moves = screen_text.moves(page, callbacks.VIEW_ACT, item_id, callbacks.PICK_MENU, view_edit_text.CODES[field])
+    shown = entries[page.offset : page.offset + size]
+    removable = not _is_fixed(conn, user_id, item_id, field)
+    return view_edit_text.picker(item_id, field, shown, held, moves, place, removable=removable)
+
+
+def give_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, field: str, entry_id: uuid.UUID
+) -> None:
+    """The item takes the entry: its category, its project, or a person in a role. NotFound if the entry is gone or
+    archived.
+    """
+    kind = _kind(field)
+    if entry_id not in {entry.id for entry in lists.entries_in(conn, user_id, kind)}:
+        raise NotFound
+    held = _held(conn, user_id, item_id, field)
+    if entry_id in held:
+        return
+    if kind != "person":
+        items.edit_in(conn, user_id, item_id, at, **{f"{kind}_id": entry_id})
+        return
+    role = field.removeprefix("person_")
+    # A money item has one counterparty: the one before leaves only if the new one is taken.
+    with conn.transaction():
+        if _is_fixed(conn, user_id, item_id, field):
+            for other in held:
+                items.remove_person_in(conn, user_id, item_id, at, other, role)
+        items.add_person_in(conn, user_id, item_id, at, entry_id, role)
+
+
+def _take_away(tapped: _Tap, field: str, entry_id: uuid.UUID) -> item_taps.Result:
+    """The item loses the entry it has. A button for one it no longer has is stale."""
+    conn, user_id, item_id, at = tapped.conn, tapped.user_id, tapped.item_id, tapped.at
+    if entry_id not in _held(conn, user_id, item_id, field) or _is_fixed(conn, user_id, item_id, field):
+        return item_taps.Result(layout.say("gone"))
+    if _kind(field) != "person":
+        items.edit_in(conn, user_id, item_id, at, **{f"{field}_id": None})
+        return item_taps.Result()
+    role = field.removeprefix("person_")
+    items.remove_person_in(conn, user_id, item_id, at, entry_id, role)
+    # Turns are taken with the `with` person: with nobody left they end.
+    turns = follow_up.rhythm_in(conn, user_id, item_id)[2]
+    if role == "with" and turns and not _held(conn, user_id, item_id, field):
+        follow_up.set_turn_in(conn, user_id, item_id, at, None)
+    return item_taps.Result()
+
+
+def _kind(field: str) -> str:
+    return "person" if field.startswith("person_") else field
+
+
+def _held(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, field: str) -> set[uuid.UUID]:
+    """What the item has in `field` now."""
+    view = views.get_in(conn, user_id, item_id)
+    if _kind(field) == "person":
+        return {person.id for person, role in view.people if f"person_{role}" == field}
+    entry = view.category if field == "category" else view.project
+    return {entry.id} if entry else set()
+
+
+def _direction(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str | None:
+    """That of the item's money, if it has any."""
+    if not ledger.has_money_in(conn, user_id, item_id):
+        return None
+    return ledger.balance_in(conn, user_id, item_id).direction
+
+
+def _is_fixed(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, field: str) -> bool:
+    """Whether what `field` holds is only replaced, never removed."""
+    return field == "person_counterparty" and ledger.has_money_in(conn, user_id, item_id)
 
 
 def _ask_text(tapped: _Tap, place: list[str]) -> item_taps.Result:
@@ -230,6 +350,21 @@ def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
             if calendar_store.item_rules_in(conn, user_id, item_id).needs_home is not tapped.values[0]:
                 availability.set_needs_home_in(conn, user_id, at, item_id, tapped.values[0])
             return item_taps.Result()
+        case callbacks.SET_ENTRY:
+            give_in(conn, user_id, item_id, at, *tapped.values)
+            return item_taps.Result()
+        case callbacks.SET_NAMED:
+            field, entry_id = tapped.values
+            if _kind(field) != "category":
+                lists.restore_in(conn, user_id, _kind(field), entry_id)
+            give_in(conn, user_id, item_id, at, field, entry_id)
+            return item_taps.Result()
+        case callbacks.REMOVE_ENTRY:
+            return _take_away(tapped, *tapped.values)
+        case callbacks.ASK_NAME:
+            asked = prompts.say("ask.new_name")
+            question = prompts.Question("new_name", asked, item_id=item_id, subject=tapped.values[0])
+            return item_taps.Result(asks=(question,))
         case callbacks.ASK_SNOOZE_DATE | callbacks.ASK_NEW_DATE:
             return _ask(tapped)
         case callbacks.SKIP:

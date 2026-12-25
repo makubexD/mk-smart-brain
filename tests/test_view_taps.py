@@ -441,7 +441,8 @@ def test_swap_turns_once(open_view, conn, admin, user):
 
 
 EDIT_MENU = [
-    [TITLE, NOTE], ["Urgente: no", "Privado: no"], ["Cuándo: tiempo libre", "En viaje: ?"], [BACK],
+    [TITLE, NOTE, "Categoría"], ["Proyecto", "Personas"], ["Urgente: no", "Privado: no"],
+    ["Cuándo: tiempo libre", "En viaje: ?"], [BACK],
 ]  # fmt: skip
 
 
@@ -525,7 +526,7 @@ def test_each_moment_is_set(open_view, conn, admin, user, label, moment):
 
     assert availability_of(admin, view.item_id, "moment") == moment
     view.press(EDIT)
-    assert f"Cuándo: {label}" in view.labels[2]
+    assert f"Cuándo: {label}" in view.labels[3]
 
 
 def test_a_moment_changes_the_next_reminder(open_view, conn, admin, user):
@@ -573,3 +574,223 @@ def test_a_switch_on_a_closed_item_is_gone(open_view, conn, admin, user):
     out = view.send(data)
 
     assert (out.toast, out.calls, column(admin, view.item_id, "urgent")) == (GONE, (), False)
+
+
+CATEGORY, PROJECT, PEOPLE, NEW = "Categoría", "Proyecto", "Personas", "Nuevo…"
+WITH, FOR, OTHER_SIDE = "con", "para", "la otra parte"
+KINDS = [("category", CATEGORY), ("project", PROJECT)]
+
+
+def add(conn, user_id, kind, *names):
+    return [lists.add(conn, user_id, kind, name) for name in names]
+
+
+def picker(view, button, role=None):
+    """Open the list of a category, a project or a person in a role, from the view."""
+    view.press(EDIT)
+    view.press(button)
+    if role:
+        view.press(role)
+
+
+def assigned(admin, item_id, kind):
+    query = f"SELECT c.name FROM item AS i JOIN {kind} AS c ON c.id = i.{kind}_id WHERE i.id = %s"
+    row = admin.execute(query, [item_id]).fetchone()
+    return row[0] if row else None
+
+
+def people(admin, item_id):
+    query = (
+        "SELECT p.name, ip.role FROM item_person AS ip JOIN person AS p ON p.id = ip.person_id"
+        " WHERE ip.item_id = %s ORDER BY ip.role, p.name"
+    )
+    return admin.execute(query, [item_id]).fetchall()
+
+
+@pytest.mark.parametrize(("kind", "button"), KINDS)
+def test_a_category_or_project_is_set_changed_and_removed(open_view, conn, admin, user, kind, button):
+    add(conn, user, kind, "Casa", "Auto")
+    view = open_view(create(conn, user))
+    view.press(EDIT)
+    assert view.labels == EDIT_MENU
+    view.press(button)
+    assert view.labels == [["Auto"], ["Casa"], [NEW], [BACK]]
+
+    out = view.press("Casa")
+
+    assert (assigned(admin, view.item_id, kind), out.redraw) == ("Casa", True)
+    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT], [BACK]]
+
+    picker(view, button)
+    assert view.labels == [["Auto"], ["✓ Casa"], [REMOVE, NEW], [BACK]]
+    view.press("Auto")
+    assert assigned(admin, view.item_id, kind) == "Auto"
+
+    picker(view, button)
+    view.press(REMOVE)
+    assert assigned(admin, view.item_id, kind) is None
+
+
+@pytest.mark.parametrize(("kind", "button"), KINDS)
+def test_a_double_tap_on_add_and_on_remove_has_one_effect(open_view, conn, admin, user, kind, button):
+    add(conn, user, kind, "Casa")
+    view = open_view(create(conn, user))
+    picker(view, button)
+    choose = view.data("Casa")
+    view.send(choose)
+    view.send(choose)
+    assert assigned(admin, view.item_id, kind) == "Casa"
+
+    picker(view, button)
+    remove = view.data(REMOVE)
+    view.send(remove)
+    out = view.send(remove)
+
+    assert (out.toast, assigned(admin, view.item_id, kind)) == (GONE, None)
+
+
+def test_a_stale_remove_leaves_the_category_that_replaced_it(open_view, conn, admin, user):
+    casa, auto = add(conn, user, "category", "Casa", "Auto")
+    view = open_view(create(conn, user))
+    items.edit(conn, user, view.item_id, NOW, category_id=casa)
+    picker(view, CATEGORY)
+    remove = view.data(REMOVE)
+    items.edit(conn, user, view.item_id, NOW, category_id=auto)
+
+    out = view.send(remove)
+
+    assert (out.toast, assigned(admin, view.item_id, "category")) == (GONE, "Auto")
+
+
+@pytest.mark.parametrize(("role", "code"), [("la otra parte", "counterparty"), (WITH, "with"), (FOR, "for"), ("de", "from")])
+def test_a_person_is_added_and_removed_in_each_role(open_view, conn, admin, user, role, code):
+    add(conn, user, "person", "Ana")
+    view = open_view(create(conn, user))
+    view.press(EDIT)
+    view.press(PEOPLE)
+    assert view.labels == [[OTHER_SIDE, WITH], [FOR, "de"], [BACK]]
+    view.press(role)
+
+    view.press("Ana")
+
+    assert people(admin, view.item_id) == [("Ana", code)]
+
+    picker(view, PEOPLE, role)
+    assert view.labels == [["✓ Ana · Quitar"], [NEW], [BACK]]
+    remove = view.data("✓ Ana · Quitar")
+    view.send(remove)
+    assert people(admin, view.item_id) == []
+    assert view.send(remove).toast == GONE
+
+
+def test_one_person_takes_two_roles_and_a_double_tap_adds_once(open_view, conn, admin, user):
+    add(conn, user, "person", "Ana")
+    view = open_view(create(conn, user))
+    for role in (WITH, FOR):
+        picker(view, PEOPLE, role)
+        choose = view.data("Ana")
+        view.send(choose)
+        view.send(choose)
+
+    assert people(admin, view.item_id) == [("Ana", "for"), ("Ana", "with")]
+
+
+def test_the_counterparty_of_a_money_item_is_replaced_and_never_removed(open_view, conn, admin, user):
+    ana, _ = add(conn, user, "person", "Ana", "Beto")
+    view = open_view(money(conn, user, "owe"))
+    items.add_person(conn, user, view.item_id, NOW, ana, "counterparty")
+    picker(view, PEOPLE, "a quien pagar")
+    assert view.labels == [["✓ Ana"], ["Beto"], [NEW], [BACK]]
+
+    view.press("Beto")
+
+    assert people(admin, view.item_id) == [("Beto", "counterparty")]
+
+
+def test_a_stale_remove_of_a_money_counterparty_is_gone(open_view, conn, admin, user):
+    ana = add(conn, user, "person", "Ana")[0]
+    view = open_view(create(conn, user))
+    items.add_person(conn, user, view.item_id, NOW, ana, "counterparty")
+    picker(view, PEOPLE, OTHER_SIDE)
+    remove = view.data("✓ Ana · Quitar")
+    ledger.set_money(conn, user, view.item_id, NOW, "owe", "PEN")
+
+    out = view.send(remove)
+
+    assert (out.toast, people(admin, view.item_id)) == (GONE, [("Ana", "counterparty")])
+
+
+def test_removing_the_last_with_person_ends_the_turns(open_view, conn, admin, user):
+    ana, beto = add(conn, user, "person", "Ana", "Beto")
+    view = open_view(create(conn, user))
+    for person in (ana, beto):
+        items.add_person(conn, user, view.item_id, NOW, person, "with")
+    follow_up.set_turn(conn, user, view.item_id, NOW, 7)
+
+    for name, turns in (("Ana", 7), ("Beto", None)):
+        picker(view, PEOPLE, WITH)
+        view.press(f"✓ {name} · Quitar")
+
+        assert follow(admin, view.item_id, "turn_days")[0] == turns
+
+
+def test_archived_entries_are_left_out_of_the_list(open_view, conn, user):
+    old, _ = add(conn, user, "person", "Ana", "Beto")
+    lists.archive(conn, user, "person", old, NOW)
+    view = open_view(create(conn, user))
+
+    picker(view, PEOPLE, WITH)
+
+    assert view.labels == [["Beto"], [NEW], [BACK]]
+
+
+def test_an_archived_person_of_the_item_can_still_be_removed(open_view, conn, admin, user):
+    ana = add(conn, user, "person", "Ana")[0]
+    view = open_view(create(conn, user))
+    items.add_person(conn, user, view.item_id, NOW, ana, "with")
+    lists.archive(conn, user, "person", ana, NOW)
+    picker(view, PEOPLE, WITH)
+
+    view.press("✓ Ana · Quitar")
+
+    assert people(admin, view.item_id) == []
+
+
+@pytest.mark.parametrize("gone_by", ["removed", "archived"])
+def test_an_entry_gone_since_the_list_was_shown_is_gone(open_view, conn, admin, user, gone_by):
+    casa = add(conn, user, "project", "Casa")[0]
+    view = open_view(create(conn, user))
+    picker(view, PROJECT)
+    choose = view.data("Casa")
+    if gone_by == "removed":
+        admin.execute("DELETE FROM project WHERE id = %s", [casa])
+    else:
+        lists.archive(conn, user, "project", casa, NOW)
+
+    out = view.send(choose)
+
+    assert (out.toast, assigned(admin, view.item_id, "project")) == (GONE, None)
+
+
+def test_more_entries_than_a_page_are_paged(open_view, conn, admin, user):
+    settings.registry.set_value(conn, user, PAGE_SIZE_KEY, 2, NOW)
+    add(conn, user, "category", "A", "B", "C")
+    view = open_view(create(conn, user), place=["p", "", "", "2"])
+    picker(view, CATEGORY)
+    assert view.labels == [["A"], ["B"], ["Siguiente ›"], [NEW], [BACK]]
+
+    view.press("Siguiente ›")
+
+    assert view.labels == [["C"], ["‹ Anterior"], [NEW], [BACK]]
+    view.press("C")
+    assert assigned(admin, view.item_id, "category") == "C"
+    assert view.data(BACK) == callbacks.pack(callbacks.LIST, "p", "", "", "2")
+
+
+@pytest.mark.parametrize("values", [("x", 1), ("c", 0), ("c",)])
+def test_a_bad_picker_tap_is_gone(open_view, conn, user, values):
+    view = open_view(create(conn, user))
+
+    out = view.send(callbacks.pack(callbacks.VIEW_ACT, view.item_id, callbacks.PICK_MENU, *values))
+
+    assert (out.toast, out.calls) == (GONE, ())

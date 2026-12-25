@@ -135,13 +135,19 @@ def list_screen(
         _button(str(number), callbacks.VIEW, item.id, kind, *where, page.number) for number, item in enumerate(rows, 1)
     ]
     keyboard = [numbers[start : start + _NUMBERS_PER_ROW] for start in range(0, len(numbers), _NUMBERS_PER_ROW)]
-    keyboard += _moves(page, callbacks.LIST, kind, *where)
+    keyboard += moves(page, callbacks.LIST, kind, *where)
     if kind == callbacks.PENDING_LIST:
         row = [_button(say(noun), callbacks.FILTERS, by, 1) for by, noun in FILTER_NOUNS.items()]
         if filtered:
             row.append(_button(say("all"), callbacks.LIST, kind, "", "", 1))
         keyboard.append(row)
     return text, keyboard
+
+
+def role_name(role: str, direction: str | None) -> str:
+    """What a person of the item is to it. `direction` is that of its money, if it has any."""
+    key = _COUNTERPARTY_KEYS.get(direction, "role_counterparty") if role == "counterparty" else f"role_{role}"
+    return say(key)
 
 
 def filter_screen(by: str, entries: Sequence[Entry], page: Page) -> tuple[str, Keyboard]:
@@ -154,7 +160,7 @@ def filter_screen(by: str, entries: Sequence[Entry], page: Page) -> tuple[str, K
         [_button(_cut(entry.name, _TITLE_CHARS), callbacks.LIST, callbacks.PENDING_LIST, by, entry.id, 1)]
         for entry in entries
     ]
-    keyboard += _moves(page, callbacks.FILTERS, by)
+    keyboard += moves(page, callbacks.FILTERS, by)
     keyboard.append([_button(say("back"), callbacks.LIST, callbacks.PENDING_LIST, "", "", 1)])
     return text, keyboard
 
@@ -189,8 +195,8 @@ def item_screen(
         details.append(replies.say("project", name=view.project.name))
     direction = balance.direction if balance else None
     for person, role in view.people:
-        key = _COUNTERPARTY_KEYS.get(direction, "role_counterparty") if role == "counterparty" else f"role_{role}"
-        details.append(replies.say("person", name=say("person_role", name=person.name, role=say(key))))
+        named = say("person_role", name=person.name, role=role_name(role, direction))
+        details.append(replies.say("person", name=named))
     details += _money_lines(balance, item.state, bill=repeat is not None)
     if repeat:
         every, unit, up_to = repeat
@@ -412,7 +418,7 @@ def _state_line(item: Item, reminder: datetime | None, zone: tzinfo, this_year: 
     return say("next_reminder", day=day_text(local.date(), this_year), time=f"{local:%H:%M}")
 
 
-def _moves(page: Page, code: str, *parts: uuid.UUID | str) -> Keyboard:
+def moves(page: Page, code: str, *parts: uuid.UUID | str) -> Keyboard:
     """The row to the pages around this one, if there are any."""
     row = []
     if page.number > 1:

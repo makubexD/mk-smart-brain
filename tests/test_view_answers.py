@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from brain import callbacks, states
+from brain import callbacks, items, ledger, lists, states
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
@@ -144,3 +144,106 @@ def test_a_note_for_a_dropped_item_is_gone(chat, conn, admin, user):
 
     assert texts_of(chat) == [GONE]
     assert content(admin, item_id)[1] is None
+
+
+def named(chat, admin, user, item_id, field, answer):
+    """Answer the question «Nuevo…» asks."""
+    tap(chat, item_id, callbacks.ASK_NAME, field)
+    chat.write(answer, to=prompts_of(admin, user)[-1][0])
+
+
+def entries_of(admin, user, kind):
+    kept = "true" if kind == "category" else "archived_at IS NULL"
+    query = f"SELECT name, {kept} FROM {kind} WHERE user_id = %s ORDER BY name"
+    return admin.execute(query, [user]).fetchall()
+
+
+def linked(admin, item_id):
+    query = "SELECT person_id, role FROM item_person WHERE item_id = %s"
+    return admin.execute(query, [item_id]).fetchall()
+
+
+@pytest.mark.parametrize(("kind", "field"), [("category", "c"), ("project", "j")])
+def test_a_new_category_or_project_is_added_and_taken(chat, conn, admin, user, kind, field):
+    item_id = create(conn, user)
+    query = f"SELECT c.name FROM item AS i JOIN {kind} AS c ON c.id = i.{kind}_id WHERE i.id = %s"
+
+    named(chat, admin, user, item_id, field, "  Casa   nueva ")
+
+    assert admin.execute(query, [item_id]).fetchone() == ("Casa nueva",)
+    assert views(chat) == [VIEW_LABELS]
+    chat.again()
+    assert views(chat) == [VIEW_LABELS]
+    assert [name for name, _ in entries_of(admin, user, kind)] == ["Casa nueva"]
+
+
+def test_a_word_of_a_category_is_not_its_name(chat, conn, admin, user):
+    lists.add(conn, user, "category", "Hogar", ["Luz"])
+
+    named(chat, admin, user, create(conn, user), "c", "Luz")
+
+    assert [name for name, _ in entries_of(admin, user, "category")] == ["Hogar", "Luz"]
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_a_name_that_exists_is_taken_and_not_added_twice(chat, conn, admin, user, archived):
+    ana = lists.add(conn, user, "person", "Ana")
+    if archived:
+        lists.archive(conn, user, "person", ana, LATER)
+    item_id = create(conn, user)
+
+    named(chat, admin, user, item_id, "w", "ANA")
+
+    assert entries_of(admin, user, "person") == [("Ana", True)]
+    assert linked(admin, item_id) == [(ana, "with")]
+
+
+def test_a_name_of_two_people_offers_them_to_pick(chat, conn, admin, user):
+    first = lists.add(conn, user, "person", "Ana Ruiz", ["Ana"])
+    second = lists.add(conn, user, "person", "Ana Paz", ["Ana"])
+    lists.archive(conn, user, "person", second, LATER)
+    item_id = create(conn, user)
+
+    named(chat, admin, user, item_id, "f", "Ana")
+
+    assert texts_of(chat) == ["¿Para cuál?"]
+    [buttons] = views(chat)
+    assert sorted(buttons[:2]) == [["Ana Paz"], ["Ana Ruiz"]]
+    assert linked(admin, item_id) == []
+
+    chat.tap(callbacks.pack(callbacks.VIEW_ACT, item_id, callbacks.SET_NAMED, "f", second))
+
+    assert linked(admin, item_id) == [(second, "for")]
+    assert entries_of(admin, user, "person") == [("Ana Paz", True), ("Ana Ruiz", True)]
+    assert first != second
+
+
+def test_a_new_name_replaces_the_counterparty_of_a_money_item(chat, conn, admin, user):
+    item_id = create(conn, user)
+    ledger.set_money(conn, user, item_id, LATER, "owe", "PEN")
+    items.add_person(conn, user, item_id, LATER, lists.add(conn, user, "person", "Ana"), "counterparty")
+
+    named(chat, admin, user, item_id, "o", "Beto")
+
+    query = "SELECT p.name FROM item_person AS ip JOIN person AS p ON p.id = ip.person_id WHERE ip.item_id = %s"
+    assert admin.execute(query, [item_id]).fetchall() == [("Beto",)]
+
+
+@pytest.mark.parametrize("answer", ["   ", "a" * 201])
+def test_a_name_that_cannot_be_kept_is_asked_again(chat, conn, admin, user, answer):
+    named(chat, admin, user, create(conn, user), "j", answer)
+
+    [said] = texts_of(chat)
+    assert said.startswith("No entendí.")
+    assert entries_of(admin, user, "project") == []
+
+
+def test_a_new_name_for_a_dropped_item_is_gone_and_adds_nothing(chat, conn, admin, user):
+    item_id = create(conn, user)
+    tap(chat, item_id, callbacks.ASK_NAME, "w")
+    states.drop(conn, user, item_id, LATER)
+
+    chat.write("Ana", to=prompts_of(admin, user)[-1][0])
+
+    assert texts_of(chat) == [GONE]
+    assert entries_of(admin, user, "person") == []
