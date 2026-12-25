@@ -121,8 +121,17 @@ Libre: el resto
 
 Próximo feriado: vie 1 ene, Año Nuevo
 
-[Sueño] [Trabajo] [Almuerzo] [Día libre] [Viaje]
+[Sueño] [Trabajo] [Almuerzo]
+[Día libre] [Viaje]
 ```
+
+In Telegram:
+
+| Button | Does |
+|---|---|
+| «Sueño», «Trabajo», «Almuerzo» | the saved hours; then «Todos», «Lun a vie», «Sáb y dom» or «Elegir días», «Poner hora» (typed, saved on «Guardar») or «No en estos días» |
+| «Día libre» | the coming days off and work days: «Hoy», «Mañana», «Otras fechas…», «Trabajo un día…», «Quitar» by number |
+| «Viaje» | the coming trips by number and «Nuevo viaje…»; a trip has «Revisar», «Cambiar fechas…» and «Quitar» |
 
 The trip review:
 
@@ -140,6 +149,9 @@ Sigue
 
 Toca uno para cambiarlo.
 ```
+
+In Telegram the lines are numbered from 1 on each page, with a button per number. A number moves that item between
+«Pausa» and «Sigue»; for an item with a `due`, pausing asks first, with «Pausar» and «No».
 
 ## 6. What other modules build on
 

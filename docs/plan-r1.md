@@ -43,7 +43,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 8c Telegram lists and views (done 2026-12-24) | `plan-r1-telegram-screens.md` | `spec-telegram.md` | G16 |
 | 8d Telegram item changes (done 2026-12-25) | `plan-r1-telegram-changes.md` | `spec-telegram.md` | section 5: changing from the view |
 | 8e Telegram money (done 2026-12-25) | `plan-r1-telegram-money.md` | `spec-telegram.md`, `spec-ledger.md` | money from the view and `/guardado` |
-| 8f Telegram settings | `plan-r1-telegram-settings.md` | `spec-telegram.md`, `spec-availability.md` | `/ajustes`, the week, trips; the 17 examples |
+| 8f Telegram settings (done 2026-12-25) | `plan-r1-telegram-settings.md` | `spec-telegram.md`, `spec-availability.md` | `/ajustes`, the week, trips; the 17 examples |
 | 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
 
@@ -91,14 +91,7 @@ integration needs.
 
 ## Notes for later phase plans
 
-- Phase 8d was split in three (2026-12-24): the 8d plan says what 8e (money) and 8f (settings, week, trips, the 17
-  examples) take. Notes below that say «Phase 8» about money belong to 8e.
-- Phases 8b, 8c and 8d (split 2026-12-24; the 8b and 8c plans say which takes what), from the 8a plan: `bot_prompt` (with a part id, for a trip's return day and a day of the month) and every
-  question: «Otra fecha», «Editar», the amount of a repeating bill, which has no ✓ until then (nothing sets
-  `usual_amount` yet). Swipe-replies, commands, lists, the bottom buttons, settings, the week, money screens, the offer
-  of a money record when a payment matches nothing, and the replay of the 17 examples (anonymised rows only). Also: recording what is left when a payment is above the
-  balance; the real-phone try of `group_max_items` and of the bottom buttons after a question; and, now that «Saltar
-  esta vez» is a button, the phase 6 `skip_once` gap below. The phase 7 capture limits below stay unfixed.
+- The phase 7 capture limits below stay unfixed unless the owner says otherwise.
 
 - Phase 9, from the 8d audit: `views.get_in` reads every open item for unlinked mentions, and the view's menus and
   pickers call it only for people, category, project and links, so one tap scans twice (3.5 s with 1,000 items of long
@@ -107,7 +100,7 @@ integration needs.
   request key starting `ledger:` must be refused from anywhere but `ledger`. «Any edit is a response» hooks into
   `items.changing`; write `follow_up` rows and move dates only when `Created.new` or `Done.new` is true. `capture`
   adds parts only when `Created.new` is true, and reuses `lists.normalise`.
-- Phases 8 and 10, from the phase 2 review: turn ids from buttons and requests into `uuid.UUID` before calling an
+- Phase 10, from the phase 2 review: turn ids from requests into `uuid.UUID` before calling an
   operation, or PostgreSQL's error quotes the input. `views.get` leaves `overdue` empty. `views.listing` has no
   default limit. A view's unlinked mentions read every open item: measure it, and index words if it is slow.
 - Phase 5, from phase 4: grant `ticker` the due day, and pass `ItemRules` and `clock_time` to the rules (a clock time
@@ -123,19 +116,11 @@ integration needs.
 - Phase 5: N4 and N5 need `delivered_at`, which only phase 6 writes; the tests set it directly.
 - Phase 6: E1, E17 and E19 need buttons; define a channel-neutral message structure that phase 8 words and lays out.
 - Phase 7: P25 is the time zone phrase.
-- Phase 8 finish: replay the 17 examples of `spec-roadmap.md` section 5 end to end, from message to reminder.
-- Phase 8, from phase 7: word `Captured`, `Proposed` and `Answer` (`balance`, `totals`, `no_one`, `which_one`); a tap
-  carries a part id to `capture.confirm_part` or `remove_part`. The choice each takes: `amount` a currency, optional;
-  `direction` a direction; `payment` an item (none needed for one); `person` a person; `new_person` none, or a person
-  after `SeveralPeople`; `pay_item` a day of the month as an `int`, or an item; `trip` the day of the return. A `date`
-  with `other` stays `applied` and each confirm swaps the two times. A `day_off` with no `id` offers no removal. A
-  refused tap raises `ValueError` or its subclass and the part stays offered. A payment that matches nothing is an
-  item: offer to create the money record (`spec-ledger.md` section 5).
-- Phase 8, from phase 7, what the rules do not read (each is an item): questions and payments other than the phrases
+- Phase 9, from phase 7, what the rules do not read (each is an item): questions and payments other than the phrases
   under `[about]` (so not «¿cuánto le debo a Ana?»), a day off other than «hoy no trabajo» and «vacaciones …» (not
   «mañana no trabajo»), working hours other than «ahora trabajo de 8 a 5», and cities not listed there.
 
-- Phase 8, from the phase 7 re-review, not fixed (owner, 2026-12-24):
+- Phase 9, from the phase 7 re-review, not fixed (owner, 2026-12-24):
   - A time before a capitalised word or a word ending in -as or -os is lost («a las 3 Carlos va», «a las 9 mientras
     cocino»), «a las 3 mujeres» is read as a time, and «antes de las 3 hermanas» still gives a `due`.
   - `_swap_time` does nothing on «regar cada 2 o 3 días a las 8».
@@ -148,15 +133,10 @@ integration needs.
     «Ana María me debe» (offers «María» too). Removing «Ana María» from a turn also ends Ana's.
   - «guardé 500 soles más de mamá» also makes an item; «debo ayer 200 soles» offers the direction.
   - A local database that ran the first `0014` keeps the wider grant: recreate it.
-- Phase 8, from the phase 3 review: `ledger.done` and `drop` record the balance as it is at the tap, which may differ
-  from the one `HasBalance` showed. Ask the owner whether the tap should be refused when it changed.
 - Phase 9, from the phase 3 audit: set `log_parameter_max_length` and `log_parameter_max_length_on_error` to 0 for
   `app`, so that turning on statement logging does not log amounts.
 - Phase 7, from the phase 5 review: an item dated 9999-12-31, or due 0001-01-01, raises `OverflowError` from the
   recompute. Refuse extreme days with the extreme instants.
-- Phase 8, from the phase 5 review: a tick on an old morning check must do nothing if the item's date moved since the
-  list was shown. Ask the owner: should an undated item remind as soon as its wait ends (now after a week), and should
-  an edit after an old question remind at once (it does)?
 - Phase 9, from the phase 5 audit: `ticker` can still read `trip.name`, `day_change.note` (0009) and
   `user_identity.external_id` (0001): narrow those grants to columns. Give the ticker connection `connect_timeout`,
   `statement_timeout` and `lock_timeout`. Mount only `ticker.toml` for it, apart from `config.toml`.
@@ -178,3 +158,5 @@ Each phase is one branch, `feat/r1-<phase>`, and one pull request; 8a to 8f are 
 - Phase 9, left open by the phase 1 re-review: `create_roles` checks what the five roles are members of, not who is a
   member of them (nor `ADMIN OPTION`); `setup-database` compares database names, not host and port; no `enable` command
   undoes `disable`.
+- Phase 9, from phase 6: `skip_once` voiding the following date's messages is not handled. It has no real sequence
+  today: a skip moves past today and the ticker queues only instants that have arrived.
