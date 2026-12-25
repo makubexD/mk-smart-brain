@@ -379,3 +379,16 @@ def test_a_field_the_item_no_longer_takes_is_gone(open_view, conn, admin, user, 
         out = view.send(callbacks.pack(callbacks.VIEW_ACT, owed, action, field))
 
         assert (out.toast, out.asks, record(admin, owed)) == (GONE, (), ("owe", "PEN", None))
+
+
+def test_done_on_a_bill_with_a_usual_amount_offers_it_under_the_view(open_view, conn, admin, user):
+    item_id = bill(conn, user)
+    ledger.set_usual_amount(conn, user, item_id, NOW, Decimal(80))
+    view = open_view(item_id)
+
+    out = view.press("✓ Hecho")
+
+    [said] = [call for call in out.calls if call.method == "sendMessage"]
+    [row] = said.params["reply_markup"]["inline_keyboard"]
+    assert [button["text"] for button in row] == ["80 soles", "Otro monto"]
+    assert (said.params["text"], out.asks, amounts(admin, item_id)) == ("¿Cuánto fue? Foco", (), [])

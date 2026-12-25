@@ -9,6 +9,7 @@ from brain.texts import texts
 
 for _name in (
     "currency", "direction", "remove", "refused", "up", "down", "forgiven", "forgave", "total", "usual",
+    "other_amount",
     "principal_owe", "principal_owed", "principal_held", "principal_advance",
     "repayment_owe", "repayment_owed", "repayment_held", "repayment_advance",
 ):  # fmt: skip

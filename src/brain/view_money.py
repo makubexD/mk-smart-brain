@@ -36,13 +36,6 @@ def _field(text: str) -> str:
     return {field: field for field in callbacks.FIELDS}[text]
 
 
-def _cents(text: str) -> Decimal:
-    # An amount is below 10^14, so its cents are 16 digits at most.
-    if len(text) > 16:
-        raise ValueError("too many digits")
-    return Decimal(callbacks.to_int(text)) / 100
-
-
 # What each value of a money action is read with.
 VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.MONEY_MENU: (),
@@ -56,8 +49,8 @@ VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.FIELD_MENU: (_field,),
     callbacks.ASK_FIELD: (_field,),
     callbacks.REMOVE_FIELD: (_field,),
-    callbacks.PAY_REST: (_above_type, _cents, callbacks.to_int),
-    callbacks.PAY_RAISE: (_above_type, _cents, callbacks.to_int),
+    callbacks.PAY_REST: (_above_type, callbacks.to_cents, callbacks.to_int),
+    callbacks.PAY_RAISE: (_above_type, callbacks.to_cents, callbacks.to_int),
 }
 # The buttons of an offer. They look for what they wrote before they ask for an open item: a raise closes it.
 PAYS = frozenset({callbacks.PAY_REST, callbacks.PAY_RAISE})

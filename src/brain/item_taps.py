@@ -4,13 +4,14 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from zlib import crc32
 
 import psycopg
 
 from brain import (
     callbacks, follow_up, follow_up_store, items, layout, ledger, line_facts, messages, outbox_store, prompts,
-    replies, settings, states, view_money_text,  # noqa: F401  declares the `money.*` texts
+    replies, settings, states, view_money_text,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line, Message
@@ -59,6 +60,8 @@ _PARTS = {
     callbacks.SWAP_TURN: (callbacks.to_id, _to_day),
     callbacks.TICK: (callbacks.to_id, callbacks.to_id, callbacks.to_int, callbacks.to_int),
     callbacks.UNDO_TICK: (callbacks.to_id, callbacks.to_id, callbacks.to_int),
+    callbacks.PAY_USUAL: (callbacks.to_id, callbacks.to_int, callbacks.to_cents, str),
+    callbacks.OTHER_AMOUNT: (callbacks.to_id, callbacks.to_int),
 }
 # The buttons of a morning check: their first part is the outbox row and the second the item.
 _CHECK_CODES = frozenset({callbacks.TICK, callbacks.UNDO_TICK})
@@ -67,6 +70,8 @@ CODES = frozenset(_PARTS)
 _ON_NOTICES = frozenset(
     {callbacks.UNDO_DONE, callbacks.UNDO_DROP, callbacks.UNDO_SNOOZE, callbacks.DROP, callbacks.UNDO_NOTE}
 )
+# The buttons of «¿Cuánto fue?» on a bill with a usual amount.
+_BILL_CODES = frozenset({callbacks.PAY_USUAL, callbacks.OTHER_AMOUNT})
 # The buttons of the question about money left: a tap on one takes them all off their message.
 _MONEY_CODES = frozenset({*_REST, callbacks.KEEP_OPEN, callbacks.DROP_KEEPING_BALANCE, callbacks.DROP_FORGIVING})
 
@@ -136,6 +141,12 @@ def tap(
             case callbacks.DONE_PAID | callbacks.DONE_FORGIVEN if len(values) > 3:
                 _, count, seen, outbox_id = values
                 return _tick(conn, user_id, item_id, at, outbox_id, count, rest=_REST[code], seen=seen)
+            case callbacks.PAY_USUAL:
+                return _pay_usual(conn, user_id, item_id, at, sent_at, *values[1:])
+            case callbacks.OTHER_AMOUNT:
+                if stale := _stale_bill(conn, user_id, item_id, values[1], sent_at):
+                    return stale
+                return _ask_amount(conn, user_id, item_id, line_facts.standing_count(conn, user_id, item_id))
             case callbacks.UNDO_DONE:
                 ledger.undo_done_in(conn, user_id, item_id, values[1], at)
                 return Result()
@@ -195,7 +206,7 @@ def tap(
     if code in _CHECK_CODES and shown is not None:
         return replace(result, keyboard=_check_buttons(conn, user_id, shown))
     # Keep or drop is answered once, so its buttons go as those of the money question do.
-    if code in _MONEY_CODES or code in (callbacks.KEEP, callbacks.ASK_NEW_DATE):
+    if code in _MONEY_CODES | _BILL_CODES or code in (callbacks.KEEP, callbacks.ASK_NEW_DATE):
         return replace(result, keyboard=[])
     if code in _ON_NOTICES and message_id and not _was_sent(conn, user_id, message_id):
         # An undo that worked would otherwise show nothing on the message tapped.
@@ -417,7 +428,7 @@ def _done(
     if line_facts.done_count(conn, user_id, item_id) != count:
         return already
     if bill:
-        return _ask_amount(conn, user_id, item_id, line_facts.standing_count(conn, user_id, item_id))
+        return _ask_bill(conn, user_id, item_id)
     return _record_done(conn, user_id, item_id, at, f"tg:done:{item_id}:{count}", count, rest, seen=seen)
 
 
@@ -434,6 +445,61 @@ def _ask_amount(
     asked = prompts.say("ask.amount", title=item_title(conn, user_id, item_id))
     question = prompts.Question("amount", asked, item_id=item_id, seen=seen, outbox_id=outbox_id)
     return Result(asks=(question,))
+
+
+def _ask_bill(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Result:
+    """The «✓» of a bill: its usual amount is a button. Without one the amount is asked in words."""
+    record = ledger.balance_in(conn, user_id, item_id)
+    if record.usual_amount is None:
+        return _ask_amount(conn, user_id, item_id, line_facts.standing_count(conn, user_id, item_id))
+    # All of them, undone ones too: after «Deshacer» the standing count would name the same payment again.
+    count = str(line_facts.completion_count(conn, user_id, item_id))
+    cents = str(int(record.usual_amount * 100))
+    usual = callbacks.pack(callbacks.PAY_USUAL, item_id, count, cents, record.currency)
+    other = callbacks.pack(callbacks.OTHER_AMOUNT, item_id, count)
+    row = [
+        {"text": replies.money_text(record.usual_amount, record.currency), "callback_data": usual},
+        {"text": view_money_text.say("other_amount"), "callback_data": other},
+    ]
+    asked = prompts.say("ask.amount", title=item_title(conn, user_id, item_id))
+    return Result(notices=((asked, [row]),))
+
+
+def _stale_bill(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, count: int, sent_at: datetime | None
+) -> Result | None:
+    """What refuses a button of «¿Cuánto fue?» sent at `sent_at`."""
+    if _state(conn, user_id, item_id) == "dropped" or not line_facts.is_bill(conn, user_id, item_id):
+        return Result(layout.say("gone"))
+    if line_facts.completion_count(conn, user_id, item_id) != count:
+        return Result(layout.say("already"))
+    # A skip adds no completion. Without the date of the message it cannot be ruled out.
+    if not sent_at or skipped_since(conn, user_id, item_id, sent_at):
+        return Result(layout.say("gone"))
+    return None
+
+
+def _pay_usual(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    sent_at: datetime | None,
+    count: int,
+    amount: Decimal,
+    currency: str,
+) -> Result:
+    """This time's payment of a bill, of the amount its button showed."""
+    if stale := _stale_bill(conn, user_id, item_id, count, sent_at):
+        return stale
+    key = f"tg:bill:{item_id}:{count}"
+    paid = ledger.record_in(conn, user_id, item_id, at, "occurrence_payment", amount, key, currency)
+    if not paid.new:
+        return Result(layout.say("already"))
+    number, name = replies.money_words(amount, currency)
+    data = callbacks.pack(callbacks.UNDO_DONE, item_id, paid.completion_id)
+    undo = [[{"text": layout.say("undo"), "callback_data": data}]]
+    return Result(notices=((layout.say("recorded", amount=number, currency=name), undo),))
 
 
 def check_day(conn: psycopg.Connection, user_id: uuid.UUID, outbox_id: uuid.UUID) -> date | None:
@@ -454,7 +520,7 @@ def done_by_words(
     """
     count = line_facts.done_count(conn, user_id, item_id)
     if line_facts.is_bill(conn, user_id, item_id):
-        return _ask_amount(conn, user_id, item_id, line_facts.standing_count(conn, user_id, item_id))
+        return _ask_bill(conn, user_id, item_id)
     return _record_done(conn, user_id, item_id, at, key, count, None)
 
 

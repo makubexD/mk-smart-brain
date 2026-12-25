@@ -165,7 +165,7 @@ def _act(
 def _on_item(swipe: _Swipe, item_id: uuid.UUID, act: Callable[[], item_taps.Result]) -> Outgoing:
     done = item_taps.on_item(swipe.conn, swipe.user_id, item_id, swipe.at, act)
     calls = [say(swipe.chat_id, done.toast)] if done.toast else []
-    calls += [say(swipe.chat_id, *each) for each in done.follow_ups]
+    calls += [say(swipe.chat_id, *each) for each in (*done.follow_ups, *done.notices)]
     return Outgoing(tuple(calls), redraw=done.redraw is not None, asks=done.asks)
 
 

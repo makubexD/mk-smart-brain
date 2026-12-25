@@ -5,6 +5,7 @@ The data is the action's code and its parts, joined by `:`. Telegram takes at mo
 
 import base64
 import uuid
+from decimal import Decimal
 
 # The parts of each code follow it.
 DONE = "d"  # item count
@@ -96,6 +97,9 @@ FIELDS = ("agreed_total", "usual_amount")
 FIELD_MENU = "yf"  # field, to change or remove one that is set
 ASK_FIELD = "yq"  # field, its amount is asked in words
 REMOVE_FIELD = "yo"  # field
+# The buttons of «¿Cuánto fue?» on a bill with a usual amount. `count` is all its completions.
+PAY_USUAL = "yv"  # item count cents currency
+OTHER_AMOUNT = "yw"  # item count, the amount is asked in words
 # What an offer for an amount above the balance records. Both carry the amount typed, so it can be offered again.
 PAY_REST = "yr"  # entry type letter, cents, revision
 PAY_RAISE = "yu"  # entry type letter, cents, revision
@@ -152,6 +156,14 @@ def to_int(text: str) -> int:
     if text.isascii() and text.isdigit():
         return int(text)
     raise ValueError("not a number")
+
+
+def to_cents(text: str) -> Decimal:
+    """An amount of money as a button has it, in whole cents."""
+    # An amount is below 10^14, so its cents are 16 digits at most.
+    if len(text) > 16:
+        raise ValueError("too many digits")
+    return Decimal(to_int(text)) / 100
 
 
 def _text(part: uuid.UUID | int | str) -> str:
