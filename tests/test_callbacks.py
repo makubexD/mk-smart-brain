@@ -62,6 +62,7 @@ LONGEST = [
     (callbacks.VIEW_ACT, ITEM, callbacks.SET_CURRENCY, "PEN"),
     (callbacks.VIEW_ACT, ITEM, callbacks.ASK_ENTRY, "adjustment_down"),
     (callbacks.VIEW_ACT, ITEM, callbacks.FIELD_MENU, "usual_amount"),
+    (callbacks.VIEW_ACT, ITEM, callbacks.REVERSE, OTHER, COUNT),
     (callbacks.VIEW_ACT, ITEM, callbacks.DONE_PAID, COUNT, COUNT),
     (callbacks.VIEW_ACT, ITEM, callbacks.PAY_REST, "r", 10**16 - 1, COUNT),
     (callbacks.VIEW_ACT, ITEM, callbacks.PAY_RAISE, "r", 10**16 - 1, COUNT),
@@ -71,7 +72,7 @@ LONGEST = [
 
 
 def test_the_codes_are_the_ones_of_the_plan():
-    codes = "d dp df du s su n tu sa sA m b x xk xf xu k sk w t pr pc et ad aa ar ap pv pq pa un ls v lf va va va va va va va va va va va va va va va va va va yv yw".split()
+    codes = "d dp df du s su n tu sa sA m b x xk xf xu k sk w t pr pc et ad aa ar ap pv pq pa un ls v lf va va va va va va va va va va va va va va va va va va va yv yw".split()
     assert [code for code, *_ in LONGEST] == codes
 
 

@@ -97,6 +97,8 @@ FIELDS = ("agreed_total", "usual_amount")
 FIELD_MENU = "yf"  # field, to change or remove one that is set
 ASK_FIELD = "yq"  # field, its amount is asked in words
 REMOVE_FIELD = "yo"  # field
+HISTORY = "yh"  # page, the entries in place of the view
+REVERSE = "yz"  # entry page
 # The buttons of «¿Cuánto fue?» on a bill with a usual amount. `count` is all its completions.
 PAY_USUAL = "yv"  # item count cents currency
 OTHER_AMOUNT = "yw"  # item count, the amount is asked in words

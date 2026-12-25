@@ -333,3 +333,16 @@ def test_another_users_item_is_not_paid_above(conn):
 
     with pytest.raises(NotFound):
         pay_above(conn, item_id, 120, user_id=USER_B)
+
+
+@pytest.mark.parametrize("payment_key", ["a", "z"])
+def test_entries_of_one_instant_are_in_the_order_they_apply(conn, payment_key):
+    item_id = money(conn)
+    record(conn, item_id)
+    # A payment above the balance: the raise and the payment share their instant.
+    with as_user(conn, USER_A):
+        ledger.pay_above_in(conn, USER_A, item_id, LATER, Decimal(600), payment_key)
+
+    listed = [entry.entry_type for entry in ledger.history(conn, USER_A, item_id)]
+
+    assert listed == ["principal", "adjustment_up", "repayment"]

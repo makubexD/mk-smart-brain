@@ -7,8 +7,11 @@ from decimal import Decimal
 
 import psycopg
 
-from brain import callbacks, follow_up_store, item_taps, layout, ledger, prompts, view_money_text, views, words
-from brain.errors import HeldOpen, NotFound
+from brain import (
+    calendar_store, callbacks, follow_up_store, item_taps, layout, ledger, prompts, screen_text, settings,
+    view_money_text, views, words,
+)  # fmt: skip
+from brain.errors import AboveBalance, HeldOpen, NotFound
 
 # The directions a repeating item takes: each of its dates is money that goes one way or the other.
 _REPEATING = ("owe", "owed")
@@ -49,11 +52,15 @@ VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.FIELD_MENU: (_field,),
     callbacks.ASK_FIELD: (_field,),
     callbacks.REMOVE_FIELD: (_field,),
+    callbacks.HISTORY: (callbacks.to_int,),
+    callbacks.REVERSE: (callbacks.to_id, callbacks.to_int),
     callbacks.PAY_REST: (_above_type, callbacks.to_cents, callbacks.to_int),
     callbacks.PAY_RAISE: (_above_type, callbacks.to_cents, callbacks.to_int),
 }
 # The buttons of an offer. They look for what they wrote before they ask for an open item: a raise closes it.
 PAYS = frozenset({callbacks.PAY_REST, callbacks.PAY_RAISE})
+# What a closed item takes too: whether it does is for each to say.
+ON_CLOSED = PAYS | {callbacks.REVERSE}
 # The actions that only change the buttons under the view.
 MENUS = frozenset(
     {callbacks.MONEY_MENU, callbacks.CURRENCY_MENU, callbacks.DIRECTION_MENU, callbacks.FIELD_MENU}
@@ -160,6 +167,8 @@ def apply_in(
         return item_taps.Result(layout.say("gone"))
     if action == callbacks.ASK_ENTRY:
         return _ask_entry(conn, user_id, item_id, values[0])
+    if action == callbacks.REVERSE:
+        return _reverse(conn, user_id, item_id, at, *values, place)
     if action in (callbacks.ASK_FIELD, callbacks.REMOVE_FIELD):
         if values[0] not in fields_in(conn, user_id, item_id):
             return item_taps.Result(layout.say("gone"))
@@ -191,6 +200,59 @@ def apply_in(
     except ValueError:
         return item_taps.Result(view_money_text.say("refused"))
     return item_taps.Result()
+
+
+def history_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    requested: int,
+    place: list[str],
+) -> tuple[str, layout.Keyboard]:
+    """NotFound for an item with no money record."""
+    if not ledger.has_money_in(conn, user_id, item_id):
+        raise NotFound
+    entries = [each for each in reversed(ledger.history_in(conn, user_id, item_id)) if each.entry_type != "reversal"]
+    size = settings.registry.value(conn, user_id, screen_text.PAGE_SIZE_KEY)
+    page = screen_text.page_of(max(requested, 1), len(entries), size)
+    return view_money_text.history(
+        item_id,
+        item_taps.item_title(conn, user_id, item_id),
+        entries[page.offset : page.offset + size],
+        ledger.balance_in(conn, user_id, item_id).direction,
+        place,
+        page=page.number,
+        pages=page.total,
+        reversible=ledger.reversible_in(conn, user_id, item_id),
+        this_year=at.astimezone(calendar_store.zone_of(conn, user_id)).year,
+        moves=screen_text.moves(page, callbacks.VIEW_ACT, item_id, callbacks.HISTORY),
+    )
+
+
+def _reverse(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    entry_id: uuid.UUID,
+    page: int,
+    place: list[str],
+) -> item_taps.Result:
+    """«Anular» of an entry, and the history as it is then."""
+    entry = next((each for each in ledger.history_in(conn, user_id, item_id) if each.id == entry_id), None)
+    if entry is None or entry.entry_type == "reversal":
+        return item_taps.Result(layout.say("gone"))
+    if entry.reversed:
+        return item_taps.Result(layout.say("already"))
+    if not ledger.reversible_in(conn, user_id, item_id):
+        return item_taps.Result(layout.say("gone"))
+    toast = None
+    try:
+        ledger.reverse_in(conn, user_id, entry_id, at, f"tg:rev:{entry_id}")
+    except AboveBalance:
+        toast = view_money_text.say("cannot_reverse")
+    return item_taps.Result(toast, screen=history_in(conn, user_id, at, item_id, page, place))
 
 
 def offer_above_in(

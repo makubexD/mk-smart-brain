@@ -443,12 +443,14 @@ def history_in(conn, user_id, item_id):
     if not conn.execute("SELECT 1 FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone():
         raise NotFound
     _record_currency(conn, user_id, item_id)
-    # A currency fix writes two entries at one instant: the reversal comes first.
+    # Some writes make two entries at one instant: a currency fix reverses before it rewrites, and a payment above
+    # the balance raises the debt before it pays.
     query = (
         "SELECT e.id, e.entry_type, e.amount, e.currency, e.occurred_on, e.recorded_at, e.reverses_entry_id,"
         " EXISTS (SELECT FROM ledger_entry AS r WHERE r.user_id = e.user_id AND r.reverses_entry_id = e.id)"
         " FROM ledger_entry AS e WHERE e.user_id = %s AND e.item_id = %s"
-        " ORDER BY e.recorded_at, e.entry_type <> 'reversal', e.id"
+        " ORDER BY e.recorded_at, CASE WHEN e.entry_type = 'reversal' THEN 0"
+        " WHEN e.entry_type IN ('principal', 'adjustment_up') THEN 1 ELSE 2 END, e.id"
     )
     return [Entry(*row) for row in conn.execute(query, [user_id, item_id])]
 
@@ -458,6 +460,21 @@ def changeable_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UU
     live = [each.entry_type for each in entries if each.entry_type != "reversal" and not each.reversed]
     # A single principal is rewritten in the new currency. A reversed entry still keeps the record.
     return Changeable(direction=not live, currency=live in ([], ["principal"]), removable=not entries)
+
+
+def reversible_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+    """Whether the user can reverse the item's entries. A done item only when an entry closed it, as the reversal then
+    opens it: any other would get its money back while closed.
+    """
+    require_user(conn, user_id)
+    state = _state(conn, user_id, item_id)
+    if state != "done":
+        return state == "open"
+    query = (
+        "SELECT 1 FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL"
+        " AND starts_with(request_key, 'ledger:')"
+    )
+    return conn.execute(query, [user_id, item_id]).fetchone() is not None
 
 
 def entry_types_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[str, ...]:

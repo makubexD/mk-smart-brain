@@ -207,7 +207,7 @@ def test_each_money_choice_closes_the_item(open_view, conn, admin, user, action,
 
     assert state(admin, view.item_id) == final
     assert entries(admin, view.item_id) == sorted(["principal", *added])
-    assert view.labels == [[UNDO], [BACK]]
+    assert view.labels == [[UNDO], ["Historial"], [BACK]]
 
 
 @pytest.mark.parametrize(("action", "choice"), [(DONE, "Pagado"), (DONE, "Me lo perdonaron"), (DROP, "Me lo perdonaron")])

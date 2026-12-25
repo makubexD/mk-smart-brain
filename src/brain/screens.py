@@ -14,7 +14,7 @@ from brain.db.session import as_user
 from brain.errors import NotFound
 from brain.outgoing import Call, Outgoing, say
 
-PAGE_SIZE_KEY = "list_page_size"
+PAGE_SIZE_KEY = screen_text.PAGE_SIZE_KEY
 _DEFAULT_PAGE_SIZE = 8
 # More rows than this leave too little of each title in one message.
 _MAX_PAGE_SIZE = 20

@@ -4,19 +4,23 @@ import uuid
 from collections.abc import Sequence
 from decimal import Decimal
 
-from brain import callbacks, layout, replies
+from brain import callbacks, layout, ledger, replies
 from brain.texts import texts
 
 for _name in (
     "currency", "direction", "remove", "refused", "up", "down", "forgiven", "forgave", "total", "usual",
-    "other_amount",
+    "other_amount", "history", "no_entries", "reversed", "cannot_reverse",
     "principal_owe", "principal_owed", "principal_held", "principal_advance",
     "repayment_owe", "repayment_owed", "repayment_held", "repayment_advance",
 ):  # fmt: skip
     texts.declare(f"money.{_name}")
 texts.declare("money.held_open", "name", "title")
 texts.declare("money.usual_line", "sum")
+texts.declare("money.history_title", "title")
+texts.declare("money.history_line", "number", "day", "name", "amount")
+texts.declare("money.reverse", "number")
 
+_REVERSE_PER_ROW = 3
 # What the button and the question of each amount of the record are called.
 FIELD_NAMES = dict(zip(callbacks.FIELDS, ("total", "usual"), strict=True))
 # The entries that can ask for more than there is, as the buttons of the offer name them.
@@ -33,6 +37,9 @@ def entry_name(entry_type: str, direction: str) -> str:
     match entry_type:
         case "principal" | "repayment":
             return say(f"{entry_type}_{direction}")
+        # The payment of one date of a bill.
+        case "occurrence_payment":
+            return say(f"repayment_{direction}")
         case "adjustment_up":
             return say("up")
         case "adjustment_down":
@@ -66,6 +73,7 @@ def record_menu(
     for field, is_set in fields:
         action = callbacks.FIELD_MENU if is_set else callbacks.ASK_FIELD
         changes.append(_named(say(FIELD_NAMES[field]), item_id, action, field))
+    changes.append(history_button(item_id))
     if currency:
         changes.append(_named(say("currency"), item_id, callbacks.CURRENCY_MENU))
     if direction:
@@ -74,6 +82,47 @@ def record_menu(
     if removable:
         rows.append([_named(say("remove"), item_id, callbacks.REMOVE_MONEY)])
     return [*rows, [_back(item_id, place)]]
+
+
+def history_button(item_id: uuid.UUID) -> layout.Button:
+    return _named(say("history"), item_id, callbacks.HISTORY, "1")
+
+
+def history(
+    item_id: uuid.UUID,
+    title: str,
+    entries: Sequence[ledger.Entry],
+    direction: str,
+    place: Sequence[str],
+    *,
+    page: int,
+    pages: int,
+    reversible: bool,
+    this_year: int,
+    moves: layout.Keyboard,
+) -> tuple[str, layout.Keyboard]:
+    """One page of the entries, the newest first. `entries` are those of the page and `moves` the row to the others.
+    A live one has its button to reverse it, unless the item is not `reversible`.
+    """
+    heading = say("history_title", title=title)
+    if pages > 1:
+        heading = texts.render("screen.page", title=heading, page=page, pages=pages)
+    lines, buttons = [], []
+    for number, entry in enumerate(entries, 1):
+        line = say(
+            "history_line",
+            number=number,
+            day=layout.day_text(entry.occurred_on, this_year),
+            name=entry_name(entry.entry_type, direction),
+            amount=replies.money_text(entry.amount, entry.currency),
+        )
+        lines.append(f"{line} {say('reversed')}" if entry.reversed else line)
+        if reversible and not entry.reversed:
+            data = callbacks.pack(callbacks.VIEW_ACT, item_id, callbacks.REVERSE, entry.id, page)
+            buttons.append({"text": say("reverse", number=number), "callback_data": data})
+    rows = [buttons[start : start + _REVERSE_PER_ROW] for start in range(0, len(buttons), _REVERSE_PER_ROW)]
+    text = "\n".join([heading, *(lines or [say("no_entries")])])
+    return text, [*rows, *moves, [_back(item_id, place)]]
 
 
 def field_menu(item_id: uuid.UUID, field: str, place: Sequence[str]) -> layout.Keyboard:

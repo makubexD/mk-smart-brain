@@ -538,7 +538,7 @@ def test_an_entry_that_settles_the_debt_shows_it_done_with_its_undo(chat, conn, 
 
     chat.write("50", to=question)
 
-    assert (state_of(admin, item_id), views(chat)) == ("done", [[[UNDO], [BACK]]])
+    assert (state_of(admin, item_id), views(chat)) == ("done", [[[UNDO], ["Historial"], [BACK]]])
     completion = admin.execute("SELECT id FROM completion WHERE item_id = %s", [item_id]).fetchone()[0]
 
     tap(chat, item_id, callbacks.UNDO_DONE, completion)

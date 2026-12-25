@@ -137,12 +137,14 @@ def tap(
         return gone
     if action in _MENUS:
         return _menu(conn, user_id, at, item_id, action, values, message)
+    if action == callbacks.HISTORY:
+        return _history(conn, user_id, at, item_id, values[0], message)
     tapped = _Tap(conn, user_id, at, item_id, action, values)
     undo, title = None, None
 
     def act() -> item_taps.Result:
         nonlocal undo, title
-        if action not in _UNDOS | view_money.PAYS and item_taps._state(conn, user_id, item_id) != "open":
+        if action not in _UNDOS | view_money.ON_CLOSED and item_taps._state(conn, user_id, item_id) != "open":
             return item_taps.Result(layout.say("gone"))
         before = _completions(tapped)
         result = _apply(tapped, _place(message))
@@ -198,6 +200,20 @@ def _menu(
     except NotFound:
         return gone
     return Outgoing(calls=(_edit(message, text, keyboard),))
+
+
+def _history(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, page: int, message: dict
+) -> Outgoing:
+    """It changes nothing and is of a closed item too: the message becomes the history."""
+    try:
+        with as_user(conn, user_id):
+            # Another user's item is not found.
+            states.lock_item(conn, user_id, item_id)
+            screen = view_money.history_in(conn, user_id, at, item_id, page, _place(message))
+    except NotFound:
+        return Outgoing(toast=layout.say("gone"))
+    return Outgoing(calls=(_edit(message, *screen),))
 
 
 def _menu_keyboard(
