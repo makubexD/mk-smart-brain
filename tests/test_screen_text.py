@@ -1,0 +1,152 @@
+"""A list's text and keyboard (plan-r1-telegram-screens.md, «Screens»)."""
+
+import uuid
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from brain import callbacks, items, screen_text, screens, settings, views
+from brain.callbacks import pack
+from brain.layout import fits
+
+LIMA = ZoneInfo("America/Lima")
+TODAY = date(2026, 1, 14)
+AT = datetime(2026, 1, 14, 3, 0, tzinfo=UTC)  # still the 13th in Lima
+CATEGORY = uuid.UUID(int=99)
+
+
+def item(number, title="Arreglar el foco", *, state="open", dates=None, locked=False, overdue=False, closed_at=None):
+    return views.Item(
+        id=uuid.UUID(int=number), title=title, note=None, state=state, closed_at=closed_at, category_id=None,
+        project_id=None, is_private=locked, urgent=False, proof="none", also_called=[], source_text="",
+        created_at=AT, updated_at=AT, dates=dates or {}, people=[], overdue=overdue,
+    )  # fmt: skip
+
+
+def show(rows, kind=callbacks.PENDING_LIST, page=screen_text.Page(1, 1, 0), filtered=None):
+    return screen_text.list_screen(kind, rows, page, zone=LIMA, today=TODAY, filtered=filtered)
+
+
+def day(month, number, last=None):
+    first = date(2026, month, number)
+    return items.Day(first, last or first)
+
+
+@pytest.mark.parametrize(
+    "requested, count, page",
+    [
+        (1, 0, (1, 1, 0)),
+        (1, 1, (1, 1, 0)),
+        (1, 8, (1, 1, 0)),
+        (1, 9, (1, 2, 0)),
+        (2, 9, (2, 2, 8)),
+        (7, 9, (2, 2, 8)),
+        (3, 0, (1, 1, 0)),
+    ],
+)
+def test_the_page_asked_for(requested, count, page):
+    assert screen_text.page_of(requested, count, 8) == screen_text.Page(*page)
+
+
+@pytest.mark.parametrize(
+    "kind, text",
+    [
+        (callbacks.TODAY_LIST, "Hoy\n\nNada para hoy"),
+        (callbacks.PENDING_LIST, "Pendientes\n\nNo hay nada pendiente"),
+        (callbacks.DONE_LIST, "Hechos\n\nTodavía no hay nada hecho"),
+    ],
+)
+def test_an_empty_list(kind, text):
+    assert show([], kind) == (text, [])
+
+
+def test_the_rows_of_an_open_list():
+    rows = [
+        item(1, "Pagar la luz", dates={"due": day(1, 15), "start": day(1, 1)}, overdue=True),
+        item(2),
+        item(3, "Comprar el regalo", dates={"on": day(1, 16)}, locked=True),
+        item(4, "Viajar", dates={"start": day(3, 28, date(2026, 4, 2))}),
+        item(5, "Llamar", dates={"due": items.At(datetime(2027, 1, 2, 3, tzinfo=UTC))}),
+    ]
+
+    text, keyboard = show(rows)
+
+    assert text == (
+        "Pendientes\n\n"
+        "1. ⚠️ Pagar la luz · vence jue 15 ene\n"
+        "2. Arreglar el foco\n"
+        "3. 🔒 Comprar el regalo · es el vie 16 ene\n"
+        "4. Viajar · desde sáb 28 mar al jue 2 abr\n"
+        "5. Llamar · vence vie 1 ene 2027"
+    )
+    assert [button["text"] for button in keyboard[0]] == ["1", "2", "3", "4", "5"]
+    assert keyboard[0][0]["callback_data"] == pack(callbacks.VIEW, rows[0].id, "p", "", "", 1)
+    assert len(keyboard) == 1
+
+
+def test_the_rows_of_the_closed_list():
+    rows = [
+        item(1, "Comprar flores", state="done", closed_at=AT, dates={"due": day(1, 1)}),
+        item(2, "Llamar al banco", state="dropped", closed_at=datetime(2026, 1, 13, 17, tzinfo=UTC), locked=True),
+    ]
+
+    text, _ = show(rows, callbacks.DONE_LIST)
+
+    assert text == "Hechos\n\n1. ✓ Comprar flores · mar 13 ene\n2. ✗ 🔒 Llamar al banco · mar 13 ene"
+
+
+@pytest.mark.parametrize(
+    "number, offset, moves",
+    [(1, 0, ["Siguiente ›"]), (2, 8, ["‹ Anterior", "Siguiente ›"]), (3, 16, ["‹ Anterior"])],
+)
+def test_more_than_one_page(number, offset, moves):
+    text, keyboard = show([item(n) for n in range(7)], page=screen_text.Page(number, 3, offset))
+
+    assert text.startswith(f"Pendientes ({number} de 3)\n\n1. ")
+    assert [len(row) for row in keyboard] == [5, 2, len(moves)]
+    assert [button["text"] for button in keyboard[-1]] == moves
+    pages = {"Siguiente ›": number + 1, "‹ Anterior": number - 1}
+    expected = [pack(callbacks.LIST, "p", "", "", pages[move]) for move in moves]
+    assert [button["callback_data"] for button in keyboard[-1]] == expected
+
+
+def test_a_filter_names_the_title_and_travels_in_every_button():
+    filtered = screen_text.Filter(callbacks.BY_CATEGORY, CATEGORY, "Casa")
+
+    text, keyboard = show([item(1)], page=screen_text.Page(1, 2, 0), filtered=filtered)
+
+    assert text.startswith("Pendientes · Casa (1 de 2)\n")
+    assert keyboard[0][0]["callback_data"] == pack(callbacks.VIEW, item(1).id, "p", "c", CATEGORY, 1)
+    assert keyboard[1][0]["callback_data"] == pack(callbacks.LIST, "p", "c", CATEGORY, 2)
+
+
+def test_a_filter_whose_entry_is_gone_leaves_the_plain_title():
+    filtered = screen_text.Filter(callbacks.BY_CATEGORY, CATEGORY, None)
+
+    assert show([], filtered=filtered)[0] == "Pendientes\n\nNo hay nada pendiente"
+
+
+def test_a_title_is_one_line_and_cut_at_100():
+    text, _ = show([item(1, "uno\n\n  dos\ttres"), item(2, "a" * 100), item(3, "b" * 101)])
+
+    assert text.split("\n")[2:] == ["1. uno dos tres", "2. " + "a" * 100, "3. " + "b" * 99 + "…"]
+
+
+def test_long_titles_are_cut_shorter_until_the_list_fits():
+    rows = [item(n, "😀" * 100) for n in range(1, 21)]
+
+    text, keyboard = show(rows)
+
+    assert fits(text)
+    lines = text.split("\n")[2:]
+    assert [line.split(".")[0] for line in lines] == [str(n) for n in range(1, 21)]
+    assert [button["text"] for row in keyboard for button in row] == [str(n) for n in range(1, 21)]
+    assert all(line.endswith("…") for line in lines)
+
+
+def test_the_page_size_is_a_setting_from_1_to_20():
+    setting = next(each for each in settings.registry.settings() if each.key == screens.PAGE_SIZE_KEY)
+
+    assert (setting.module, setting.default) == ("telegram", 8)
+    assert [setting.validate(size) for size in (0, 1, 20, 21)] == [False, True, True, False]
