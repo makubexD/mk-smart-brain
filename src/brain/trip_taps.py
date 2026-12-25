@@ -90,12 +90,19 @@ def answered_screen_in(
     said_at: datetime,
 ) -> tuple[str, layout.Keyboard] | None:
     """The review of the trip an answer added or moved; None when the trip is gone."""
-    coming = _coming(conn, user_id, at)
     if trip_id is None:
         days = _typed_days(conn, user_id, text, said_at)
-        trip = next((each for each in coming.values() if (each.first_day, each.last_day) == days), None)
-    else:
-        trip = coming.get(trip_id)
+        return None if days is None else review_of_days_in(conn, user_id, at, *days)
+    trip = _coming(conn, user_id, at).get(trip_id)
+    return None if trip is None else _review_screen(conn, user_id, at, trip, 1)
+
+
+def review_of_days_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, first_day: date, last_day: date
+) -> tuple[str, layout.Keyboard] | None:
+    """The review of the coming trip of those two days; None when there is none."""
+    days = (first_day, last_day)
+    trip = next((each for each in _coming(conn, user_id, at).values() if (each.first_day, each.last_day) == days), None)
     return None if trip is None else _review_screen(conn, user_id, at, trip, 1)
 
 

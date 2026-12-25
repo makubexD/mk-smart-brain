@@ -6,7 +6,7 @@ for «Posponer todo», whose lines each have their own, as `item_taps` snoozes t
 
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
@@ -518,7 +518,7 @@ def _trip_apply(answer: _Answer) -> Outgoing | str:
     day, _ = _day(answer)
     if day is None:
         raise ValueError("no day in the answer")
-    return _confirm_part(answer, day)
+    return _confirm_part(answer, day, _trip_said)
 
 
 def _pay_day_apply(answer: _Answer) -> Outgoing | str:
@@ -528,12 +528,14 @@ def _pay_day_apply(answer: _Answer) -> Outgoing | str:
     return _confirm_part(answer, number)
 
 
-def _confirm_part(answer: _Answer, choice: date | int) -> Outgoing | str:
+def _confirm_part(
+    answer: _Answer, choice: date | int, said: Callable[[_Answer], Outgoing] | None = None
+) -> Outgoing | str:
     conn, user_id, part_id = answer.conn, answer.user_id, answer.prompt.part_id
     if capture_store.part_in(conn, user_id, part_id).status != capture.OFFERED:
         return "gone"
     capture.confirm_part_in(conn, user_id, part_id, answer.at, choice)
-    return _part_said(answer)
+    return (said or _part_said)(answer)
 
 
 def _part_said(answer: _Answer) -> Outgoing:
@@ -541,6 +543,18 @@ def _part_said(answer: _Answer) -> Outgoing:
     part = capture_store.part_in(answer.conn, answer.user_id, answer.prompt.part_id)
     text, keyboard = replies.of_source(answer.conn, answer.user_id, part.source_key)
     return Outgoing((say(answer.chat_id, text, keyboard),), redraw=True)
+
+
+def _trip_said(answer: _Answer) -> Outgoing:
+    """The message's reply, then the review of the trip from the part's day to the answered one, while it is coming."""
+    said = _part_said(answer)
+    part = capture_store.part_in(answer.conn, answer.user_id, answer.prompt.part_id)
+    first_day = date.fromisoformat(part.value["day"])
+    last_day, _ = _day(answer)
+    review = trip_taps.review_of_days_in(answer.conn, answer.user_id, answer.at, first_day, last_day)
+    if review is None:
+        return said
+    return replace(said, calls=(*said.calls, say(answer.chat_id, *review)))
 
 
 def _amount_apply(answer: _Answer) -> Outgoing | str:
@@ -764,7 +778,7 @@ _KINDS = {
     "date": (_date_apply, _view),
     "snooze": (_snooze_apply, _snooze_said),
     "reschedule": (_reschedule_apply, _moved_said),
-    "trip": (_trip_apply, _part_said),
+    "trip": (_trip_apply, _trip_said),
     "pay_day": (_pay_day_apply, _part_said),
     "amount": (_amount_apply, _amount_said),
     "money": (_money_apply, _money_said),
