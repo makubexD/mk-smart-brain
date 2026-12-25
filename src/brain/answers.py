@@ -9,6 +9,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 
 import psycopg
 
@@ -90,39 +91,48 @@ def pick_held(
         asked = prompt is not None and (prompt.kind, prompt.subject) == ("new_name", _HELD)
         if not asked or person_id not in {entry.id for entry in people}:
             return gone
-        view = None
-        # An old pick that shows nothing leaves an archived person archived.
-        with conn.transaction():
+
+        def restored() -> uuid.UUID:
             lists.restore_in(conn, user_id, "person", person_id)
-            view = _held_view(conn, user_id, at, person_id, prompt_id)
-            if view is None:
-                raise psycopg.Rollback
+            return person_id
+
+        view = _held_view(conn, user_id, at, prompt_id, restored)
         if view is None:
             return gone
     return Outgoing((say(message["chat"]["id"], *view),))
 
 
 def _held_view(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, person_id: uuid.UUID, prompt_id: uuid.UUID
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    prompt_id: uuid.UUID,
+    take_person: Callable[[], uuid.UUID],
 ) -> tuple[str, layout.Keyboard] | None:
-    """The view of the money kept for the person, which goes back to `/guardado`; None when `held_item_in` is."""
-    item_id = view_money.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}:{person_id}")
-    if item_id is None:
-        return None
-    return screens.item_view_in(conn, user_id, at, item_id, [callbacks.HELD_LIST, "", "", "1"])
+    """The view of the money kept for the person `take_person` gives, which goes back to `/guardado`. None when
+    `held_item_in` is, and then what `take_person` wrote is undone: an archived person stays archived.
+    """
+    view = None
+    with conn.transaction():
+        person_id = take_person()
+        item_id = view_money.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}:{person_id}")
+        if item_id is None:
+            raise psycopg.Rollback
+        view = screens.item_view_in(conn, user_id, at, item_id, [callbacks.HELD_LIST, "", "", "1"])
+    return view
 
 
 def _held_apply(answer: _Answer) -> Outgoing:
     """A typed name for money to keep. A repeat finds the same person and item, so it also says it again."""
     conn, user_id = answer.conn, answer.user_id
+    take_person = partial(lists.take_in, conn, user_id, "person", answer.text)
     try:
-        person_id = lists.take_in(conn, user_id, "person", answer.text)
+        view = _held_view(conn, user_id, answer.at, answer.prompt.id, take_person)
     except SeveralPeople as several:
         entries = lists.entries_in(conn, user_id, "person", archived=True)
         offered = [(entry.id, entry.name) for entry in entries if entry.id in several.people]
         keyboard = view_money_text.held_people(answer.prompt.id, offered)
         return Outgoing((say(answer.chat_id, prompts.say("answer.which"), keyboard),))
-    view = _held_view(conn, user_id, answer.at, person_id, answer.prompt.id)
     if view is None:
         return _said(answer, layout.say("gone"))
     return Outgoing((say(answer.chat_id, *view),))
