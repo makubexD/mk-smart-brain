@@ -147,7 +147,7 @@ Files: `src/brain/jobs.py`, `src/brain/backup_runs.py` (new), `src/brain/backup.
 `jobs.example.toml`, `README.md`, `tests/test_backup_runs.py` (new), `tests/test_jobs.py`, `tests/test_config.py`.
 
 - `README.md` says how to set up: the `age` key pair, the two new keys, `rclone config --config
-  $BRAIN_STATE_DIR/rclone.conf` (the default path would leave the account unlinked), `ping_copia` and the third check.
+  $BRAIN_STATE_DIR/rclone.conf` with the `drive.file` scope (the default path would leave the account unlinked), `ping_copia` and the third check.
 - `tests/test_config.py`: its `JOBS` text and its expected `jobs.example.toml` gain the new keys.
 - `backup.run` takes an optional `still_due()` asked inside the lock; `jobs` passes one that reads `backup.json` again,
   so a run the command has just finished is not repeated.
@@ -161,11 +161,12 @@ Files: `src/brain/jobs.py`, `src/brain/backup_runs.py` (new), `src/brain/backup.
   execute; then `as_user` for the settings and the calendar's zone.
 - `backup_runs.Runs` reads `backup.json` on every pass (step 4 writes it) and keeps only `backup_due_since` in
   `jobs.json`: set by the first pass that finds a run outstanding (`is_outstanding`, whatever the retry wait), cleared
-  by any pass that finds none, `never` included; one later than `now` counts as `now`. A due run starts on a one-worker thread, so pings go on; only one at a time. `AlreadyRunning` is not a failure. Any other
+  by any pass that finds none, `never` included; one later than `now` counts as `now`, and one at or before a
+  `backup_ok_at` that is not after `now` restarts at `now` (a success since then, seen late). A due run starts on a one-worker thread, so pings go on; only one at a time. `AlreadyRunning` is not a failure. Any other
   error is logged by type, tool and status.
 - `jobs` calls `backup.empty_work` when it starts.
 - `copia` fails when no account is linked, or `backup_due_since` is older than the grace; with `never` it is good.
-- `--once` waits for the run it started, then pings.
+- `--once` waits for the run it started, then reads `backup.json` again, applies the rules above and pings.
 - `python -m brain backup`: one run now with the same file, in the foreground; exits 1 when it fails, is not linked or
   another run holds the lock.
 
@@ -173,7 +174,8 @@ Cases (B6 `copia`, B16): a due run happens once and not again until the next slo
 `never`: no run, good ping; not linked: `copia/fail`, no run; failing for 23 hours: good, for 25: fail, then a good run
 recovers; a slow run does not stop the pings of the next pass, and no second one starts; leaving `never` with an old
 copy does not fail; failing daily runs, then monthly with a good copy since the 1st: good; `backup_ok_at` and
-`backup_due_since` ahead of the clock: a run, and late after the grace; a restart keeps the instants; a disabled owner: no run and no `copia` ping; a run by the command
+`backup_due_since` ahead of the clock: a run, and late after the grace; two `--once` passes a slot and 25 hours apart, the first
+run working: no false failure; failures, `jobs` stopped, a good run by the command, `jobs` back after the next slot: good; a restart keeps the instants; a disabled owner: no run and no `copia` ping; a run by the command
 while `jobs` waits is not repeated by the next pass; a plain file in `work/` is gone when `jobs` starts; `jobs` without `backup_folder` or `backup_public_key` names the key;
 no log line or `repr` holds the folder or the key.
 
