@@ -10,13 +10,13 @@ import uuid
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
 
 import psycopg
 
 from brain import (
-    accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, prompts,
+    accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, lost_updates, prompts,
     replies, run_state, screen_text, screens, settings_taps, swipes, view_taps,
     trip_taps,
     week_taps,
@@ -30,7 +30,13 @@ log = logging.getLogger(__name__)
 
 _FILE = "bot.toml"
 _TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"
-_DEFAULT_NUMBERS = {"long_poll_seconds": 30, "update_tries": 3, "send_timeout_seconds": 10}
+_LOST_AFTER_HOURS = 24
+_DEFAULT_NUMBERS = {
+    "long_poll_seconds": 30,
+    "update_tries": 3,
+    "send_timeout_seconds": 10,
+    "lost_after_hours": _LOST_AFTER_HOURS,
+}
 _CHANNEL = "telegram"
 _TOO_MANY = 429
 _BAD_TOKEN = "bad_token"
@@ -49,6 +55,7 @@ class Config:
     send_timeout_seconds: float
     app_dsn: str = field(default="", repr=False)
     bot_token: str = field(default="", repr=False)
+    lost_after_hours: float = _LOST_AFTER_HOURS
 
 
 def load_config() -> Config:
@@ -271,6 +278,8 @@ class Bot:
         polled = self.api.call("getUpdates", params, timeout=timeout)
         if self.record:
             self.record.solved()
+            longest = timedelta(hours=self._settings.lost_after_hours)
+            lost_updates.note_gap(self.record, self.clock.now(), longest)
             self.record.cycle()
         for update in polled:
             update_id = update["update_id"]
@@ -281,6 +290,9 @@ class Bot:
                 self._failures.pop(update_id, None)
                 self._handled_count += 1
             offset = self._offset = update_id + 1
+        if self.record:
+            timeout = self._settings.send_timeout_seconds
+            lost_updates.send_notice(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
         return offset
 
     def close(self) -> None:

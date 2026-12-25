@@ -39,7 +39,7 @@ class TelegramChannel:
 
     def can_send(self, user_id: uuid.UUID) -> bool:
         with self._open_conn() as conn, as_user(conn, user_id):
-            return _chat_id(conn, user_id) is not None
+            return chat_id_of(conn, user_id) is not None
 
     def fits(self, message: Message) -> bool:
         items = {line.item_id: _LONGEST_FACTS for line in message.lines}
@@ -56,7 +56,7 @@ class TelegramChannel:
 
     def _params(self, user_id: uuid.UUID, message: Message) -> dict:
         with self._open_conn() as conn, as_user(conn, user_id):
-            chat_id = _chat_id(conn, user_id)
+            chat_id = chat_id_of(conn, user_id)
             zone = zone_of(conn, user_id)
             facts, tick_counts = line_facts.facts(conn, user_id, message)
         text, keyboard = layout.render(message, facts, tick_counts, zone)
@@ -75,7 +75,7 @@ class TelegramChannel:
         return Sent(edited or str(result["message_id"]))
 
 
-def _chat_id(conn: psycopg.Connection, user_id: uuid.UUID) -> str | None:
+def chat_id_of(conn: psycopg.Connection, user_id: uuid.UUID) -> str | None:
     query = "SELECT external_id FROM user_identity WHERE user_id = %s AND channel = 'telegram'"
     row = conn.execute(query, [user_id]).fetchone()
     return row[0] if row else None
