@@ -1049,11 +1049,13 @@ def test_an_old_pick_does_not_show_money_closed_since(chat, conn, admin, user):
     chat.tap(pick)
     [(item_id,)] = admin.execute("SELECT id FROM item WHERE user_id = %s", [user]).fetchall()
     ledger.done(conn, user, item_id, "done:1", LATER)
+    admin.execute("UPDATE person SET archived_at = %s WHERE id = %s", [LATER, second])
 
     chat.tap(pick)
 
-    assert texts_of(chat) == [GONE]
+    assert chat.fake.calls[-1][1]["text"] == GONE
     assert len(held_of(admin, user)) == 1
+    assert admin.execute("SELECT archived_at IS NULL FROM person WHERE id = %s", [second]).fetchone() == (False,)
 
 
 @pytest.mark.parametrize("change", [("owed", "PEN"), ("owe", "USD")], ids=["direction", "currency"])
@@ -1068,8 +1070,12 @@ def test_an_answer_to_a_question_of_the_record_as_it_was_is_gone(chat, conn, adm
     assert admin.execute("SELECT count(*) FROM ledger_entry WHERE item_id = %s", [item_id]).fetchone() == (0,)
 
 
-def test_a_repeat_of_a_refused_name_says_who_holds_again(chat, conn, admin, user):
-    held(conn, user, lists.add(conn, user, "person", "Ana"))
+@pytest.mark.parametrize("archived", [False, True], ids=["active", "archived"])
+def test_a_repeat_of_a_refused_name_says_who_holds_again(chat, conn, admin, user, archived):
+    ana = lists.add(conn, user, "person", "Ana")
+    held(conn, user, ana)
+    if archived:
+        admin.execute("UPDATE person SET archived_at = %s WHERE id = %s", [LATER, ana])
     item_id = held(conn, user, lists.add(conn, user, "person", "Beto"))
     named(chat, admin, user, item_id, "o", "Ana")
 

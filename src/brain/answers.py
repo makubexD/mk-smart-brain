@@ -90,18 +90,25 @@ def pick_held(
         asked = prompt is not None and (prompt.kind, prompt.subject) == ("new_name", _HELD)
         if not asked or person_id not in {entry.id for entry in people}:
             return gone
-        lists.restore_in(conn, user_id, "person", person_id)
-        view = _held_view(conn, user_id, at, person_id, prompt_id)
+        view = None
+        # An old pick that shows nothing leaves an archived person archived.
+        with conn.transaction():
+            lists.restore_in(conn, user_id, "person", person_id)
+            view = _held_view(conn, user_id, at, person_id, prompt_id)
+            if view is None:
+                raise psycopg.Rollback
+        if view is None:
+            return gone
     return Outgoing((say(message["chat"]["id"], *view),))
 
 
 def _held_view(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, person_id: uuid.UUID, prompt_id: uuid.UUID
-) -> tuple[str, layout.Keyboard]:
-    """The view of the money kept for the person, which goes back to `/guardado`."""
+) -> tuple[str, layout.Keyboard] | None:
+    """The view of the money kept for the person, which goes back to `/guardado`; None when `held_item_in` is."""
     item_id = view_money.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}:{person_id}")
     if item_id is None:
-        return layout.say("gone"), []
+        return None
     return screens.item_view_in(conn, user_id, at, item_id, [callbacks.HELD_LIST, "", "", "1"])
 
 
@@ -116,6 +123,8 @@ def _held_apply(answer: _Answer) -> Outgoing:
         keyboard = view_money_text.held_people(answer.prompt.id, offered)
         return Outgoing((say(answer.chat_id, prompts.say("answer.which"), keyboard),))
     view = _held_view(conn, user_id, answer.at, person_id, answer.prompt.id)
+    if view is None:
+        return _said(answer, layout.say("gone"))
     return Outgoing((say(answer.chat_id, *view),))
 
 
@@ -258,6 +267,8 @@ def _refused_holder(answer: _Answer, person_id: uuid.UUID) -> uuid.UUID | None:
     states.lock_item(conn, user_id, item_id)
     try:
         with conn.transaction():
+            # As `take_in` did the first time: an archived person cannot be given.
+            lists.restore_in(conn, user_id, "person", person_id)
             view_taps.give_in(conn, user_id, item_id, answer.at, field, person_id)
             raise psycopg.Rollback
     except HeldOpen as held:
