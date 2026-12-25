@@ -47,12 +47,12 @@ def _page(text: str) -> int:
 # What each value of an action is read with.
 _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.DONE: (callbacks.to_int,),
-    callbacks.DONE_PAID: (callbacks.to_int,),
-    callbacks.DONE_FORGIVEN: (callbacks.to_int,),
+    callbacks.DONE_PAID: (callbacks.to_int, callbacks.to_int),
+    callbacks.DONE_FORGIVEN: (callbacks.to_int, callbacks.to_int),
     callbacks.UNDO_DONE: (callbacks.to_id,),
     callbacks.DROP: (),
     callbacks.DROP_KEEPING_BALANCE: (),
-    callbacks.DROP_FORGIVING: (),
+    callbacks.DROP_FORGIVING: (callbacks.to_int,),
     callbacks.UNDO_DROP: (),
     callbacks.SNOOZE_MENU: (),
     callbacks.EDIT_MENU: (),
@@ -625,9 +625,10 @@ def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
                 return item_taps.Result(layout.say("gone"))
             return item_taps.Result(layout.say("swapped"))
         case action if action in _DROPS:
-            return item_taps._drop(conn, user_id, item_id, at, _DROPS[action])
+            return item_taps._drop(conn, user_id, item_id, at, _DROPS[action], *tapped.values)
         case action:
-            return item_taps._done(conn, user_id, item_id, tapped.values[0], at, _DONES[action])
+            count, *seen = tapped.values
+            return item_taps._done(conn, user_id, item_id, count, at, _DONES[action], *seen)
 
 
 def _completions(tapped: _Tap) -> set[uuid.UUID]:

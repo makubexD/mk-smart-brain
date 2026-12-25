@@ -325,3 +325,6 @@ view_trip = "🧳 En viaje: {value}"
 view_ignore = "Si lo ignoro: {value}"
 view_turns = "🔁 Turnos cada {days} días"
 view_wait = "⏳ Espera a: {title}"
+
+[money]
+changed = "El saldo cambió"

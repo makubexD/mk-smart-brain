@@ -18,7 +18,7 @@ import psycopg
 from brain import follow_up_store, occurrences, outbox_store, settings, states
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import HasBalance, NotFound, refusals
+from brain.errors import BalanceChanged, HasBalance, NotFound, refusals
 from brain.items import changing
 from brain.lists import MAX_NAME, check_text
 
@@ -228,13 +228,15 @@ def _responding(conn, user_id, at, item_id, request_key):
             yield
 
 
-def done(conn, user_id, item_id, request_key, at, done_on=None, rest=None):
+def done(conn, user_id, item_id, request_key, at, done_on=None, rest=None, seen=None):
     with as_user(conn, user_id):
-        return done_in(conn, user_id, item_id, request_key, at, done_on, rest)
+        return done_in(conn, user_id, item_id, request_key, at, done_on, rest, seen)
 
 
-def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None):
-    """`states.done_in`, asking first what happens to a balance: `rest` is "paid" or "forgive"."""
+def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None, seen=None):
+    """`states.done_in`, asking first what happens to a balance: `rest` is "paid" or "forgive". `seen` is the
+    revision of the entries the user was shown; a rest of any other balance is refused.
+    """
     require_aware(at)
     _check_key(request_key)
     require_user(conn, user_id)
@@ -269,6 +271,7 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None):
         elif not due or (rest == "forgive" and direction == "held"):
             raise ValueError("there is no rest to record that way")
         else:
+            _check_seen(conn, user_id, item_id, seen, left, currency)
             recorded = _record(conn, user_id, item_id, at, _REST[rest], left, key, currency, done_on)
             if recorded.completion_id:
                 follow_up_store.complete_in(conn, user_id, at, item_id)
@@ -276,13 +279,15 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None):
         return states.done_in(conn, user_id, item_id, request_key, at, done_on)
 
 
-def drop(conn, user_id, item_id, request_key, at, balance=None):
+def drop(conn, user_id, item_id, request_key, at, balance=None, seen=None):
     with as_user(conn, user_id):
-        return drop_in(conn, user_id, item_id, request_key, at, balance)
+        return drop_in(conn, user_id, item_id, request_key, at, balance, seen)
 
 
-def drop_in(conn, user_id, item_id, request_key, at, balance=None):
-    """`states.drop_in`, asking first what happens to a balance: `balance` is "keep" or "forgive"."""
+def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen=None):
+    """`states.drop_in`, asking first what happens to a balance: `balance` is "keep" or "forgive". `seen` is as
+    in `done_in`, for "forgive".
+    """
     require_aware(at)
     _check_key(request_key)
     require_user(conn, user_id)
@@ -310,6 +315,7 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None):
         elif not due or (balance == "forgive" and direction == "held"):
             raise ValueError("there is no balance to treat that way")
         if balance == "forgive":
+            _check_seen(conn, user_id, item_id, seen, left, currency)
             # Refused now, or a retry of this drop would be taken for a `done`.
             if _completion_by_key(conn, user_id, request_key):
                 raise ValueError("the request key was used for something else")
@@ -320,6 +326,14 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None):
                 return Dropped("done", recorded.completion_id)
         dropped = states.drop_in(conn, user_id, item_id, at)
         return Dropped("dropped", None, dropped.released)
+
+
+def _check_seen(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, seen: int | None, left: Decimal, currency: str
+) -> None:
+    """Under the item's lock. With no `seen`, nothing was shown."""
+    if seen is not None and seen != revision_in(conn, user_id, item_id):
+        raise BalanceChanged(left, currency)
 
 
 def undo_done(conn, user_id, item_id, completion_id, at):

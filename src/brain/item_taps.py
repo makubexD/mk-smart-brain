@@ -10,12 +10,13 @@ import psycopg
 
 from brain import (
     callbacks, follow_up, follow_up_store, items, layout, ledger, line_facts, messages, outbox_store, prompts,
-    replies, settings, states,
+    replies, settings, states, view_money_text,  # noqa: F401  declares the `money.*` texts
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line, Message
 from brain.db.session import as_user
-from brain.errors import HasBalance, NotFound
+from brain.errors import BalanceChanged, HasBalance, NotFound
+from brain.texts import texts
 
 _REST = {callbacks.DONE_PAID: "paid", callbacks.DONE_FORGIVEN: "forgive"}
 _CHOICES = {callbacks.SNOOZE_HOUR: "hour", callbacks.SNOOZE_LATER: "later", callbacks.SNOOZE_TOMORROW: "tomorrow"}
@@ -34,8 +35,8 @@ def _to_day(text: str) -> date:
 # What each part of a code is read with.
 _PARTS = {
     callbacks.DONE: (callbacks.to_id, callbacks.to_int),
-    callbacks.DONE_PAID: (callbacks.to_id, callbacks.to_int),
-    callbacks.DONE_FORGIVEN: (callbacks.to_id, callbacks.to_int),
+    callbacks.DONE_PAID: (callbacks.to_id, callbacks.to_int, callbacks.to_int),
+    callbacks.DONE_FORGIVEN: (callbacks.to_id, callbacks.to_int, callbacks.to_int),
     callbacks.UNDO_DONE: (callbacks.to_id, callbacks.to_id),
     callbacks.KEEP_OPEN: (callbacks.to_id,),
     callbacks.SNOOZE: (callbacks.to_id, _CHOICES.__getitem__, callbacks.to_int),
@@ -46,7 +47,7 @@ _PARTS = {
     callbacks.BACK: (),
     callbacks.DROP: (callbacks.to_id,),
     callbacks.DROP_KEEPING_BALANCE: (callbacks.to_id,),
-    callbacks.DROP_FORGIVING: (callbacks.to_id,),
+    callbacks.DROP_FORGIVING: (callbacks.to_id, callbacks.to_int),
     callbacks.UNDO_DROP: (callbacks.to_id,),
     callbacks.UNDO_NOTE: (callbacks.to_id, callbacks.to_id, callbacks.to_int),
     callbacks.ASK_TITLE: (callbacks.to_id,),
@@ -128,8 +129,9 @@ def tap(
                 return _tick(conn, user_id, item_id, at, outbox_id, count, day)
             case callbacks.UNDO_TICK:
                 return _undo_tick(conn, user_id, item_id, at, values[0])
-            case callbacks.DONE_PAID | callbacks.DONE_FORGIVEN if len(values) > 2:
-                return _tick(conn, user_id, item_id, at, values[2], values[1], rest=_REST[code])
+            case callbacks.DONE_PAID | callbacks.DONE_FORGIVEN if len(values) > 3:
+                _, count, seen, outbox_id = values
+                return _tick(conn, user_id, item_id, at, outbox_id, count, rest=_REST[code], seen=seen)
             case callbacks.UNDO_DONE:
                 ledger.undo_done_in(conn, user_id, item_id, values[1], at)
                 return Result()
@@ -164,7 +166,7 @@ def tap(
             case callbacks.MORE:
                 return _more(conn, user_id, item_id, at, message_id)
             case callbacks.DROP | callbacks.DROP_KEEPING_BALANCE | callbacks.DROP_FORGIVING:
-                return _drop(conn, user_id, item_id, at, _DROPS[code])
+                return _drop(conn, user_id, item_id, at, _DROPS[code], *values[1:])
             case callbacks.UNDO_NOTE:
                 return _undo_note(conn, user_id, item_id, at, values[1], values[2])
             case callbacks.UNDO_DROP:
@@ -182,7 +184,7 @@ def tap(
                     return gone
                 return Result(layout.say("swapped"))
             case _:
-                return _done(conn, user_id, item_id, values[1], at, _REST.get(code))
+                return _done(conn, user_id, item_id, values[1], at, _REST.get(code), *values[2:])
 
     # Who waits for whom is locked before the item, as a drop takes the two.
     result = on_item(conn, user_id, item_id, at, act, waits=code in _DROPS)
@@ -361,13 +363,18 @@ def _ask_day_for_all(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime,
 
 
 def _drop(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, balance: str | None
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    balance: str | None,
+    seen: int | None = None,
 ) -> Result:
     count = line_facts.done_count(conn, user_id, item_id)
     try:
-        dropped = ledger.drop_in(conn, user_id, item_id, f"tg:drop:{item_id}:{count}", at, balance)
+        dropped = ledger.drop_in(conn, user_id, item_id, f"tg:drop:{item_id}:{count}", at, balance, seen)
     except HasBalance as error:
-        return Result(follow_ups=(_drop_question(conn, user_id, item_id, error),))
+        return Result(_changed_toast(error), follow_ups=(_drop_question(conn, user_id, item_id, error),))
     if not dropped.released:
         return Result()
     # shortcut: nothing stored says who was released, so a send that fails here loses this notice on the retry.
@@ -388,7 +395,13 @@ def _keep(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: 
 
 
 def _done(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, count: int, at: datetime, rest: str | None
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    count: int,
+    at: datetime,
+    rest: str | None,
+    seen: int | None = None,
 ) -> Result:
     bill = line_facts.is_bill(conn, user_id, item_id)
     # The buttons about money left are not of a bill: it has no balance.
@@ -401,7 +414,7 @@ def _done(
         return already
     if bill:
         return _ask_amount(conn, user_id, item_id, line_facts.standing_count(conn, user_id, item_id))
-    return _record_done(conn, user_id, item_id, at, f"tg:done:{item_id}:{count}", count, rest)
+    return _record_done(conn, user_id, item_id, at, f"tg:done:{item_id}:{count}", count, rest, seen=seen)
 
 
 def _ask_amount(
@@ -451,16 +464,19 @@ def _record_done(
     rest: str | None,
     done_on: date | None = None,
     outbox_id: uuid.UUID | None = None,
+    seen: int | None = None,
 ) -> Result:
     """`count` and `outbox_id` are for the buttons of the question about money left."""
     already = Result(layout.say("already"))
     # Read before the done, which closes the balance it records.
     left = ledger.balance_in(conn, user_id, item_id) if rest else None
     try:
-        done = ledger.done_in(conn, user_id, item_id, key, at, done_on, rest)
+        done = ledger.done_in(conn, user_id, item_id, key, at, done_on, rest, seen)
     except HasBalance as error:
-        parts = (item_id, count, outbox_id) if outbox_id else (item_id, count)
-        return Result(follow_ups=(_money_question(conn, user_id, item_id, parts, error),))
+        parts = (item_id, count, ledger.revision_in(conn, user_id, item_id))
+        parts += (outbox_id,) if outbox_id else ()
+        asked = _money_question(conn, user_id, item_id, parts, error)
+        return Result(_changed_toast(error), follow_ups=(asked,))
     if done is None:
         return already if _state(conn, user_id, item_id) == "done" else Result(layout.say("gone"))
     if not done.new:
@@ -480,6 +496,7 @@ def _tick(
     count: int,
     day: int | None = None,
     rest: str | None = None,
+    seen: int | None = None,
 ) -> Result:
     """Done on the day before the check. `day` is what the tick button would close; the money question has none."""
     gone = Result(layout.say("gone"))
@@ -504,7 +521,7 @@ def _tick(
     if day is not None and line_facts.closing_on(conn, user_id, item_id, of_check) != day:
         return gone
     done_on = of_check - timedelta(days=1)
-    return _record_done(conn, user_id, item_id, at, key, count, rest, done_on, outbox_id)
+    return _record_done(conn, user_id, item_id, at, key, count, rest, done_on, outbox_id, seen)
 
 
 def _undo_tick(
@@ -624,7 +641,8 @@ def _drop_question(
     """What happens to the money of an item being dropped."""
     direction = ledger.balance_in(conn, user_id, item_id).direction
     buttons = [_button("keep_money", callbacks.DROP_KEEPING_BALANCE, item_id)]
-    buttons += _forgive_button(direction, callbacks.DROP_FORGIVING, item_id)
+    revision = ledger.revision_in(conn, user_id, item_id)
+    buttons += _forgive_button(direction, callbacks.DROP_FORGIVING, item_id, revision)
     return _money_left(error), [buttons]
 
 
@@ -633,6 +651,10 @@ def _forgive_button(direction: str, code: str, *parts: uuid.UUID | int) -> list[
     if direction == "held":
         return []
     return [_button("forgave" if direction == "owed" else "forgiven", code, *parts)]
+
+
+def _changed_toast(error: HasBalance) -> str | None:
+    return texts.render("money.changed") if isinstance(error, BalanceChanged) else None
 
 
 def _money_left(error: HasBalance) -> str:

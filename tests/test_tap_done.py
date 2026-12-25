@@ -23,8 +23,10 @@ def tap(conn, user_id, code, *parts, at=LATER):
     return item_taps.tap(conn, user_id, at, *callbacks.unpack(callbacks.pack(code, *parts)))
 
 
-def done(conn, user_id, item_id, count=0, code=callbacks.DONE):
-    return tap(conn, user_id, code, item_id, count)
+def done(conn, user_id, item_id, count=0, code=callbacks.DONE, revision=1):
+    # The buttons about money left also name the revision of the entries they showed.
+    seen = () if code == callbacks.DONE else (revision,)
+    return tap(conn, user_id, code, item_id, count, *seen)
 
 
 def state(admin, item_id):
@@ -135,6 +137,40 @@ def test_the_rest_is_recorded_once_and_closes(conn, admin, user, code, entry):
     assert done(conn, user, item_id, code=code).toast == "Anotado: 50 soles"
     assert done(conn, user, item_id, code=code).toast == ALREADY
     assert (state(admin, item_id), entries(admin, item_id)) == ("done", ["principal", entry])
+
+
+def buttons(asked):
+    return {button["text"]: button["callback_data"] for button in asked[1][0]}
+
+
+@pytest.mark.parametrize(("label", "entry"), [("Pagado", "repayment"), ("Me lo perdonaron", "write_off")])
+def test_the_rest_of_a_changed_balance_is_asked_again(conn, admin, user, label, entry):
+    item_id = money(conn, user, "owe")
+    data = buttons(done(conn, user, item_id).follow_ups[0])[label]
+    ledger.record(conn, user, item_id, NOW, "repayment", Decimal(20), f"part:{item_id}")
+
+    result = item_taps.tap(conn, user, LATER, *callbacks.unpack(data))
+
+    assert (result.toast, result.keyboard) == ("El saldo cambió", [])
+    [asked] = result.follow_ups
+    assert asked[0] == "Queda un saldo de 30 soles. ¿Qué pasó?"
+    assert (state(admin, item_id), entries(admin, item_id)) == ("open", ["principal", "repayment"])
+
+    again = item_taps.tap(conn, user, LATER, *callbacks.unpack(buttons(asked)[label]))
+
+    assert again.toast == "Anotado: 30 soles"
+    assert (state(admin, item_id), entries(admin, item_id)) == ("done", sorted(["principal", "repayment", entry]))
+
+
+@pytest.mark.parametrize("data", ["dp:{item}:0", "df:{item}:0"])
+def test_a_money_button_without_a_revision_is_gone(conn, admin, user, data):
+    item_id = money(conn, user, "owe")
+    packed = callbacks.pack("", item_id)[1:]
+
+    result = item_taps.tap(conn, user, LATER, *callbacks.unpack(data.format(item=packed)))
+
+    assert result == item_taps.Result(GONE)
+    assert (state(admin, item_id), entries(admin, item_id)) == ("open", ["principal"])
 
 
 def test_paid_when_nothing_is_left_is_gone(conn, admin, user):

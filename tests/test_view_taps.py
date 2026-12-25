@@ -210,6 +210,23 @@ def test_each_money_choice_closes_the_item(open_view, conn, admin, user, action,
     assert view.labels == [[UNDO], [BACK]]
 
 
+@pytest.mark.parametrize(("action", "choice"), [(DONE, "Pagado"), (DONE, "Me lo perdonaron"), (DROP, "Me lo perdonaron")])
+def test_a_money_choice_after_the_balance_changed_is_asked_again(open_view, conn, admin, user, action, choice):
+    view = open_view(money(conn, user, "owe"))
+    view.press(action)
+    ledger.record(conn, user, view.item_id, NOW, "repayment", Decimal(20), f"part:{view.item_id}")
+
+    out = view.press(choice)
+
+    assert out.toast == "El saldo cambió"
+    assert view.text == "Foco\nQueda un saldo de 30 soles. ¿Qué pasó?"
+    assert (state(admin, view.item_id), entries(admin, view.item_id)) == ("open", ["principal", "repayment"])
+
+    view.press(choice)
+
+    assert state(admin, view.item_id) == "done"
+
+
 def test_an_advance_closes_without_asking(open_view, conn, admin, user):
     view = open_view(money(conn, user, "advance"))
 

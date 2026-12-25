@@ -86,13 +86,33 @@ def test_a_drop_that_keeps_the_balance(conn, admin, user):
 
 def test_a_forgiving_drop_undone_owes_again(conn, admin, user):
     item_id = money(conn, user, "owe")
-    tap(conn, user, callbacks.DROP_FORGIVING, item_id)
+    tap(conn, user, callbacks.DROP_FORGIVING, item_id, 1)
     (completion_id,) = admin.execute("SELECT id FROM completion WHERE item_id = %s", [item_id]).fetchone()
 
     tap(conn, user, callbacks.UNDO_DONE, item_id, completion_id)
 
     assert state(admin, item_id) == "open"
     assert ledger.balance(conn, user, item_id).outstanding == Decimal(50)
+
+
+def test_forgiving_a_changed_balance_asks_again(conn, admin, user):
+    item_id = money(conn, user, "owe")
+    [(_, [row])] = tap(conn, user, callbacks.DROP, item_id).follow_ups
+    ledger.record(conn, user, item_id, NOW, "repayment", Decimal(20), f"part:{item_id}")
+
+    result = item_taps.tap(conn, user, LATER, *callbacks.unpack(row[1]["callback_data"]))
+
+    assert (result.toast, result.keyboard) == ("El saldo cambió", [])
+    [(text, _)] = result.follow_ups
+    assert text == "Queda un saldo de 30 soles. ¿Qué pasó?"
+    assert (state(admin, item_id), entries(admin, item_id)) == ("open", ["principal", "repayment"])
+
+
+def test_a_forgiving_drop_without_a_revision_is_gone(conn, admin, user):
+    item_id = money(conn, user, "owe")
+
+    assert tap(conn, user, callbacks.DROP_FORGIVING, item_id).toast == GONE
+    assert (state(admin, item_id), entries(admin, item_id)) == ("open", ["principal"])
 
 
 def test_dropping_an_awaited_item_says_who_waited(conn, user):

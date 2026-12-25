@@ -37,6 +37,10 @@ class HasBalance(ValueError):
         self.left, self.currency = left, currency
 
 
+class BalanceChanged(HasBalance):
+    """An entry was written or reversed since the balance was shown. `left` is what there is now."""
+
+
 class SeveralPeople(ValueError):
     """A name is more than one person's. `people` are their ids, for the tap to pick from."""
 
