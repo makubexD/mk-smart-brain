@@ -9,7 +9,7 @@ from psycopg import Connection
 
 from brain import capture, capture_store, follow_up, items, ledger, lists
 from brain.db.session import as_user
-from brain.errors import AboveBalance, NotFound
+from brain.errors import AboveBalance, BalanceChanged, NotFound
 from brain.parse import Part
 from conftest import USER_A, USER_B, connect
 from test_capture_create import AT, app, send  # noqa: F401  `app` is a fixture
@@ -142,6 +142,34 @@ def test_an_amount_above_the_balance_stays_offered(app: Connection) -> None:
 
     assert len(entries(app)) == 1
     assert confirm_status(app, part_id) == "offered"
+
+
+def above(conn: Connection, part_id: uuid.UUID, choice: str, item_id: uuid.UUID, seen: int = 1) -> str:
+    return capture.confirm_part(conn, USER_A, part_id, AT, item_id, above=choice, seen=seen).status
+
+
+@pytest.mark.parametrize(
+    "choice, written",
+    [("rest", [("repayment", 500)]), ("raise", [("adjustment_up", 100), ("repayment", 600)])],
+)
+def test_a_choice_above_the_balance_confirms_the_part(app: Connection, choice: str, written: list) -> None:
+    item_id = debt(app)
+    part_id = payment(app, "600", item_id)
+
+    assert above(app, part_id, choice, item_id) == "confirmed"
+    assert confirm(app, part_id, item_id) == "confirmed"
+
+    assert [(kind, amount) for _, kind, amount, _ in entries(app) if kind != "principal"] == written
+
+
+def test_a_choice_of_another_revision_is_refused(app: Connection) -> None:
+    item_id = debt(app)
+    part_id = payment(app, "600", item_id)
+
+    with pytest.raises(BalanceChanged):
+        above(app, part_id, "raise", item_id, seen=0)
+
+    assert (len(entries(app)), confirm_status(app, part_id)) == (1, "offered")
 
 
 def test_a_record_in_another_currency_refuses_the_tap(app: Connection) -> None:

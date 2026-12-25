@@ -35,6 +35,8 @@ ASK_SNOOZE_ALL_DATE = "aa"
 ASK_NEW_DATE = "ar"  # item revision
 ASK_PART = "ap"  # part
 REDRAW_REPLY = "pv"  # part
+# A choice for a payment above the balance, under its reply.
+PART_ABOVE = "pa"  # part item choice revision
 PICK_ITEM = "pq"  # outbox, the row of the item's line in the reminder replied to
 UNDO_NOTE = "un"  # item handled-row hash, the hash being the CRC-32 of the added line
 # The screens. No filter is two empty parts.

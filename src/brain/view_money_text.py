@@ -8,17 +8,12 @@ from brain import callbacks, layout, replies
 from brain.texts import texts
 
 for _name in (
-    "changed", "currency", "direction", "remove", "refused", "up", "down", "forgiven", "forgave",
+    "currency", "direction", "remove", "refused", "up", "down", "forgiven", "forgave",
     "principal_owe", "principal_owed", "principal_held", "principal_advance",
     "repayment_owe", "repayment_owed", "repayment_held", "repayment_advance",
 ):  # fmt: skip
     texts.declare(f"money.{_name}")
 texts.declare("money.held_open", "name", "title")
-for _name in ("skip", "unknown"):
-    texts.declare(f"money.{_name}")
-texts.declare("money.above", "left")
-texts.declare("money.rest", "left")
-texts.declare("money.raise", "amount")
 
 # The entries that can ask for more than there is, as the buttons of the offer name them.
 ABOVE_TYPES = {"r": "repayment", "w": "write_off", "d": "adjustment_down"}
@@ -96,16 +91,13 @@ def above(
 ) -> tuple[str, layout.Keyboard]:
     """What is offered for an `amount` above what is `left`. Only a payment of a debt can raise it."""
     values = (_ABOVE_LETTERS[entry_type], int(amount * 100), str(revision))
-    left_words = replies.money_text(left, currency)
-    rows = []
-    if left > 0:
-        rows.append([_named(say("rest", left=left_words), item_id, callbacks.PAY_REST, *values)])
+    rest = callbacks.pack(callbacks.VIEW_ACT, item_id, callbacks.PAY_REST, *values)
+    raised = None
     if entry_type == "repayment" and direction in ("owe", "owed"):
-        raised = say("raise", amount=replies.money_text(amount, currency))
-        rows.append([_named(raised, item_id, callbacks.PAY_RAISE, *values)])
-    # Writes nothing: it only takes the buttons off.
-    rows.append([{"text": say("skip"), "callback_data": callbacks.pack(callbacks.KEEP_OPEN, item_id)}])
-    return say("above", left=left_words), rows
+        raised = callbacks.pack(callbacks.VIEW_ACT, item_id, callbacks.PAY_RAISE, *values)
+    # «No anotar» writes nothing: it only takes the buttons off.
+    skip = callbacks.pack(callbacks.KEEP_OPEN, item_id)
+    return replies.money_above(amount, left, currency, rest, raised, skip)
 
 
 def held_open(item_id: uuid.UUID, name: str, title: str, place: Sequence[str]) -> tuple[str, layout.Keyboard]:

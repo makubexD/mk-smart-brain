@@ -107,7 +107,8 @@ class ChatHandlers:
             return answers.ask_part(conn, user_id, parts)
         if code == callbacks.PICK_ITEM:
             return swipes.pick(conn, user_id, self._clock.now(), callback["message"], parts)
-        if code not in (callbacks.REMOVE_PART, callbacks.CHOOSE_PART, callbacks.REDRAW_REPLY):
+        part_codes = (callbacks.REMOVE_PART, callbacks.CHOOSE_PART, callbacks.REDRAW_REPLY, callbacks.PART_ABOVE)
+        if code not in part_codes:
             return Outgoing(toast=layout.say("gone"))
         tapped = replies.tap(conn, user_id, self._clock.now(), code, parts)
         message = callback["message"]

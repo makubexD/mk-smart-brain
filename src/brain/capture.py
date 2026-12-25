@@ -35,6 +35,7 @@ from brain.calendar_store import load_calendar_in, zone_of
 from brain.capture_store import Stored
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
+from brain.errors import BalanceChanged
 from brain.lists import MAX_NAME, check_text
 from brain.pacing import Dated
 from brain.parse import Known, Part, Reading
@@ -46,6 +47,8 @@ log = logging.getLogger(__name__)
 Choice = str | uuid.UUID | int | date | None
 
 APPLIED, OFFERED, REMOVED, CONFIRMED = "applied", "offered", "removed", "confirmed"
+# What a payment above a balance records: what is left, or a raise of the debt and the whole payment.
+ABOVE_REST, ABOVE_RAISE = "rest", "raise"
 # What is set after the item exists, in the order it is set: a turn needs the people, a repeat the dates, and the
 # money record is refused or not according to the repeat.
 _AFTER_CREATE_KINDS = ("repeat", "pace", "on_ignore", "turn", "moment", "money", "wait")
@@ -496,21 +499,37 @@ def _locked(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID) -> tuple[S
 
 
 def confirm_part(
-    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, choice: Choice = None
+    conn: Connection,
+    user_id: uuid.UUID,
+    part_id: uuid.UUID,
+    at: datetime,
+    choice: Choice = None,
+    above: str | None = None,
+    seen: int | None = None,
 ) -> Stored:
     """Apply an offered part, or swap an applied time for its other one.
 
     `choice` is what the tap picked: a currency, a direction, an item, a person, a day of the month or the day of
     return from a trip. For a swap it is the time wanted, as `HHMM` in the user's zone; with none it toggles.
 
+    `above` is for a payment above the balance of the item chosen: `ABOVE_REST` records what is left and `ABOVE_RAISE`
+    raises the debt first. `seen` is the revision of the entries the user was shown; a choice made of any other is
+    refused with `BalanceChanged`.
+
     A refusal is raised as the module that refuses raises it, and the part stays offered.
     """
     with as_user(conn, user_id):
-        return confirm_part_in(conn, user_id, part_id, at, choice)
+        return confirm_part_in(conn, user_id, part_id, at, choice, above, seen)
 
 
 def confirm_part_in(
-    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, choice: Choice = None
+    conn: Connection,
+    user_id: uuid.UUID,
+    part_id: uuid.UUID,
+    at: datetime,
+    choice: Choice = None,
+    above: str | None = None,
+    seen: int | None = None,
 ) -> Stored:
     require_aware(at)
     require_user(conn, user_id)
@@ -523,7 +542,10 @@ def confirm_part_in(
     confirm = _CONFIRM.get(part.kind)
     if not confirm:
         raise ValueError("this part is not confirmed with a tap")
-    confirm(conn, user_id, at, part, choice)
+    if above is None:
+        confirm(conn, user_id, at, part, choice)
+    else:
+        _confirm_above(conn, user_id, at, part, choice, above, seen)
     capture_store.set_status_in(conn, user_id, part.id, CONFIRMED)
     return capture_store.part_in(conn, user_id, part.id)
 
@@ -578,21 +600,54 @@ def _confirm_deposit(conn: Connection, user_id: uuid.UUID, at: datetime, part: S
     _record(conn, user_id, at, part, part.item_id, "principal", part.value["currency"])
 
 
-def _confirm_payment(
-    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
-) -> None:
-    """The part offers the open items the payment may be for, and `choice` names one."""
+def _offered_item(part: Stored, choice: str | uuid.UUID | None) -> tuple[uuid.UUID, str]:
+    """The item of a payment that `choice` names, and its currency when it was offered."""
     offered = {each["item_id"]: each["currency"] for each in part.value["items"]}
     if choice is None and len(offered) == 1:
         [choice] = offered
     if str(choice) not in offered:
         raise ValueError("pick one of the items offered")
-    item_id = uuid.UUID(str(choice))
+    return uuid.UUID(str(choice)), offered[str(choice)]
+
+
+def _confirm_payment(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+) -> None:
+    """The part offers the open items the payment may be for, and `choice` names one."""
+    item_id, currency = _offered_item(part, choice)
     states.lock_item(conn, user_id, item_id)
     _require_direction(conn, user_id, item_id, part.value["direction"])
     repeats = occurrences.occurrence_of(conn, user_id, item_id)
     entry_type = "occurrence_payment" if repeats else "repayment"
-    _record(conn, user_id, at, part, item_id, entry_type, offered[str(choice)])
+    _record(conn, user_id, at, part, item_id, entry_type, currency)
+
+
+def _confirm_above(
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    part: Stored,
+    choice: str | uuid.UUID | None,
+    above: str,
+    seen: int | None,
+) -> None:
+    """A payment above the balance, recorded as the user chose."""
+    if part.kind != "payment" or above not in (ABOVE_REST, ABOVE_RAISE):
+        raise ValueError("only a payment can be above a balance")
+    item_id, currency = _offered_item(part, choice)
+    states.lock_item(conn, user_id, item_id)
+    _require_direction(conn, user_id, item_id, part.value["direction"])
+    _require(_row(conn, user_id, item_id, "item", "state") == ("open",))
+    record = ledger.balance_in(conn, user_id, item_id)
+    _require(record.currency == currency)
+    if ledger.revision_in(conn, user_id, item_id) != seen:
+        raise BalanceChanged(record.outstanding, currency)
+    amount, key = Decimal(part.value["amount"]), f"capture:{part.id}"
+    if above == ABOVE_RAISE:
+        ledger.pay_above_in(conn, user_id, item_id, at, amount, key)
+    else:
+        _require(0 < record.outstanding < amount)
+        ledger.record_in(conn, user_id, item_id, at, "repayment", record.outstanding, key)
 
 
 def _confirm_person(
