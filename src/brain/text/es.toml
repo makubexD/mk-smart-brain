@@ -162,6 +162,9 @@ new_date = "¿Cuál es la nueva fecha? {title}"
 trip = "¿Qué día vuelves?"
 pay_day = "¿Qué día del mes te pagan? (1 a 31)"
 amount = "¿Cuánto fue? {title}"
+note = "Escribe la nota de «{title}»"
+date = "¿Qué día? «{title}»"
+new_name = "¿Cómo se llama?"
 
 [answer]
 answered = "Esa pregunta ya está respondida"

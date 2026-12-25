@@ -12,7 +12,8 @@ from brain.texts import texts
 # A swipe-reply or a picked item the bot acted on, so that a repeat of its update has one effect.
 HANDLED = "handled"
 _COLUMNS = (
-    "id, kind, item_id, part_id, sent_message_id, outbox_id, seen, created_at, used_at, answer_message_id"
+    "id, kind, item_id, part_id, sent_message_id, outbox_id, seen, subject, created_at, used_at,"
+    " answer_message_id"
 )
 
 # Every question and every reply to an answer, with its placeholders. Here so that whoever asks has them.
@@ -21,6 +22,7 @@ _KEYS = {
     "ask.snooze_date": ("title",), "ask.snooze_all_date": (), "answer.snoozed": ("day",),
     "ask.new_date": ("title",), "answer.moved": ("day", "old"), "answer.moved_new": ("day",),
     "ask.trip": (), "ask.pay_day": (), "ask.amount": ("title",),
+    "ask.note": ("title",), "ask.date": ("title",), "ask.new_name": (),
     "answer.noted": ("title", "line"), "answer.note_removed": (), "answer.note_full": (), "answer.which": (), "answer.not_snoozed": ("titles",),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
@@ -38,6 +40,7 @@ class Prompt:
     sent_message_id: uuid.UUID | None
     outbox_id: uuid.UUID | None
     seen: int | None
+    subject: str | None
     created_at: datetime
     used_at: datetime | None
     answer_message_id: str | None
@@ -54,6 +57,7 @@ class Question:
     sent_message_id: uuid.UUID | None = None
     outbox_id: uuid.UUID | None = None
     seen: int | None = None
+    subject: str | None = None
 
 
 def say(key: str, /, **values: object) -> str:
@@ -72,13 +76,14 @@ def add_in(
     sent_message_id: uuid.UUID | None = None,
     outbox_id: uuid.UUID | None = None,
     seen: int | None = None,
+    subject: str | None = None,
 ) -> None:
     """Save the question sent as `message_id`."""
     query = (
         "INSERT INTO bot_prompt (id, user_id, provider_message_id, kind, item_id, part_id, sent_message_id,"
-        " outbox_id, seen, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " outbox_id, seen, subject, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     )
-    refs = [item_id, part_id, sent_message_id, outbox_id, seen]
+    refs = [item_id, part_id, sent_message_id, outbox_id, seen, subject]
     conn.execute(query, [uuid.uuid4(), user_id, message_id, kind, *refs, at])
 
 

@@ -109,7 +109,8 @@ def _said(answer: _Answer, text: str) -> Outgoing:
 def _again(answer: _Answer) -> Outgoing:
     """The same question, which stays open."""
     prompt = answer.prompt
-    if prompt.item_id is None:
+    # The question for a new name is about an item, but its text does not name it.
+    if prompt.item_id is None or prompt.kind == "new_name":
         question = prompts.say(_PLAIN_QUESTIONS[prompt.kind])
     else:
         title = item_taps.item_title(answer.conn, answer.user_id, prompt.item_id)
@@ -122,6 +123,7 @@ def _again(answer: _Answer) -> Outgoing:
         sent_message_id=prompt.sent_message_id,
         outbox_id=prompt.outbox_id,
         seen=prompt.seen,
+        subject=prompt.subject,
     )
     return Outgoing(asks=(asked,))
 
@@ -423,9 +425,13 @@ def _held_to(answer: _Answer, item_id: uuid.UUID, day: date) -> bool:
 # The kind of question each kind of part is asked with.
 _PART_KINDS = {"trip": "trip", "pay_item": "pay_day"}
 # The text of each question that names no item, and of each about an item.
-_PLAIN_QUESTIONS = {"snooze": "ask.snooze_all_date", "trip": "ask.trip", "pay_day": "ask.pay_day"}
+_PLAIN_QUESTIONS = {
+    "snooze": "ask.snooze_all_date", "trip": "ask.trip", "pay_day": "ask.pay_day",
+    "new_name": "ask.new_name",
+}  # fmt: skip
 _QUESTIONS = {
     "title": "ask.title", "snooze": "ask.snooze_date", "reschedule": "ask.new_date", "amount": "ask.amount",
+    "note": "ask.note", "date": "ask.date",
 }  # fmt: skip
 # What each kind does with an answer, and how its reply is built again.
 _KINDS = {
