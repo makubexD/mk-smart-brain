@@ -421,14 +421,15 @@ def counterparties(admin, item_id):
     return admin.execute(query, [item_id]).fetchall()
 
 
-def test_a_name_the_ledger_refuses_is_gone_and_changes_nothing(chat, conn, admin, user):
+def test_a_name_the_ledger_refuses_names_who_holds_and_changes_nothing(chat, conn, admin, user):
     held(conn, user, lists.add(conn, user, "person", "Ana"))
     item_id = held(conn, user, lists.add(conn, user, "person", "Beto"))
 
     named(chat, admin, user, item_id, "o", "Ana")
 
-    assert texts_of(chat) == [GONE]
+    assert texts_of(chat) == ["Ya guardas dinero de Ana en «Foco»"]
     assert counterparties(admin, item_id) == [("Beto",)]
+    assert prompts_of(admin, user)[-1][1]  # asking again would only be refused again
 
 
 def test_a_refused_pick_of_an_archived_person_leaves_them_archived(chat, conn, admin, user):
@@ -439,6 +440,7 @@ def test_a_refused_pick_of_an_archived_person_leaves_them_archived(chat, conn, a
 
     tap(chat, item_id, callbacks.SET_NAMED, "o", ana)
 
+    assert "Ya guardas dinero de Ana en «Foco»" in texts_of(chat)
     assert counterparties(admin, item_id) == [("Beto",)]
     assert admin.execute("SELECT archived_at IS NULL FROM person WHERE id = %s", [ana]).fetchone() == (False,)
 
@@ -475,7 +477,7 @@ def test_a_refused_typed_name_of_an_archived_person_leaves_them_archived(chat, c
 
     named(chat, admin, user, item_id, "o", "Ana")
 
-    assert texts_of(chat) == [GONE]
+    assert texts_of(chat) == ["Ya guardas dinero de Ana en «Foco»"]
     assert admin.execute("SELECT archived_at IS NULL FROM person WHERE id = %s", [ana]).fetchone() == (False,)
 
 

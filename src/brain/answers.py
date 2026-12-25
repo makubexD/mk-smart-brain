@@ -183,9 +183,10 @@ def _name_apply(answer: _Answer) -> Outgoing | str:
             view_taps.give_in(conn, user_id, item_id, answer.at, field, entry_id)
     except SeveralPeople as several:
         return _which(answer, several.people)
-    except HeldOpen:
-        # The name was read: asking it again would only be refused again.
-        return "gone"
+    except HeldOpen as held:
+        # The name was read: asking it again would only be refused again, so the question is used.
+        said, keyboard = item_taps.held_open_in(conn, user_id, held.item_id, screens.place_in([]))
+        return Outgoing((say(answer.chat_id, said, keyboard),))
     # Last, as `outbox` rows are locked last.
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
     return _view(answer)

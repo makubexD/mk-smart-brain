@@ -14,6 +14,7 @@ from test_messages import FRIDAY, LATER, NOW, admin, at, conn, create, no_holida
 
 GONE, ALREADY = "Eso ya no aplica", "Ya estaba hecho"
 DONE, DROP, UNDO, BACK, NOT_CLOSE = "✓ Hecho", "Dejar", "Deshacer", "‹ Volver", "No cerrar"
+CLOSE = "Cerrar"  # of held money
 SNOOZE, SKIP, SWAP = "Posponer", "Saltar esta vez", "Cambiar turno"
 EDIT, TITLE, NOTE, REMOVE = "Editar", "Título", "Nota", "Quitar"
 DATE, REMIND, MONEY = "Fecha", "Avisos", "Dinero"
@@ -166,7 +167,7 @@ def test_dropping_an_awaited_item_says_so(open_view, conn, user):
 CHOICES = [
     ("owe", DONE, ["Pagado", "Me lo perdonaron"]),
     ("owed", DONE, ["Pagado", "Lo perdoné"]),
-    ("held", DONE, ["Devolví"]),
+    ("held", CLOSE, ["Devolví"]),
     ("owe", DROP, ["Dejar y mantener saldo", "Me lo perdonaron"]),
     ("owed", DROP, ["Dejar y mantener saldo", "Lo perdoné"]),
     ("held", DROP, ["Dejar y mantener saldo"]),

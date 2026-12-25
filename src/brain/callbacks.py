@@ -110,6 +110,7 @@ PAY_RAISE = "yu"  # entry type letter, cents, revision
 TODAY_LIST = "t"
 PENDING_LIST = "p"
 DONE_LIST = "d"
+HELD_LIST = "g"
 
 # What a list is filtered by.
 BY_CATEGORY = "c"

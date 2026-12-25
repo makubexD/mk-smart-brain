@@ -8,9 +8,9 @@ from decimal import Decimal
 import psycopg
 import pytest
 
-from brain import items, layout, ledger, lists, screen_text
+from brain import callbacks, items, layout, ledger, lists, screen_text
 from test_messages import NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
-from test_screens import Send, handlers, send  # noqa: F401  fixtures
+from test_screens import Send, data_of, edited, handlers, page_size, send, tap  # noqa: F401  fixtures
 
 NO_MONEY = "Dinero\nNo hay dinero pendiente"
 NOTHING_HELD = "Dinero guardado\nNo guardas dinero de nadie"
@@ -43,6 +43,23 @@ def person(conn: psycopg.Connection, user_id: uuid.UUID, name: str) -> uuid.UUID
 def test_nothing_says_so_on_both_screens(send: Send) -> None:
     assert send("/dinero") == (NO_MONEY, [])
     assert send("/guardado") == (NOTHING_HELD, [])
+
+
+def test_each_number_opens_its_item_and_volver_returns_to_the_page(
+    send: Send, tap, conn: psycopg.Connection, user: uuid.UUID
+) -> None:
+    page_size(conn, user, 1)
+    money_item(conn, user, "Junta", "held", "60")
+    money_item(conn, user, "Rifa", "held", "10")
+
+    text, keyboard = send("/guardado")
+
+    assert text == "Dinero guardado (1 de 2)\n1. Junta: 60 soles"
+    second = edited(tap(data_of(keyboard, "Siguiente ›")))
+    assert second[0] == "Dinero guardado (2 de 2)\n1. Rifa: 10 soles"
+    view, buttons = edited(tap(data_of(second[1], "1")))
+    assert view.startswith("Rifa")
+    assert edited(tap(data_of(buttons, "‹ Volver"))) == second
 
 
 def test_the_sums_go_by_direction_and_currency(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
@@ -88,7 +105,7 @@ def test_held_money_has_a_line_per_person_and_currency(send: Send, conn: psycopg
     money_item(conn, user, "Dos", "held", "15", "USD", person_id=ana)
     money_item(conn, user, "Tres", "held", "80", person_id=beto)
 
-    assert send("/guardado")[0] == "Dinero guardado\nAna: 200 soles\nAna: 15 dólares\nBeto: 80 soles"
+    assert send("/guardado")[0] == "Dinero guardado\n1. Ana: 200 soles\n2. Ana: 15 dólares\n3. Beto: 80 soles"
 
 
 def test_two_people_with_one_name_have_a_line_each(
@@ -99,26 +116,28 @@ def test_two_people_with_one_name_have_a_line_each(
     money_item(conn, user, "Uno", "held", "1", person_id=first)
     money_item(conn, user, "Dos", "held", "2", person_id=second)
 
-    assert send("/guardado")[0] == "Dinero guardado\nAna: 1 sol\nAna: 2 soles"
+    assert send("/guardado")[0] == "Dinero guardado\n1. Ana: 1 sol\n2. Ana: 2 soles"
 
 
 def test_held_money_of_nobody_goes_by_title(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
     money_item(conn, user, "Junta", "held", "60")
     money_item(conn, user, "Rifa", "held", "10")
 
-    assert send("/guardado")[0] == "Dinero guardado\nJunta: 60 soles\nRifa: 10 soles"
+    assert send("/guardado")[0] == "Dinero guardado\n1. Junta: 60 soles\n2. Rifa: 10 soles"
 
 
 def test_a_held_item_with_no_amount_says_so(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
     money_item(conn, user, "Uno", "held", person_id=person(conn, user, "Ana"))
 
-    assert send("/guardado")[0] == "Dinero guardado\nAna: sin monto"
+    assert send("/guardado")[0] == "Dinero guardado\n1. Ana: sin monto"
 
 
 def test_a_held_line_at_zero_shows_zero() -> None:
-    text = screen_text.held_screen([screen_text.Held("Ana", "PEN", Decimal(0))])
+    row = screen_text.Held(uuid.uuid4(), "Ana", "PEN", Decimal(0))
 
-    assert text == "Dinero guardado\nAna: 0 soles"
+    text, _ = screen_text.held_screen([row], screen_text.Page(1, 1, 0))
+
+    assert text == "Dinero guardado\n1. Ana: 0 soles"
 
 
 def test_many_long_titles_are_cut_and_the_line_stays() -> None:
@@ -128,14 +147,13 @@ def test_many_long_titles_are_cut_and_the_line_stays() -> None:
     assert text.endswith("…")
 
 
-def test_many_held_lines_are_left_out_whole() -> None:
-    row = screen_text.Held("😀" * 100, "PEN", Decimal(5))
+def test_long_names_are_cut_and_every_held_row_stays() -> None:
+    row = screen_text.Held(uuid.uuid4(), "😀" * 100, "PEN", Decimal(5))
 
-    text = screen_text.held_screen([row] * 200)
+    text, keyboard = screen_text.held_screen([row] * 20, screen_text.Page(1, 1, 0))
 
-    lines = text.split("\n")[1:]
-    assert layout.fits(text) and 0 < len(lines) < 200
-    assert set(lines) == {f"{'😀' * 100}: 5 soles"}
+    assert layout.fits(text) and len(text.split("\n")) == 21
+    assert len([button for each in keyboard for button in each]) == 20
 
 
 def test_a_returned_advance_leaves_no_zero_line(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
@@ -155,3 +173,84 @@ def test_long_titles_are_cut_in_few_passes(monkeypatch: pytest.MonkeyPatch) -> N
     assert layout.fits(text)
     assert not layout.fits(text + "😀")
     assert calls.count("no_amount") <= 20
+
+
+def held_item(conn: psycopg.Connection, user_id: uuid.UUID, title: str, person_id: uuid.UUID) -> uuid.UUID:
+    return money_item(conn, user_id, title, "held", "100", person_id=person_id)
+
+
+def test_a_held_view_closes_instead_of_doing(send: Send, tap, conn: psycopg.Connection, user: uuid.UUID) -> None:
+    money_item(conn, user, "Junta", "held")
+    _, keyboard = send("/guardado")
+
+    _, buttons = edited(tap(data_of(keyboard, "1")))
+
+    labels = [button["text"] for row in buttons for button in row]
+    assert "Cerrar" in labels and "✓ Hecho" not in labels
+
+
+def test_a_held_item_with_money_left_asks_before_closing(
+    send: Send, tap, conn: psycopg.Connection, user: uuid.UUID
+) -> None:
+    held_item(conn, user, "Junta", person(conn, user, "Ana"))
+    _, keyboard = send("/guardado")
+    _, buttons = edited(tap(data_of(keyboard, "1")))
+
+    out = tap(data_of(buttons, "Cerrar"))
+
+    labels = [b["text"] for call in out.calls for row in call.params["reply_markup"]["inline_keyboard"] for b in row]
+    assert {"Devolví", "No cerrar"} <= set(labels)
+
+
+def test_a_held_item_is_closed_at_zero_and_the_close_undone(
+    send: Send, tap, conn: psycopg.Connection, user: uuid.UUID
+) -> None:
+    item_id = held_item(conn, user, "Junta", person(conn, user, "Ana"))
+    ledger.record(conn, user, item_id, NOW + timedelta(days=1), "repayment", Decimal(100), f"test:back:{item_id}")
+    text, keyboard = send("/guardado")
+    assert text == "Dinero guardado\n1. Ana: 0 soles"
+    _, buttons = edited(tap(data_of(keyboard, "1")))
+
+    _, closed = edited(tap(data_of(buttons, "Cerrar")))
+
+    assert send("/guardado")[0] == NOTHING_HELD
+    edited(tap(data_of(closed, "Deshacer")))
+    assert send("/guardado")[0] == text
+
+
+def closed_with_another_open(send: Send, tap, conn: psycopg.Connection, user: uuid.UUID) -> list:
+    """The buttons of a closed held item whose person has another one open since."""
+    ana = person(conn, user, "Ana")
+    first = held_item(conn, user, "Uno", ana)
+    ledger.record(conn, user, first, NOW + timedelta(days=1), "repayment", Decimal(100), f"test:back:{first}")
+    _, keyboard = send("/guardado")
+    _, buttons = edited(tap(data_of(keyboard, "1")))
+    _, closed = edited(tap(data_of(buttons, "Cerrar")))
+    held_item(conn, user, "Dos", ana)
+    return closed
+
+
+def test_an_undo_of_a_close_says_who_holds_the_money(
+    send: Send, tap, conn: psycopg.Connection, user: uuid.UUID
+) -> None:
+    closed = closed_with_another_open(send, tap, conn, user)
+
+    out = tap(data_of(closed, "Deshacer"))
+
+    [said] = [call for call in out.calls if call.method == "sendMessage"]
+    assert said.params["text"] == "Ya guardas dinero de Ana en «Dos»"
+    assert send("/guardado")[0] == "Dinero guardado\n1. Ana: 100 soles"
+
+
+def test_the_undo_of_a_notice_keeps_its_button_when_refused(
+    send: Send, tap, conn: psycopg.Connection, admin: psycopg.Connection, user: uuid.UUID
+) -> None:
+    closed_with_another_open(send, tap, conn, user)
+    query = "SELECT item_id, id FROM completion WHERE user_id = %s AND undone_at IS NULL"
+    [(item_id, completion_id)] = admin.execute(query, [user]).fetchall()
+
+    out = tap(callbacks.pack(callbacks.UNDO_DONE, item_id, completion_id))
+
+    assert out.toast is None
+    assert [call.method for call in out.calls] == ["sendMessage"]
+    assert out.calls[0].params["text"] == "Ya guardas dinero de Ana en «Dos»"

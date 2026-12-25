@@ -9,7 +9,7 @@ import psycopg
 
 from brain import (
     calendar_store, callbacks, follow_up_store, item_taps, layout, ledger, prompts, screen_text, settings,
-    view_money_text, views, words,
+    view_money_text, words,
 )  # fmt: skip
 from brain.errors import AboveBalance, HeldOpen, NotFound
 
@@ -196,7 +196,7 @@ def apply_in(
                 case _:
                     ledger.remove_money_in(conn, user_id, item_id, at)
     except HeldOpen as held:
-        return item_taps.Result(notices=(_held_open(conn, user_id, held.item_id, place),))
+        return item_taps.Result(notices=(item_taps.held_open_in(conn, user_id, held.item_id, place),))
     except ValueError:
         return item_taps.Result(view_money_text.say("refused"))
     return item_taps.Result()
@@ -331,11 +331,3 @@ def _question(
 ) -> prompts.Question:
     asked = question_in(conn, user_id, item_id, subject)
     return prompts.Question("money", asked, item_id=item_id, subject=subject)
-
-
-def _held_open(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, place: list[str]
-) -> tuple[str, layout.Keyboard]:
-    view = views.get_in(conn, user_id, item_id)
-    [name] = [person.name for person, role in view.people if role == "counterparty"]
-    return view_money_text.held_open(item_id, name, view.item.title, place)

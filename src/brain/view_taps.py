@@ -17,7 +17,7 @@ from brain import (
     prompts, replies, screen_text, screens, settings, states, view_edit_text, view_money, views,
 )  # fmt: skip
 from brain.db.session import as_user
-from brain.errors import NotFound
+from brain.errors import HeldOpen, NotFound
 from brain.outgoing import Call, Outgoing, say
 
 # The choices of «Avisos», read on each use.
@@ -147,7 +147,12 @@ def tap(
         if action not in _UNDOS | view_money.ON_CLOSED and item_taps._state(conn, user_id, item_id) != "open":
             return item_taps.Result(layout.say("gone"))
         before = _completions(tapped)
-        result = _apply(tapped, _place(message))
+        try:
+            result = _apply(tapped, _place(message))
+        except HeldOpen as held:
+            # Caught here and not by `on_item`, so that its «Volver» goes where the view's does.
+            said = item_taps.held_open_in(conn, user_id, held.item_id, _place(message))
+            return item_taps.Result(notices=(said,), refused=True)
         # A done that leaves the item open, a repeating one, offers its undo on the view.
         if action in _DONES and item_taps._state(conn, user_id, item_id) == "open":
             undo = next(iter(_completions(tapped) - before), None)

@@ -11,12 +11,12 @@ import psycopg
 
 from brain import (
     callbacks, follow_up, follow_up_store, items, layout, ledger, line_facts, messages, outbox_store, prompts,
-    replies, settings, states, view_money_text,
+    replies, settings, states, view_money_text, views,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line, Message
 from brain.db.session import as_user
-from brain.errors import BalanceChanged, HasBalance, NotFound
+from brain.errors import BalanceChanged, HasBalance, HeldOpen, NotFound
 from brain.texts import texts
 
 _REST = {callbacks.DONE_PAID: "paid", callbacks.DONE_FORGIVEN: "forgive"}
@@ -89,6 +89,7 @@ class Result:
     notices: tuple[tuple[str, layout.Keyboard], ...] = field(default=(), repr=False)
     # What the tapped message becomes, in place of the view.
     screen: tuple[str, layout.Keyboard] | None = field(default=None, repr=False)
+    refused: bool = False  # nothing was written and `notices` say why, so the tapped message keeps its buttons
 
 
 def tap(
@@ -208,7 +209,7 @@ def tap(
     # Keep or drop is answered once, so its buttons go as those of the money question do.
     if code in _MONEY_CODES | _BILL_CODES or code in (callbacks.KEEP, callbacks.ASK_NEW_DATE):
         return replace(result, keyboard=[])
-    if code in _ON_NOTICES and message_id and not _was_sent(conn, user_id, message_id):
+    if code in _ON_NOTICES and not result.refused and message_id and not _was_sent(conn, user_id, message_id):
         # An undo that worked would otherwise show nothing on the message tapped.
         undo = code in (callbacks.UNDO_DONE, callbacks.UNDO_DROP, callbacks.UNDO_SNOOZE)
         toast = result.toast or (layout.say("undone") if undo else None)
@@ -280,6 +281,10 @@ def on_item(
             for locked_id in sorted({item_id, other_id} - {None}):
                 states.lock_item(conn, user_id, locked_id)
             result = act()
+        except HeldOpen as held:
+            # Its «Volver» goes to `/guardado`, where the item that holds the money is listed.
+            said = held_open_in(conn, user_id, held.item_id, [callbacks.HELD_LIST, "", "", "1"])
+            result = Result(notices=(said,), refused=True)
         except (ValueError, NotFound):
             result = Result(layout.say("gone"))
         if result.keyboard is not None:
@@ -287,6 +292,15 @@ def on_item(
         # Last, as `outbox` rows are locked last. It finds nothing for another user's item.
         outbox_store.mark_stale(conn, user_id, [item_id], at)
     return replace(result, redraw=item_id)
+
+
+def held_open_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, place: Sequence[str]
+) -> tuple[str, layout.Keyboard]:
+    """That `item_id` already keeps the person's money, with the way to its view."""
+    view = views.get_in(conn, user_id, item_id)
+    [name] = [person.name for person, role in view.people if role == "counterparty"]
+    return view_money_text.held_open(item_id, name, view.item.title, place)
 
 
 def _not_open(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Result | None:
