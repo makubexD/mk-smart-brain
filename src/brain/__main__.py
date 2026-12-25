@@ -8,7 +8,7 @@ import sys
 import httpx
 import psycopg
 
-from brain import admin, bot, holidays, run_state, sender, ticker
+from brain import admin, bot, holidays, jobs, run_state, sender, ticker
 from brain.bot_api import BotApi
 from brain.clock import Clock, SystemClock
 from brain.config import ConfigError, load
@@ -37,6 +37,8 @@ def _parser():
     send.add_argument("--once", action="store_true", help="one pass, then exit")
     listen = commands.add_parser("bot", help="answer what is written and tapped in Telegram, until stopped")
     listen.add_argument("--once", action="store_true", help="one poll, then exit")
+    watch = commands.add_parser("jobs", help="ping healthchecks.io about the other processes, until stopped")
+    watch.add_argument("--once", action="store_true", help="one pass, then exit")
     return parser
 
 
@@ -90,6 +92,14 @@ def _run_bot(once: bool, clock: Clock) -> str:
             listener.close()
 
 
+def _run_jobs(once: bool, clock: Clock) -> str:
+    _set_up_logging()
+    settings = jobs.load_config()
+    with httpx.Client() as client:
+        jobs.run(settings, clock, holidays.load(), client, once)
+    return "checked"
+
+
 def _run(arguments, clock):
     match arguments.command:
         case "setup-database":
@@ -108,6 +118,8 @@ def _run(arguments, clock):
             return _run_sender(arguments.once, clock)
         case "bot":
             return _run_bot(arguments.once, clock)
+        case "jobs":
+            return _run_jobs(arguments.once, clock)
 
 
 def main(argv=None):

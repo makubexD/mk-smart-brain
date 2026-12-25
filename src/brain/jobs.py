@@ -1,0 +1,169 @@
+"""The process that reports whether the others work, by pinging healthchecks.io (spec-operations.md section 5).
+
+It reads their state files and the database, as `backup`, and writes neither. Logs carry check names, statuses and
+error types only: never a DSN or a ping address.
+"""
+
+import logging
+import math
+import time as timer
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+import psycopg
+from psycopg.conninfo import make_conninfo
+
+from brain import config, health, run_state
+from brain.clock import Clock
+from brain.db.session import check_dsn, connect_as
+
+log = logging.getLogger(__name__)
+# Their messages hold the address, which is a secret.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.CRITICAL)
+
+_FILE = "jobs.toml"
+_ROLE = "backup"
+# The checks, as named in healthchecks.io and in the logs.
+_ALIVE, _TELEGRAM = "vivo", "telegram"
+_DEFAULT_NUMBERS = {
+    "health_every_minutes": 1,
+    "stale_minutes": 5,
+    "stuck_minutes": 30,
+    "ping_timeout_seconds": 10,
+    "connect_timeout_seconds": 10,
+    "statement_timeout_seconds": 30,
+}
+_MIN_HEALTH_EVERY_MINUTES = 1
+# What healthchecks.io answers to a ping it took. A wrong address gets a 200 with another body.
+_PING_TAKEN = "OK"
+_FAIL_SUFFIX = "/fail"
+
+
+@dataclass(frozen=True)
+class Config:
+    backup_dsn: str = field(repr=False)
+    ping_vivo: str = field(repr=False)  # empty: not pinged
+    ping_telegram: str = field(repr=False)
+    health_every: timedelta
+    stale: timedelta
+    stuck: timedelta
+    ping_timeout: timedelta
+    connect_timeout: timedelta
+    statement_timeout: timedelta
+
+
+def load_config() -> Config:
+    backup_dsn = config.load(["backup_dsn"], _FILE)["backup_dsn"]
+    addresses = config.load_optional(["ping_vivo", "ping_telegram"], _FILE)
+    for key, address in addresses.items():
+        _check_address(key, address)
+    numbers = config.load_numbers(_DEFAULT_NUMBERS, _FILE)
+    if numbers["health_every_minutes"] < _MIN_HEALTH_EVERY_MINUTES:
+        raise config.ConfigError(f"health_every_minutes is less than {_MIN_HEALTH_EVERY_MINUTES} in {_FILE}")
+    return Config(
+        backup_dsn,
+        addresses["ping_vivo"],
+        addresses["ping_telegram"],
+        timedelta(minutes=numbers["health_every_minutes"]),
+        timedelta(minutes=numbers["stale_minutes"]),
+        timedelta(minutes=numbers["stuck_minutes"]),
+        timedelta(seconds=numbers["ping_timeout_seconds"]),
+        timedelta(seconds=numbers["connect_timeout_seconds"]),
+        timedelta(seconds=numbers["statement_timeout_seconds"]),
+    )
+
+
+def _check_address(key: str, address: str) -> None:
+    """Empty, or an address that `/fail` can be put after."""
+    if not address:
+        return
+    try:
+        parts = urlsplit(address)
+    except ValueError:
+        parts = None
+    if not parts or parts.scheme != "https" or not parts.netloc or set("?#") & set(address) or address.endswith("/"):
+        raise config.ConfigError(f"{key} is not an https address with no query and no trailing slash in {_FILE}")
+
+
+def run(
+    settings: Config, clock: Clock, holidays: Mapping[date, str], client: httpx.Client, once: bool = False
+) -> None:
+    """Check and ping every `settings.health_every` until the process ends. With `once`, one pass."""
+    directory = run_state.directory()
+    check_dsn(settings.backup_dsn, "backup_dsn")
+    for name, address in ((_ALIVE, settings.ping_vivo), (_TELEGRAM, settings.ping_telegram)):
+        if not address:
+            log.info("check %s has no address and is not pinged", name)
+    watch = _Watch(settings, directory, clock, holidays, client, started=clock.now(), once=once)
+    if once:
+        watch.check()
+        return
+    while True:
+        try:
+            watch.check()
+        except config.ConfigError:
+            raise
+        except Exception as error:
+            log.error("the pass failed, error=%s", type(error).__name__)
+        timer.sleep(settings.health_every.total_seconds())
+
+
+@dataclass
+class _Watch:
+    settings: Config
+    directory: Path
+    clock: Clock
+    holidays: Mapping[date, str]
+    client: httpx.Client
+    started: datetime
+    once: bool
+    seen: dict[uuid.UUID, datetime] = field(default_factory=dict)  # the overdue rows, kept between passes
+
+    def check(self) -> None:
+        now = self.clock.now()
+        states = {process: run_state.read(self.directory, process) for process in health.PROCESSES}
+        database_up, telegram = self._ask_database(states, now)
+        alive = health.alive(database_up, states, now, self.settings.stale)
+        # Just started, the others may not have completed a cycle yet: silence, not a failure.
+        if alive or self.once or now - self.started >= self.settings.stale:
+            self._ping(_ALIVE, self.settings.ping_vivo, alive)
+        if telegram is not None:
+            self._ping(_TELEGRAM, self.settings.ping_telegram, telegram)
+
+    def _ask_database(self, states: Mapping[str, dict], now: datetime) -> tuple[bool, bool | None]:
+        """Whether the database answered, and what the `telegram` check says."""
+        args = (states, now, self.settings.stuck, self.holidays, self.seen)
+        try:
+            with connect_as(self._dsn(), _ROLE, "backup_dsn") as conn:
+                return True, health.telegram_ok(conn, *args)
+        except psycopg.Error as error:
+            # The type only: the message may quote the DSN or a value.
+            log.error("database error=%s", type(error).__name__)
+            return False, health.telegram_ok(None, *args)
+
+    def _dsn(self) -> str:
+        """The configured one with the timeouts, so that a database that hangs cannot stop the pings."""
+        statement_ms = int(self.settings.statement_timeout.total_seconds() * 1000)
+        return make_conninfo(
+            self.settings.backup_dsn,
+            connect_timeout=math.ceil(self.settings.connect_timeout.total_seconds()),
+            options=f"-c statement_timeout={statement_ms}",
+        )
+
+    def _ping(self, name: str, address: str, good: bool) -> None:
+        if not address:
+            return
+        url = address if good else address + _FAIL_SUFFIX
+        try:
+            response = self.client.get(url, timeout=self.settings.ping_timeout.total_seconds())
+        except (httpx.HTTPError, httpx.InvalidURL) as error:
+            log.warning("ping failed: check %s, error=%s", name, type(error).__name__)
+            return
+        if not response.is_success or response.text != _PING_TAKEN:
+            log.warning("ping failed: check %s, status=%s", name, response.status_code)

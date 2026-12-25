@@ -18,7 +18,7 @@ from brain.db.session import as_user
 log = logging.getLogger(__name__)
 
 # The processes that record cycles, and the problem of each that stops Telegram.
-_PROCESSES = ("bot", "ticker", "sender")
+PROCESSES = ("bot", "ticker", "sender")
 _PROBLEMS = {"bot": "bad_token", "sender": "cannot_send"}
 
 
@@ -26,7 +26,7 @@ def alive(database_up: bool, states: Mapping[str, dict], now: datetime, stale: t
     """The database answers and each process completed a cycle within `stale` of now."""
     if not database_up:
         return False
-    for process in _PROCESSES:
+    for process in PROCESSES:
         last = run_state.instant(states.get(process, {}).get(run_state.LAST_CYCLE))
         # Far ahead of now: the clock went back, and the age says nothing.
         if last is None or not -stale <= now - last <= stale:

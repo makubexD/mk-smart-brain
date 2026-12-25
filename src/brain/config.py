@@ -3,7 +3,7 @@
 import os
 import stat
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +54,16 @@ def load(required, name="config.toml"):
         if not isinstance(value, str) or not value.strip():
             raise ConfigError(f"{key} is missing, empty or not a text in {name}")
     return {key: values[key] for key in required}
+
+
+def load_optional(keys: Iterable[str], name: str) -> dict[str, str]:
+    """The keys from the file `name`, each a text; `""` for one not written."""
+    values = _read(name)
+    texts = {key: values.get(key, "") for key in keys}
+    for key, value in texts.items():
+        if not isinstance(value, str):
+            raise ConfigError(f"{key} is not a text in {name}")
+    return texts
 
 
 def load_secret(key: str, variable: str, name: str) -> str:
