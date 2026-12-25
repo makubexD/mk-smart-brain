@@ -465,3 +465,15 @@ def test_an_answer_marks_the_reminder_for_editing(chat, conn, admin, user, queue
 def asked_date(chat, admin, user, item_id, role):
     tap(chat, item_id, callbacks.ASK_DATE, role)
     return prompts_of(admin, user)[-1][0]
+
+
+def test_a_refused_typed_name_of_an_archived_person_leaves_them_archived(chat, conn, admin, user):
+    ana = lists.add(conn, user, "person", "Ana")
+    held(conn, user, ana)
+    item_id = held(conn, user, lists.add(conn, user, "person", "Beto"))
+    admin.execute("UPDATE person SET archived_at = %s WHERE id = %s", [LATER, ana])
+
+    named(chat, admin, user, item_id, "o", "Ana")
+
+    assert texts_of(chat) == [GONE]
+    assert admin.execute("SELECT archived_at IS NULL FROM person WHERE id = %s", [ana]).fetchone() == (False,)

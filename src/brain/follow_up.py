@@ -416,6 +416,7 @@ def set_wait_in(
     # In id order, as every change to two items.
     for locked_id in sorted({item_id, awaited_id} - {None}):
         states.lock_item(conn, user_id, locked_id)
+    # shortcut: a tap redelivered once the awaited item is done waits again; the data cannot tell it from a new one
     standing = awaited_id is not None and rhythm_in(conn, user_id, item_id).awaited_id == awaited_id
     with _changing(conn, user_id, at, item_id):
         if awaited_id is not None:

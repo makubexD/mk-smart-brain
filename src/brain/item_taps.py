@@ -286,11 +286,7 @@ def _state(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> 
 def closed_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime) -> str | None:
     """The text that refuses what was asked at `since`, if a done or a skip has closed that occurrence."""
     if line_facts.is_bill(conn, user_id, item_id):
-        # A payment closes the oldest date owed, which can be long past: any one since counts.
-        query = (
-            "SELECT 1 FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND recorded_at >= %s"
-        )
-        closed = conn.execute(query, [user_id, item_id, since]).fetchone()
+        closed = follow_up_store.money_answered(conn, user_id, item_id, since)
     else:
         closed = messages.done_since(conn, user_id, item_id, since, since)
     if closed:

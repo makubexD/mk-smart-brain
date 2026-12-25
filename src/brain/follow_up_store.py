@@ -373,13 +373,13 @@ def yesterday_open_in(
         item_id
         for item_id, about, delivered_at in rows
         if not closing_in(conn, user_id, item_id, about, delivered_at, day)
-        and not _money_answered(conn, user_id, item_id, delivered_at, day)
+        and not money_answered(conn, user_id, item_id, delivered_at, day)
     )
     return tuple(still_open)
 
 
-def _money_answered(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime, day: date
+def money_answered(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime, day: date | None = None
 ) -> bool:
     """A payment closes the oldest date owed, which can be long past: on an item with money, any one since counts."""
     query = (
