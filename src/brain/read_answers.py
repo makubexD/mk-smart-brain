@@ -5,7 +5,7 @@ The whole text is the answer: words left over make it none.
 
 import re
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -13,6 +13,10 @@ from brain import layout, read_dates, words
 
 _EDGES = " .,;:!?¡¿"
 _LAST_DAY_OF_A_MONTH = 31
+# «8», «18:30».
+HOUR_PATTERN = r"(?:[01]?\d|2[0-3])(?::[0-5]\d)?"
+# A lunch said to start before this hour is in the afternoon: «1 a 2».
+_EARLIEST_LUNCH_HOUR = 7
 
 
 def day(
@@ -45,6 +49,32 @@ def day_of_month(text: str) -> int | None:
     match = re.fullmatch(r"(?:el )?(\d{1,2})", _core(text))
     number = int(match[1]) if match else 0
     return number if 1 <= number <= _LAST_DAY_OF_A_MONTH else None
+
+
+def hours(text: str, kind: str) -> tuple[time, time] | None:
+    """The start and end the text is, for a block of `kind`. Sleep is read as written."""
+    pattern = rf"(?:de )?({HOUR_PATTERN}) ?(?:a|-) ?({HOUR_PATTERN})"
+    if not (match := re.fullmatch(pattern, _core(text))):
+        return None
+    starts, ends = clock(match[1]), clock(match[2])
+    if kind == "lunch" and starts.hour < _EARLIEST_LUNCH_HOUR:
+        starts = starts.replace(hour=starts.hour + 12)
+    if kind != "sleep":
+        ends = afternoon_end(starts, ends)
+    return (starts, ends) if starts != ends else None
+
+
+def clock(said: str) -> time:
+    """The time of what `HOUR_PATTERN` matched."""
+    hour, _, minute = said.partition(":")
+    return time(int(hour), int(minute or 0))
+
+
+def afternoon_end(starts: time, ends: time) -> time:
+    """The end, taken as of the afternoon when it is not after the start and that puts it after: «de 8 a 5»."""
+    if ends <= starts and ends.hour < 12 and ends.replace(hour=ends.hour + 12) > starts:
+        return ends.replace(hour=ends.hour + 12)
+    return ends
 
 
 def is_done(text: str) -> bool:

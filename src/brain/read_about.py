@@ -9,11 +9,10 @@ from datetime import time
 from decimal import Decimal
 
 from brain import words
+from brain.read_answers import HOUR_PATTERN, afternoon_end, clock
 
 # Up to three words with no digit: «Rosa», «Juan Pérez».
 _NAME = r"(?P<name>[^\W\d_]+(?: [^\W\d_]+){0,2})"
-# «8», «18:30».
-_HOUR = r"(?:[01]?\d|2[0-3])(?::[0-5]\d)?"
 
 
 @dataclass(frozen=True)
@@ -66,8 +65,8 @@ def _whole(template, folded, spanish):
         "{amount}": words.amount_pattern(spanish),
         "{name}": rf"(?:{possessive} )?{_NAME}",
         "{city}": rf"(?P<city>{words.any_of(spanish['about']['cities'])})",
-        "{from}": rf"(?P<from>{_HOUR})",
-        "{to}": rf"(?P<to>{_HOUR})",
+        "{from}": rf"(?P<from>{HOUR_PATTERN})",
+        "{to}": rf"(?P<to>{HOUR_PATTERN})",
         # Ending in another character than the marks after it, so a long run of spaces is read once.
         "{days}": r"(?P<days>.*?[^\s?!.])",
     }
@@ -76,17 +75,10 @@ def _whole(template, folded, spanish):
     return re.fullmatch(rf"[\s¿¡]*{body}[\s?!.]*", folded)
 
 
-def _time(said):
-    hour, _, minute = said.partition(":")
-    return time(int(hour), int(minute or 0))
-
-
 def _hours(start, end):
-    """The hours said, an end before the start being of the afternoon when that comes after it: «de 8 a 5»."""
-    starts, ends = _time(start), _time(end)
-    if ends <= starts and ends.hour < 12 and ends.replace(hour=ends.hour + 12) > starts:
-        ends = ends.replace(hour=ends.hour + 12)
-    return Week(starts, ends)
+    """The hours said, an end being of the afternoon as `afternoon_end` takes it."""
+    starts = clock(start)
+    return Week(starts, afternoon_end(starts, clock(end)))
 
 
 def _schedule(message, folded, spanish):

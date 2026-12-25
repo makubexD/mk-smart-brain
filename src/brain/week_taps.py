@@ -3,11 +3,11 @@
 import dataclasses
 import uuid
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 import psycopg
 
-from brain import availability, callbacks, calendar_store, layout, schedule, week_text
+from brain import availability, callbacks, calendar_store, layout, prompts, read_answers, schedule, week_text
 from brain.db.session import as_user
 from brain.outgoing import Outgoing, edit
 
@@ -17,6 +17,14 @@ def listing(
 ) -> tuple[str, layout.Keyboard]:
     with as_user(conn, user_id):
         return _week_in(conn, user_id, at, holidays)
+
+
+def hours_answer(kind: str, days: int, text: str) -> tuple[str, layout.Keyboard]:
+    """The typed hours, shown to be saved. Raises ValueError for text that is no range of hours."""
+    hours = read_answers.hours(text, kind)
+    if hours is None:
+        raise ValueError("not a range of hours")
+    return week_text.confirm_screen(schedule.Block(kind, _weekdays(days), *hours), days)
 
 
 def tap(
@@ -29,6 +37,11 @@ def tap(
 ) -> Outgoing:
     """What the tapped message turns into."""
     gone = Outgoing(toast=layout.say("gone"))
+    match parts:
+        case [callbacks.ASK_HOURS, kind, bits] if kind in availability.KINDS:
+            return _ask_hours(kind, bits)
+        case [callbacks.SAVE_HOURS, kind, bits, start, end] if kind in availability.KINDS:
+            return _save_hours(conn, user_id, at, holidays, message, kind, bits, start, end)
     with as_user(conn, user_id):
         match parts:
             case [callbacks.SHOW_WEEK]:
@@ -49,6 +62,65 @@ def tap(
             case _:
                 return gone
     return Outgoing((edit(message, *screen),))
+
+
+def _ask_hours(kind: str, bits: str) -> Outgoing:
+    days = _days(bits)
+    if days is None:
+        return Outgoing(toast=layout.say("gone"))
+    if not days:
+        return Outgoing(toast=week_text.say("which"))
+    question = prompts.Question("hours", week_text.say("ask_hours"), subject=kind, seen=days)
+    return Outgoing(asks=(question,))
+
+
+def _save_hours(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    holidays: Mapping[date, str],
+    message: dict,
+    kind: str,
+    bits: str,
+    start: str,
+    end: str,
+) -> Outgoing:
+    """Put the hours on the chosen weekdays; the other days keep theirs."""
+    days, starts, ends = _days(bits), _clock(start), _clock(end)
+    if not days or starts is None or ends is None or starts == ends:
+        return Outgoing(toast=layout.say("gone"))
+    try:
+        with as_user(conn, user_id):
+            kept = _without_days(_blocks_in(conn, user_id, at, holidays, kind), days)
+            new = schedule.Block(kind, _weekdays(days), starts, ends)
+            availability.set_blocks_in(conn, user_id, at, kind, [*kept, new])
+            screen = _week_in(conn, user_id, at, holidays)
+    except ValueError:
+        # What is left after the checks above: sleep that leaves no minute of a day awake.
+        return Outgoing(toast=week_text.say("no_awake"))
+    return Outgoing((edit(message, *screen),))
+
+
+def _clock(part: str) -> time | None:
+    """The time a button holds; None for what no button of ours holds."""
+    try:
+        return datetime.strptime(part, week_text.CLOCK_PART).time() if len(part) == 4 else None
+    except ValueError:
+        return None
+
+
+def _weekdays(days: int) -> tuple[int, ...]:
+    return tuple(weekday for weekday in range(1, 8) if days & 1 << weekday - 1)
+
+
+def _without_days(blocks: list[schedule.Block], days: int) -> list[schedule.Block]:
+    """The blocks with the chosen weekdays taken off."""
+    kept = []
+    for block in blocks:
+        weekdays = tuple(weekday for weekday in block.weekdays if not days & 1 << weekday - 1)
+        if weekdays:
+            kept.append(dataclasses.replace(block, weekdays=weekdays))
+    return kept
 
 
 def _days(bits: str) -> int | None:
@@ -92,9 +164,5 @@ def _drop_days(
     days: int,
 ) -> None:
     """Take the kind off the chosen weekdays; the other days keep their hours."""
-    kept = []
-    for block in _blocks_in(conn, user_id, at, holidays, kind):
-        weekdays = tuple(weekday for weekday in block.weekdays if not days & 1 << weekday - 1)
-        if weekdays:
-            kept.append(dataclasses.replace(block, weekdays=weekdays))
+    kept = _without_days(_blocks_in(conn, user_id, at, holidays, kind), days)
     availability.set_blocks_in(conn, user_id, at, kind, kept)

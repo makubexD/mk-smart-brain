@@ -14,8 +14,11 @@ ALL_DAYS = 0b1111111
 # The groups of days offered for a change.
 _GROUPS = (("all", ALL_DAYS), ("workweek", 0b0011111), ("weekend", 0b1100000))
 _DAYS_PER_ROW = 4
+# A time in a button: a part cannot hold «:».
+CLOCK_PART = "%H%M"
 
-_KEYS = ("sleep", "work", "lunch", "which", "all", "workweek", "weekend", "pick", "remove_days", "day_off", "trip")
+_KEYS = ("sleep", "work", "lunch", "which", "all", "workweek", "weekend", "pick", "remove_days", "day_off", "trip",
+         "set_hours", "ask_hours", "save", "cancel", "no_awake")
 for _name in _KEYS:
     texts.declare(f"week.{_name}")
 
@@ -67,9 +70,17 @@ def days_screen(kind: str, blocks: Sequence[schedule.Block], days: int) -> tuple
         mark = screen_text.say("done_mark") if days & 1 << bit else ""
         buttons.append(_week_button(mark + name.capitalize(), callbacks.PICK_DAYS, kind, days ^ 1 << bit))
     keyboard = [buttons[start : start + _DAYS_PER_ROW] for start in range(0, len(buttons), _DAYS_PER_ROW)]
-    keyboard.append([_week_button(say("remove_days"), callbacks.DROP_DAYS, kind, days)])
+    set_hours = _week_button(say("set_hours"), callbacks.ASK_HOURS, kind, days)
+    keyboard.append([set_hours, _week_button(say("remove_days"), callbacks.DROP_DAYS, kind, days)])
     keyboard.append([_week_button(screen_text.say("back"), callbacks.WEEK_KIND, kind)])
     return "\n".join(_block_lines(blocks)) or say("which"), keyboard
+
+
+def confirm_screen(block: schedule.Block, days: int) -> tuple[str, Keyboard]:
+    """The new hours, not saved yet. `days` are the bits of the block's weekdays."""
+    starts, ends = (at.strftime(CLOCK_PART) for at in (block.starts, block.ends))
+    save = _week_button(say("save"), callbacks.SAVE_HOURS, block.kind, days, starts, ends)
+    return "\n".join(_block_lines([block])), [[save, _week_button(say("cancel"), callbacks.SHOW_WEEK)]]
 
 
 def _week_button(label: str, action: str, *values: int | str) -> layout.Button:

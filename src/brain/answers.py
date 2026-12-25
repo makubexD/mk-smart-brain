@@ -16,7 +16,7 @@ import psycopg
 from brain import (
     callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
     lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, settings_taps,
-    settings_text, states, view_edit_text, view_money, view_money_text, view_taps,
+    settings_text, states, view_edit_text, view_money, view_money_text, view_taps, week_taps,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
@@ -328,6 +328,12 @@ def _zone_apply(answer: _Answer) -> Outgoing:
 
 def _zone_said(answer: _Answer) -> Outgoing:
     screen = settings_taps.zone_screen_in(answer.conn, answer.user_id)
+    return Outgoing((say(answer.chat_id, *screen),))
+
+
+def _hours_said(answer: _Answer) -> Outgoing:
+    """The typed hours with «Guardar»: the answer itself writes nothing."""
+    screen = week_taps.hours_answer(answer.prompt.subject, answer.prompt.seen, answer.text)
     return Outgoing((say(answer.chat_id, *screen),))
 
 
@@ -713,6 +719,7 @@ _PART_KINDS = {"trip": "trip", "pay_item": "pay_day"}
 _PLAIN_QUESTIONS = {
     "snooze": "ask.snooze_all_date", "trip": "ask.trip", "pay_day": "ask.pay_day",
     "new_name": "ask.new_name", "zone": "config.ask_zone",
+    "hours": "week.ask_hours",
 }  # fmt: skip
 _QUESTIONS = {
     "title": "ask.title", "snooze": "ask.snooze_date", "reschedule": "ask.new_date", "amount": "ask.amount",
@@ -732,4 +739,5 @@ _KINDS = {
     "money": (_money_apply, _money_said),
     "setting": (_setting_apply, _setting_said),
     "zone": (_zone_apply, _zone_said),
+    "hours": (_hours_said, _hours_said),
 }

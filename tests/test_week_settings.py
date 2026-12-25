@@ -3,16 +3,19 @@
 import importlib
 import pkgutil
 import uuid
-from datetime import date, time
+from datetime import date, datetime, time
 
 import psycopg
 import pytest
 
 import brain
-from brain import availability, bot, callbacks, screen_text, settings
+from brain import availability, bot, callbacks, follow_up_store, schedule, screen_text, settings
 from brain.clock import FixedClock
+from brain.db.session import as_user
 from brain.schedule import Block
-from test_messages import LATER, NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
+from test_answers import chat, prompts_of  # noqa: F401  fixture
+from test_bot_updates import sender_id  # noqa: F401  fixture
+from test_messages import LATER, LIMA, NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
 from test_screens import GONE, Send, data_of, edited, send, tap  # noqa: F401  fixtures
 
 # The day of `LATER`, a Monday in March, from which what is coming is counted.
@@ -211,5 +214,124 @@ def test_a_week_tap_that_names_nothing_writes_nothing(tap, conn, user, parts) ->
     before = blocks_of(conn, user, "work")
 
     out = tap(callbacks.pack(callbacks.WEEK, *parts))
+
+    assert (out.toast, out.calls, blocks_of(conn, user, "work")) == (GONE, (), before)
+
+
+SET_HOURS, SAVE, CANCEL = "Poner hora", "Guardar", "Cancelar"
+ASK_HOURS = "¿De qué hora a qué hora? (p. ej. «23 a 7»)"
+NO_AWAKE = "Así no te quedaría ninguna hora despierto"
+
+
+def keyboard_of(chat):  # noqa: F811
+    [params] = [params for method, params in chat.fake.calls if method == "sendMessage"]
+    return params["reply_markup"]["inline_keyboard"]
+
+
+@pytest.fixture
+def answer(chat, admin, user):  # noqa: F811
+    """Choose the days, tap «Poner hora» and reply with `text`; the screen that comes back."""
+
+    def answer(kind, days, text):
+        chat.tap(callbacks.pack(callbacks.WEEK, callbacks.ASK_HOURS, kind, days))
+        assert chat.said() == [ASK_HOURS]
+        chat.write(text, to=prompts_of(admin, user)[-1][0])
+        [said] = chat.said()
+        return said, keyboard_of(chat)
+
+    return answer
+
+
+MONDAY, TUESDAY, SATURDAY, WORKWEEK = 1, 2, 32, 31
+
+
+def test_the_answer_shows_the_line_and_writes_nothing(answer, conn, user) -> None:  # noqa: F811
+    before = blocks_of(conn, user, "work")
+
+    text, keyboard = answer("work", WORKWEEK, "de 8 a 5")
+
+    assert text == "Trabajas: lun a vie, 8:00 a 17:00"
+    assert labels(keyboard) == [[SAVE, CANCEL]]
+    assert blocks_of(conn, user, "work") == before
+
+
+def test_an_answer_that_is_no_range_is_asked_again(chat, admin, user) -> None:  # noqa: F811
+    chat.tap(callbacks.pack(callbacks.WEEK, callbacks.ASK_HOURS, "work", WORKWEEK))
+    chat.write("hola", to=prompts_of(admin, user)[-1][0])
+
+    [said] = chat.said()
+    assert said.endswith(ASK_HOURS) and not prompts_of(admin, user)[-1][1]
+
+
+def test_saving_twice_leaves_one_set_of_blocks(answer, chat, conn, user) -> None:  # noqa: F811
+    _, keyboard = answer("work", WORKWEEK, "de 8 a 5")
+
+    for _ in range(2):
+        chat.tap(data_of(keyboard, SAVE))
+
+    assert blocks_of(conn, user, "work") == [((1, 2, 3, 4, 5), time(8), time(17))]
+
+
+def test_only_the_chosen_days_change(answer, chat, conn, user) -> None:  # noqa: F811
+    _, keyboard = answer("work", SATURDAY, "10 a 13")
+
+    chat.tap(data_of(keyboard, SAVE))
+
+    assert sorted(blocks_of(conn, user, "work")) == [
+        ((1, 2, 3, 4, 5), time(9), time(18)),
+        ((6,), time(10), time(13)),
+    ]
+
+
+def test_a_week_with_no_minute_awake_is_not_saved(answer, chat, conn, user) -> None:  # noqa: F811
+    _, keyboard = answer("sleep", MONDAY, "23 a 12")
+    chat.tap(data_of(keyboard, SAVE))
+    before = blocks_of(conn, user, "sleep")
+    _, keyboard = answer("sleep", TUESDAY, "12 a 11")
+
+    chat.tap(data_of(keyboard, SAVE))
+
+    [toast] = [params["text"] for method, params in chat.fake.calls if method == "answerCallbackQuery"]
+    assert (toast, blocks_of(conn, user, "sleep")) == (NO_AWAKE, before)
+
+
+def test_the_new_sleep_is_what_wakes_reminders(answer, chat, conn, user) -> None:  # noqa: F811
+    _, keyboard = answer("sleep", 127, "23 a 7")
+    chat.tap(data_of(keyboard, SAVE))
+
+    with as_user(conn, user):
+        calendar = follow_up_store.calendar_in(conn, user, LATER)
+
+    for hour, minute in ((22, 30), (7, 30)):
+        instant = datetime.combine(TODAY, time(hour, minute), LIMA)
+        assert calendar.is_allowed(schedule.ItemRules(), instant, urgent=False)
+
+
+def test_cancel_draws_the_week_again(answer, tap) -> None:  # noqa: F811
+    _, keyboard = answer("work", WORKWEEK, "de 8 a 5")
+
+    text, _ = edited(tap(data_of(keyboard, CANCEL)))
+
+    assert text == "\n".join(PRESET_LINES)
+
+
+def test_setting_hours_for_no_day_says_to_choose_one(pick, tap) -> None:  # noqa: F811
+    _, keyboard = pick("Trabajo", "Elegir días")
+
+    out = tap(data_of(keyboard, SET_HOURS))
+
+    assert (out.toast, out.calls, out.asks) == (WHICH, (), ())
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [("work", "0", "0900", "1800"), ("work", "1", "2400", "1800"), ("work", "1", "0900", "0900"),
+     ("work", "1", "900", "1800"), ("nap", "1", "0900", "1800")],
+    ids=["no day", "no such hour", "starts as it ends", "three digits", "unknown kind"],
+)  # fmt: skip
+def test_a_save_that_names_nothing_writes_nothing(tap, conn, user, parts) -> None:  # noqa: F811
+    before = blocks_of(conn, user, "work")
+
+    out = tap(callbacks.pack(callbacks.WEEK, callbacks.SAVE_HOURS, *parts))
 
     assert (out.toast, out.calls, blocks_of(conn, user, "work")) == (GONE, (), before)

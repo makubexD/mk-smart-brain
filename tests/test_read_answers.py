@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -73,3 +73,23 @@ def test_a_done_word(text):
 @pytest.mark.parametrize("text", ["no está hecho", "listo mañana", ""])
 def test_other_words_are_not_done(text):
     assert not read_answers.is_done(text)
+
+
+@pytest.mark.parametrize(
+    "text, kind, expected",
+    [
+        ("23 a 7", "sleep", (time(23), time(7))),
+        ("de 8 a 5", "work", (time(8), time(17))),
+        ("de 11 a 7", "sleep", (time(11), time(7))),
+        ("13:30 a 14:15", "lunch", (time(13, 30), time(14, 15))),
+        ("1 a 2", "lunch", (time(13), time(14))),
+        ("de 8 a 8", "work", (time(8), time(20))),
+        ("9:00-18:00", "work", (time(9), time(18))),
+        ("de 8 a 8", "sleep", None),
+        ("9", "work", None),
+        ("25 a 3", "work", None),
+        ("hola", "sleep", None),
+    ],
+)
+def test_a_range_of_hours(text, kind, expected):
+    assert read_answers.hours(text, kind) == expected
