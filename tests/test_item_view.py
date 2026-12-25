@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from brain import bot, callbacks, follow_up, items, ledger, lists, states
+from brain import availability, bot, callbacks, follow_up, items, ledger, lists, states
 from brain.clock import FixedClock
 from brain.layout import day_text, fits
 from seed import SEEDS
@@ -277,3 +277,55 @@ def test_the_closing_day_is_in_the_users_zone(lines, conn, user, close, start):
     close(conn, user, item_id, f"test:close:{item_id}", at)
 
     assert lines(item_id)[-1] == start + day_text(date(LATER.year + 1, 1, 1), LATER.year)
+
+
+def set_lines(shown):
+    return [line for line in shown if line.startswith(("❗", "🔒", "🕒", "🧳", "Si lo ignoro", "🔁 Turnos", "⏳"))]
+
+
+def everything_set(conn, user, awaited_title="Cobrar sueldo"):
+    ana = lists.add(conn, user, "person", "Ana")
+    item_id = bare(conn, user, urgent=True, is_private=True, people=[(ana, "with")])
+    availability.set_moment(conn, user, NOW, item_id, "work")
+    availability.set_needs_home(conn, user, NOW, item_id, True)
+    follow_up.set_on_ignore(conn, user, item_id, NOW, "escalate")
+    follow_up.set_turn(conn, user, item_id, NOW, 7)
+    follow_up.set_wait(conn, user, item_id, NOW, bare(conn, user, awaited_title))
+    return item_id
+
+
+def test_what_the_menus_set_has_a_line_each(lines, conn, user):
+    assert set_lines(lines(everything_set(conn, user))) == [
+        "❗ Urgente",
+        "🔒 Privado",
+        "🕒 Cuándo: trabajo",
+        "🧳 En viaje: se pausa",
+        "Si lo ignoro: Insistir más",
+        "🔁 Turnos cada 7 días",
+        "⏳ Espera a: Cobrar sueldo",
+    ]
+
+
+def test_the_defaults_have_no_line(lines, conn, user):
+    item_id = bare(conn, user)
+    availability.set_moment(conn, user, NOW, item_id, "free")
+    availability.set_needs_home(conn, user, NOW, item_id, False)
+    follow_up.set_on_ignore(conn, user, item_id, NOW, "ask")
+
+    assert set_lines(lines(item_id)) == []
+
+
+def test_a_wait_that_ended_has_no_line(lines, conn, user):
+    item_id, other = bare(conn, user), bare(conn, user, "Cobrar")
+    follow_up.set_wait(conn, user, item_id, NOW, other)
+    states.done(conn, user, other, "done", LATER)
+
+    assert set_lines(lines(item_id)) == []
+
+
+def test_a_long_awaited_title_is_cut_and_all_fits(view, conn, user):
+    text, _ = view(everything_set(conn, user, "x" * 400))
+
+    [wait] = [line for line in text.split("\n") if line.startswith("⏳")]
+    assert wait.endswith("…") and len(wait) < 250
+    assert fits(text)

@@ -48,6 +48,12 @@ _SHORTEST_RUN = 3
 # What the counterparty is to the user, by the direction of the money.
 _COUNTERPARTY_KEYS = {"owe": "role_owe", "owed": "role_owed"}
 
+for _name in ("urgent", "private"):
+    texts.declare(f"edit.view_{_name}")
+for _name in ("moment", "trip", "ignore"):
+    texts.declare(f"edit.view_{_name}", "value")
+texts.declare("edit.view_turns", "days")
+texts.declare("edit.view_wait", "title")
 # Every key a screen says, with its placeholders.
 _KEYS = {
     "today": (), "pending": (), "done": (), "today_empty": (), "pending_empty": (), "done_empty": (),
@@ -181,6 +187,11 @@ def item_screen(
     undo_snooze: int | None = None,
     skip_day: date | None = None,
     turn_anchor: date | None = None,
+    moment: str | None = None,
+    needs_home: bool | None = None,
+    on_ignore: str = "ask",
+    turn_days: int | None = None,
+    awaited_title: str | None = None,
 ) -> tuple[str, Keyboard]:
     """An item's view. A part with nothing to show has no line.
 
@@ -204,6 +215,7 @@ def item_screen(
     if pace:
         every, unit = pace
         details.append(replies.say("pace", words=replies.every_words({"every": every, "unit": unit, "up_to": None})))
+    details += _rule_lines(item, moment, needs_home, on_ignore, turn_days, awaited_title)
     details.append(_state_line(item, reminder, zone, this_year))
 
     def text_with(chars: int) -> str:
@@ -387,6 +399,34 @@ def _date_lines(item: Item, overdue: bool, zone: tzinfo, this_year: int) -> list
             days = f"{days} {dated.instant.astimezone(zone):%H:%M}"
         line = replies.say("date", role=replies.say(_ROLE_WORDS[role]), day=days)
         lines.append(say("overdue") + line if overdue and role == "due" else line)
+    return lines
+
+
+def _rule_lines(
+    item: Item,
+    moment: str | None,
+    needs_home: bool | None,
+    on_ignore: str,
+    turn_days: int | None,
+    awaited_title: str | None,
+) -> list[str]:
+    """A line for each thing the menus set away from its default."""
+    lines = []
+    if item.urgent:
+        lines.append(texts.render("edit.view_urgent"))
+    if item.is_private:
+        lines.append(texts.render("edit.view_private"))
+    # No moment means `free`.
+    if moment not in (None, "free"):
+        lines.append(texts.render("edit.view_moment", value=texts.render(f"edit.moment_{moment}")))
+    if needs_home:
+        lines.append(texts.render("edit.view_trip", value=texts.render("edit.trip_pauses")))
+    if on_ignore != "ask":
+        lines.append(texts.render("edit.view_ignore", value=texts.render(f"edit.ignore_{on_ignore}")))
+    if turn_days:
+        lines.append(texts.render("edit.view_turns", days=turn_days))
+    if awaited_title:
+        lines.append(texts.render("edit.view_wait", title=awaited_title))
     return lines
 
 
