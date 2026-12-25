@@ -79,6 +79,26 @@ def test_another_user_finds_nothing(app):
         assert prompts.get_in(app, USER_B, claimed) is None
 
 
+@pytest.mark.parametrize(
+    ("kind", "subject"),
+    [("kind_of_nothing", None), ("note", "Vista"), ("date", "person with"), ("new_name", ""), ("date", "a" * 33)],
+    ids=["unknown kind", "capital", "space", "empty", "too long"],
+)
+def test_a_bad_kind_or_subject_is_refused(app, kind, subject):
+    with pytest.raises(psycopg.errors.CheckViolation), as_user(app, USER_A):
+        prompts.add_in(app, USER_A, AT, "50", kind, subject=subject)
+
+    assert find(app, USER_A, "50") is None
+
+
+def test_another_user_does_not_find_a_question_with_a_subject(app):
+    with as_user(app, USER_A):
+        prompts.add_in(app, USER_A, AT, "50", "new_name", item_id=row_id(USER_A, "item"), subject="person_with")
+
+    assert find(app, USER_A, "50").subject == "person_with"
+    assert find(app, USER_B, "50") is None
+
+
 def test_the_text_of_a_question_is_not_in_its_repr():
     assert "secreto" not in repr(prompts.Question("title", "secreto"))
 

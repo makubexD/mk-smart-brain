@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, tzinfo
 from decimal import Decimal
 
-from brain import callbacks, layout, occurrences, replies, schedule
+from brain import callbacks, layout, occurrences, replies, schedule, view_edit_text
 from brain.callbacks import pack
 from brain.items import At, Day
 from brain.layout import Button, Keyboard, day_text, fits
@@ -48,6 +48,12 @@ _SHORTEST_RUN = 3
 # What the counterparty is to the user, by the direction of the money.
 _COUNTERPARTY_KEYS = {"owe": "role_owe", "owed": "role_owed"}
 
+for _name in ("urgent", "private"):
+    texts.declare(f"edit.view_{_name}")
+for _name in ("moment", "trip", "ignore"):
+    texts.declare(f"edit.view_{_name}", "value")
+texts.declare("edit.view_turns", "days")
+texts.declare("edit.view_wait", "title")
 # Every key a screen says, with its placeholders.
 _KEYS = {
     "today": (), "pending": (), "done": (), "today_empty": (), "pending_empty": (), "done_empty": (),
@@ -135,13 +141,19 @@ def list_screen(
         _button(str(number), callbacks.VIEW, item.id, kind, *where, page.number) for number, item in enumerate(rows, 1)
     ]
     keyboard = [numbers[start : start + _NUMBERS_PER_ROW] for start in range(0, len(numbers), _NUMBERS_PER_ROW)]
-    keyboard += _moves(page, callbacks.LIST, kind, *where)
+    keyboard += moves(page, callbacks.LIST, kind, *where)
     if kind == callbacks.PENDING_LIST:
         row = [_button(say(noun), callbacks.FILTERS, by, 1) for by, noun in FILTER_NOUNS.items()]
         if filtered:
             row.append(_button(say("all"), callbacks.LIST, kind, "", "", 1))
         keyboard.append(row)
     return text, keyboard
+
+
+def role_name(role: str, direction: str | None) -> str:
+    """What a person of the item is to it. `direction` is that of its money, if it has any."""
+    key = _COUNTERPARTY_KEYS.get(direction, "role_counterparty") if role == "counterparty" else f"role_{role}"
+    return say(key)
 
 
 def filter_screen(by: str, entries: Sequence[Entry], page: Page) -> tuple[str, Keyboard]:
@@ -154,7 +166,7 @@ def filter_screen(by: str, entries: Sequence[Entry], page: Page) -> tuple[str, K
         [_button(_cut(entry.name, _TITLE_CHARS), callbacks.LIST, callbacks.PENDING_LIST, by, entry.id, 1)]
         for entry in entries
     ]
-    keyboard += _moves(page, callbacks.FILTERS, by)
+    keyboard += moves(page, callbacks.FILTERS, by)
     keyboard.append([_button(say("back"), callbacks.LIST, callbacks.PENDING_LIST, "", "", 1)])
     return text, keyboard
 
@@ -170,10 +182,21 @@ def item_screen(
     zone: tzinfo,
     this_year: int,
     place: Sequence[str],
+    done_count: int = 0,
+    undo: uuid.UUID | None = None,
+    undo_snooze: int | None = None,
+    skip_day: date | None = None,
+    turn_anchor: date | None = None,
+    moment: str | None = None,
+    needs_home: bool | None = None,
+    on_ignore: str = "ask",
+    turn_days: int | None = None,
+    awaited_title: str | None = None,
 ) -> tuple[str, Keyboard]:
     """An item's view. A part with nothing to show has no line.
 
-    `reminder` is the next one of an open item; `place` is the list, filter and page to go back to.
+    `reminder` is the next one of an open item; `place` is the list, filter and page to go back to; `done_count` and
+    what follows are of its buttons, as `view_edit_text.actions` takes them.
     """
     item = view.item
     details = _date_lines(item, overdue, zone, this_year)
@@ -183,8 +206,8 @@ def item_screen(
         details.append(replies.say("project", name=view.project.name))
     direction = balance.direction if balance else None
     for person, role in view.people:
-        key = _COUNTERPARTY_KEYS.get(direction, "role_counterparty") if role == "counterparty" else f"role_{role}"
-        details.append(replies.say("person", name=say("person_role", name=person.name, role=say(key))))
+        named = say("person_role", name=person.name, role=role_name(role, direction))
+        details.append(replies.say("person", name=named))
     details += _money_lines(balance, item.state, bill=repeat is not None)
     if repeat:
         every, unit, up_to = repeat
@@ -192,6 +215,7 @@ def item_screen(
     if pace:
         every, unit = pace
         details.append(replies.say("pace", words=replies.every_words({"every": every, "unit": unit, "up_to": None})))
+    details += _rule_lines(item, moment, needs_home, on_ignore, turn_days, awaited_title)
     details.append(_state_line(item, reminder, zone, this_year))
 
     def text_with(chars: int) -> str:
@@ -209,9 +233,13 @@ def item_screen(
     # Only very many people get here: their lines are not cut one by one.
     while not fits(text):
         text = _clip(text, len(text) * 9 // 10)
-    keyboard = [[_button(say("back"), callbacks.LIST, *place)]]
-    if undo := _undo_button(view):
-        keyboard.insert(0, [undo])
+    if item.state == "done":
+        # The latest done not undone yet.
+        undo = next((done.id for done in reversed(view.completions) if done.undone_at is None), None)
+    keyboard = view_edit_text.actions(
+        item.id, item.state, done_count, undo, undo_snooze=undo_snooze, skip_day=skip_day, turn_anchor=turn_anchor
+    )
+    keyboard.append([_button(say("back"), callbacks.LIST, *place)])
     return text, keyboard
 
 
@@ -360,18 +388,6 @@ def _money_order(entry: tuple[tuple[str, str], Decimal]) -> tuple[int, str]:
     return DIRECTIONS.index(direction), currency
 
 
-def _undo_button(view: View) -> Button | None:
-    """«Deshacer» of a closed item: the latest done not undone yet, or the drop."""
-    item = view.item
-    if item.state == "dropped":
-        return _button(layout.say("undo"), callbacks.UNDO_DROP, item.id)
-    if item.state == "done":
-        standing = [completion for completion in view.completions if completion.undone_at is None]
-        if standing:
-            return _button(layout.say("undo"), callbacks.UNDO_DONE, item.id, standing[-1].id)
-    return None
-
-
 def _date_lines(item: Item, overdue: bool, zone: tzinfo, this_year: int) -> list[str]:
     lines = []
     for role in occurrences.ROLES:
@@ -383,6 +399,34 @@ def _date_lines(item: Item, overdue: bool, zone: tzinfo, this_year: int) -> list
             days = f"{days} {dated.instant.astimezone(zone):%H:%M}"
         line = replies.say("date", role=replies.say(_ROLE_WORDS[role]), day=days)
         lines.append(say("overdue") + line if overdue and role == "due" else line)
+    return lines
+
+
+def _rule_lines(
+    item: Item,
+    moment: str | None,
+    needs_home: bool | None,
+    on_ignore: str,
+    turn_days: int | None,
+    awaited_title: str | None,
+) -> list[str]:
+    """A line for each thing the menus set away from its default."""
+    lines = []
+    if item.urgent:
+        lines.append(texts.render("edit.view_urgent"))
+    if item.is_private:
+        lines.append(texts.render("edit.view_private"))
+    # No moment means `free`.
+    if moment not in (None, "free"):
+        lines.append(texts.render("edit.view_moment", value=texts.render(f"edit.moment_{moment}")))
+    if needs_home:
+        lines.append(texts.render("edit.view_trip", value=texts.render("edit.trip_pauses")))
+    if on_ignore != "ask":
+        lines.append(texts.render("edit.view_ignore", value=texts.render(f"edit.ignore_{on_ignore}")))
+    if turn_days:
+        lines.append(texts.render("edit.view_turns", days=turn_days))
+    if awaited_title:
+        lines.append(texts.render("edit.view_wait", title=awaited_title))
     return lines
 
 
@@ -414,7 +458,7 @@ def _state_line(item: Item, reminder: datetime | None, zone: tzinfo, this_year: 
     return say("next_reminder", day=day_text(local.date(), this_year), time=f"{local:%H:%M}")
 
 
-def _moves(page: Page, code: str, *parts: uuid.UUID | str) -> Keyboard:
+def moves(page: Page, code: str, *parts: uuid.UUID | str) -> Keyboard:
     """The row to the pages around this one, if there are any."""
     row = []
     if page.number > 1:

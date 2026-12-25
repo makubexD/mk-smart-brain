@@ -416,14 +416,22 @@ def set_wait_in(
     # In id order, as every change to two items.
     for locked_id in sorted({item_id, awaited_id} - {None}):
         states.lock_item(conn, user_id, locked_id)
+    # shortcut: a tap redelivered once the awaited item is done waits again; the data cannot tell it from a new one
+    standing = awaited_id is not None and rhythm_in(conn, user_id, item_id).awaited_id == awaited_id
     with _changing(conn, user_id, at, item_id):
         if awaited_id is not None:
             _check_awaited(conn, user_id, item_id, awaited_id)
         conn.execute(
-            # A repeated tap keeps the first instant: a completion since then still counts.
-            "UPDATE follow_up SET waits_since = CASE WHEN waits_for_item_id = %(awaited)s THEN waits_since"
-            " ELSE %(since)s END, waits_for_item_id = %(awaited)s WHERE user_id = %(user)s AND item_id = %(item)s",
-            {"awaited": awaited_id, "since": None if awaited_id is None else at, "user": user_id, "item": item_id},
+            # A repeated tap keeps the first instant: a completion since then still counts. An ended wait starts anew.
+            "UPDATE follow_up SET waits_since = CASE WHEN %(standing)s THEN waits_since ELSE %(since)s END,"
+            " waits_for_item_id = %(awaited)s WHERE user_id = %(user)s AND item_id = %(item)s",
+            {
+                "standing": standing,
+                "awaited": awaited_id,
+                "since": None if awaited_id is None else at,
+                "user": user_id,
+                "item": item_id,
+            },
         )
 
 
@@ -445,24 +453,42 @@ def next_reminder_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid
     return row[0]
 
 
-def rhythm(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[tuple | None, tuple | None]:
-    """The item's pace `(every, unit)` and repeat `(every, unit, up_to)`, each None if it has none."""
+@dataclass(frozen=True)
+class Rhythm:
+    """How an item comes back. Each of the first three is None if the item has none."""
+
+    pace: tuple[int, str] | None  # every, unit
+    repeat: tuple[int, str, int | None] | None  # every, unit, up_to
+    turns: tuple[int, date] | None  # days, anchor
+    on_ignore: str
+    awaited_id: uuid.UUID | None  # the item it still waits for
+
+
+def rhythm(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Rhythm:
     with as_user(conn, user_id):
         return rhythm_in(conn, user_id, item_id)
 
 
-def rhythm_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[tuple | None, tuple | None]:
+def rhythm_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Rhythm:
     require_user(conn, user_id)
     row = conn.execute(
-        "SELECT f.pace_every, f.pace_unit, f.repeat_every, f.repeat_unit, f.repeat_up_to FROM item AS i"
+        "SELECT f.pace_every, f.pace_unit, f.repeat_every, f.repeat_unit, f.repeat_up_to,"
+        " f.turn_days, f.turn_anchor, f.on_ignore,"
+        # A wait ends once the awaited item is done after it began, and after this one was last done.
+        " CASE WHEN NOT EXISTS (SELECT FROM completion AS c WHERE c.user_id = i.user_id"
+        " AND c.item_id = f.waits_for_item_id AND c.undone_at IS NULL AND c.recorded_at > greatest(f.waits_since,"
+        " (SELECT max(o.recorded_at) FROM completion AS o WHERE o.user_id = i.user_id AND o.item_id = i.id"
+        " AND o.undone_at IS NULL))) THEN f.waits_for_item_id END FROM item AS i"
         " LEFT JOIN follow_up AS f ON f.user_id = i.user_id AND f.item_id = i.id"
         " WHERE i.user_id = %s AND i.id = %s",
         [user_id, item_id],
     ).fetchone()
     if row is None:
         raise NotFound
-    every, unit, *repeat = row
-    return (every, unit) if every else None, tuple(repeat) if repeat[0] else None
+    every, unit, *repeat, turn_days, anchor, on_ignore, awaited_id = row
+    pace = (every, unit) if every else None
+    turns = (turn_days, anchor) if turn_days else None
+    return Rhythm(pace, tuple(repeat) if repeat[0] else None, turns, on_ignore or "ask", awaited_id)
 
 
 def owed(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> list[date]:

@@ -249,16 +249,19 @@ def on_item(
     at: datetime,
     act: Callable[[], Result],
     waits: bool = False,
+    other_id: uuid.UUID | None = None,
 ) -> Result:
     """One transaction: `act` under the item's lock, then its message marked for editing, unless the tap sets the
-    buttons itself.
+    buttons itself. `other_id` is a second item `act` changes.
     """
     with as_user(conn, user_id):
         if waits:
             follow_up_store.lock_waits(conn, user_id)
         try:
             # Before anything is read of the item, and outside the savepoint of a refused call.
-            states.lock_item(conn, user_id, item_id)
+            # Two items are locked in id order, so that the tapped one does not always go first.
+            for locked_id in sorted({item_id, other_id} - {None}):
+                states.lock_item(conn, user_id, locked_id)
             result = act()
         except (ValueError, NotFound):
             result = Result(layout.say("gone"))
@@ -283,11 +286,7 @@ def _state(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> 
 def closed_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime) -> str | None:
     """The text that refuses what was asked at `since`, if a done or a skip has closed that occurrence."""
     if line_facts.is_bill(conn, user_id, item_id):
-        # A payment closes the oldest date owed, which can be long past: any one since counts.
-        query = (
-            "SELECT 1 FROM completion WHERE user_id = %s AND item_id = %s AND undone_at IS NULL AND recorded_at >= %s"
-        )
-        closed = conn.execute(query, [user_id, item_id, since]).fetchone()
+        closed = follow_up_store.money_answered(conn, user_id, item_id, since)
     else:
         closed = messages.done_since(conn, user_id, item_id, since, since)
     if closed:

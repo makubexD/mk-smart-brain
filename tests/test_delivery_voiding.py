@@ -8,9 +8,11 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 
-from brain import availability, follow_up, follow_up_store, items, ledger, messages, states
+from brain import availability, delivery, follow_up, follow_up_store, items, ledger, messages, states, ticker
+from brain.clock import FixedClock
 from brain.db.session import as_user
 from conftest import connect
+from fake_channel import FakeChannel
 from seed import SEEDS
 
 LIMA = ZoneInfo("America/Lima")
@@ -449,3 +451,59 @@ def test_ticking_again_a_day_before_one_already_ticked_reads_done(conn, admin, u
     states.done(conn, user, item_id, "again", lima(MON, 15), done_on=SUNDAY)
 
     assert line_state(conn, user, stored(admin, row)[2], lima(MON, 15)) == "done"
+
+
+def asked_today(admin, conn, user):
+    """A daily item still on Sunday, with Sunday's reminder sent and a question pending since Monday 8."""
+    item_id = daily(conn, user)
+    reminded(admin, user, item_id, lima(SUNDAY, 21), "sent")
+    row = reminded(admin, user, item_id, lima(MON, 8), "pending")
+    admin.execute("UPDATE outbox SET kind = 'ask' WHERE id = %s", [row])
+    admin.execute("UPDATE follow_up_attempt SET kind = 'ask' WHERE scheduled_for = %s", [lima(MON, 8)])
+    return item_id, row
+
+
+def kinds(admin, row):
+    """(status, kind of the message, kind of its attempt)"""
+    query = (
+        "SELECT o.status, o.kind, a.kind FROM outbox AS o JOIN follow_up_attempt AS a ON a.id = o.attempt_id"
+        " WHERE o.id = %s"
+    )
+    return admin.execute(query, [row]).fetchone()
+
+
+def send(conn, user, now):
+    channel = FakeChannel()
+    delivery.send_next(conn, user, FixedClock(now), channel, {}, delivery.Retry(timedelta(minutes=1), timedelta(minutes=30)))
+    return channel
+
+
+def test_a_question_about_the_next_date_is_sent_as_a_reminder(database, conn, admin, user):
+    item_id, row = asked_today(admin, conn, user)
+
+    states.done(conn, user, item_id, "sunday", lima(MON, 9), done_on=SUNDAY)
+
+    assert kinds(admin, row) == ("pending", "reminder", "reminder")
+    assert len(send(conn, user, lima(MON, 20)).calls) == 1
+    assert kinds(admin, row) == ("sent", "reminder", "reminder")
+
+    with connect(database, "ticker") as ticking:
+        ticker.tick(ticking, FixedClock(lima(TUESDAY, 20)), {})
+    query = "SELECT kind FROM outbox WHERE item_id = %s AND status = 'pending' AND scheduled_for > %s"
+    assert admin.execute(query, [item_id, lima(TUESDAY, 0)]).fetchall() == [("reminder",)]
+
+
+@pytest.mark.parametrize("answer", ["keep", "edit"])
+@pytest.mark.parametrize("then_done", [False, True], ids=["alone", "before the tick"])
+def test_keeping_or_editing_still_voids_the_question(conn, admin, user, answer, then_done):
+    item_id, row = asked_today(admin, conn, user)
+
+    if answer == "keep":
+        follow_up.keep(conn, user, item_id, lima(MON, 9))
+    else:
+        items.edit(conn, user, item_id, lima(MON, 9), title="y")
+    if then_done:
+        states.done(conn, user, item_id, "sunday", lima(MON, 9), done_on=SUNDAY)
+
+    assert send(conn, user, lima(MON, 20)).calls == []
+    assert kinds(admin, row) == ("void", "ask", "ask")

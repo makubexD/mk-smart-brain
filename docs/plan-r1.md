@@ -41,7 +41,9 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 8a Telegram bot (done 2026-12-24) | `plan-r1-telegram.md` | `spec-telegram.md` | G1-G6, G8-G13; accounts A10, A14 |
 | 8b Telegram questions and swipes (done 2026-12-24) | `plan-r1-telegram-questions.md` | `spec-telegram.md` | G7, G14, G15 |
 | 8c Telegram lists and views (done 2026-12-24) | `plan-r1-telegram-screens.md` | `spec-telegram.md` | G16 |
-| 8d Telegram changes and settings | `plan-r1-telegram-changes.md` | `spec-telegram.md` | section 5: changing from the view and `/ajustes` |
+| 8d Telegram item changes (done 2026-12-25) | `plan-r1-telegram-changes.md` | `spec-telegram.md` | section 5: changing from the view |
+| 8e Telegram money | `plan-r1-telegram-money.md` | `spec-telegram.md`, `spec-ledger.md` | money from the view and `/guardado` |
+| 8f Telegram settings | `plan-r1-telegram-settings.md` | `spec-telegram.md`, `spec-availability.md` | `/ajustes`, the week, trips; the 17 examples |
 | 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
 
@@ -66,10 +68,10 @@ Left by phase 6:
   provider text. The `sender` command silences the `psycopg` logger, as `ticker`'s does.
 - A changed phone or username does not update the links already sent.
 - `failed` lists the oldest 100, and nothing removes a failed row of a done item (phase 9 or 10).
-- Known gaps, read in the code and not yet tested, in the same family as «ticking yesterday» on a repeating item:
-  `skip_once` voids and edits also the messages of the occurrence that follows, and the morning check leaves out an item
-  whose reminder was delivered before an earlier occurrence was ticked. A pending question about the occurrence that
-  follows is voided as answered; send it as a reminder instead.
+- The gaps of this phase around «ticking yesterday» on a repeating item are closed in 8d: the morning check keeps an
+  item whose message was about a later date than the one ticked, and a pending question about that later date goes as a
+  reminder. `skip_once` voiding the following date's messages has no real sequence: a skip moves past today and the
+  ticker queues only instants that have arrived.
 - A morning check is never rebuilt, so locking an item does not take the title out of a link already on it: the phase 8
   adapter shows no links on a check.
 
@@ -89,6 +91,8 @@ integration needs.
 
 ## Notes for later phase plans
 
+- Phase 8d was split in three (2026-12-24): the 8d plan says what 8e (money) and 8f (settings, week, trips, the 17
+  examples) take. Notes below that say «Phase 8» about money belong to 8e.
 - Phases 8b, 8c and 8d (split 2026-12-24; the 8b and 8c plans say which takes what), from the 8a plan: `bot_prompt` (with a part id, for a trip's return day and a day of the month) and every
   question: «Otra fecha», «Editar», the amount of a repeating bill, which has no ✓ until then (nothing sets
   `usual_amount` yet). Swipe-replies, commands, lists, the bottom buttons, settings, the week, money screens, the offer
@@ -96,6 +100,9 @@ integration needs.
   balance; the real-phone try of `group_max_items` and of the bottom buttons after a question; and, now that «Saltar
   esta vez» is a button, the phase 6 `skip_once` gap below. The phase 7 capture limits below stay unfixed.
 
+- Phase 9, from the 8d audit: `views.get_in` reads every open item for unlinked mentions, and the view's menus and
+  pickers call it only for people, category, project and links, so one tap scans twice (3.5 s with 1,000 items of long
+  notes). Query those directly, or cap the scan.
 - Phases 3, 5 and 7, from phase 2: `complete_item` and `reopen_item` are replaced in place (same signature), and a
   request key starting `ledger:` must be refused from anywhere but `ledger`. «Any edit is a response» hooks into
   `items.changing`; write `follow_up` rows and move dates only when `Created.new` or `Done.new` is true. `capture`
@@ -156,8 +163,9 @@ integration needs.
 
 ## Delivery
 
-Each phase is one branch, `feat/r1-<phase>`, and one pull request; 8a, 8b, 8c and 8d are four phases (`feat/r1-telegram`,
-`feat/r1-telegram-questions`, `feat/r1-telegram-screens`, `feat/r1-telegram-changes`). The work is done on Claude only (owner,
+Each phase is one branch, `feat/r1-<phase>`, and one pull request; 8a to 8f are six phases (`feat/r1-telegram`,
+`feat/r1-telegram-questions`, `feat/r1-telegram-screens`, `feat/r1-telegram-changes`, `feat/r1-telegram-money`,
+`feat/r1-telegram-settings`). The work is done on Claude only (owner,
 2026-12-22), so every step is `[inline: worker unavailable]`.
 - Phase 2, from the phase 1 reviews: a public operation opens the transaction (`as_user`) and does its work in an inner
   function that takes the open connection, so operations can be combined (`Registry.get` and `value` already do this).

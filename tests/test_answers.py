@@ -5,9 +5,10 @@ from datetime import timedelta
 import httpx
 import pytest
 
-from brain import bot, callbacks, states
+from brain import answers, bot, callbacks, prompts, states
 from brain.bot_api import BotApi, Unreachable
 from brain.clock import FixedClock
+from brain.db.session import as_user
 from brain.telegram_channel import TelegramChannel
 from conftest import connect
 from fake_bot_api import FakeBotApi
@@ -202,3 +203,39 @@ def test_a_very_long_title_still_gets_its_reply(chat, admin, user, asked):
     [said] = chat.said()
     assert said.startswith("Título cambiado: aaa") and said.endswith("…") and len(said) < 4096
     assert titles(admin, user) == ["a" * 10_000]
+
+
+NEW_QUESTIONS = [
+    ("note", "view", "Escribe la nota de «Foco»"),
+    ("date", "due", "¿Qué día? «Foco»"),
+    ("new_name", "person_with", "¿Cómo se llama?"),
+]
+
+
+@pytest.mark.parametrize(("kind", "subject", "text"), NEW_QUESTIONS, ids=[kind for kind, _, _ in NEW_QUESTIONS])
+def test_a_new_question_keeps_its_subject_when_asked_again(chat, conn, admin, user, kind, subject, text):
+    item_id = create(conn, user)
+    question = prompts.Question(kind, "?", item_id=item_id, subject=subject)
+    chat.listener._ask(conn, user, chat.sender_id, question)
+    [(sent, _)] = prompts_of(admin, user)
+
+    with as_user(conn, user):
+        prompt = prompts.find_in(conn, user, sent)
+        assert (prompt.kind, prompt.item_id, prompt.subject) == (kind, item_id, subject)
+        answer = answers._Answer(conn, user, LATER, chat.sender_id, "200", "", LATER, prompt)
+        [asked_again] = answers._again(answer).asks
+
+    assert (asked_again.kind, asked_again.item_id, asked_again.subject) == (kind, item_id, subject)
+    assert asked_again.text == f"No entendí. {text}"
+
+
+def test_a_refused_answer_keeps_the_subject_of_its_question(chat, conn, admin, user):
+    item_id = create(conn, user)
+    question = prompts.Question("title", "?", item_id=item_id, subject="view")
+    chat.listener._ask(conn, user, chat.sender_id, question)
+    [(sent, _)] = prompts_of(admin, user)
+
+    chat.write("   ", to=sent)
+
+    query = "SELECT subject FROM bot_prompt WHERE user_id = %s ORDER BY created_at"
+    assert admin.execute(query, [user]).fetchall() == [("view",), ("view",)]

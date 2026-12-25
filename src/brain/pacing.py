@@ -157,7 +157,9 @@ class _Pacing:
             if clock and clock < window and not repeats:
                 clock = None
         elif self.facts.waits_since:
-            begin = max(begin, self.facts.awaited_done_at)
+            # With no date, only the wait held it: the start of an undated item does not count.
+            done = self.facts.awaited_done_at
+            begin = max(begin, done) if self.facts.dates else done
 
         self.starts_at = begin
         paused = self.facts.paused_until
@@ -354,9 +356,16 @@ class _Pacing:
             return False
         return self._local_day(self.starts_at) > self._local_day(self.last.fired_at)
 
+    def _was_released(self):
+        """Whether an undated item's wait ended with no message since it began: the earlier pace does not hold it."""
+        since = self.facts.waits_since
+        if self.facts.dates or not since or not self.last or _is_waiting(self.facts):
+            return False
+        return self.last.fired_at <= since
+
     def _after_last(self, begin):
         """The earliest instant the pace allows, before the rules of moments and turns."""
-        if self._was_moved_later():
+        if self._was_moved_later() or self._was_released():
             return begin
         paced = self._paced()
         if not self.facts.turn_days:

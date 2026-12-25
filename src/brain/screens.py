@@ -7,7 +7,8 @@ from datetime import date, datetime
 import psycopg
 
 from brain import (
-    availability, calendar_store, callbacks, follow_up, layout, ledger, lists, screen_text, settings, views,
+    availability, calendar_store, callbacks, follow_up, item_taps, layout, ledger, line_facts, lists, occurrences,
+    screen_text, settings, view_edit_text, views,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
@@ -26,6 +27,8 @@ settings.registry.declare(
 
 # The codes of the screens' buttons.
 CODES = (callbacks.LIST, callbacks.VIEW, callbacks.FILTERS)
+# Where «Volver» of a view goes when the tapped message does not say.
+_FIRST_PLACE = (callbacks.PENDING_LIST, "", "", "1")
 _COMMANDS = {"hoy": callbacks.TODAY_LIST, "pendientes": callbacks.PENDING_LIST, "hechos": callbacks.DONE_LIST}
 
 
@@ -64,7 +67,7 @@ def tap(
     gone = Outgoing(toast=layout.say("gone"))
     try:
         if code == callbacks.VIEW:
-            text, keyboard = _item(conn, user_id, at, *_view_parts(parts))
+            text, keyboard = item_view(conn, user_id, at, *_view_parts(parts))
         elif code == callbacks.FILTERS:
             text, keyboard = _filters(conn, user_id, *_filter_parts(parts))
         else:
@@ -140,6 +143,20 @@ def _settings(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
             for setting in settings.registry.settings()
         ]
     return screen_text.settings_screen(zone.key, values)
+
+
+def place_in(keyboard: layout.Keyboard) -> list[str]:
+    """The list, filter and page a view came from, read from the «Volver» of its buttons or of a menu's."""
+    for button in (button for row in keyboard for button in row):
+        code, parts = callbacks.unpack(button.get("callback_data", ""))
+        if code in (callbacks.LIST, callbacks.VIEW):
+            place = parts if code == callbacks.LIST else parts[1:]
+            try:
+                _list_parts(place)
+            except ValueError:
+                continue
+            return place
+    return list(_FIRST_PLACE)
 
 
 def _list_parts(parts: list[str]) -> tuple[str, tuple[str, uuid.UUID] | None, int]:
@@ -221,24 +238,92 @@ def _list(
     return screen_text.list_screen(kind, rows, page, zone=zone, today=today, filtered=shown_filter)
 
 
-def _item(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, place: list[str]
+def item_view(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    place: list[str],
+    undo: uuid.UUID | None = None,
+    undo_snooze: int | None = None,
 ) -> tuple[str, layout.Keyboard]:
+    """An item's view. `undo` is a completion that left it open, `undo_snooze` the revision a snooze just made."""
     with as_user(conn, user_id):
-        view = views.get_in(conn, user_id, item_id)
-        zone = calendar_store.zone_of(conn, user_id)
-        # `balance_in` refuses an item without a money record.
-        balance = ledger.balance_in(conn, user_id, item_id) if ledger.has_money_in(conn, user_id, item_id) else None
-        pace, repeat = follow_up.rhythm_in(conn, user_id, item_id)
-        reminder = follow_up.next_reminder_in(conn, user_id, item_id) if view.item.state == "open" else None
+        return item_view_in(conn, user_id, at, item_id, place, undo, undo_snooze)
+
+
+def item_view_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    place: list[str],
+    undo: uuid.UUID | None = None,
+    undo_snooze: int | None = None,
+) -> tuple[str, layout.Keyboard]:
+    view = views.get_in(conn, user_id, item_id)
+    zone = calendar_store.zone_of(conn, user_id)
+    # `balance_in` refuses an item without a money record.
+    balance = ledger.balance_in(conn, user_id, item_id) if ledger.has_money_in(conn, user_id, item_id) else None
+    rhythm = follow_up.rhythm_in(conn, user_id, item_id)
+    rules = calendar_store.item_rules_in(conn, user_id, item_id)
+    reminder, done_count, skip_day = None, 0, None
+    if view.item.state == "open":
+        reminder = follow_up.next_reminder_in(conn, user_id, item_id)
+        done_count = line_facts.done_count(conn, user_id, item_id)
+        # Each unpaid date of a bill stays owed, so money is never skipped.
+        if rhythm.repeat and balance is None:
+            occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+            skip_day = occurrence.day if occurrence else None
     return screen_text.item_screen(
         view,
         balance=balance,
-        pace=pace,
-        repeat=repeat,
+        pace=rhythm.pace,
+        repeat=rhythm.repeat,
         reminder=reminder,
         overdue=views.is_overdue(view.item, zone.key, at),
         zone=zone,
         this_year=at.astimezone(zone).year,
         place=place,
+        done_count=done_count,
+        undo=undo,
+        undo_snooze=undo_snooze,
+        skip_day=skip_day,
+        turn_anchor=rhythm.turns[1] if rhythm.turns else None,
+        moment=rules.moment,
+        needs_home=rules.needs_home,
+        on_ignore=rhythm.on_ignore,
+        turn_days=rhythm.turns[0] if rhythm.turns else None,
+        awaited_title=item_taps.item_title(conn, user_id, rhythm.awaited_id) if rhythm.awaited_id else None,
     )
+
+
+def snoozed_view(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    place: list[str],
+    revision: int,
+) -> tuple[str, layout.Keyboard]:
+    """The view after the snooze that made `revision`: keep or drop if it is due, else the view with its undo."""
+    with as_user(conn, user_id):
+        return snoozed_view_in(conn, user_id, at, item_id, place, revision)
+
+
+def snoozed_view_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    place: list[str],
+    revision: int,
+) -> tuple[str, layout.Keyboard]:
+    standing = follow_up.standing_snooze_in(conn, user_id, item_id, at)
+    if standing and standing.ask and standing.revision == revision:
+        title = item_taps.item_title(conn, user_id, item_id)
+        occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+        day = occurrence.day.toordinal() if occurrence else 0
+        keyboard = view_edit_text.keep_or_drop(item_id, revision, day, place)
+        return f"{title}\n{layout.say('ask')}", keyboard
+    return item_view_in(conn, user_id, at, item_id, place, undo_snooze=revision)

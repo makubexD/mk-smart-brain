@@ -10,7 +10,6 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import NoReturn
 
 from psycopg import Connection
 
@@ -36,7 +35,6 @@ from brain.calendar_store import load_calendar_in, zone_of
 from brain.capture_store import Stored
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import SeveralPeople
 from brain.lists import MAX_NAME, check_text
 from brain.pacing import Dated
 from brain.parse import Known, Part, Reading
@@ -610,29 +608,17 @@ def _confirm_new_person(
     conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
 ) -> None:
     """Link the person of that name, adding one only when there is none. Several: `choice` says which."""
-    _take_turns_adding(conn, user_id)
     name, role = part.value["name"], part.value["role"]
-    found = lists.match_in(conn, user_id, "person", name, archived=True)
-    if len(found) > 1:
-        found = [each for each in found if str(each) == str(choice)] or _ask_which(found)
-    if found:
-        [person_id] = found
-        lists.restore_in(conn, user_id, "person", person_id)
-    else:
-        person_id = lists.add_in(conn, user_id, "person", name)
+    person_id = lists.take_in(conn, user_id, "person", name, choice)
     if role:  # A name with no role words is only added.
         items.add_person_in(conn, user_id, part.item_id, at, person_id, role)
-
-
-def _ask_which(people: list[uuid.UUID]) -> NoReturn:
-    raise SeveralPeople(people)
 
 
 def _confirm_pay_item(
     conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | int | None
 ) -> None:
     """Make the item wait for the pay. `choice` is the day of the month it comes, or the item that is it."""
-    _take_turns_adding(conn, user_id)
+    lists.take_turns_adding(conn, user_id)
     follow_up_store.lock_waits(conn, user_id)  # Before any item lock, as `set_wait_in` asks.
     # An exact type: bool is a subclass of int.
     if type(choice) is int:
@@ -657,11 +643,6 @@ def _add_pay_item(conn: Connection, user_id: uuid.UUID, at: datetime, day_of_mon
     item_id = items.create_in(conn, user_id, at, title, dates={"on": items.Day(day, day)}).item_id
     follow_up.set_repeat_in(conn, user_id, item_id, at, 1, "month")
     return item_id
-
-
-def _take_turns_adding(conn: Connection, user_id: uuid.UUID) -> None:
-    """Two taps that may each add the same person or item take turns: the second finds what the first added."""
-    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"capture-add:{user_id}"])
 
 
 def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, wanted: str | None) -> None:

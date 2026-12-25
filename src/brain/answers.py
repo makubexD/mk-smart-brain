@@ -13,12 +13,13 @@ import psycopg
 
 from brain import (
     callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
-    messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, states,
+    lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, states, view_edit_text,
+    view_taps,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
 from brain.db.session import as_user
-from brain.errors import NotFound
+from brain.errors import HeldOpen, NotFound, SeveralPeople
 from brain.outgoing import Outgoing, say
 
 
@@ -109,7 +110,8 @@ def _said(answer: _Answer, text: str) -> Outgoing:
 def _again(answer: _Answer) -> Outgoing:
     """The same question, which stays open."""
     prompt = answer.prompt
-    if prompt.item_id is None:
+    # The question for a new name is about an item, but its text does not name it.
+    if prompt.item_id is None or prompt.kind == "new_name":
         question = prompts.say(_PLAIN_QUESTIONS[prompt.kind])
     else:
         title = item_taps.item_title(answer.conn, answer.user_id, prompt.item_id)
@@ -122,6 +124,7 @@ def _again(answer: _Answer) -> Outgoing:
         sent_message_id=prompt.sent_message_id,
         outbox_id=prompt.outbox_id,
         seen=prompt.seen,
+        subject=prompt.subject,
     )
     return Outgoing(asks=(asked,))
 
@@ -139,8 +142,68 @@ def _title_apply(answer: _Answer) -> Outgoing | str:
 
 
 def _title_said(answer: _Answer) -> Outgoing:
+    if answer.prompt.subject == prompts.VIEW_SUBJECT:
+        return _view(answer)
     title = item_taps.item_title(answer.conn, answer.user_id, answer.prompt.item_id)
     return Outgoing((say(answer.chat_id, prompts.say("answer.title", title=title)),), redraw=True)
+
+
+def _note_apply(answer: _Answer) -> Outgoing | str:
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    states.lock_item(conn, user_id, item_id)
+    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
+    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+        return "gone"
+    # A blank one would empty the note, which «Quitar» does.
+    if not answer.text.strip():
+        raise ValueError("a blank note")
+    items.edit_in(conn, user_id, item_id, answer.at, note=answer.text)
+    # Last, as `outbox` rows are locked last.
+    outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _view(answer)
+
+
+def _name_apply(answer: _Answer) -> Outgoing | str:
+    """A typed name for the item's category, project or person, added if it is new."""
+    conn, user_id, item_id, field = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt.subject
+    # Before the item lock, as `take_in` asks.
+    lists.take_turns_adding(conn, user_id)
+    states.lock_item(conn, user_id, item_id)
+    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
+    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+        return "gone"
+    kind = "person" if field.startswith("person_") else field
+    try:
+        # Together, so that a refused name is neither added nor restored.
+        with conn.transaction():
+            entry_id = lists.take_in(conn, user_id, kind, answer.text)
+            view_taps.give_in(conn, user_id, item_id, answer.at, field, entry_id)
+    except SeveralPeople as several:
+        return _which(answer, several.people)
+    except HeldOpen:
+        # The name was read: asking it again would only be refused again.
+        return "gone"
+    # Last, as `outbox` rows are locked last.
+    outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _view(answer)
+
+
+def _which(answer: _Answer, people: Sequence[uuid.UUID]) -> Outgoing:
+    """The name is several people's: the tap picks one, so the item is unchanged yet."""
+    entries = lists.entries_in(answer.conn, answer.user_id, "person", archived=True)
+    offered = [entry for entry in entries if entry.id in people]
+    place = screens.place_in([])
+    keyboard = view_edit_text.which_menu(answer.prompt.item_id, answer.prompt.subject, offered, place)
+    return Outgoing((say(answer.chat_id, prompts.say("answer.which"), keyboard),))
+
+
+def _name_said(answer: _Answer) -> Outgoing:
+    conn, user_id = answer.conn, answer.user_id
+    if answer.prompt.subject.startswith("person_"):
+        people = lists.named_in(conn, user_id, "person", answer.text)
+        if len(people) > 1:
+            return _which(answer, people)
+    return _view(answer)
 
 
 def _day(answer: _Answer) -> tuple[date | None, date]:
@@ -206,27 +269,67 @@ def _snooze_said(answer: _Answer) -> Outgoing:
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     # The revision this answer's snooze made.
     revision = answer.prompt.seen + 1
+    if answer.prompt.subject == prompts.VIEW_SUBJECT:
+        view = screens.snoozed_view_in(conn, user_id, answer.at, item_id, screens.place_in([]), revision)
+        return _shown(answer, view)
     lines = snoozed_lines(conn, user_id, answer.at, item_id, revision, *_day(answer))
     return Outgoing(tuple(say(answer.chat_id, *each) for each in lines), redraw=True)
 
 
-def _reschedule_apply(answer: _Answer) -> Outgoing | str:
+def _shown(answer: _Answer, view: tuple[str, layout.Keyboard]) -> Outgoing:
+    """An item's view as a new message, which goes back to the first page of «Pendientes»."""
+    return Outgoing((say(answer.chat_id, *view),), redraw=True)
+
+
+def _view(answer: _Answer) -> Outgoing:
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
-    states.lock_item(conn, user_id, item_id)
-    # The move checks no state and no revision, so both are compared here.
+    return _shown(answer, screens.item_view_in(conn, user_id, answer.at, item_id, screens.place_in([])))
+
+
+def _date_refused(answer: _Answer) -> str | None:
+    """The text that refuses a new date, checked before the text is read, as for a snooze."""
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    # A move checks no state and no revision, so both are compared here.
     query = (
         "SELECT i.state, f.snooze_revision FROM follow_up AS f"
         " JOIN item AS i ON i.user_id = f.user_id AND i.id = f.item_id WHERE f.user_id = %s AND f.item_id = %s"
     )
     if conn.execute(query, [user_id, item_id]).fetchone() != ("open", answer.prompt.seen):
         return "gone"
-    # Before the text is read, as for a snooze.
-    if refused := _outdated(answer):
+    return _outdated(answer)
+
+
+def _date_apply(answer: _Answer) -> Outgoing | str:
+    """The day of one of the item's roles, from its view."""
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    states.lock_item(conn, user_id, item_id)
+    if refused := _date_refused(answer):
+        return refused
+    # A repeat set since the question can rule the role out: asked again, it would be refused for ever.
+    if answer.prompt.subject not in view_taps.offered_roles(conn, user_id, item_id):
+        return "gone"
+    day, _ = _day(answer)
+    if day is None:
+        raise ValueError("no day in the answer")
+    view_taps.set_day_in(conn, user_id, item_id, answer.at, answer.prompt.subject, day)
+    # Last, as `outbox` rows are locked last.
+    outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _view(answer)
+
+
+def _reschedule_apply(answer: _Answer) -> Outgoing | str:
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    states.lock_item(conn, user_id, item_id)
+    if refused := _date_refused(answer):
         return refused
     day, today = _day(answer)
     if day is None:
         raise ValueError("no day in the answer")
     old = follow_up.reschedule_in(conn, user_id, item_id, answer.at, day)
+    if answer.prompt.subject == prompts.VIEW_SUBJECT:
+        # Last, as `outbox` rows are locked last.
+        outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+        return _view(answer)
     said = layout.day_text(day, today.year)
     if old is None:
         return _said(answer, prompts.say("answer.moved_new", day=said))
@@ -235,6 +338,8 @@ def _reschedule_apply(answer: _Answer) -> Outgoing | str:
 
 def _moved_said(answer: _Answer) -> Outgoing:
     """With the date the item has: the one before is not kept."""
+    if answer.prompt.subject == prompts.VIEW_SUBJECT:
+        return _view(answer)
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     zone = zone_of(conn, user_id)
     if occurrence := occurrences.occurrence_of(conn, user_id, item_id):
@@ -423,13 +528,20 @@ def _held_to(answer: _Answer, item_id: uuid.UUID, day: date) -> bool:
 # The kind of question each kind of part is asked with.
 _PART_KINDS = {"trip": "trip", "pay_item": "pay_day"}
 # The text of each question that names no item, and of each about an item.
-_PLAIN_QUESTIONS = {"snooze": "ask.snooze_all_date", "trip": "ask.trip", "pay_day": "ask.pay_day"}
+_PLAIN_QUESTIONS = {
+    "snooze": "ask.snooze_all_date", "trip": "ask.trip", "pay_day": "ask.pay_day",
+    "new_name": "ask.new_name",
+}  # fmt: skip
 _QUESTIONS = {
     "title": "ask.title", "snooze": "ask.snooze_date", "reschedule": "ask.new_date", "amount": "ask.amount",
+    "note": "ask.note", "date": "ask.date",
 }  # fmt: skip
 # What each kind does with an answer, and how its reply is built again.
 _KINDS = {
     "title": (_title_apply, _title_said),
+    "note": (_note_apply, _view),
+    "new_name": (_name_apply, _name_said),
+    "date": (_date_apply, _view),
     "snooze": (_snooze_apply, _snooze_said),
     "reschedule": (_reschedule_apply, _moved_said),
     "trip": (_trip_apply, _part_said),

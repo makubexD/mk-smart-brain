@@ -28,11 +28,12 @@ The bot holds no rules of its own: every button and command calls the operation 
 | Table | Field | Rule |
 |---|---|---|
 | `bot_prompt` | `provider_message_id` | the question the bot asked, or a swipe-reply it acted on (`handled`), unique per user |
-| | `kind`, `item_id`, `used_at` | «Otra fecha», an amount, a new title |
+| | `kind`, `item_id`, `used_at` | «Otra fecha», an amount, a new title, a note (`note`), the day of one of the item's dates (`date`), the name of a new category, project or person (`new_name`) |
+| | `subject` | what an answer from a view is about, or empty: `view`, a date role, or what a new name is for (`category`, `project`, `person_<role>`). A code name, never what the user typed |
 | | `part_id`, `sent_message_id`, `outbox_id`, `seen` | what the question is about, and what its button named |
 | | `answer_message_id` | the reply that answered it, so a repeat of its update gets its answer again |
 
-Only ids and numbers are stored, never message text.
+Only ids, numbers and code names are stored, never message text.
 
 A question is sent with `ForceReply`, so the next message arrives as a reply to it. Only a reply to a question answers
 it; anything else is captured as usual. An answer that cannot be read is asked again. If the reply is closed and the
@@ -127,14 +128,39 @@ underscores in a command name, so no accents.
 | `/ayuda` | what can be written, with examples |
 
 `/start` from a known user and an unknown command show `/ayuda`. Lists are numbered, `list_page_size` per page; a tap
-on a number opens the item: its dates, people, money, note, links, unlinked mentions, pace and next reminder.
+on a number opens the item: its dates, people, money, note, links, unlinked mentions, repeat, pace and next reminder; and, only when set away from the default, urgent, private,
+when it reminds, pauses on a trip, what ignoring does, turns and what it waits for.
 
 «Hoy» holds the open items that are overdue; dated today (`on`, any day of an `on` or `due` range, the first day of
 `start`); whose next reminder is before the end of today; with a message still queued for today; or reminded today and
 not answered since. Money `held` is in neither «Hoy» nor «Pendientes»: it is under `/guardado`.
 
-These screens only show, apart from «Deshacer» on a done or dropped item. Changing things from an item's view and from
-`/ajustes`, and editing the week, is phase 8d.
+Lists, the week and `/ajustes` only show. Changing money from an item's view is phase 8e; `/ajustes`, the time zone and
+editing the week are phase 8f.
+
+**An item's view** changes the item. A closed one has only «Deshacer» and «Volver».
+
+| Button | Does |
+|---|---|
+| «✓ Hecho», «Dejar» | done or drop. With money left, the reminder's choices, plus «No cerrar»; `held` money is never forgiven. A repeating bill asks the amount |
+| «Posponer» | the snooze choices of `spec-follow-up.md` section 5 |
+| «Editar» | title, note, category, project, people by role, links, urgent, private, when it reminds, pauses on a trip |
+| «Fecha» | «Vence», «Es el», «Empieza»: an empty one asks for the day, one with a date offers «Cambiar» (a clock time keeps its hour, a range its length) or «Quitar» |
+| «Avisos» | how often, repeat, what ignoring does, turns, wait for another item |
+| «Saltar esta vez» | a repeating item without money |
+| «Cambiar turno» | an item with turns |
+| «‹ Volver» | from a menu, the view; from the view, its list, filter and page |
+
+- A menu replaces the buttons only. After a change the view is drawn again in the same message, with «Deshacer» after a
+  done, snooze or drop. A snooze that reaches `snooze_limit` shows keep, another date or drop there.
+- An answer typed to a question asked from a view gets the view as a new message, whose «Volver» goes to the first page
+  of «Pendientes».
+- A button says what to do (set, add, remove), never «toggle», so a double tap has one effect. A stale tap, or one on a
+  closed item other than «Deshacer», says `bot.gone` and changes nothing.
+- On a repeating item, the date that repeats has no «Quitar», and no date that would rank above it is offered.
+- A money item's counterparty is replaced, never removed. Removing the last «con» person ends the turns.
+- The choices of how often, repeat and turns are in `data/presets.toml`.
+- Renaming and archiving categories, projects and people has no screen.
 
 ## 6. Texts and settings
 

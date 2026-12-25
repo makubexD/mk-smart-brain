@@ -15,7 +15,7 @@ import psycopg
 
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import ArchivedName, NotFound
+from brain.errors import ArchivedName, NotFound, SeveralPeople
 
 # The categories a new user starts with.
 CATEGORIES = Path(__file__).parent / "data" / "categories.es.toml"
@@ -175,6 +175,47 @@ def match_in(conn, user_id, kind, word, archived=False):
         for entry in entries_in(conn, user_id, kind, archived)
         if wanted in map(normalise, [entry.name, *entry.also_called])
     ]
+
+
+def take_turns_adding(conn: psycopg.Connection, user_id: uuid.UUID) -> None:
+    """Two requests that may each add the same entry or item take turns: the second finds what the first added.
+    Taken before any item lock.
+    """
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"capture-add:{user_id}"])
+
+
+def named_in(conn: psycopg.Connection, user_id: uuid.UUID, kind: str, name: str) -> list[uuid.UUID]:
+    """The ids that `name` means, archived ones too. A person also answers to their other words; the words of a
+    category or a project only help to file a message, so for those the name alone counts.
+    """
+    if kind == "person":
+        return match_in(conn, user_id, kind, name, archived=True)
+    wanted = normalise(clean_name(name))
+    same = [each for each in entries_in(conn, user_id, kind, archived=True) if normalise(each.name) == wanted]
+    # Two names that differ in an accent are both allowed: the one typed exactly wins.
+    exact = [each for each in same if each.name.casefold() == clean_label(name).casefold()]
+    return [each.id for each in (exact or same)[:1]]
+
+
+def take_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, kind: str, name: str, choice: str | uuid.UUID | None = None
+) -> uuid.UUID:
+    """The entry of that name, restored if archived, adding one only when there is none. A name of several people
+    raises `SeveralPeople` unless `choice` says which.
+    """
+    take_turns_adding(conn, user_id)
+    found = named_in(conn, user_id, kind, name)
+    if len(found) > 1:
+        chosen = [each for each in found if str(each) == str(choice)]
+        if not chosen:
+            raise SeveralPeople(found)
+        found = chosen
+    if not found:
+        return add_in(conn, user_id, kind, name)
+    [entry_id] = found
+    if kind in _ARCHIVABLE:
+        restore_in(conn, user_id, kind, entry_id)
+    return entry_id
 
 
 def remove_category(conn, user_id, category_id):

@@ -41,6 +41,45 @@ UNDO_NOTE = "un"  # item handled-row hash, the hash being the CRC-32 of the adde
 LIST = "ls"  # list filter-kind filter-id page
 VIEW = "v"  # item list filter-kind filter-id page
 FILTERS = "lf"  # filter-kind page
+# Every button of an item's view and its menus: an action a reminder has too is named by its code.
+VIEW_ACT = "va"  # item action [value] [value]
+# The actions only a view has: a menu in place of its buttons.
+SNOOZE_MENU = "ms"
+EDIT_MENU = "me"
+ASK_NOTE = "an"
+REMOVE_NOTE = "nr"
+SET_URGENT = "eu"  # 1 or 0
+SET_PRIVATE = "ep"  # 1 or 0
+MOMENT_MENU = "mm"
+SET_MOMENT = "mo"  # moment
+TRIP_MENU = "tm"
+SET_TRIP = "tr"  # 1 to pause, 0 to go on
+# The pickers of a category, a project and a person. A field is one letter, as `view_edit_text.FIELDS` names them.
+PEOPLE_MENU = "pm"
+PICK_MENU = "lm"  # field page
+SET_ENTRY = "se"  # field entry
+SET_NAMED = "sn"  # field entry, an archived one is restored
+REMOVE_ENTRY = "re"  # field entry
+ASK_NAME = "nn"  # field
+DATE_MENU = "md"
+DATE_ROLE = "dr"  # role
+ASK_DATE = "da"  # role
+REMOVE_DATE = "dx"  # role
+REMIND_MENU = "mr"
+PACE_MENU = "mp"
+SET_PACE = "sp"  # a preset such as 2h, empty for the default
+REPEAT_MENU = "mq"
+REPEAT_FROM_MENU = "mf"  # date or done
+SET_REPEAT = "sr"  # a preset such as 1w and date or done, both empty to end it
+IGNORE_MENU = "mi"
+SET_IGNORE = "si"  # ask, never or escalate
+TURNS_MENU = "mt"
+SET_TURN = "st"  # days, empty to end them
+WAIT_MENU = "mw"  # page
+SET_WAIT = "sw"  # item, empty to stop waiting
+LINK_MENU = "mk"  # page
+LINK = "ka"  # item
+UNLINK = "kr"  # item
 
 # The lists of a screen.
 TODAY_LIST = "t"

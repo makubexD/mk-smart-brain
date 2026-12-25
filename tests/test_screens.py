@@ -316,14 +316,6 @@ def open_from_hechos(send, tap):
     return edited(tap(data_of(keyboard, "1")))
 
 
-def undone(out):
-    """The one call takes the buttons off the view."""
-    [call] = out.calls
-    assert call.method == "editMessageReplyMarkup"
-    assert call.params["reply_markup"] == {"inline_keyboard": []}
-    return out.toast
-
-
 def test_an_empty_hechos(send):
     assert send("/hechos") == ("Hechos\n\nTodavía no hay nada hecho", [])
 
@@ -348,11 +340,12 @@ def test_a_closed_item_is_undone_from_its_view(send, tap, conn, admin, user, mak
     item_id = make(conn, user, "Foco")
     text, keyboard = open_from_hechos(send, tap)
 
-    toast = undone(tap(data_of(keyboard, "Deshacer")))
+    _, after = edited(tap(data_of(keyboard, "Deshacer")))
 
     assert line in text
     assert labels(keyboard) == ["Deshacer", "‹ Volver"]
-    assert (toast, state_of(admin, item_id)) == ("Deshecho", "open")
+    drawn = ["✓ Hecho", "Posponer", "Dejar", "Editar", "Fecha", "Avisos", "‹ Volver"]
+    assert (labels(after), state_of(admin, item_id)) == (drawn, "open")
 
 
 def test_a_second_tap_on_a_done_changes_nothing(send, tap, conn, admin, user):
@@ -361,9 +354,9 @@ def test_a_second_tap_on_a_done_changes_nothing(send, tap, conn, admin, user):
     tap(data_of(keyboard, "Deshacer"))
     updated = admin.execute("SELECT updated_at FROM item WHERE id = %s", [item_id]).fetchone()
 
-    toast = undone(tap(data_of(keyboard, "Deshacer")))
+    _, after = edited(tap(data_of(keyboard, "Deshacer")))
 
-    assert toast == "Deshecho"
+    assert labels(after) == ["✓ Hecho", "Posponer", "Dejar", "Editar", "Fecha", "Avisos", "‹ Volver"]
     assert admin.execute("SELECT updated_at FROM item WHERE id = %s", [item_id]).fetchone() == updated
 
 
@@ -372,7 +365,7 @@ def test_a_second_tap_on_a_drop_is_gone(send, tap, conn, user):
     _, keyboard = open_from_hechos(send, tap)
     tap(data_of(keyboard, "Deshacer"))
 
-    assert undone(tap(data_of(keyboard, "Deshacer"))) == GONE
+    assert tap(data_of(keyboard, "Deshacer")).toast == GONE
 
 
 def test_an_undo_the_ledger_refuses_is_gone(send, tap, conn, admin, user):
