@@ -80,6 +80,14 @@ SET_WAIT = "sw"  # item, empty to stop waiting
 LINK_MENU = "mk"  # page
 LINK = "ka"  # item
 UNLINK = "kr"  # item
+# The money record. A field button carries the value it sets, so a double tap has one effect.
+MONEY_MENU = "ym"
+NEW_MONEY = "yn"  # direction, only for an item with no record
+CURRENCY_MENU = "yc"
+SET_CURRENCY = "ys"  # currency code
+DIRECTION_MENU = "yd"
+SET_DIRECTION = "yt"  # direction
+REMOVE_MONEY = "yx"
 
 # The lists of a screen.
 TODAY_LIST = "t"

@@ -8,7 +8,7 @@ import psycopg
 
 from brain import (
     availability, calendar_store, callbacks, follow_up, item_taps, layout, ledger, line_facts, lists, occurrences,
-    screen_text, settings, view_edit_text, views,
+    screen_text, settings, view_edit_text, view_money, views,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
@@ -267,10 +267,11 @@ def item_view_in(
     balance = ledger.balance_in(conn, user_id, item_id) if ledger.has_money_in(conn, user_id, item_id) else None
     rhythm = follow_up.rhythm_in(conn, user_id, item_id)
     rules = calendar_store.item_rules_in(conn, user_id, item_id)
-    reminder, done_count, skip_day = None, 0, None
+    reminder, done_count, skip_day, money = None, 0, None, False
     if view.item.state == "open":
         reminder = follow_up.next_reminder_in(conn, user_id, item_id)
         done_count = line_facts.done_count(conn, user_id, item_id)
+        money = view_money.offered_in(conn, user_id, item_id)
         # Each unpaid date of a bill stays owed, so money is never skipped.
         if rhythm.repeat and balance is None:
             occurrence = occurrences.occurrence_of(conn, user_id, item_id)
@@ -295,6 +296,7 @@ def item_view_in(
         on_ignore=rhythm.on_ignore,
         turn_days=rhythm.turns[0] if rhythm.turns else None,
         awaited_title=item_taps.item_title(conn, user_id, rhythm.awaited_id) if rhythm.awaited_id else None,
+        money=money,
     )
 
 

@@ -134,7 +134,7 @@ class ChatHandlers:
         if done.keyboard is not None:
             params = {"chat_id": chat_id, "message_id": message_id}
             calls.append(Call("editMessageReplyMarkup", params | {"reply_markup": {"inline_keyboard": done.keyboard}}))
-        calls += [say(chat_id, *each) for each in done.follow_ups]
+        calls += [say(chat_id, *each) for each in (*done.follow_ups, *done.notices)]
         return Outgoing(tuple(calls), done.toast, done.redraw is not None, done.asks)
 
     def _capture(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict, text: str) -> Call:

@@ -11,7 +11,7 @@ from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
     FRIDAY, LATER, LIMA, admin, at, conn, create, no_holidays, queue, repeating, user,
 )  # fmt: skip
-from test_view_taps import BACK, DATE, DONE, DROP, EDIT, PLACE, REMIND, SNOOZE, UNDO
+from test_view_taps import BACK, DATE, DONE, DROP, EDIT, MONEY, PLACE, REMIND, SNOOZE, UNDO
 
 DAY = "20 de marzo"
 
@@ -42,14 +42,14 @@ def test_a_date_to_snooze_to_brings_the_view_and_so_does_a_repeat(chat, conn, ad
     chat.write(DAY, to=question)
 
     assert follow(admin, item_id)[1] == 1
-    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [UNDO], [BACK]]]
+    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND, MONEY], [UNDO], [BACK]]]
     [said] = [params for method, params in chat.fake.calls if method == "sendMessage"]
     assert said["text"].startswith("Foco")
     assert said["reply_markup"]["inline_keyboard"][-1][0]["callback_data"] == callbacks.pack(callbacks.LIST, *PLACE)
 
     chat.again()
 
-    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [UNDO], [BACK]]]
+    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND, MONEY], [UNDO], [BACK]]]
     assert follow(admin, item_id)[1] == 1
 
 
@@ -62,9 +62,9 @@ def test_a_new_date_from_keep_or_drop_brings_the_view(chat, conn, admin, user):
     chat.write(DAY, to=question)
 
     assert admin.execute(query, [item_id]).fetchone()[0] == date(2026, 3, 20)
-    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]]]
+    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND, MONEY], [BACK]]]
     chat.again()
-    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]]]
+    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND, MONEY], [BACK]]]
 
 
 def test_a_snooze_asked_by_a_reminder_is_answered_as_before(chat, conn, admin, user):
@@ -77,7 +77,7 @@ def test_a_snooze_asked_by_a_reminder_is_answered_as_before(chat, conn, admin, u
     assert chat.said() == ["Pospuesto para vie 20 mar"]
 
 
-VIEW_LABELS = [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]]
+VIEW_LABELS = [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND, MONEY], [BACK]]
 GONE = "Eso ya no aplica"
 
 

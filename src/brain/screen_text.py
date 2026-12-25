@@ -192,6 +192,7 @@ def item_screen(
     on_ignore: str = "ask",
     turn_days: int | None = None,
     awaited_title: str | None = None,
+    money: bool = False,
 ) -> tuple[str, Keyboard]:
     """An item's view. A part with nothing to show has no line.
 
@@ -237,7 +238,8 @@ def item_screen(
         # The latest done not undone yet.
         undo = next((done.id for done in reversed(view.completions) if done.undone_at is None), None)
     keyboard = view_edit_text.actions(
-        item.id, item.state, done_count, undo, undo_snooze=undo_snooze, skip_day=skip_day, turn_anchor=turn_anchor
+        item.id, item.state, done_count, undo, undo_snooze=undo_snooze, skip_day=skip_day, turn_anchor=turn_anchor,
+        money=money,
     )
     keyboard.append([_button(say("back"), callbacks.LIST, *place)])
     return text, keyboard

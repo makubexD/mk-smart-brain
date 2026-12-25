@@ -52,6 +52,15 @@ class Entry:
 
 
 @dataclass(frozen=True)
+class Changeable:
+    """What of a money record can still change, as `set_money` and `remove_money` decide it."""
+
+    direction: bool
+    currency: bool
+    removable: bool
+
+
+@dataclass(frozen=True)
 class Dropped:
     state: str  # "dropped", or "done" when forgiving the balance closed the item
     completion_id: uuid.UUID | None  # for the undo notice of a "done"
@@ -414,6 +423,13 @@ def history_in(conn, user_id, item_id):
         " ORDER BY e.recorded_at, e.entry_type <> 'reversal', e.id"
     )
     return [Entry(*row) for row in conn.execute(query, [user_id, item_id])]
+
+
+def changeable_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Changeable:
+    entries = history_in(conn, user_id, item_id)
+    live = [each.entry_type for each in entries if each.entry_type != "reversal" and not each.reversed]
+    # A single principal is rewritten in the new currency. A reversed entry still keeps the record.
+    return Changeable(direction=not live, currency=live in ([], ["principal"]), removable=not entries)
 
 
 def revision_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> int:

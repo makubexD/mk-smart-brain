@@ -1,0 +1,271 @@
+"""«Dinero» on an item's view: the money record (spec-ledger.md, spec-telegram.md section 5)."""
+
+import uuid
+from decimal import Decimal
+
+import pytest
+
+from brain import callbacks, follow_up, items, ledger, lists
+from seed import SEEDS
+from test_messages import NOW, admin, conn, create, queue, user  # noqa: F401  fixtures
+from test_view_taps import BACK, GONE, PLACE, View, entries, money, open_view  # noqa: F401  fixtures
+
+MONEY, CURRENCY, DIRECTION, REMOVE = "Dinero", "Moneda", "Dirección", "Quitar dinero"
+OWE, OWED, HELD, ADVANCE = "Lo debo", "Me deben", "Lo guardo", "Adelanté"
+SOLES, DOLLARS = "Soles", "Dólares"
+REFUSED = "Ese cambio no se puede hacer"
+NEW = [[OWE, OWED, HELD, ADVANCE], [BACK]]
+NOTHING_LIVE = [[CURRENCY, DIRECTION], [REMOVE], [BACK]]
+
+
+def record(admin, item_id):
+    query = "SELECT direction, currency, agreed_total FROM money WHERE item_id = %s"
+    return admin.execute(query, [item_id]).fetchone()
+
+
+def amounts(admin, item_id):
+    query = "SELECT entry_type, amount, currency FROM ledger_entry WHERE item_id = %s ORDER BY recorded_at, entry_type"
+    return admin.execute(query, [item_id]).fetchall()
+
+
+def with_person(conn, user_id, item_id, name="Ana"):
+    person_id = lists.add(conn, user_id, "person", name)
+    items.add_person(conn, user_id, item_id, NOW, person_id, "counterparty")
+    return person_id
+
+
+def recorded(conn, user_id, direction, total=None, amount=None):
+    item_id = create(conn, user_id)
+    ledger.set_money(conn, user_id, item_id, NOW, direction, "PEN", total)
+    if amount:
+        ledger.record(conn, user_id, item_id, NOW, "principal", Decimal(amount), f"principal:{item_id}")
+    return item_id
+
+
+@pytest.mark.parametrize(
+    "label, direction", [(OWE, "owe"), (OWED, "owed"), (HELD, "held"), (ADVANCE, "advance")]
+)
+def test_each_direction_makes_a_record_in_the_default_currency(open_view, conn, admin, user, label, direction):
+    view = open_view(create(conn, user))
+    view.press(MONEY)
+    assert view.labels == NEW
+
+    out = view.press(label)
+
+    assert (record(admin, view.item_id), out.toast, out.redraw) == ((direction, "PEN", None), None, True)
+    view.press(MONEY)
+    assert view.labels == NOTHING_LIVE
+
+
+def test_a_repeating_item_is_only_owed_one_way_or_the_other(open_view, conn, admin, user):
+    item_id = create(conn, user)
+    follow_up.set_repeat(conn, user, item_id, NOW, 1, "month")
+    view = open_view(item_id)
+    view.press(MONEY)
+    assert view.labels == [[OWE, OWED], [BACK]]
+
+    view.press(OWE)
+    view.press(MONEY)
+    view.press(DIRECTION)
+
+    assert view.labels == [[OWE, OWED], [BACK]]
+
+
+def test_an_item_that_repeats_from_done_has_no_money(open_view, conn, admin, user):
+    item_id = create(conn, user)
+    old = open_view(item_id)
+    old.press(MONEY)
+    data = old.data(OWE)
+    follow_up.set_repeat(conn, user, item_id, NOW, 1, "month", "done")
+
+    out = old.send(data)
+
+    assert (out.toast, record(admin, item_id)) == (REFUSED, None)
+    assert MONEY not in [label for row in open_view(item_id).labels for label in row]
+
+
+def test_the_currency_changes_with_no_entry(open_view, conn, admin, user):
+    view = open_view(recorded(conn, user, "owe"))
+    view.press(MONEY)
+    view.press(CURRENCY)
+    assert view.labels == [[SOLES, DOLLARS], [BACK]]
+
+    view.press(DOLLARS)
+
+    assert record(admin, view.item_id) == ("owe", "USD", None)
+
+
+def test_a_single_principal_is_rewritten_in_the_new_currency(open_view, conn, admin, user):
+    view = open_view(money(conn, user, "owe"))
+    view.press(MONEY)
+    assert view.labels == [[CURRENCY], [BACK]]
+    view.press(CURRENCY)
+
+    view.press(DOLLARS)
+
+    assert record(admin, view.item_id) == ("owe", "USD", None)
+    assert entries(admin, view.item_id) == ["principal", "principal", "reversal"]
+    assert "50 dólares" in view.text
+
+
+def test_more_than_a_principal_leaves_nothing_to_change(open_view, conn, admin, user):
+    item_id = money(conn, user, "owe")
+    ledger.record(conn, user, item_id, NOW, "repayment", Decimal(10), "paid:1")
+    view = open_view(item_id)
+
+    view.press(MONEY)
+
+    assert view.labels == [[BACK]]
+
+
+def test_a_reversed_principal_allows_the_changes_but_not_removal(open_view, conn, admin, user):
+    item_id = money(conn, user, "owe")
+    [entry] = ledger.history(conn, user, item_id)
+    ledger.reverse(conn, user, entry.id, NOW, "reversed:1")
+    view = open_view(item_id)
+
+    view.press(MONEY)
+
+    assert view.labels == [[CURRENCY, DIRECTION], [BACK]]
+
+
+def test_an_advance_keeps_its_total_on_a_new_currency_and_on_its_own_direction(open_view, conn, admin, user):
+    view = open_view(recorded(conn, user, "advance", Decimal(900)))
+    view.press(MONEY)
+    view.press(CURRENCY)
+    view.press(DOLLARS)
+    assert record(admin, view.item_id) == ("advance", "USD", Decimal(900))
+
+    view.press(MONEY)
+    view.press(DIRECTION)
+    view.press(ADVANCE)
+
+    assert record(admin, view.item_id) == ("advance", "USD", Decimal(900))
+
+
+def test_leaving_advance_drops_the_total(open_view, conn, admin, user):
+    view = open_view(recorded(conn, user, "advance", Decimal(900)))
+    view.press(MONEY)
+    view.press(DIRECTION)
+    assert view.labels == [[OWE, OWED, HELD, ADVANCE], [BACK]]
+
+    view.press(OWED)
+
+    assert record(admin, view.item_id) == ("owed", "PEN", None)
+
+
+def test_remove_takes_the_record_off(open_view, conn, admin, user):
+    view = open_view(recorded(conn, user, "owe"))
+    view.press(MONEY)
+
+    out = view.press(REMOVE)
+
+    assert (record(admin, view.item_id), out.toast, out.redraw) == (None, None, True)
+
+
+def test_a_remove_after_an_entry_is_refused(open_view, conn, admin, user):
+    item_id = recorded(conn, user, "owe")
+    view = open_view(item_id)
+    view.press(MONEY)
+    data = view.data(REMOVE)
+    ledger.record(conn, user, item_id, NOW, "principal", Decimal(5), "principal:late")
+
+    out = view.send(data)
+
+    assert (out.toast, record(admin, item_id)) == (REFUSED, ("owe", "PEN", None))
+
+
+@pytest.mark.parametrize("change", ["currency", "direction"])
+def test_the_held_money_of_a_person_is_taken(open_view, conn, admin, user, change):
+    other = recorded(conn, user, "held")
+    person_id = with_person(conn, user, other)
+    item_id = create(conn, user, "Caja")
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN" if change == "direction" else "USD")
+    items.add_person(conn, user, item_id, NOW, person_id, "counterparty")
+    if change == "currency":
+        ledger.set_money(conn, user, item_id, NOW, "held", "USD")
+        ledger.record(conn, user, item_id, NOW, "principal", Decimal(30), "principal:caja")
+    before = record(admin, item_id), amounts(admin, item_id)
+    view = open_view(item_id)
+    view.press(MONEY)
+    view.press(DIRECTION if change == "direction" else CURRENCY)
+
+    out = view.press(HELD if change == "direction" else SOLES)
+
+    # The rewrite of the principal is undone with the refused change.
+    assert (record(admin, item_id), amounts(admin, item_id)) == before
+    [said] = [call for call in out.calls if call.method == "sendMessage"]
+    assert said.params["text"] == "Ya guardas dinero de Ana en «Foco»"
+    [[button]] = said.params["reply_markup"]["inline_keyboard"]
+    assert callbacks.unpack(button["callback_data"]) == (callbacks.VIEW, [callbacks._text(other), *PLACE])
+
+
+def test_two_counterparties_are_refused(open_view, conn, admin, user):
+    item_id = create(conn, user)
+    with_person(conn, user, item_id, "Ana")
+    with_person(conn, user, item_id, "Beto")
+    view = open_view(item_id)
+    view.press(MONEY)
+
+    out = view.press(OWE)
+
+    assert (out.toast, record(admin, item_id)) == (REFUSED, None)
+
+
+def test_an_old_menu_of_a_new_record_never_rewrites_one(open_view, conn, admin, user):
+    view = open_view(create(conn, user))
+    view.press(MONEY)
+    data = view.data(OWED)
+    ledger.set_money(conn, user, view.item_id, NOW, "advance", "USD", Decimal(900))
+
+    out = view.send(data)
+
+    assert (out.toast, out.calls, record(admin, view.item_id)) == (GONE, (), ("advance", "USD", Decimal(900)))
+
+
+@pytest.mark.parametrize("label", [CURRENCY, DIRECTION, REMOVE])
+def test_an_old_menu_of_a_removed_record_is_gone(open_view, conn, admin, user, label):
+    view = open_view(recorded(conn, user, "owe"))
+    view.press(MONEY)
+    data = view.data(label)
+    ledger.remove_money(conn, user, view.item_id, NOW)
+
+    out = view.send(data)
+
+    assert (out.toast, record(admin, view.item_id)) == (GONE, None)
+
+
+def test_a_closed_item_takes_no_money(open_view, conn, admin, user):
+    view = open_view(create(conn, user))
+    menu = view.data(MONEY)
+    view.press(MONEY)
+    data = view.data(OWE)
+    ledger.done(conn, user, view.item_id, "done:1", NOW)
+
+    assert (view.send(menu).toast, view.send(data).toast, record(admin, view.item_id)) == (GONE, GONE, None)
+    assert MONEY not in [label for row in open_view(view.item_id).labels for label in row]
+
+
+def test_another_users_item_is_gone(open_view, conn, admin, user):
+    other = uuid.uuid4()
+    SEEDS["app_user"](admin, other)
+    theirs = items.create(conn, other, NOW, "Ajeno").item_id
+    view = open_view(create(conn, user))
+
+    for action, values in ((callbacks.MONEY_MENU, ()), (callbacks.NEW_MONEY, ("owe",)), (callbacks.REMOVE_MONEY, ())):
+        out = view.send(callbacks.pack(callbacks.VIEW_ACT, theirs, action, *values))
+
+        assert (out.toast, out.calls) == (GONE, ())
+
+
+def test_back_returns_to_the_same_list_and_page(open_view, conn, admin, user):
+    place = [callbacks.PENDING_LIST, "", "", "2"]
+    view = open_view(create(conn, user), place)
+    view.press(MONEY)
+    view.press(OWE)
+    view.press(MONEY)
+    view.press(CURRENCY)
+
+    view.press(BACK)
+
+    assert view.data(BACK) == callbacks.pack(callbacks.LIST, *place)

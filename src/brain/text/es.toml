@@ -328,3 +328,8 @@ view_wait = "⏳ Espera a: {title}"
 
 [money]
 changed = "El saldo cambió"
+currency = "Moneda"
+direction = "Dirección"
+remove = "Quitar dinero"
+refused = "Ese cambio no se puede hacer"
+held_open = "Ya guardas dinero de {name} en «{title}»"
