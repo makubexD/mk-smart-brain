@@ -6,7 +6,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
-from brain import items, ledger, settings
+from brain import follow_up, items, ledger, settings
 from brain.db.session import as_user
 from brain.errors import HeldOpen, NotFound
 from conftest import USER_A, USER_B, connect
@@ -158,3 +158,98 @@ def test_a_second_open_held_item_names_the_first(conn, admin):
 def test_an_unknown_person_is_still_not_found(conn):
     with pytest.raises(NotFound):
         items.add_person(conn, USER_A, SEEDED, AT, row_id(USER_B, "person"), "counterparty")
+
+
+def bill(conn, currency="PEN"):
+    """A repeating item with a money record."""
+    item_id = add(conn, "Luz")
+    ledger.set_money(conn, USER_A, item_id, AT, "owe", currency)
+    follow_up.set_repeat(conn, USER_A, item_id, AT, 1, "month")
+    return item_id
+
+
+def usual(conn, item_id):
+    return ledger.balance(conn, USER_A, item_id).usual_amount
+
+
+def test_the_usual_amount_is_set_changed_and_cleared(conn):
+    item_id = bill(conn)
+
+    assert usual(conn, item_id) is None
+    assert ledger.set_usual_amount(conn, USER_A, item_id, AT, Decimal("50.50")) is True
+    assert usual(conn, item_id) == Decimal("50.50")
+    ledger.set_usual_amount(conn, USER_A, item_id, AT, 60)
+    assert usual(conn, item_id) == 60
+    ledger.set_usual_amount(conn, USER_A, item_id, AT, None)
+    assert usual(conn, item_id) is None
+
+
+def test_a_one_off_takes_no_usual_amount_but_can_be_cleared(conn):
+    item_id = add(conn)
+    ledger.set_money(conn, USER_A, item_id, AT, "owe")
+
+    with pytest.raises(ValueError):
+        ledger.set_usual_amount(conn, USER_A, item_id, AT, 50)
+    assert ledger.set_usual_amount(conn, USER_A, item_id, AT, None) is True
+    assert usual(conn, item_id) is None
+
+
+@pytest.mark.parametrize("amount", [50, None])
+def test_an_item_without_money_takes_no_usual_amount(conn, amount):
+    item_id = add(conn)
+
+    with pytest.raises(ValueError):
+        ledger.set_usual_amount(conn, USER_A, item_id, AT, amount)
+
+
+@pytest.mark.parametrize("amount", [0, -7777, Decimal("7.777"), 10**14, 7777.0], ids=str)
+def test_a_bad_usual_amount_writes_nothing(conn, amount):
+    item_id = bill(conn)
+
+    with pytest.raises(ValueError) as error:
+        ledger.set_usual_amount(conn, USER_A, item_id, AT, amount)
+
+    assert "777" not in repr(error.value)
+    assert usual(conn, item_id) is None
+
+
+def test_another_users_item_takes_no_usual_amount(conn):
+    with pytest.raises(NotFound):
+        ledger.set_usual_amount(conn, USER_A, row_id(USER_B, "item"), AT, 50)
+
+
+@pytest.mark.parametrize("repeats", [True, False], ids=["repeating", "stopped repeating"])
+def test_a_change_of_currency_clears_the_usual_amount(conn, repeats):
+    item_id = bill(conn)
+    ledger.set_usual_amount(conn, USER_A, item_id, AT, 50)
+    if not repeats:
+        follow_up.set_repeat(conn, USER_A, item_id, AT, None, None)
+
+    ledger.set_money(conn, USER_A, item_id, AT, "owe", "USD")
+
+    assert usual(conn, item_id) is None
+
+
+@pytest.mark.parametrize("fields", [{"direction": "owed"}, {"direction": "owe", "currency": "PEN"}], ids=str)
+def test_any_other_change_keeps_the_usual_amount(conn, fields):
+    item_id = bill(conn)
+    ledger.set_usual_amount(conn, USER_A, item_id, AT, 50)
+
+    ledger.set_money(conn, USER_A, item_id, AT, **fields)
+
+    assert usual(conn, item_id) == 50
+
+
+def test_the_revision_grows_with_every_entry_and_reversal(conn):
+    item_id = add(conn)
+    ledger.set_money(conn, USER_A, item_id, AT, "owe")
+
+    def revision():
+        with as_user(conn, USER_A):
+            return ledger.revision_in(conn, USER_A, item_id)
+
+    assert revision() == 0
+    entry = ledger.record(conn, USER_A, item_id, AT, "principal", 10, "tg:1")
+    assert revision() == 1
+    ledger.reverse(conn, USER_A, entry.entry_id, AT, "tg:2")
+    assert revision() == 2

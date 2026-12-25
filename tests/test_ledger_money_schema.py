@@ -290,3 +290,52 @@ def test_repeatable_read_is_refused(app, call):
     app.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
     with app.transaction():
         refused("LG005", call, app)
+
+
+def set_usual_amount(conn, item_id=OTHER, amount=Decimal("50")):
+    return conn.execute("SELECT set_usual_amount(%s, %s::numeric)", [item_id, amount]).fetchone()[0]
+
+
+def usual_amounts(admin):
+    query = "SELECT item_id, usual_amount FROM money ORDER BY item_id"
+    return admin.execute(query).fetchall()
+
+
+@pytest.mark.parametrize("amount", ["NaN", "Infinity", "0", "-7777", "7.777", "100000000000000"])
+def test_the_database_refuses_a_bad_usual_amount(app, admin, amount):
+    set_money(app)
+
+    error = refused("LG013", set_usual_amount, app, OTHER, Decimal(amount))
+
+    assert "777" not in str(error)
+
+
+def test_the_database_refuses_a_usual_amount_without_a_record(app):
+    refused("LG015", set_usual_amount, app)
+
+
+def test_the_database_refuses_a_usual_amount_on_a_one_off(app):
+    set_money(app)
+
+    refused("LG016", set_usual_amount, app)
+
+
+def test_app_does_not_update_the_usual_amount_itself(app):
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        app.execute("UPDATE money SET usual_amount = 5")
+
+
+@pytest.mark.parametrize("user_id", [USER_B, None], ids=["another user", "no user"])
+def test_the_usual_amount_of_an_item_that_cannot_be_seen_is_left_alone(seeded_database, admin, user_id):
+    before = usual_amounts(admin)
+
+    with app_as(seeded_database, user_id) as app:
+        assert set_usual_amount(app, ITEM, None) is None
+
+    assert usual_amounts(admin) == before
+
+
+def test_a_usual_amount_needs_read_committed(app):
+    app.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+    with app.transaction():
+        refused("LG005", set_usual_amount, app)

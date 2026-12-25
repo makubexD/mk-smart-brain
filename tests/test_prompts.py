@@ -44,6 +44,16 @@ def test_a_question_is_saved_and_read_back(app):
         assert prompts.get_in(app, USER_A, found.id) == found
 
 
+@pytest.mark.parametrize("subject", ["principal", "occurrence_payment", "agreed_total", "usual_amount"])
+def test_a_money_question_is_saved_and_read_back(app, subject):
+    with as_user(app, USER_A):
+        prompts.add_in(app, USER_A, AT, "50", "money", item_id=row_id(USER_A, "item"), subject=subject)
+
+    found = find(app, USER_A, "50")
+
+    assert (found.kind, found.subject) == ("money", subject)
+
+
 def test_an_unknown_id_is_nothing(app):
     assert find(app, USER_A, "999") is None
     with as_user(app, USER_A):

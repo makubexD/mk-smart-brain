@@ -66,6 +66,7 @@ class Balance:
     missing: bool  # there is no live entry, so the amount is unknown rather than zero
     agreed_total: Decimal | None = field(repr=False)
     left_to_pay: Decimal | None = field(repr=False)  # only with an agreed total
+    usual_amount: Decimal | None = field(default=None, repr=False)  # of a repeating bill
 
 
 @dataclass(frozen=True)
@@ -107,8 +108,9 @@ def set_money_in(conn, user_id, item_id, at, direction, currency=None, agreed_to
             raise ValueError("only an advance has an agreed total")
     with changing(conn, user_id, at, item_id):
         principal = None
+        previous = _currency_of(conn, user_id, item_id)
         if currency is None:
-            currency = _currency(conn, user_id, item_id)
+            currency = previous or settings.registry.value(conn, user_id, "default_currency")
         else:
             principal = _principal_to_rewrite(conn, user_id, item_id, direction, currency)
         if principal:
@@ -117,6 +119,9 @@ def set_money_in(conn, user_id, item_id, at, direction, currency=None, agreed_to
         with refusals(conn, user_id, item_id):
             query = "SELECT set_money(%s, %s, %s, %s, %s::numeric)"
             conn.execute(query, [item_id, uuid.uuid4(), direction, currency, agreed_total])
+            # An amount in the old currency says nothing in the new one.
+            if previous and previous != currency:
+                _set_usual_amount(conn, item_id, None)
         if principal:
             key = f"fix:principal:{entry_id}"
             _record(conn, user_id, item_id, at, "principal", amount, key, currency, occurred_on)
@@ -132,6 +137,28 @@ def remove_money_in(conn, user_id, item_id, at):
     require_user(conn, user_id)
     with changing(conn, user_id, at, item_id), refusals(conn, user_id, item_id):
         return conn.execute("SELECT remove_money(%s)", [item_id]).fetchone()[0]
+
+
+def set_usual_amount(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, amount: Decimal | int | None
+) -> bool:
+    with as_user(conn, user_id):
+        return set_usual_amount_in(conn, user_id, item_id, at, amount)
+
+
+def set_usual_amount_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, amount: Decimal | int | None
+) -> bool:
+    """What a repeating bill usually costs, to prefill its payment. None clears it."""
+    if amount is not None:
+        _check_amount(amount)
+    require_user(conn, user_id)
+    with changing(conn, user_id, at, item_id), refusals(conn, user_id, item_id):
+        return _set_usual_amount(conn, item_id, amount)
+
+
+def _set_usual_amount(conn: psycopg.Connection, item_id: uuid.UUID, amount: Decimal | int | None) -> bool:
+    return conn.execute("SELECT set_usual_amount(%s, %s::numeric)", [item_id, amount]).fetchone()[0]
 
 
 def record(conn, user_id, item_id, at, entry_type, amount, request_key, currency=None, occurred_on=None):
@@ -375,6 +402,13 @@ def history_in(conn, user_id, item_id):
     return [Entry(*row) for row in conn.execute(query, [user_id, item_id])]
 
 
+def revision_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> int:
+    """How many entries the item has. None is ever removed, so this only grows."""
+    require_user(conn, user_id)
+    query = "SELECT count(*) FROM ledger_entry WHERE user_id = %s AND item_id = %s"
+    return conn.execute(query, [user_id, item_id]).fetchone()[0]
+
+
 def balance(conn, user_id, item_id):
     with as_user(conn, user_id):
         return balance_in(conn, user_id, item_id)
@@ -391,7 +425,7 @@ def balance_in(conn, user_id, item_id):
     if not conn.execute("SELECT 1 FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone():
         raise NotFound
     query = (
-        "SELECT b.direction, b.currency, b.outstanding, b.missing, m.agreed_total"
+        "SELECT b.direction, b.currency, b.outstanding, b.missing, m.agreed_total, m.usual_amount"
         " FROM item_balance AS b JOIN money AS m ON m.user_id = b.user_id AND m.item_id = b.item_id"
         " WHERE b.user_id = %s AND b.item_id = %s"
     )
@@ -400,7 +434,7 @@ def balance_in(conn, user_id, item_id):
         raise ValueError("the item has no money")
     total = row[4]
     # An advance paid above its total has nothing left to pay.
-    return Balance(*row, None if total is None else max(total - row[2], Decimal(0)))
+    return Balance(*row[:5], None if total is None else max(total - row[2], Decimal(0)), row[5])
 
 
 def totals(conn, user_id, person_id=None, project_id=None):
@@ -570,11 +604,16 @@ def _today(conn, user_id, at):
 
 
 def _record_currency(conn, user_id, item_id):
+    currency = _currency_of(conn, user_id, item_id)
+    if not currency:
+        raise ValueError("the item has no money")
+    return currency
+
+
+def _currency_of(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str | None:
     query = "SELECT currency FROM money WHERE user_id = %s AND item_id = %s"
     row = conn.execute(query, [user_id, item_id]).fetchone()
-    if not row:
-        raise ValueError("the item has no money")
-    return row[0]
+    return row[0] if row else None
 
 
 def _check_key(key):
@@ -583,13 +622,6 @@ def _check_key(key):
     check_text(key, MAX_NAME)
     if key.startswith(_RESERVED):
         raise ValueError("the request key starts with a reserved prefix")
-
-
-def _currency(conn, user_id, item_id):
-    """The record's currency, or the user's default for a new record."""
-    query = "SELECT currency FROM money WHERE user_id = %s AND item_id = %s"
-    row = conn.execute(query, [user_id, item_id]).fetchone()
-    return row[0] if row else settings.registry.value(conn, user_id, "default_currency")
 
 
 def _check_currency(currency):
