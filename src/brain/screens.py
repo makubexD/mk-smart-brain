@@ -8,7 +8,7 @@ import psycopg
 
 from brain import (
     availability, calendar_store, callbacks, follow_up, item_taps, layout, ledger, line_facts, lists, occurrences,
-    screen_text, settings, view_edit_text, view_money, views,
+    screen_text, settings, settings_taps, view_edit_text, view_money, views,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
@@ -54,7 +54,7 @@ def command(
     elif name == "horario":
         text = _week(conn, user_id, at, holidays)
     elif name == "ajustes":
-        text = _settings(conn, user_id)
+        text, keyboard = settings_taps.listing(conn, user_id)
     else:
         text = screen_text.help_screen()
     return Outgoing((say(chat_id, text, keyboard, reply_keyboard=screen_text.bottom_keyboard()),))
@@ -113,16 +113,6 @@ def _week(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, holidays: 
         holiday=week.next_holiday,
         this_year=at.astimezone(zone).year,
     )
-
-
-def _settings(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
-    with as_user(conn, user_id):
-        zone = calendar_store.zone_of(conn, user_id)
-        values = [
-            (setting.key, settings.registry.value(conn, user_id, setting.key))
-            for setting in settings.registry.settings()
-        ]
-    return screen_text.settings_screen(zone.key, values)
 
 
 def place_in(keyboard: layout.Keyboard) -> list[str]:

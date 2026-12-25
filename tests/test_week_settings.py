@@ -98,16 +98,18 @@ def test_the_settings_of_a_new_user(send: Send) -> None:
     text, keyboard = send("/ajustes")
 
     lines = text.split("\n")
-    assert keyboard == []
-    assert lines[:4] == ["Ajustes", "Zona horaria: America/Lima", "Elementos por página: 8", "Moneda: PEN"]
-    assert "Repaso de la mañana: sí" in lines and "El almuerzo es tiempo libre: no" in lines
+    assert len([button for row in keyboard for button in row]) == 1 + len(screen_text.SETTING_KEYS)
+    assert lines[:4] == ["Ajustes", "1. Zona horaria: America/Lima", "2. Elementos por página: 8", "3. Moneda: PEN"]
+    words = [line.partition(". ")[2] for line in lines]
+    assert "Repaso de la mañana: sí" in words and "El almuerzo es tiempo libre: no" in words
     assert len(lines) == 2 + len(screen_text.SETTING_KEYS)
 
 
 def test_a_changed_setting_shows_its_value(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
     settings.registry.set_value(conn, user, "snooze_limit", 5, NOW)
 
-    assert "Límite de posposiciones: 5" in send("/ajustes")[0].split("\n")
+    lines = send("/ajustes")[0].split("\n")
+    assert "Límite de posposiciones: 5" in [line.partition(". ")[2] for line in lines]
 
 
 def test_every_declared_setting_has_a_name() -> None:

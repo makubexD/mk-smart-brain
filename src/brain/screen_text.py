@@ -72,7 +72,7 @@ _KEYS = {
     "week": (), "sleep": ("when",), "work": ("when",), "lunch": ("when",), "free": (), "every_day": (),
     "weekdays": ("first", "last"), "hours": ("days", "start", "end"), "days": ("first", "last"),
     "days_off": ("days",), "work_days": ("days",), "trips": ("days",), "holiday": ("day", "name"),
-    "settings": (), "timezone": ("zone",), "yes": (), "no": (), "setting_line": ("name", "value"),
+    "settings": (), "setting_timezone": (), "yes": (), "no": (), "setting_line": ("number", "name", "value"),
     **{f"setting_{key}": () for key in SETTING_KEYS},
     "help_line": ("command", "description"), **{f"menu_{name}": () for name in COMMANDS},
 }  # fmt: skip
@@ -143,16 +143,21 @@ def list_screen(
     keyboard = _numbers([item.id for item in rows], kind, *where, page.number)
     keyboard += moves(page, callbacks.LIST, kind, *where)
     if kind == callbacks.PENDING_LIST:
-        row = [_button(say(noun), callbacks.FILTERS, by, 1) for by, noun in FILTER_NOUNS.items()]
+        row = [button(say(noun), callbacks.FILTERS, by, 1) for by, noun in FILTER_NOUNS.items()]
         if filtered:
-            row.append(_button(say("all"), callbacks.LIST, kind, "", "", 1))
+            row.append(button(say("all"), callbacks.LIST, kind, "", "", 1))
         keyboard.append(row)
     return text, keyboard
 
 
 def _numbers(item_ids: Sequence[uuid.UUID], *place: uuid.UUID | int | str) -> Keyboard:
     """A button for each numbered row, that opens its item; `place` is where its «Volver» returns."""
-    numbers = [_button(str(number), callbacks.VIEW, item_id, *place) for number, item_id in enumerate(item_ids, 1)]
+    numbers = [button(str(number), callbacks.VIEW, item_id, *place) for number, item_id in enumerate(item_ids, 1)]
+    return in_rows(numbers)
+
+
+def in_rows(numbers: list[Button]) -> Keyboard:
+    """The number buttons of a screen, as many to a row as fit."""
     return [numbers[start : start + _NUMBERS_PER_ROW] for start in range(0, len(numbers), _NUMBERS_PER_ROW)]
 
 
@@ -169,11 +174,11 @@ def filter_screen(by: str, entries: Sequence[Entry], page: Page) -> tuple[str, K
         title = say("page", title=title, page=page.number, pages=page.total)
     text = title if entries else f"{title}\n\n{say('no_entries')}"
     keyboard = [
-        [_button(_cut(entry.name, _TITLE_CHARS), callbacks.LIST, callbacks.PENDING_LIST, by, entry.id, 1)]
+        [button(_cut(entry.name, _TITLE_CHARS), callbacks.LIST, callbacks.PENDING_LIST, by, entry.id, 1)]
         for entry in entries
     ]
     keyboard += moves(page, callbacks.FILTERS, by)
-    keyboard.append([_button(say("back"), callbacks.LIST, callbacks.PENDING_LIST, "", "", 1)])
+    keyboard.append([button(say("back"), callbacks.LIST, callbacks.PENDING_LIST, "", "", 1)])
     return text, keyboard
 
 
@@ -250,7 +255,7 @@ def item_screen(
     # An open item has its history in the menu of «Dinero».
     if item.state != "open" and balance is not None:
         keyboard.append([view_money_text.history_button(item.id)])
-    keyboard.append([_button(say("back"), callbacks.LIST, *place)])
+    keyboard.append([button(say("back"), callbacks.LIST, *place)])
     return text, keyboard
 
 
@@ -331,7 +336,7 @@ def week_screen(
         weekdays_of.setdefault((block.kind, block.starts, block.ends), set()).update(block.weekdays)
     lines = [say("week")]
     for (kind, starts, ends), weekdays in weekdays_of.items():
-        when = say("hours", days=_weekday_words(sorted(weekdays)), start=_clock(starts), end=_clock(ends))
+        when = say("hours", days=_weekday_words(sorted(weekdays)), start=clock_text(starts), end=clock_text(ends))
         lines.append(say(kind, when=when))
     lines.append(say("free"))
     coming = []
@@ -347,23 +352,7 @@ def week_screen(
     return text
 
 
-def settings_screen(zone: str, values: Sequence[tuple[str, object]]) -> str:
-    """The time zone and each (key, value) of `values`, in the order of `SETTING_KEYS`."""
-    lines = [say("settings"), say("timezone", zone=zone)]
-    for key, value in sorted(values, key=lambda pair: SETTING_KEYS.index(pair[0])):
-        lines.append(say("setting_line", name=say(f"setting_{key}"), value=_value_words(value)))
-    return "\n".join(lines)
-
-
-def _value_words(value: object) -> str:
-    if isinstance(value, bool):
-        return say("yes" if value else "no")
-    if isinstance(value, time):
-        return _clock(value)
-    return str(value)
-
-
-def _clock(moment: time) -> str:
+def clock_text(moment: time) -> str:
     return f"{moment.hour}:{moment.minute:02d}"
 
 
@@ -484,13 +473,13 @@ def moves(page: Page, code: str, *parts: uuid.UUID | str) -> Keyboard:
     """The row to the pages around this one, if there are any."""
     row = []
     if page.number > 1:
-        row.append(_button(say("previous"), code, *parts, page.number - 1))
+        row.append(button(say("previous"), code, *parts, page.number - 1))
     if page.number < page.total:
-        row.append(_button(say("next"), code, *parts, page.number + 1))
+        row.append(button(say("next"), code, *parts, page.number + 1))
     return [row] if row else []
 
 
-def _button(text: str, code: str, *parts: uuid.UUID | int | str) -> Button:
+def button(text: str, code: str, *parts: uuid.UUID | int | str) -> Button:
     return {"text": text, "callback_data": pack(code, *parts)}
 
 

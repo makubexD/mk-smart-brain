@@ -110,6 +110,14 @@ PAY_RAISE = "yu"  # entry type letter, cents, revision
 NEW_HELD = "gn"
 PICK_HELD = "gp"  # prompt person
 
+# `/ajustes`: the code, then one of these actions and its values. A setting goes by its key.
+SETTINGS = "cf"
+SETTINGS_LIST = "l"
+OPEN_SETTING = "o"  # key
+OPEN_ZONE = "z"
+SET_SETTING = "s"  # key 1|0
+RESET_SETTING = "r"  # key
+
 # The lists of a screen.
 TODAY_LIST = "t"
 PENDING_LIST = "p"
