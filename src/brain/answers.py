@@ -201,6 +201,7 @@ def _again(answer: _Answer) -> Outgoing:
         outbox_id=prompt.outbox_id,
         seen=prompt.seen,
         subject=prompt.subject,
+        trip_id=prompt.trip_id,
     )
     return Outgoing(asks=(asked,))
 

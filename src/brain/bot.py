@@ -355,6 +355,7 @@ class Bot:
                 outbox_id=question.outbox_id,
                 seen=question.seen,
                 subject=question.subject,
+                trip_id=question.trip_id,
             )
 
     def _send(self, call: Call) -> dict | bool | None:

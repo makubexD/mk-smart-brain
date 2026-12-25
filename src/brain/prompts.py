@@ -14,7 +14,7 @@ HANDLED = "handled"
 # The subject of a question asked from an item's view: its answer shows the view.
 VIEW_SUBJECT = "view"
 _COLUMNS = (
-    "id, kind, item_id, part_id, sent_message_id, outbox_id, seen, subject, created_at, used_at,"
+    "id, kind, item_id, part_id, sent_message_id, outbox_id, seen, subject, trip_id, created_at, used_at,"
     " answer_message_id"
 )
 
@@ -43,6 +43,7 @@ class Prompt:
     outbox_id: uuid.UUID | None
     seen: int | None
     subject: str | None
+    trip_id: uuid.UUID | None
     created_at: datetime
     used_at: datetime | None
     answer_message_id: str | None
@@ -60,6 +61,7 @@ class Question:
     outbox_id: uuid.UUID | None = None
     seen: int | None = None
     subject: str | None = None
+    trip_id: uuid.UUID | None = None
 
 
 def say(key: str, /, **values: object) -> str:
@@ -79,13 +81,14 @@ def add_in(
     outbox_id: uuid.UUID | None = None,
     seen: int | None = None,
     subject: str | None = None,
+    trip_id: uuid.UUID | None = None,
 ) -> None:
     """Save the question sent as `message_id`."""
     query = (
         "INSERT INTO bot_prompt (id, user_id, provider_message_id, kind, item_id, part_id, sent_message_id,"
-        " outbox_id, seen, subject, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " outbox_id, seen, subject, trip_id, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     )
-    refs = [item_id, part_id, sent_message_id, outbox_id, seen, subject]
+    refs = [item_id, part_id, sent_message_id, outbox_id, seen, subject, trip_id]
     conn.execute(query, [uuid.uuid4(), user_id, message_id, kind, *refs, at])
 
 
