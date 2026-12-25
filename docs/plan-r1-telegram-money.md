@@ -132,15 +132,16 @@ Files: `src/brain/migrations/0017_money_bot.sql` (new), `src/brain/ledger.py`, `
 `tests/test_ledger_money.py`, `tests/test_ledger_money_schema.py`, `tests/test_prompts.py`.
 
 - `set_usual_amount(item_id, amount)`: `SECURITY DEFINER`, fixed `search_path`, revoked from `PUBLIC`, granted to
-  `app`, as the functions of `0006` to `0008`. It sets or clears (`NULL`) `money.usual_amount`; refused on an item that
-  does not repeat or has no record, and on an amount the entry rules refuse. `set_money` already leaves the column
+  `app`, as the functions of `0006` to `0008`. It sets or clears (`NULL`) `money.usual_amount`; refused on an item with no
+  record, and on an amount the entry rules refuse. Only setting needs a repeating item: clearing works on any item
+  with a record, so a change of currency is never refused by it. `set_money` already leaves the column
   alone. `ledger.set_usual_amount` and `_in`; `Balance` gains `usual_amount`. `ledger.set_money_in` clears it when the currency changes, so «50 soles» never becomes «50 dólares».
 - `ledger.revision_in(conn, user_id, item_id)`: how many entries the item has. Entries are never removed, so it only
   grows.
 - `bot_prompt.kind` also takes `money`; its `subject` is an entry type, `agreed_total` or `usual_amount`.
 
 Cases: set, change, clear; refused on a one-off, without a record, with 0, a negative, three decimals, too large; a
-direct `UPDATE` by `app` still fails; another user's item; a change of currency clears the usual amount, any other change keeps it; the revision
+direct `UPDATE` by `app` still fails; another user's item; a change of currency clears the usual amount, any other change keeps it; a bill that stopped repeating changes currency; the revision
 after an entry and after its reversal; the new kind saved and read back.
 
 Test: `tests/test_ledger_money.py tests/test_ledger_money_schema.py tests/test_prompts.py tests/test_migrate.py`.
@@ -163,7 +164,8 @@ tests/test_texts.py`.
 ## Step 3: the money record on the view `[inline: worker unavailable]`
 
 Files: `src/brain/view_money.py` (new), `src/brain/view_money_text.py` (new), `src/brain/view_taps.py`,
-`src/brain/view_edit_text.py`, `src/brain/screens.py`, `tests/test_view_money.py` (new).
+`src/brain/view_edit_text.py`, `src/brain/screens.py`, `src/brain/item_taps.py`, `src/brain/bot.py`,
+`tests/test_view_money.py` (new).
 
 «Dinero» on an open view, unless the item repeats from when it is done and has no record. Direction buttons call `ledger.set_money_in` (only `owe` and `owed` on a repeating item); «Moneda» lists the
 currencies of the words file and passes the record's other fields, so an advance keeps its agreed total; «Dirección»
@@ -173,7 +175,8 @@ that item's view; a second counterparty and any other refusal say `money.refused
 The buttons of the «no record» menu pass no currency (the default of a new record) and say `bot.gone` when a record
 already exists, so an old message never rewrites one. `view_money` supplies the value readers of its own actions.
 `item_taps.Result` gets a field of its own for a ready-made screen or notice: today `view_taps` takes any follow-up
-with buttons for the question about money left and rewraps its buttons.
+with buttons for the question about money left and rewraps its buttons. `bot._item_tap` sends the new field, and so
+does `swipes._on_item` (step 8).
 
 Cases: each direction; the repeating item's two; currency changed with no entry and with a single principal (rewritten);
 an advance with a total keeps it on
@@ -197,26 +200,30 @@ With no live `principal` (the amount missing) only the principal button is offer
 that never closes the item, or read the amount as zero.
 
 Cases: each type by direction; settle and «Deshacer»; a write-off to zero; an advance paid above its total; held to zero
-stays open; other currency; not a number; the same update twice; the item dropped since; reminders redrawn.
+stays open; other currency; not a number; the same update twice; the item dropped since; reminders redrawn; no live
+`principal`, a live raise with its principal reversed included: only the principal button.
 
 Test: `tests/test_view_money.py tests/test_view_answers.py tests/test_answers.py tests/test_texts.py`.
 
 ## Step 5: more than what is left `[inline: worker unavailable]`
 
 Files: `src/brain/ledger.py`, `src/brain/view_money.py`, `src/brain/view_money_text.py`,
-`tests/test_ledger_entries.py`, `tests/test_view_money.py`, `tests/test_view_answers.py`.
+`src/brain/answers.py`, `tests/test_ledger_entries.py`, `tests/test_view_money.py`, `tests/test_view_answers.py`.
 
 `errors.AboveBalance` on an answer shows `money.above` with «Anotar solo {left}», «Subir la deuda y anotar {amount}»
 (a `repayment` on `owe` or `owed` only) and «No anotar». `ledger.pay_above_in` records `adjustment_up` of the difference and then the
 payment in one transaction, with one caller key for both (`<key>:up` and `<key>`). A changed revision says `money.changed` and offers again. With nothing left (`left` 0) there is no «Anotar solo».
 
 The buttons name the item, a one-letter type, the cents and the revision. Their key is `tg:above:<item>:<revision>`,
-looked up before the revision is compared, so a second tap answers as already recorded. If the send of the offer fails
-and the update comes again, the rebuild finds no entry with `tg:entry:<prompt id>` and draws the offer again. With no
+looked up before the open check and before the revision is compared («Subir la deuda» closes the item). A second tap
+answers as already recorded only when the entry's type and amount match the button; otherwise (another offer at the
+same revision) it says `money.changed`. If the send of the offer fails and the update comes again, the rebuild finds no
+entry with `tg:entry:<prompt id>` and draws the offer again. That rule is for an entry-type subject only:
+`agreed_total` and `usual_amount` (step 7) write no entry and draw the view. With no
 live `principal` there are no buttons, only `money.unknown`.
 
 Cases: both buttons on a debt; held, advance, `write_off` and `adjustment_down` offer only the rest; a zero balance
-(principal 100, up 20, paid 100, the raise reversed): only the raise; an amount missing; the same update twice above the balance; a double tap; a stale revision; the raise and payment undone together when the second fails; «Deshacer» after
+(principal 100, up 20, paid 100, the raise reversed): only the raise; an amount missing; the same update twice above the balance; a double tap; a second tap after «Subir la deuda»; two offers at one revision, the other tapped; a stale revision; the raise and payment undone together when the second fails; «Deshacer» after
 the settling payment leaves the raise.
 
 Test: `tests/test_ledger_entries.py tests/test_view_money.py tests/test_view_answers.py tests/test_callbacks.py
@@ -254,26 +261,27 @@ tests/test_texts.py`.
 
 ## Step 8: a bill's ✓ with its usual amount `[inline: worker unavailable]`
 
-Files: `src/brain/item_taps.py`, `src/brain/view_taps.py`, `src/brain/view_money.py`, `tests/test_tap_done.py`,
-`tests/test_view_money.py`.
+Files: `src/brain/item_taps.py`, `src/brain/view_taps.py`, `src/brain/view_money.py`, `src/brain/bot.py`,
+`src/brain/swipes.py`, `tests/test_tap_done.py`, `tests/test_view_money.py`, `tests/test_swipes.py`.
 
 ✓ on a bill with a usual amount, from a reminder or a view, sends «¿Cuánto fue?» with a button for that amount and
 «Otro monto» (which asks as today). The amount button names the item, that count and the cents, records an `occurrence_payment` with the key `tg:bill:<item>:<count>`, and says `bot.recorded` with «Deshacer». The count is `line_facts.completion_count` (undone ones and ticks included, so it never falls): with the standing count, paying again after «Deshacer» would reuse the key and record nothing. A count that moved, or a payment `ledger` reports as not new, says `bot.already`. Without a usual amount, and on a tick, nothing changes.
 
 The payment function lives in `item_taps` (the views call it), so `item_taps` does not import `view_money`. A
-swipe-reply «hecho» goes the same way and gets the two buttons.
+swipe-reply «hecho» goes the same way and gets the two buttons. «¿Cuánto fue?» and «Anotado» travel in the field of
+step 3, which `bot._item_tap` and `swipes._on_item` both send.
 
 Cases: both buttons; a double tap; pay, undo and pay again with the same amount (a second live payment); a swipe-reply «hecho»; a payment made meanwhile; the next occurrence shows; undo; the usual amount changed
 since (the button records what it shows); the longest `callback_data`.
 
-Test: `tests/test_tap_done.py tests/test_view_money.py tests/test_answers_bills.py tests/test_callbacks.py
+Test: `tests/test_tap_done.py tests/test_view_money.py tests/test_swipes.py tests/test_answers_bills.py tests/test_callbacks.py
 tests/test_texts.py`.
 
 ## Step 9: history and «Anular» `[inline: worker unavailable]`
 
 Files: `src/brain/view_money.py`, `src/brain/view_money_text.py`, `src/brain/view_taps.py`, `src/brain/screens.py`,
 `src/brain/screen_text.py`, `src/brain/view_edit_text.py`, `src/brain/ledger.py`, `tests/test_view_money.py`,
-`tests/test_item_view.py`.
+`tests/test_item_view.py`, `tests/test_ledger_entries.py`.
 
 «Historial» replaces the message with the entries, newest first, `list_page_size` a page, a reversed one marked and
 reversals not listed. Each live one has «Anular {number}», which calls `ledger.reverse_in` with `tg:rev:<entry id>` and
@@ -285,11 +293,12 @@ undoes. Any other closed item (held money closed with «Cerrar») shows the hist
 money would come back on a closed item that no screen lists. `history_in` orders entries of one instant by type
 (reversal, then principal and raise, then the rest) before the id.
 
-Cases: empty; two pages with full pages; reverse a payment on a paid debt (opens); the only principal (amount missing);
+Cases (the order of entries of one instant in `tests/test_ledger_entries.py`): empty; two pages with full pages; reverse a payment on a paid debt (opens); the only principal (amount missing);
 a bill's payment (the date moves back); a principal under repayments; a dropped item and a closed held item have no «Anular»; raise and payment listed in order; a double tap;
 another user's entry; the longest text within Telegram's limit.
 
-Test: `tests/test_view_money.py tests/test_item_view.py tests/test_screens.py tests/test_callbacks.py
+Test: `tests/test_view_money.py tests/test_item_view.py tests/test_screens.py tests/test_ledger_entries.py
+tests/test_ledger_close.py tests/test_callbacks.py
 tests/test_texts.py`.
 
 ## Step 10: a payment that matches nothing `[inline: worker unavailable]`
@@ -336,7 +345,8 @@ tests/test_view_answers.py tests/test_callbacks.py tests/test_texts.py`.
 
 ## Step 12: `/guardado` «Nuevo…» `[inline: worker unavailable]`
 
-Files: `src/brain/screens.py`, `src/brain/view_money.py`, `src/brain/answers.py`, `src/brain/bot.py`, `tests/test_view_answers.py`, `tests/test_money_screens.py`.
+Files: `src/brain/screens.py`, `src/brain/view_money.py`, `src/brain/answers.py`, `src/brain/bot.py`,
+`src/brain/callbacks.py`, `tests/test_view_answers.py`, `tests/test_money_screens.py`.
 
 The screen always has «Nuevo…», which asks `ask.held_name` (kind `new_name`, no item, subject `held`). The answer finds
 or adds the person as step 7 of 8d does (`lists`, archived restored), then opens their open held item in the default
@@ -344,8 +354,9 @@ currency, or creates one with `items.create_in` (request key from the prompt), t
 the ledger's pair check. The view comes as a new message, its «Volver» going to `/guardado`. Several people of the
 name: pick one.
 
-There is no item yet, so these are not `VIEW_ACT`: two codes in `screens.CODES`, «Nuevo…» and the pick among several
-people (prompt id and person id). The pick runs the same find-or-create with the prompt's key.
+There is no item yet, so these are not `VIEW_ACT`: two codes in `callbacks.py`, «Nuevo…» and the pick among several
+people (prompt id and person id). `bot.tap` routes them straight to `view_money`, not through `screens.CODES`
+(`screens` would then import `view_money`, which imports `screens`). The pick runs the same find-or-create with the prompt's key.
 
 Cases: new and known name; an existing held item; one in another currency only; two people; a blank or too long name;
 the same update twice → one item.
