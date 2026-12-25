@@ -154,11 +154,12 @@ def range_words(first: date, last: date, this_year: int) -> str:
     """One day as «lun 8 feb»; more as «10 al 15 mar» or «28 mar al 2 abr», with no weekday."""
     if first == last:
         return day_text(first, this_year)
-    months = layout.say("months").split()
-
-    def month_of(day: date) -> str:
-        words = f"{day.day} {months[day.month - 1]}"
-        return words if day.year == this_year else f"{words} {day.year}"
-
     same_month = (first.year, first.month) == (last.year, last.month)
-    return screen_text.say("days", first=str(first.day) if same_month else month_of(first), last=month_of(last))
+    from_words = str(first.day) if same_month else month_day(first, this_year)
+    return screen_text.say("days", first=from_words, last=month_day(last, this_year))
+
+
+def month_day(day: date, this_year: int) -> str:
+    """As «12 mar», with the year when it is not `this_year`."""
+    words = f"{day.day} {layout.say('months').split()[day.month - 1]}"
+    return words if day.year == this_year else f"{words} {day.year}"

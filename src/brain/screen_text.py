@@ -19,7 +19,7 @@ from brain.lists import Entry
 from brain.texts import texts
 from brain.views import Item, View
 
-_TITLE_CHARS = 100
+TITLE_CHARS = 100
 # The setting with the rows of a page, of a list or of a history.
 PAGE_SIZE_KEY = "list_page_size"
 _NUMBERS_PER_ROW = 5
@@ -134,7 +134,7 @@ def list_screen(
         return "\n".join([title, "", *(lines or [say(f"{key}_empty")])])
 
     # Titles are cut shorter until the message fits: a row with a number button is never dropped.
-    text = _longest_that_fits(text_with, _TITLE_CHARS)
+    text = longest_that_fits(text_with, TITLE_CHARS)
 
     where = (filtered.kind, filtered.id) if filtered else ("", "")
     keyboard = _numbers([item.id for item in rows], kind, *where, page.number)
@@ -171,7 +171,7 @@ def filter_screen(by: str, entries: Sequence[Entry], page: Page) -> tuple[str, K
         title = say("page", title=title, page=page.number, pages=page.total)
     text = title if entries else f"{title}\n\n{say('no_entries')}"
     keyboard = [
-        [button(_cut(entry.name, _TITLE_CHARS), callbacks.LIST, callbacks.PENDING_LIST, by, entry.id, 1)]
+        [button(cut_title(entry.name, TITLE_CHARS), callbacks.LIST, callbacks.PENDING_LIST, by, entry.id, 1)]
         for entry in entries
     ]
     keyboard += moves(page, callbacks.FILTERS, by)
@@ -233,8 +233,8 @@ def item_screen(
             more.append(say("note", text=clip(item.note, chars)))
         for key, others in (("links", view.links), ("mentions", view.mentions)):
             if others:
-                more.append(_cut(say(key, titles=", ".join(other.title for other in others)), chars))
-        return "\n".join([_cut(item.title, chars), *details, *(["", *more] if more else [])])
+                more.append(cut_title(say(key, titles=", ".join(other.title for other in others)), chars))
+        return "\n".join([cut_title(item.title, chars), *details, *(["", *more] if more else [])])
 
     chars = _VIEW_CHARS
     while not fits(text := text_with(chars)) and chars > _VIEW_CHARS_STEP:
@@ -293,7 +293,7 @@ def money_screen(sums: Mapping[tuple[str, str], Decimal], unknown_titles: Sequen
         return "\n".join([head, say("no_amount", titles=clip(titles, chars))])
 
     # The line is cut inside itself, so it never disappears.
-    return _longest_that_fits(text_with, min(len(titles), layout.MAX_TEXT_UTF16_UNITS))
+    return longest_that_fits(text_with, min(len(titles), layout.MAX_TEXT_UTF16_UNITS))
 
 
 def held_screen(rows: Sequence[Held], page: Page) -> tuple[str, Keyboard]:
@@ -303,7 +303,7 @@ def held_screen(rows: Sequence[Held], page: Page) -> tuple[str, Keyboard]:
         title = say("page", title=title, page=page.number, pages=page.total)
 
     def line(number: int, row: Held, name_chars: int) -> str:
-        name = _cut(row.name, name_chars)
+        name = cut_title(row.name, name_chars)
         if row.amount is None:
             return say("held_no_amount", number=number, name=name)
         return say("held_line", number=number, name=name, sum=replies.money_text(row.amount, row.currency))
@@ -312,7 +312,7 @@ def held_screen(rows: Sequence[Held], page: Page) -> tuple[str, Keyboard]:
         lines = [line(number, row, name_chars) for number, row in enumerate(rows, 1)]
         return "\n".join([title, *(lines or [say("no_held")])])
 
-    text = _longest_that_fits(text_with, _TITLE_CHARS)
+    text = longest_that_fits(text_with, TITLE_CHARS)
     keyboard = _numbers([row.item_id for row in rows], callbacks.HELD_LIST, "", "", page.number)
     moving = moves(page, callbacks.LIST, callbacks.HELD_LIST, "", "")
     return text, [*keyboard, *moving, view_money_text.new_held()]
@@ -424,10 +424,10 @@ def _row(number: int, item: Item, title_chars: int, zone: tzinfo, today: date) -
         date_words = say("closed_date", day=day_text(item.closed_at.astimezone(zone).date(), today.year))
     if item.is_private:
         marks += say("locked")
-    return say("line", number=number, marks=marks, title=_cut(item.title, title_chars), date=date_words)
+    return say("line", number=number, marks=marks, title=cut_title(item.title, title_chars), date=date_words)
 
 
-def _longest_that_fits(text_with: Callable[[int], str], most: int) -> str:
+def longest_that_fits(text_with: Callable[[int], str], most: int) -> str:
     """The text of the longest cut, from 1 to `most` characters, that fits in a message.
 
     Searched by halves: each try renders the text, and one character at a time is too slow.
@@ -445,7 +445,7 @@ def _longest_that_fits(text_with: Callable[[int], str], most: int) -> str:
     return text_with(low)
 
 
-def _cut(text: str, chars: int) -> str:
+def cut_title(text: str, chars: int) -> str:
     """One line of at most `chars` characters."""
     return clip(" ".join(text.split()), chars)
 

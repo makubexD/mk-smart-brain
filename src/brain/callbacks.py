@@ -140,6 +140,9 @@ SHOW_TRIP = "s"  # trip
 NEW_TRIP = "n"
 CHANGE_TRIP = "c"  # trip
 REMOVE_TRIP = "x"  # trip
+REVIEW = "v"  # trip page
+SET_HOME = "h"  # trip item 1|0 page, 1 to pause on trips
+PAUSE = "y"  # trip item day page, the day being the due's ordinal
 
 # The lists of a screen.
 TODAY_LIST = "t"

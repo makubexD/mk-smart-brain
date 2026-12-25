@@ -1,16 +1,22 @@
-"""What a tap and a typed answer of «Viaje» do. `availability` says what a trip may be."""
+"""What a tap and a typed answer of «Viaje» do. `availability` says what a trip and its review may be."""
 
 import uuid
 from datetime import date, datetime
+from functools import partial
 
 import psycopg
 
 from brain import (
-    availability, callbacks, calendar_store, layout, prompts, read_answers, screen_text, settings, trip_text,
+    availability, callbacks, calendar_store, layout, prompts, read_answers, screen_text, settings, states, trip_text,
 )  # fmt: skip
 from brain.db.session import as_user
-from brain.errors import NotFound
+from brain.errors import NeedsConfirmation, NotFound
 from brain.outgoing import Outgoing, edit
+
+# A page in a button has so many digits at most, so «Pausar» fits.
+_PAGE_DIGITS = 4
+# What a number of the review carries: whether the item pauses on trips.
+_CHOICES = {"1": True, "0": False}
 
 
 def tap(
@@ -36,8 +42,19 @@ def tap(
                 else:
                     availability.remove_trip_in(conn, user_id, at, trip.id)
                     screen = _list_in(conn, user_id, at)
+            case [callbacks.REVIEW, packed, page]:
+                trip, number = _named(conn, user_id, at, packed), _page(page)
+                if trip is None or number is None:
+                    return gone
+                screen = _review_screen(conn, user_id, at, trip, number)
+            case [callbacks.SET_HOME, packed, item, choice, page] if choice in _CHOICES:
+                screen = _set_home(conn, user_id, at, packed, item, _CHOICES[choice], page)
+            case [callbacks.PAUSE, packed, item, day, page] if day.isdecimal():
+                screen = _set_home(conn, user_id, at, packed, item, True, page, confirmed_day=int(day))
             case _:
                 return gone
+    if screen is None:
+        return gone
     return Outgoing((edit(message, *screen),))
 
 
@@ -72,14 +89,14 @@ def answered_screen_in(
     text: str,
     said_at: datetime,
 ) -> tuple[str, layout.Keyboard] | None:
-    """The screen of the trip an answer added or moved; None when it is gone."""
+    """The review of the trip an answer added or moved; None when the trip is gone."""
     coming = _coming(conn, user_id, at)
     if trip_id is None:
         days = _typed_days(conn, user_id, text, said_at)
         trip = next((each for each in coming.values() if (each.first_day, each.last_day) == days), None)
     else:
         trip = coming.get(trip_id)
-    return None if trip is None else _trip_screen(conn, user_id, at, trip)
+    return None if trip is None else _review_screen(conn, user_id, at, trip, 1)
 
 
 def _typed_days(
@@ -119,3 +136,73 @@ def _trip_screen(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip: availability.TripEntry
 ) -> tuple[str, layout.Keyboard]:
     return trip_text.trip_screen(trip.first_day, trip.last_day, trip.id, _today(conn, user_id, at).year)
+
+
+def _page(text: str) -> int | None:
+    """The page a button names; None for what no button of ours holds."""
+    if len(text) <= _PAGE_DIGITS and text.isdecimal() and int(text):
+        return int(text)
+    return None
+
+
+def _rows(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID) -> list[trip_text.Row]:
+    """The open items, in the order the review shows them."""
+    review = availability.review_in(conn, user_id, at, trip_id)
+    parts = (
+        (trip_text.DUE_INSIDE, review.due_inside),
+        (trip_text.PAUSED, review.paused),
+        (trip_text.CONTINUES, review.continues),
+    )
+    return [trip_text.Row(part, entry.item_id, entry.title, entry.due) for part, entries in parts for entry in entries]
+
+
+def _review_screen(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip: availability.TripEntry, number: int
+) -> tuple[str, layout.Keyboard]:
+    rows = _rows(conn, user_id, at, trip.id)
+    size = settings.registry.value(conn, user_id, screen_text.PAGE_SIZE_KEY)
+    page = screen_text.page_of(number, len(rows), size)
+    shown = rows[page.offset : page.offset + size]
+    this_year = _today(conn, user_id, at).year
+    return trip_text.review_screen(trip.first_day, trip.last_day, trip.id, shown, page, this_year)
+
+
+def _set_home(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    packed: str,
+    item: str,
+    needs_home: bool,
+    page: str,
+    *,
+    confirmed_day: int | None = None,
+) -> tuple[str, layout.Keyboard] | None:
+    """Set whether an open item pauses, and give the review or the question before pausing a dated one.
+
+    `confirmed_day` is the due's day as «Pausar» showed it. None for a button that names nothing now.
+    """
+    trip, number = _named(conn, user_id, at, packed), _page(page)
+    if trip is None or number is None:
+        return None
+    try:
+        item_id = callbacks.to_id(item)
+    except ValueError:
+        return None
+    row = next((each for each in _rows(conn, user_id, at, trip.id) if each.item_id == item_id), None)
+    if row is None:
+        return None
+    set_home = partial(availability.set_needs_home_in, conn, user_id, at, item_id, needs_home, trip.id)
+    try:
+        set_home()
+    except NeedsConfirmation as asked:
+        due = asked.due
+        if confirmed_day is not None:
+            # Read again under the lock, so the day cannot change before the confirmed call.
+            states.lock_item(conn, user_id, item_id)
+            due = calendar_store.due_of(conn, user_id, item_id) or due
+        if confirmed_day != due[1].toordinal():
+            this_year = _today(conn, user_id, at).year
+            return trip_text.confirm_screen(trip.id, item_id, row.title, due[1], number, this_year)
+        set_home(confirm=True)
+    return _review_screen(conn, user_id, at, trip, number)
