@@ -28,7 +28,7 @@ Make a private directory outside any repository (`chmod 700`) and copy these fil
 | `ticker.example.toml` | `ticker.toml` | `ticker_dsn` |
 | `sender.example.toml` | `sender.toml` | `ticker_dsn`, `app_dsn`, `bot_token` |
 | `bot.example.toml` | `bot.toml` | `app_dsn`, `bot_token` |
-| `jobs.example.toml` | `jobs.toml` | `backup_dsn`; `ping_vivo` and `ping_telegram` to be told when something stops |
+| `jobs.example.toml` | `jobs.toml` | `backup_dsn`, `backup_folder`, `backup_public_key`; `ping_vivo`, `ping_telegram` and `ping_copia` to be told when something stops |
 
 Make a second directory, also outside any repository (`chmod 700`), where `ticker`, `sender`, `bot` and `jobs` share how
 they are doing. It holds codes and instants only; none of them starts if others can write to it.
@@ -64,14 +64,35 @@ Each runs until stopped, in its own terminal with `BRAIN_CONFIG_DIR` and `BRAIN_
 uv run python -m brain ticker   # queues the reminders that are due
 uv run python -m brain sender   # sends them
 uv run python -m brain bot      # answers what you write and tap
-uv run python -m brain jobs     # pings healthchecks.io about the other three
+uv run python -m brain jobs     # backs up, and pings healthchecks.io
 ```
 
-To be told by mail when something stops, create two checks in [healthchecks.io](https://healthchecks.io), one for the
-processes (`ping_vivo`) and one for Telegram (`ping_telegram`). Set each check's Period to `health_every_minutes` and
-its Grace Time to 5 minutes. Then stop `jobs` once and see that the mail arrives.
+To be told by mail when something stops, create three checks in [healthchecks.io](https://healthchecks.io), one for the
+processes (`ping_vivo`), one for Telegram (`ping_telegram`) and one for the backups (`ping_copia`). Set each check's
+Period to `health_every_minutes` and its Grace Time to 5 minutes. Then stop `jobs` once and see that the mail arrives.
 
 Then open the bot in Telegram, press Start and write, for example, «pagar la luz mañana».
+
+### 5. Set up the backups
+
+`jobs` dumps the database, encrypts it and copies it off the machine: daily at 03:00 in your time zone unless changed.
+Without the steps below no backup is made and the `copia` check fails.
+
+1. Make the key pair: `age-keygen -o brain-backup-key.txt`. Put the public key (`age1…`) in `backup_public_key`. Keep
+   the file in your password manager and on paper, then delete it from this machine: without it no backup can be read.
+2. Set `backup_folder` in `jobs.toml` to where the copies go, as `rclone` names it, for example `drive:cerebro`.
+3. Link the account, with the `drive.file` scope, into the state directory (the default path of `rclone` would leave it
+   unlinked):
+
+   ```sh
+   rclone config --config "$BRAIN_STATE_DIR/rclone.conf"
+   ```
+
+4. Make the first backup and check that it says how many bytes it copied:
+
+   ```sh
+   uv run python -m brain backup
+   ```
 
 ## Tests
 

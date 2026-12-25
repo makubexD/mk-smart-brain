@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 # The account: until the chat signs in, made once with `rclone config`.
 RCLONE_CONFIG = "rclone.conf"
 _LOCK = "backup.lock"
-_STATE = "backup"
+STATE = "backup"  # of `backup.json`
 TRIED_AT, OK_AT, OK_SIZE, FAILED_AT = "backup_tried_at", "backup_ok_at", "backup_ok_size", "backup_failed_at"
 _PART = ".part"
 
@@ -28,13 +28,22 @@ _PART = ".part"
 class NotLinked(Exception):
     """No account to copy to."""
 
+    def __init__(self) -> None:
+        super().__init__("no account is linked: make rclone.conf in BRAIN_STATE_DIR")
+
 
 class AlreadyRunning(Exception):
     """Another run holds the lock."""
 
+    def __init__(self) -> None:
+        super().__init__("another backup is running")
+
 
 class NotVerified(Exception):
     """The remote copy does not have the size and hash of the local one."""
+
+    def __init__(self) -> None:
+        super().__init__("the remote copy is not the same as the local one")
 
 
 @dataclass(frozen=True)
@@ -70,15 +79,30 @@ def empty_work(state_dir: Path) -> None:
             backup_files.empty_work(state_dir)
 
 
-def run(config: Config, state_dir: Path, now: datetime, remote: backup_remote.Remote) -> int:
-    """Make, copy and verify a backup, then remove the old ones. Returns its size in bytes."""
+def remote_of(config: Config, state_dir: Path) -> backup_remote.Remote:
+    return backup_remote.Remote(config.folder, state_dir / RCLONE_CONFIG, config.timeout)
+
+
+def run(
+    config: Config,
+    state_dir: Path,
+    now: datetime,
+    remote: backup_remote.Remote,
+    still_due: Callable[[], bool] | None = None,
+) -> int | None:
+    """Make, copy and verify a backup, then remove the old ones. Returns its size in bytes.
+
+    With `still_due`, asked once the lock is held, returns None and does nothing when it says no.
+    """
     if not linked(state_dir):
         raise NotLinked
     with lock(state_dir) as held:
         if not held:
             raise AlreadyRunning
+        if still_due is not None and not still_due():
+            return None
         # Loaded inside the lock, so it is the file's only writer.
-        record = run_state.Recorder(state_dir, _STATE, FixedClock(now))
+        record = run_state.Recorder(state_dir, STATE, FixedClock(now))
         record.update(**{TRIED_AT: now})
         done = False
         try:

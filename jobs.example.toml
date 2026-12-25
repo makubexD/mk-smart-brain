@@ -1,9 +1,15 @@
 # Copy to the private directory of config.toml, as jobs.toml (chmod 600), and set BRAIN_CONFIG_DIR to that directory.
 # `jobs` reads this file only, so its process never holds another role's password.
 # Optional, with their defaults: health_every_minutes = 1 (not less than 1), stale_minutes = 5, stuck_minutes = 30,
-# ping_timeout_seconds = 10, connect_timeout_seconds = 10, statement_timeout_seconds = 30.
+# ping_timeout_seconds = 10, connect_timeout_seconds = 10, statement_timeout_seconds = 30,
+# keep_all_days = 7, keep_daily_days = 90, backup_grace_hours = 24, backup_retry_minutes = 30,
+# backup_timeout_seconds = 1800.
 
 backup_dsn = ""
+# Where the copies go, as `rclone` names it (`drive:cerebro`), and the `age` public key they are encrypted to.
+backup_folder = ""
+backup_public_key = ""
 # The addresses of the checks in healthchecks.io: https, with no query and no trailing slash. An empty one is not pinged.
 ping_vivo = ""
 ping_telegram = ""
+ping_copia = ""

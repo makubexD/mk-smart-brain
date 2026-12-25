@@ -1,7 +1,7 @@
 """The process that reports whether the others work, by pinging healthchecks.io (spec-operations.md section 5).
 
-It reads their state files and the database, as `backup`, and writes neither. Logs carry check names, statuses and
-error types only: never a DSN or a ping address.
+It reads their state files and the database, as `backup`, and writes neither. It also makes the scheduled backups
+(`backup_runs`). Logs carry check names, statuses and error types only: never a DSN or a ping address.
 """
 
 import logging
@@ -18,7 +18,7 @@ import httpx
 import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from brain import config, health, run_state
+from brain import backup, backup_runs, config, health, run_state
 from brain.clock import Clock
 from brain.db.session import check_dsn, connect_as
 
@@ -30,7 +30,7 @@ for _name in ("httpx", "httpcore"):
 _FILE = "jobs.toml"
 _ROLE = "backup"
 # The checks, as named in healthchecks.io and in the logs.
-_ALIVE, _TELEGRAM = "vivo", "telegram"
+_ALIVE, _TELEGRAM, _COPY = "vivo", "telegram", "copia"
 _DEFAULT_NUMBERS = {
     "health_every_minutes": 1,
     "stale_minutes": 5,
@@ -38,6 +38,11 @@ _DEFAULT_NUMBERS = {
     "ping_timeout_seconds": 10,
     "connect_timeout_seconds": 10,
     "statement_timeout_seconds": 30,
+    "keep_all_days": 7,
+    "keep_daily_days": 90,
+    "backup_grace_hours": 24,
+    "backup_retry_minutes": 30,
+    "backup_timeout_seconds": 1800,
 }
 _MIN_HEALTH_EVERY_MINUTES = 1
 # What healthchecks.io answers to a ping it took. A wrong address gets a 200 with another body.
@@ -56,18 +61,22 @@ class Config:
     ping_timeout: timedelta
     connect_timeout: timedelta
     statement_timeout: timedelta
+    ping_copia: str = field(repr=False)
+    backup: backup.Config
+    backup_grace: timedelta
+    backup_retry: timedelta
 
 
 def load_config() -> Config:
-    backup_dsn = config.load(["backup_dsn"], _FILE)["backup_dsn"]
-    addresses = config.load_optional(["ping_vivo", "ping_telegram"], _FILE)
+    required = config.load(["backup_dsn", "backup_folder", "backup_public_key"], _FILE)
+    addresses = config.load_optional(["ping_vivo", "ping_telegram", "ping_copia"], _FILE)
     for key, address in addresses.items():
         _check_address(key, address)
     numbers = config.load_numbers(_DEFAULT_NUMBERS, _FILE)
     if numbers["health_every_minutes"] < _MIN_HEALTH_EVERY_MINUTES:
         raise config.ConfigError(f"health_every_minutes is less than {_MIN_HEALTH_EVERY_MINUTES} in {_FILE}")
     return Config(
-        backup_dsn,
+        required["backup_dsn"],
         addresses["ping_vivo"],
         addresses["ping_telegram"],
         timedelta(minutes=numbers["health_every_minutes"]),
@@ -76,6 +85,17 @@ def load_config() -> Config:
         timedelta(seconds=numbers["ping_timeout_seconds"]),
         timedelta(seconds=numbers["connect_timeout_seconds"]),
         timedelta(seconds=numbers["statement_timeout_seconds"]),
+        addresses["ping_copia"],
+        backup.Config(
+            required["backup_dsn"],
+            required["backup_folder"],
+            required["backup_public_key"],
+            numbers["keep_all_days"],
+            numbers["keep_daily_days"],
+            timedelta(seconds=numbers["backup_timeout_seconds"]),
+        ),
+        timedelta(hours=numbers["backup_grace_hours"]),
+        timedelta(minutes=numbers["backup_retry_minutes"]),
     )
 
 
@@ -97,9 +117,11 @@ def run(
     """Check and ping every `settings.health_every` until the process ends. With `once`, one pass."""
     directory = run_state.directory()
     check_dsn(settings.backup_dsn, "backup_dsn")
-    for name, address in ((_ALIVE, settings.ping_vivo), (_TELEGRAM, settings.ping_telegram)):
+    addresses = ((_ALIVE, settings.ping_vivo), (_TELEGRAM, settings.ping_telegram), (_COPY, settings.ping_copia))
+    for name, address in addresses:
         if not address:
             log.info("check %s has no address and is not pinged", name)
+    backup.empty_work(directory)
     watch = _Watch(settings, directory, clock, holidays, client, started=clock.now(), once=once)
     if once:
         watch.check()
@@ -125,18 +147,31 @@ class _Watch:
     once: bool
     seen: dict[uuid.UUID, datetime] = field(default_factory=dict)  # the overdue rows, kept between passes
     last_pass: datetime | None = None
+    runs: backup_runs.Runs = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.runs = backup_runs.Runs(
+            self.settings.backup,
+            self.settings.backup_grace,
+            self.settings.backup_retry,
+            self.directory,
+            self.clock,
+        )
 
     def check(self) -> None:
         now = self.clock.now()
         self._forget_after_a_pause(now)
         states = {process: run_state.read(self.directory, process) for process in health.PROCESSES}
-        database_up, telegram = self._ask_database(states, now)
+        database_up, telegram, schedule = self._ask_database(states, now)
         alive = health.alive(database_up, states, now, self.settings.stale)
         # Just started, the others may not have completed a cycle yet: silence, not a failure.
         if alive or self.once or now - self.started >= self.settings.stale:
             self._ping(_ALIVE, self.settings.ping_vivo, alive)
         if telegram is not None:
             self._ping(_TELEGRAM, self.settings.ping_telegram, telegram)
+        # Last, since with `once` it waits for the backup.
+        if schedule is not None:
+            self._ping(_COPY, self.settings.ping_copia, self.runs.check(schedule, now, wait=self.once))
 
     def _forget_after_a_pause(self, now: datetime) -> None:
         """A suspended machine or a moved clock: nothing watched the rows in between."""
@@ -145,16 +180,18 @@ class _Watch:
             self.seen.clear()
         self.last_pass = now
 
-    def _ask_database(self, states: Mapping[str, dict], now: datetime) -> tuple[bool, bool | None]:
-        """Whether the database answered, and what the `telegram` check says."""
+    def _ask_database(
+        self, states: Mapping[str, dict], now: datetime
+    ) -> tuple[bool, bool | None, backup_runs.Schedule | None]:
+        """Whether the database answered, what the `telegram` check says, and when the owner wants backups."""
         args = (states, now, self.settings.stuck, self.holidays, self.seen)
         try:
             with connect_as(self._dsn(), _ROLE, "backup_dsn") as conn:
-                return True, health.telegram_ok(conn, *args)
+                return True, health.telegram_ok(conn, *args), backup_runs.owner_schedule(conn)
         except psycopg.Error as error:
             # The type only: the message may quote the DSN or a value.
             log.error("database error=%s", type(error).__name__)
-            return False, health.telegram_ok(None, *args)
+            return False, health.telegram_ok(None, *args), None
 
     def _dsn(self) -> str:
         """The configured one with the timeouts, so that a database that hangs cannot stop the pings."""

@@ -153,6 +153,12 @@ def test_a_second_run_refuses_and_leaves_work_alone(config: backup.Config, linke
     assert not (linked / "work").exists()
 
 
+def test_a_run_no_longer_due_does_nothing(config: backup.Config, linked: Path) -> None:
+    assert backup.run(config, linked, NOW, remote_of(config, linked), lambda: False) is None
+
+    assert recorded(linked) == (None, None, None) and not Path(config.folder).exists()
+
+
 def test_what_is_recorded_over_several_runs(config: backup.Config, linked: Path) -> None:
     hours = [NOW + timedelta(hours=number) for number in range(4)]
     stamps = [at.isoformat() for at in hours]

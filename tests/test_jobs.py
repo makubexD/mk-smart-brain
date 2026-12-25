@@ -11,7 +11,7 @@ import pytest
 from psycopg.conninfo import make_conninfo
 
 from brain import __main__ as cli
-from brain import health, jobs, run_state
+from brain import backup, health, jobs, run_state
 from brain.clock import FixedClock
 from brain.config import ConfigError
 from test_delivery_due import EVENING
@@ -89,6 +89,10 @@ def settings_for(backup_dsn: str, vivo: str = VIVO, telegram: str = TELEGRAM) ->
         ping_timeout=timedelta(seconds=10),
         connect_timeout=timedelta(seconds=2),
         statement_timeout=timedelta(seconds=30),
+        ping_copia="",
+        backup=backup.Config(backup_dsn, "nowhere", "age1nope", 7, 90, timedelta(seconds=10)),
+        backup_grace=timedelta(hours=24),
+        backup_retry=30 * MINUTE,
     )
 
 
@@ -272,8 +276,9 @@ def test_the_command_checks_once(database, state, tmp_path, monkeypatch, pinged,
     configuration = tmp_path / "config"
     configuration.mkdir(mode=0o700)
     path = configuration / "jobs.toml"
-    backup = make_conninfo(dsn(database, "backup"))
-    path.write_text(f'backup_dsn = "{backup}"\nping_vivo = "{VIVO}"\n', encoding="utf-8")
+    backup_dsn = make_conninfo(dsn(database, "backup"))
+    required = f'backup_dsn = "{backup_dsn}"\nbackup_folder = "nowhere"\nbackup_public_key = "age1nope"\n'
+    path.write_text(f'{required}ping_vivo = "{VIVO}"\n', encoding="utf-8")
     path.chmod(0o600)
     monkeypatch.setenv("BRAIN_CONFIG_DIR", str(configuration))
     real = httpx.Client

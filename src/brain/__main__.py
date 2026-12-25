@@ -8,7 +8,7 @@ import sys
 import httpx
 import psycopg
 
-from brain import admin, bot, holidays, jobs, run_state, sender, ticker
+from brain import admin, backup, bot, holidays, jobs, pg_tools, run_state, sender, ticker
 from brain.bot_api import BotApi
 from brain.clock import Clock, SystemClock
 from brain.config import ConfigError, load
@@ -39,6 +39,7 @@ def _parser():
     listen.add_argument("--once", action="store_true", help="one poll, then exit")
     watch = commands.add_parser("jobs", help="ping healthchecks.io about the other processes, until stopped")
     watch.add_argument("--once", action="store_true", help="one pass, then exit")
+    commands.add_parser("backup", help="back up the database now")
     return parser
 
 
@@ -100,6 +101,16 @@ def _run_jobs(once: bool, clock: Clock) -> str:
     return "checked"
 
 
+def _run_backup(clock: Clock) -> str:
+    _set_up_logging()
+    settings = jobs.load_config()
+    check_dsn(settings.backup_dsn, "backup_dsn")
+    connect_as(settings.backup_dsn, "backup", "backup_dsn").close()
+    directory = run_state.directory()
+    remote = backup.remote_of(settings.backup, directory)
+    return f"backed up: {backup.run(settings.backup, directory, clock.now(), remote)} bytes"
+
+
 def _run(arguments, clock):
     match arguments.command:
         case "setup-database":
@@ -120,6 +131,8 @@ def _run(arguments, clock):
             return _run_bot(arguments.once, clock)
         case "jobs":
             return _run_jobs(arguments.once, clock)
+        case "backup":
+            return _run_backup(clock)
 
 
 def main(argv=None):
@@ -130,7 +143,16 @@ def main(argv=None):
         parser.error("unexpected arguments; quote a name that has spaces")
     try:
         print(_run(arguments, SystemClock()))
-    except (admin.AdminError, ConfigError, MigrationError, RoleError) as error:
+    except (
+        admin.AdminError,
+        ConfigError,
+        MigrationError,
+        RoleError,
+        backup.AlreadyRunning,
+        backup.NotLinked,
+        backup.NotVerified,
+        pg_tools.ToolError,
+    ) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     except psycopg.Error as error:
