@@ -1,11 +1,11 @@
-"""What a tap of `/ajustes` does. The bot holds no rule: `settings.registry` says what a value may be."""
+"""What a tap and a typed answer of `/ajustes` do. `settings.registry` says what a value may be."""
 
 import uuid
 from datetime import datetime
 
 import psycopg
 
-from brain import callbacks, calendar_store, layout, settings, settings_text
+from brain import callbacks, calendar_store, layout, prompts, settings, settings_text
 from brain.db.session import as_user
 from brain.outgoing import Call, Outgoing
 from brain.screen_text import SETTING_KEYS
@@ -23,6 +23,10 @@ def tap(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[str], message: dict
 ) -> Outgoing:
     """What the tapped message turns into."""
+    match parts:
+        case [callbacks.ASK_SETTING, key] if key in SETTING_KEYS and _setting(key).kind != "bool":
+            question = prompts.Question("setting", settings_text.question(key), subject=key)
+            return Outgoing(asks=(question,))
     with as_user(conn, user_id):
         screen = _screen_in(conn, user_id, at, parts)
     if screen is None:
@@ -51,7 +55,22 @@ def _screen_in(
             settings.registry.set_value_in(conn, user_id, key, _CHOICES[choice], at)
         case _:
             return None
+    return screen_in(conn, user_id, key)
+
+
+def screen_in(conn: psycopg.Connection, user_id: uuid.UUID, key: str) -> tuple[str, layout.Keyboard]:
+    """The screen of the setting with its value now."""
     return settings_text.setting_screen(_setting(key), settings.registry.value(conn, user_id, key))
+
+
+def answer_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, key: str, text: str) -> None:
+    """Store the typed value. Raises ValueError for one the setting does not take."""
+    words = text.strip()
+    if _setting(key).kind == "int":
+        value = callbacks.to_int(words)
+    else:
+        value = words.upper() if key == "default_currency" else words
+    settings.registry.set_value_in(conn, user_id, key, value, at)
 
 
 def _list_in(conn: psycopg.Connection, user_id: uuid.UUID) -> tuple[str, layout.Keyboard]:

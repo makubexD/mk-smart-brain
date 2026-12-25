@@ -283,6 +283,7 @@ menu_ayuda = "Qué puedes escribir"
 now = "Ahora: {value}"
 default = "Predeterminado: {value}"
 reset = "Volver al predeterminado"
+ask = "¿Nuevo valor de «{name}»?"
 
 [edit]
 snooze = "Posponer"

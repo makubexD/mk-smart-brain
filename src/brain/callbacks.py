@@ -117,6 +117,7 @@ OPEN_SETTING = "o"  # key
 OPEN_ZONE = "z"
 SET_SETTING = "s"  # key 1|0
 RESET_SETTING = "r"  # key
+ASK_SETTING = "a"  # key, its value is typed
 
 # The lists of a screen.
 TODAY_LIST = "t"

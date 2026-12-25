@@ -12,7 +12,7 @@ from brain.screen_text import SETTING_KEYS, button
 from brain.settings import Setting
 from brain.texts import texts
 
-_KEYS = {"now": ("value",), "default": ("value",), "reset": ()}
+_KEYS = {"now": ("value",), "default": ("value",), "reset": (), "ask": ("name",)}
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"config.{_name}", *_placeholders)
 
@@ -45,9 +45,18 @@ def setting_screen(setting: Setting, value: object) -> tuple[str, Keyboard]:
                 for word, code in choices
             ]
         )
-    keyboard.append([button(say("reset"), callbacks.SETTINGS, callbacks.RESET_SETTING, setting.key)])
+    reset = button(say("reset"), callbacks.SETTINGS, callbacks.RESET_SETTING, setting.key)
+    if setting.kind == "bool":
+        keyboard.append([reset])
+    else:
+        change = texts.render("edit.change")
+        keyboard.append([button(change, callbacks.SETTINGS, callbacks.ASK_SETTING, setting.key), reset])
     keyboard.append(_back())
     return "\n".join(lines), keyboard
+
+
+def question(key: str) -> str:
+    return say("ask", name=_name_of(key))
 
 
 def zone_screen(zone: str) -> tuple[str, Keyboard]:

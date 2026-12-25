@@ -15,8 +15,8 @@ import psycopg
 
 from brain import (
     callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
-    lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, states, view_edit_text,
-    view_money, view_money_text, view_taps,
+    lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, settings_taps,
+    settings_text, states, view_edit_text, view_money, view_money_text, view_taps,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
@@ -185,6 +185,8 @@ def _again(answer: _Answer) -> Outgoing:
     # The question for a new name is about an item, but its text does not name it.
     if prompt.subject == _HELD:
         question = prompts.say("ask.held_name")
+    elif prompt.kind == "setting":
+        question = settings_text.question(prompt.subject)
     elif prompt.item_id is None or prompt.kind == "new_name":
         question = prompts.say(_PLAIN_QUESTIONS[prompt.kind])
     elif prompt.kind == "money":
@@ -307,6 +309,16 @@ def _name_said(answer: _Answer) -> Outgoing:
         if people and (holder_id := _refused_holder(answer, people[0])):
             return _held_open_said(answer, holder_id)
     return _view(answer)
+
+
+def _setting_apply(answer: _Answer) -> Outgoing:
+    settings_taps.answer_in(answer.conn, answer.user_id, answer.at, answer.prompt.subject, answer.text)
+    return _setting_said(answer)
+
+
+def _setting_said(answer: _Answer) -> Outgoing:
+    screen = settings_taps.screen_in(answer.conn, answer.user_id, answer.prompt.subject)
+    return Outgoing((say(answer.chat_id, *screen),))
 
 
 def _day(answer: _Answer) -> tuple[date | None, date]:
@@ -708,4 +720,5 @@ _KINDS = {
     "pay_day": (_pay_day_apply, _part_said),
     "amount": (_amount_apply, _amount_said),
     "money": (_money_apply, _money_said),
+    "setting": (_setting_apply, _setting_said),
 }

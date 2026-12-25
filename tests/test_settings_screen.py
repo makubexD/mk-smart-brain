@@ -6,10 +6,13 @@ import psycopg
 import pytest
 
 from brain import callbacks, screen_text, settings
+from test_answers import chat, prompts_of  # noqa: F401  fixture
+from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import FRIDAY, NOW, admin, at, conn, create, no_holidays, user  # noqa: F401  fixtures
 from test_screens import GONE, Send, data_of, edited, handlers, send, tap  # noqa: F401  fixtures
+from test_view_answers import keyboards, texts_of
 
-RESET, BACK = "Volver al predeterminado", "‹ Volver"
+CHANGE, RESET, BACK = "Cambiar", "Volver al predeterminado", "‹ Volver"
 
 
 def number_of(key: str) -> str:
@@ -61,7 +64,7 @@ def test_a_reset_removes_what_was_stored(opened, tap, conn, admin, user) -> None
     text, keyboard = opened("snooze_limit")
     default = next(each.default for each in settings.registry.settings() if each.key == "snooze_limit")
     assert "Ahora: 5" in text
-    assert [[button["text"] for button in row] for row in keyboard] == [[RESET], [BACK]]
+    assert [[button["text"] for button in row] for row in keyboard] == [[CHANGE, RESET], [BACK]]
 
     text, _ = edited(tap(data_of(keyboard, RESET)))
 
@@ -116,3 +119,74 @@ def test_a_tap_that_names_nothing_writes_nothing(tap, admin, user, parts) -> Non
     out = tap(callbacks.pack(callbacks.SETTINGS, *parts))
 
     assert (out.toast, out.calls, stored(admin, user)) == (GONE, (), [])
+
+
+def question_of(chat, admin, user, key: str) -> str:  # noqa: F811
+    """Tap «Cambiar» of a setting; the id of the question it sends."""
+    chat.tap(callbacks.pack(callbacks.SETTINGS, callbacks.ASK_SETTING, key))
+    [said] = texts_of(chat)
+    assert said.startswith("¿Nuevo valor de «")
+    return prompts_of(admin, user)[-1][0]
+
+
+def test_a_typed_page_size_is_stored_and_pages_the_lists(chat, conn, admin, user) -> None:  # noqa: F811
+    for number in range(6):
+        create(conn, user, f"Item {number}")
+
+    chat.write("5", to=question_of(chat, admin, user, "list_page_size"))
+
+    [said] = texts_of(chat)
+    assert "Ahora: 5" in said
+    [keyboard] = keyboards(chat)
+    assert [[button["text"] for button in row] for row in keyboard] == [[CHANGE, RESET], [BACK]]
+    assert stored(admin, user) == [("list_page_size", 5)]
+    chat.write("/pendientes")
+    assert texts_of(chat)[0].startswith("Pendientes (1 de 2)")
+
+
+@pytest.mark.parametrize("bad", ["0", "21", "abc", "3.5"])
+def test_a_value_out_of_range_is_asked_again(chat, admin, user, bad) -> None:  # noqa: F811
+    chat.write(bad, to=question_of(chat, admin, user, "list_page_size"))
+
+    assert texts_of(chat) == ["No entendí. ¿Nuevo valor de «Elementos por página»?"]
+    assert stored(admin, user) == []
+
+    chat.write("4", to=prompts_of(admin, user)[-1][0])
+
+    assert stored(admin, user) == [("list_page_size", 4)]
+
+
+def test_a_currency_is_upper_cased(chat, admin, user) -> None:  # noqa: F811
+    chat.write("soles", to=question_of(chat, admin, user, "default_currency"))
+
+    assert texts_of(chat) == ["No entendí. ¿Nuevo valor de «Moneda»?"]
+
+    chat.write("usd", to=prompts_of(admin, user)[-1][0])
+
+    assert stored(admin, user) == [("default_currency", "USD")]
+
+
+def test_a_country_code_stays_text(chat, admin, user) -> None:  # noqa: F811
+    chat.write("57", to=question_of(chat, admin, user, "default_country_code"))
+
+    assert stored(admin, user) == [("default_country_code", "57")]
+
+
+def test_the_same_answer_twice_writes_once_and_shows_the_screen_again(chat, admin, user) -> None:  # noqa: F811
+    chat.write("5", to=question_of(chat, admin, user, "list_page_size"))
+    [said] = texts_of(chat)
+    admin.execute("DELETE FROM user_setting WHERE user_id = %s", [user])
+
+    chat.again()
+
+    [again] = texts_of(chat)
+    assert again.startswith("Elementos por página")
+    assert stored(admin, user) == []
+    assert said.startswith("Elementos por página")
+
+
+@pytest.mark.parametrize("key", ["nothing", "morning_check"])
+def test_asking_for_what_is_not_typed_is_gone(tap, admin, user, key) -> None:  # noqa: F811
+    out = tap(callbacks.pack(callbacks.SETTINGS, callbacks.ASK_SETTING, key))
+
+    assert (out.toast, out.asks, stored(admin, user)) == (GONE, (), [])
