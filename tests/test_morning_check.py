@@ -297,3 +297,22 @@ def test_a_skipped_occurrence_is_not_listed(
     assert follow_up.skip_once(conn, USER_A, item_id, at(3, 20), YESTERDAY)
 
     assert follow_up.yesterday_open(conn, USER_A, WAKE) == ()
+
+
+@pytest.mark.parametrize(
+    ("every", "listed"), [("day", True), ("week", False)], ids=["about the next date", "a nag about the one ticked"]
+)
+def test_an_earlier_date_ticked_after_the_reminder(
+    conn: psycopg.Connection, ticking: psycopg.Connection, database: str, every: str, listed: bool
+) -> None:
+    """Monday's date is ticked after Tuesday's message: it is Tuesday's own date only for a daily item."""
+    item_id = items.create(conn, USER_A, NOW, "secret title", dates={"on": items.Day(at(2, 0).date(), at(2, 0).date())}).item_id
+    follow_up.set_repeat(conn, USER_A, item_id, NOW, 1, every)
+    remind(ticking, database)
+    run(database, "UPDATE outbox SET scheduled_for = %s", [DELIVERED])
+    stop_reminding(database)
+
+    states.done(conn, USER_A, item_id, "k1", at(3, 20), done_on=at(2, 0).date())
+
+    assert follow_up.yesterday_open(conn, USER_A, WAKE) == ((item_id,) if listed else ())
+    assert tick(ticking, WAKE) == int(listed)

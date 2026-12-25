@@ -144,14 +144,36 @@ def respond_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_
 
 def complete_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID) -> None:
     """The item was done: a response that also starts the snooze count over."""
+    # Before the response is noted: the one before it tells whether a pending question was answered already.
+    lock_rows(conn, user_id, [item_id])
+    since = _standing_since(conn, user_id, item_id)
+    if since:
+        _remind_instead(conn, user_id, item_id, since)
     respond_in(conn, user_id, at, [item_id])
     conn.execute("UPDATE follow_up SET snooze_count = 0 WHERE user_id = %s AND item_id = %s", [user_id, item_id])
     # A repeating item stays open, so `respond_in` alone leaves its messages.
-    since = _standing_since(conn, user_id, item_id)
     outbox_store.void_pending(conn, user_id, [item_id], since)
     # A bill's message lists the dates it owes, which a payment changes also when its line stays live.
     money = conn.execute("SELECT 1 FROM money WHERE user_id = %s AND item_id = %s", [user_id, item_id]).fetchone()
     outbox_store.mark_stale(conn, user_id, [item_id], at, None if money else since)
+
+
+def _remind_instead(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime) -> None:
+    """A question not sent yet, about the occurrence after the one done, goes as a reminder (spec-delivery.md
+    section 3). Sent as a question it would count as answered; its attempt changes too, or the item would wait
+    for a reply. One that «Mantener» or an edit answered before this done stays a question, and is voided.
+    """
+    conn.execute(
+        "WITH turned AS (UPDATE outbox SET kind = 'reminder' WHERE user_id = %(user)s AND id IN ("
+        "SELECT o.id FROM outbox AS o JOIN follow_up AS f ON f.user_id = o.user_id AND f.item_id = o.item_id"
+        " WHERE o.user_id = %(user)s AND o.item_id = %(item)s AND o.status = 'pending' AND o.kind = 'ask'"
+        " AND o.scheduled_for >= %(since)s"
+        " AND (f.last_response_at IS NULL OR o.scheduled_for >= f.last_response_at)"
+        " ORDER BY o.id FOR UPDATE OF o) RETURNING attempt_id)"
+        " UPDATE follow_up_attempt SET kind = 'reminder' WHERE user_id = %(user)s"
+        " AND id IN (SELECT attempt_id FROM turned)",
+        {"user": user_id, "item": item_id, "since": since},
+    )
 
 
 def _standing_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> datetime | None:
@@ -338,19 +360,52 @@ def yesterday_open_in(
     require_user(conn, user_id)
     starts = datetime.combine(day, time(0), zone)
     rows = conn.execute(
-        "SELECT DISTINCT o.item_id FROM outbox AS o"
+        "SELECT o.item_id, o.scheduled_for, o.delivered_at FROM outbox AS o"
         " JOIN item AS i ON i.user_id = o.user_id AND i.id = o.item_id"
         " WHERE o.user_id = %(user)s AND o.kind IN ('reminder', 'ask')"
         " AND o.delivered_at >= %(starts)s AND o.delivered_at < %(ends)s AND i.state = 'open'"
-        " AND NOT EXISTS (SELECT 1 FROM completion AS c WHERE c.user_id = o.user_id AND c.item_id = o.item_id"
-        " AND c.undone_at IS NULL AND (c.done_on = %(day)s OR c.recorded_at >= o.delivered_at))"
         " AND NOT EXISTS (SELECT 1 FROM follow_up AS f WHERE f.user_id = o.user_id AND f.item_id = o.item_id"
         " AND f.skipped_at >= o.delivered_at)"
         " ORDER BY o.item_id",
-        {"user": user_id, "day": day, "starts": starts, "ends": starts + timedelta(days=1)},
+        {"user": user_id, "starts": starts, "ends": starts + timedelta(days=1)},
+    ).fetchall()
+    still_open = dict.fromkeys(
+        item_id
+        for item_id, about, delivered_at in rows
+        if not closing_in(conn, user_id, item_id, about, delivered_at, day)
     )
-    return tuple(item_id for (item_id,) in rows)
+    return tuple(still_open)
 
+
+def closing_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    about: datetime,
+    since: datetime,
+    done_on: date | None = None,
+) -> list[uuid.UUID]:
+    """The completions recorded since `since`, or dated `done_on`, that closed what a message scheduled at `about`
+    was about. Oldest first. It reads only columns that `ticker` may read.
+
+    A done of an occurrence says nothing about a message scheduled from the day the next one began.
+    """
+    completions = conn.execute(
+        "SELECT id, occurrence_on, done_on FROM completion WHERE user_id = %s AND item_id = %s"
+        " AND undone_at IS NULL AND (recorded_at >= %s OR done_on = %s) ORDER BY recorded_at, id",
+        [user_id, item_id, since, done_on],
+    ).fetchall()
+    if not completions:
+        return []
+    repeat = repeat_of(conn, user_id, item_id)
+    day = about.astimezone(zone_of(conn, user_id)).date()
+    # The dates already closed are jumped over, as the move after a done does.
+    closed = closed_of(conn, user_id, item_id)
+    return [
+        completion_id
+        for completion_id, closed_on, on in completions
+        if not repeat or not closed_on or repeat.next_date(closed_on, on, closed) > day
+    ]
 
 def clear_pause(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> None:
     """End a snooze. The caller holds the row's lock."""
