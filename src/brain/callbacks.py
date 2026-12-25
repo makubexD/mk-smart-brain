@@ -121,6 +121,17 @@ ASK_SETTING = "a"  # key, its value is typed
 SET_ZONE = "c"  # place city, the place among the zones of the city table
 ASK_ZONE = "t"
 
+# `/horario`: the code, then one of these actions and its values. A kind is sleep, work or lunch. Days are seven bits,
+# Monday the lowest, and a button carries the days chosen after its tap.
+WEEK = "wk"
+SHOW_WEEK = "s"
+WEEK_KIND = "k"  # kind
+PICK_DAYS = "p"  # kind days
+DROP_DAYS = "x"  # kind days
+DAYS_OFF = "d"
+TRIP = "tp"
+TRIP_LIST = "l"
+
 # The lists of a screen.
 TODAY_LIST = "t"
 PENDING_LIST = "p"

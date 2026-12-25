@@ -17,6 +17,7 @@ MODULES = [
     "brain.settings_text",
     "brain.view_edit_text",
     "brain.view_money_text",
+    "brain.week_text",
 ]
 
 

@@ -7,7 +7,7 @@ import psycopg
 
 from brain import accounts, callbacks, calendar_store, layout, prompts, settings, settings_text, words
 from brain.db.session import as_user
-from brain.outgoing import Call, Outgoing
+from brain.outgoing import Outgoing, edit
 from brain.screen_text import SETTING_KEYS
 
 # What a button of a yes or no setting carries.
@@ -33,9 +33,7 @@ def tap(
         screen = _screen_in(conn, user_id, at, parts)
     if screen is None:
         return Outgoing(toast=layout.say("gone"))
-    text, keyboard = screen
-    params = {"chat_id": message["chat"]["id"], "message_id": message["message_id"], "text": text}
-    return Outgoing((Call("editMessageText", params | {"reply_markup": {"inline_keyboard": keyboard}}),))
+    return Outgoing((edit(message, *screen),))
 
 
 def _screen_in(

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, tzinfo
 from decimal import Decimal
 
-from brain import callbacks, layout, occurrences, replies, schedule, view_edit_text, view_money_text
+from brain import callbacks, layout, occurrences, replies, view_edit_text, view_money_text
 from brain.callbacks import pack
 from brain.items import At, Day
 from brain.layout import Button, Keyboard, day_text, fits
@@ -40,13 +40,10 @@ SETTING_KEYS = (
     "lunch_is_personal", "urgent_at_lunch", "late_after_minutes", "group_max_items", "line_max_chars",
     "default_country_code",
 )  # fmt: skip
-_EVERY_DAY = (1, 2, 3, 4, 5, 6, 7)
 # In the order of the command menu and the help; each has a `screen.menu_<name>` description.
 COMMANDS = ("hoy", "pendientes", "hechos", "dinero", "guardado", "horario", "ajustes", "ayuda")
 # The buttons under the text box: the key of each word and the command it runs.
 _BOTTOM_WORDS = {"today": "hoy", "pending": "pendientes", "money": "dinero", "settings": "ajustes"}
-# Fewer consecutive weekdays than this are named one by one.
-_SHORTEST_RUN = 3
 # What the counterparty is to the user, by the direction of the money.
 _COUNTERPARTY_KEYS = {"owe": "role_owe", "owed": "role_owed"}
 
@@ -233,7 +230,7 @@ def item_screen(
     def text_with(chars: int) -> str:
         more = []
         if item.note:
-            more.append(say("note", text=_clip(item.note, chars)))
+            more.append(say("note", text=clip(item.note, chars)))
         for key, others in (("links", view.links), ("mentions", view.mentions)):
             if others:
                 more.append(_cut(say(key, titles=", ".join(other.title for other in others)), chars))
@@ -244,7 +241,7 @@ def item_screen(
         chars -= _VIEW_CHARS_STEP
     # Only very many people get here: their lines are not cut one by one.
     while not fits(text):
-        text = _clip(text, len(text) * 9 // 10)
+        text = clip(text, len(text) * 9 // 10)
     if item.state == "done":
         # The latest done not undone yet.
         undo = next((done.id for done in reversed(view.completions) if done.undone_at is None), None)
@@ -293,7 +290,7 @@ def money_screen(sums: Mapping[tuple[str, str], Decimal], unknown_titles: Sequen
     titles = ", ".join(" ".join(title.split()) for title in unknown_titles)
 
     def text_with(chars: int) -> str:
-        return "\n".join([head, say("no_amount", titles=_clip(titles, chars))])
+        return "\n".join([head, say("no_amount", titles=clip(titles, chars))])
 
     # The line is cut inside itself, so it never disappears.
     return _longest_that_fits(text_with, min(len(titles), layout.MAX_TEXT_UTF16_UNITS))
@@ -321,73 +318,8 @@ def held_screen(rows: Sequence[Held], page: Page) -> tuple[str, Keyboard]:
     return text, [*keyboard, *moving, view_money_text.new_held()]
 
 
-def week_screen(
-    blocks: Sequence[schedule.Block],
-    *,
-    days_off: Sequence[tuple[date, date]],
-    work_days: Sequence[tuple[date, date]],
-    trips: Sequence[tuple[date, date]],
-    holiday: tuple[date, str] | None,
-    this_year: int,
-) -> str:
-    """The week and what is coming. A part with nothing to show has no line; ranges are (first, last) days."""
-    weekdays_of: dict[tuple[str, time, time], set[int]] = {}
-    for block in blocks:
-        weekdays_of.setdefault((block.kind, block.starts, block.ends), set()).update(block.weekdays)
-    lines = [say("week")]
-    for (kind, starts, ends), weekdays in weekdays_of.items():
-        when = say("hours", days=_weekday_words(sorted(weekdays)), start=clock_text(starts), end=clock_text(ends))
-        lines.append(say(kind, when=when))
-    lines.append(say("free"))
-    coming = []
-    for key, ranges in (("days_off", days_off), ("work_days", work_days), ("trips", trips)):
-        if ranges:
-            coming.append(say(key, days=", ".join(_range_words(first, last, this_year) for first, last in ranges)))
-    if holiday:
-        day, name = holiday
-        coming.append(say("holiday", day=day_text(day, this_year), name=name))
-    text = "\n".join([*lines, *(["", *coming] if coming else [])])
-    while not fits(text):
-        text = _clip(text, len(text) * 9 // 10)
-    return text
-
-
 def clock_text(moment: time) -> str:
     return f"{moment.hour}:{moment.minute:02d}"
-
-
-def _weekday_words(weekdays: Sequence[int]) -> str:
-    """Of ISO weekdays in order: «todos los días», «lun a vie», «lun, mié»."""
-    if tuple(weekdays) == _EVERY_DAY:
-        return say("every_day")
-    names = layout.say("weekdays").split()
-    runs: list[list[int]] = []
-    for day in weekdays:
-        if runs and day == runs[-1][-1] + 1:
-            runs[-1].append(day)
-        else:
-            runs.append([day])
-    words = []
-    for run in runs:
-        if len(run) < _SHORTEST_RUN:
-            words += [names[day - 1] for day in run]
-        else:
-            words.append(say("weekdays", first=names[run[0] - 1], last=names[run[-1] - 1]))
-    return ", ".join(words)
-
-
-def _range_words(first: date, last: date, this_year: int) -> str:
-    """One day as «lun 8 feb»; more as «10 al 15 mar» or «28 mar al 2 abr», with no weekday."""
-    if first == last:
-        return day_text(first, this_year)
-    months = layout.say("months").split()
-
-    def month_of(day: date) -> str:
-        words = f"{day.day} {months[day.month - 1]}"
-        return words if day.year == this_year else f"{words} {day.year}"
-
-    same_month = (first.year, first.month) == (last.year, last.month)
-    return say("days", first=str(first.day) if same_month else month_of(first), last=month_of(last))
 
 
 def _money_order(entry: tuple[tuple[str, str], Decimal]) -> tuple[int, str]:
@@ -515,10 +447,10 @@ def _longest_that_fits(text_with: Callable[[int], str], most: int) -> str:
 
 def _cut(text: str, chars: int) -> str:
     """One line of at most `chars` characters."""
-    return _clip(" ".join(text.split()), chars)
+    return clip(" ".join(text.split()), chars)
 
 
-def _clip(text: str, chars: int) -> str:
+def clip(text: str, chars: int) -> str:
     return text if len(text) <= chars else text[: chars - 1] + "…"
 
 

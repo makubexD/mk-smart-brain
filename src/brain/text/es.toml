@@ -287,6 +287,19 @@ ask = "¿Nuevo valor de «{name}»?"
 ask_zone = "¿En qué ciudad estás? (o «Europe/Paris»)"
 other = "Otra…"
 
+[week]
+sleep = "Sueño"
+work = "Trabajo"
+lunch = "Almuerzo"
+which = "¿Qué días cambias?"
+all = "Todos"
+workweek = "Lun a vie"
+weekend = "Sáb y dom"
+pick = "Elegir días"
+remove_days = "No en estos días"
+day_off = "Día libre"
+trip = "Viaje"
+
 [edit]
 snooze = "Posponer"
 title = "Título"

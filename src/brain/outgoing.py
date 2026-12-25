@@ -21,6 +21,13 @@ class Outgoing:
     asks: tuple[prompts.Question, ...] = ()  # questions to send after the calls
 
 
+def edit(message: dict, text: str, keyboard: layout.Keyboard) -> Call:
+    """Turn the tapped message into a screen."""
+    # An edit without the keyboard would keep the old buttons.
+    params = {"chat_id": message["chat"]["id"], "message_id": message["message_id"], "text": text}
+    return Call("editMessageText", params | {"reply_markup": {"inline_keyboard": keyboard}})
+
+
 def say(
     chat_id: int, text: str, keyboard: layout.Keyboard | None = None, *, reply_keyboard: dict | None = None
 ) -> Call:
