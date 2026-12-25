@@ -7,12 +7,12 @@ from datetime import date, datetime
 import psycopg
 
 from brain import (
-    availability, calendar_store, callbacks, follow_up, item_taps, layout, ledger, line_facts, lists, occurrences,
-    screen_text, settings, view_edit_text, view_money, views,
+    calendar_store, callbacks, follow_up, item_taps, layout, ledger, line_facts, lists, occurrences,
+    screen_text, settings, settings_taps, view_edit_text, view_money, views, week_taps,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
-from brain.outgoing import Call, Outgoing, say
+from brain.outgoing import Outgoing, edit, say
 
 PAGE_SIZE_KEY = screen_text.PAGE_SIZE_KEY
 _DEFAULT_PAGE_SIZE = 8
@@ -52,9 +52,9 @@ def command(
     elif money_screen := _MONEY_SCREENS.get(name):
         text = money_screen(conn, user_id)
     elif name == "horario":
-        text = _week(conn, user_id, at, holidays)
+        text, keyboard = week_taps.listing(conn, user_id, at, holidays)
     elif name == "ajustes":
-        text = _settings(conn, user_id)
+        text, keyboard = settings_taps.listing(conn, user_id)
     else:
         text = screen_text.help_screen()
     return Outgoing((say(chat_id, text, keyboard, reply_keyboard=screen_text.bottom_keyboard()),))
@@ -79,9 +79,7 @@ def tap(
             text, keyboard = _list(conn, user_id, at, *_list_parts(parts))
     except (ValueError, NotFound):
         return gone
-    # An edit without the keyboard would keep the old buttons.
-    params = {"chat_id": message["chat"]["id"], "message_id": message["message_id"], "text": text}
-    return Outgoing((Call("editMessageText", params | {"reply_markup": {"inline_keyboard": keyboard}}),))
+    return Outgoing((edit(message, text, keyboard),))
 
 
 def _money(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
@@ -98,31 +96,6 @@ def _money(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
 
 
 _MONEY_SCREENS = {"dinero": _money}
-
-
-def _week(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, holidays: Mapping[date, str]) -> str:
-    with as_user(conn, user_id):
-        week = availability.week_in(conn, user_id, at, holidays)
-        zone = calendar_store.zone_of(conn, user_id)
-    days = {kind: [(day.first_day, day.last_day) for day in week.days if day.kind == kind] for kind in ("off", "work")}
-    return screen_text.week_screen(
-        week.blocks,
-        days_off=days["off"],
-        work_days=days["work"],
-        trips=[(trip.first_day, trip.last_day) for trip in week.trips],
-        holiday=week.next_holiday,
-        this_year=at.astimezone(zone).year,
-    )
-
-
-def _settings(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
-    with as_user(conn, user_id):
-        zone = calendar_store.zone_of(conn, user_id)
-        values = [
-            (setting.key, settings.registry.value(conn, user_id, setting.key))
-            for setting in settings.registry.settings()
-        ]
-    return screen_text.settings_screen(zone.key, values)
 
 
 def place_in(keyboard: layout.Keyboard) -> list[str]:

@@ -110,6 +110,40 @@ PAY_RAISE = "yu"  # entry type letter, cents, revision
 NEW_HELD = "gn"
 PICK_HELD = "gp"  # prompt person
 
+# `/ajustes`: the code, then one of these actions and its values. A setting goes by its key.
+SETTINGS = "cf"
+SETTINGS_LIST = "l"
+OPEN_SETTING = "o"  # key
+OPEN_ZONE = "z"
+SET_SETTING = "s"  # key 1|0
+RESET_SETTING = "r"  # key
+ASK_SETTING = "a"  # key, its value is typed
+SET_ZONE = "c"  # place city, the place among the zones of the city table
+ASK_ZONE = "t"
+
+# `/horario`: the code, then one of these actions and its values. A kind is sleep, work or lunch. Days are seven bits,
+# Monday the lowest, and a button carries the days chosen after its tap.
+WEEK = "wk"
+SHOW_WEEK = "s"
+WEEK_KIND = "k"  # kind
+PICK_DAYS = "p"  # kind days
+DROP_DAYS = "x"  # kind days
+ASK_HOURS = "h"  # kind days
+SAVE_HOURS = "w"  # kind days start end, a time as 0930
+DAYS_OFF = "d"
+OFF_DAY = "o"  # day, as its ordinal
+ASK_DAYS = "a"  # off or work
+REMOVE_DAY = "r"  # change
+TRIP = "tp"
+TRIP_LIST = "l"
+SHOW_TRIP = "s"  # trip
+NEW_TRIP = "n"
+CHANGE_TRIP = "c"  # trip
+REMOVE_TRIP = "x"  # trip
+REVIEW = "v"  # trip page
+SET_HOME = "h"  # trip item 1|0 page, 1 to pause on trips
+PAUSE = "y"  # trip item day page, the day being the due's ordinal
+
 # The lists of a screen.
 TODAY_LIST = "t"
 PENDING_LIST = "p"

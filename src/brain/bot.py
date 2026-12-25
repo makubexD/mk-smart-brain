@@ -17,7 +17,9 @@ import psycopg
 
 from brain import (
     accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, prompts,
-    replies, screen_text, screens, swipes, view_taps,
+    replies, screen_text, screens, settings_taps, swipes, view_taps,
+    trip_taps,
+    week_taps,
 )  # fmt: skip
 from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable
 from brain.clock import Clock
@@ -99,6 +101,12 @@ class ChatHandlers:
         code, parts = callbacks.unpack(callback.get("data", ""))
         if code in screens.CODES:
             return screens.tap(conn, user_id, self._clock.now(), code, parts, callback["message"])
+        if code == callbacks.SETTINGS:
+            return settings_taps.tap(conn, user_id, self._clock.now(), parts, callback["message"])
+        if code == callbacks.WEEK:
+            return week_taps.tap(conn, user_id, self._clock.now(), self._holidays, parts, callback["message"])
+        if code == callbacks.TRIP:
+            return trip_taps.tap(conn, user_id, self._clock.now(), parts, callback["message"])
         if code == callbacks.VIEW_ACT:
             return view_taps.tap(conn, user_id, self._clock.now(), parts, callback["message"])
         if code in item_taps.CODES:
@@ -355,6 +363,7 @@ class Bot:
                 outbox_id=question.outbox_id,
                 seen=question.seen,
                 subject=question.subject,
+                trip_id=question.trip_id,
             )
 
     def _send(self, call: Call) -> dict | bool | None:

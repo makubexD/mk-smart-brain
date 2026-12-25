@@ -3,17 +3,20 @@
 import importlib
 import pkgutil
 import uuid
-from datetime import date, time
+from datetime import date, datetime, time, timedelta
 
 import psycopg
 import pytest
 
 import brain
-from brain import availability, bot, screen_text, settings
+from brain import availability, bot, callbacks, follow_up_store, schedule, screen_text, settings
 from brain.clock import FixedClock
+from brain.db.session import as_user
 from brain.schedule import Block
-from test_messages import LATER, NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
-from test_screens import Send, send  # noqa: F401  fixtures
+from test_answers import chat, prompts_of  # noqa: F401  fixture
+from test_bot_updates import sender_id  # noqa: F401  fixture
+from test_messages import LATER, LIMA, NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
+from test_screens import GONE, Send, data_of, edited, send, tap  # noqa: F401  fixtures
 
 # The day of `LATER`, a Monday in March, from which what is coming is counted.
 TODAY = LATER.date()
@@ -37,6 +40,10 @@ def day(month: int, number: int, year: int = TODAY.year) -> date:
     return date(year, month, number)
 
 
+def labels(keyboard):
+    return [[button["text"] for button in row] for row in keyboard]
+
+
 PRESET_LINES = [
     "Tu semana",
     "Duermes: todos los días, 22:00 a 9:00",
@@ -48,7 +55,10 @@ PRESET_LINES = [
 
 def test_the_preset_week(send: Send) -> None:
 
-    assert send("/horario") == ("\n".join(PRESET_LINES), [])
+    text, keyboard = send("/horario")
+
+    assert text == "\n".join(PRESET_LINES)
+    assert labels(keyboard) == [["Sueño", "Trabajo", "Almuerzo"], ["Día libre", "Viaje"]]
 
 
 def test_two_hour_ranges_have_a_line_each(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
@@ -98,16 +108,18 @@ def test_the_settings_of_a_new_user(send: Send) -> None:
     text, keyboard = send("/ajustes")
 
     lines = text.split("\n")
-    assert keyboard == []
-    assert lines[:4] == ["Ajustes", "Zona horaria: America/Lima", "Elementos por página: 8", "Moneda: PEN"]
-    assert "Repaso de la mañana: sí" in lines and "El almuerzo es tiempo libre: no" in lines
+    assert len([button for row in keyboard for button in row]) == 1 + len(screen_text.SETTING_KEYS)
+    assert lines[:4] == ["Ajustes", "1. Zona horaria: America/Lima", "2. Elementos por página: 8", "3. Moneda: PEN"]
+    words = [line.partition(". ")[2] for line in lines]
+    assert "Repaso de la mañana: sí" in words and "El almuerzo es tiempo libre: no" in words
     assert len(lines) == 2 + len(screen_text.SETTING_KEYS)
 
 
 def test_a_changed_setting_shows_its_value(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
     settings.registry.set_value(conn, user, "snooze_limit", 5, NOW)
 
-    assert "Límite de posposiciones: 5" in send("/ajustes")[0].split("\n")
+    lines = send("/ajustes")[0].split("\n")
+    assert "Límite de posposiciones: 5" in [line.partition(". ")[2] for line in lines]
 
 
 def test_every_declared_setting_has_a_name() -> None:
@@ -115,3 +127,326 @@ def test_every_declared_setting_has_a_name() -> None:
         importlib.import_module(module.name)
 
     assert {setting.key for setting in settings.registry.settings()} == set(screen_text.SETTING_KEYS)
+
+
+WHICH, REMOVE_DAYS = "¿Qué días cambias?", "No en estos días"
+EVERY_DAY = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+
+
+def marked(keyboard):
+    return [label for row in labels(keyboard)[:2] for label in row]
+
+
+def blocks_of(conn: psycopg.Connection, user_id: uuid.UUID, kind: str) -> list[tuple]:
+    week = availability.week(conn, user_id, LATER, {})
+    return [(b.weekdays, b.starts, b.ends) for b in week.blocks if b.kind == kind]
+
+
+@pytest.fixture
+def pick(send, tap):  # noqa: F811
+    """Press the buttons in turn, from `/horario`; the screen they leave."""
+
+    def pick(*presses):
+        screen = send("/horario")
+        for label in presses:
+            screen = edited(tap(data_of(screen[1], label)))
+        return screen
+
+    return pick
+
+
+def test_a_kind_shows_its_hours_and_the_groups_of_days(pick) -> None:
+    text, keyboard = pick("Trabajo")
+
+    assert text == f"Trabajas: lun a vie, 9:00 a 18:00\n\n{WHICH}"
+    assert labels(keyboard) == [["Todos", "Lun a vie", "Sáb y dom"], ["Elegir días"], ["‹ Volver"]]
+
+
+def test_removing_the_working_week_leaves_no_work(pick, conn, user) -> None:  # noqa: F811
+    text, _ = pick("Trabajo", "Lun a vie", REMOVE_DAYS)
+
+    assert "Trabajas" not in text and text.startswith("Tu semana")
+    assert blocks_of(conn, user, "work") == []
+
+
+def test_the_picker_marks_what_was_chosen(pick, tap) -> None:  # noqa: F811
+    _, keyboard = pick("Trabajo", "Elegir días")
+    assert marked(keyboard) == EVERY_DAY
+    monday = data_of(keyboard, "Lun")
+
+    for _ in range(2):
+        _, after = edited(tap(monday))
+        assert marked(after) == ["✓ Lun", *EVERY_DAY[1:]]
+
+    _, after = edited(tap(data_of(after, "Mié")))
+    assert marked(after) == ["✓ Lun", "Mar", "✓ Mié", *EVERY_DAY[3:]]
+
+
+def test_removing_one_day_keeps_the_others(pick, conn, user) -> None:  # noqa: F811
+    pick("Trabajo", "Elegir días", "Mié", REMOVE_DAYS)
+
+    [(weekdays, starts, ends)] = blocks_of(conn, user, "work")
+    assert (weekdays, starts, ends) == ((1, 2, 4, 5), time(9), time(18))
+
+
+def test_removing_no_day_says_to_choose_one(pick, tap, conn, user) -> None:  # noqa: F811
+    _, keyboard = pick("Trabajo", "Elegir días")
+    before = blocks_of(conn, user, "work")
+
+    out = tap(data_of(keyboard, REMOVE_DAYS))
+
+    assert (out.toast, out.calls, blocks_of(conn, user, "work")) == (WHICH, (), before)
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        (callbacks.DROP_DAYS, "work", "128"),
+        (callbacks.DROP_DAYS, "work", "-1"),
+        (callbacks.PICK_DAYS, "nap", "1"),
+        (callbacks.WEEK_KIND, "nap"),
+        ("?",),
+        (),
+    ],
+    ids=["too many bits", "negative", "unknown kind", "unknown kind of screen", "unknown action", "no action"],
+)
+def test_a_week_tap_that_names_nothing_writes_nothing(tap, conn, user, parts) -> None:  # noqa: F811
+    before = blocks_of(conn, user, "work")
+
+    out = tap(callbacks.pack(callbacks.WEEK, *parts))
+
+    assert (out.toast, out.calls, blocks_of(conn, user, "work")) == (GONE, (), before)
+
+
+SET_HOURS, SAVE, CANCEL = "Poner hora", "Guardar", "Cancelar"
+ASK_HOURS = "¿De qué hora a qué hora? (p. ej. «23 a 7»)"
+NO_AWAKE = "Así no te quedaría ninguna hora despierto"
+
+
+def keyboard_of(chat):  # noqa: F811
+    [params] = [params for method, params in chat.fake.calls if method == "sendMessage"]
+    return params["reply_markup"]["inline_keyboard"]
+
+
+@pytest.fixture
+def answer(chat, admin, user):  # noqa: F811
+    """Choose the days, tap «Poner hora» and reply with `text`; the screen that comes back."""
+
+    def answer(kind, days, text):
+        chat.tap(callbacks.pack(callbacks.WEEK, callbacks.ASK_HOURS, kind, days))
+        assert chat.said() == [ASK_HOURS]
+        chat.write(text, to=prompts_of(admin, user)[-1][0])
+        [said] = chat.said()
+        return said, keyboard_of(chat)
+
+    return answer
+
+
+MONDAY, TUESDAY, SATURDAY, WORKWEEK = 1, 2, 32, 31
+
+
+def test_the_answer_shows_the_line_and_writes_nothing(answer, conn, user) -> None:  # noqa: F811
+    before = blocks_of(conn, user, "work")
+
+    text, keyboard = answer("work", WORKWEEK, "de 8 a 5")
+
+    assert text == "Trabajas: lun a vie, 8:00 a 17:00"
+    assert labels(keyboard) == [[SAVE, CANCEL]]
+    assert blocks_of(conn, user, "work") == before
+
+
+def test_an_answer_that_is_no_range_is_asked_again(chat, admin, user) -> None:  # noqa: F811
+    chat.tap(callbacks.pack(callbacks.WEEK, callbacks.ASK_HOURS, "work", WORKWEEK))
+    chat.write("hola", to=prompts_of(admin, user)[-1][0])
+
+    [said] = chat.said()
+    assert said.endswith(ASK_HOURS) and not prompts_of(admin, user)[-1][1]
+
+
+def test_saving_twice_leaves_one_set_of_blocks(answer, chat, conn, user) -> None:  # noqa: F811
+    _, keyboard = answer("work", WORKWEEK, "de 8 a 5")
+
+    for _ in range(2):
+        chat.tap(data_of(keyboard, SAVE))
+
+    assert blocks_of(conn, user, "work") == [((1, 2, 3, 4, 5), time(8), time(17))]
+
+
+def test_only_the_chosen_days_change(answer, chat, conn, user) -> None:  # noqa: F811
+    _, keyboard = answer("work", SATURDAY, "10 a 13")
+
+    chat.tap(data_of(keyboard, SAVE))
+
+    assert sorted(blocks_of(conn, user, "work")) == [
+        ((1, 2, 3, 4, 5), time(9), time(18)),
+        ((6,), time(10), time(13)),
+    ]
+
+
+def test_a_week_with_no_minute_awake_is_not_saved(answer, chat, conn, user) -> None:  # noqa: F811
+    _, keyboard = answer("sleep", MONDAY, "23 a 12")
+    chat.tap(data_of(keyboard, SAVE))
+    before = blocks_of(conn, user, "sleep")
+    _, keyboard = answer("sleep", TUESDAY, "12 a 11")
+
+    chat.tap(data_of(keyboard, SAVE))
+
+    [toast] = [params["text"] for method, params in chat.fake.calls if method == "answerCallbackQuery"]
+    assert (toast, blocks_of(conn, user, "sleep")) == (NO_AWAKE, before)
+
+
+def test_the_new_sleep_is_what_wakes_reminders(answer, chat, conn, user) -> None:  # noqa: F811
+    _, keyboard = answer("sleep", 127, "23 a 7")
+    chat.tap(data_of(keyboard, SAVE))
+
+    with as_user(conn, user):
+        calendar = follow_up_store.calendar_in(conn, user, LATER)
+
+    for hour, minute in ((22, 30), (7, 30)):
+        instant = datetime.combine(TODAY, time(hour, minute), LIMA)
+        assert calendar.is_allowed(schedule.ItemRules(), instant, urgent=False)
+
+
+def test_cancel_draws_the_week_again(answer, tap) -> None:  # noqa: F811
+    _, keyboard = answer("work", WORKWEEK, "de 8 a 5")
+
+    text, _ = edited(tap(data_of(keyboard, CANCEL)))
+
+    assert text == "\n".join(PRESET_LINES)
+
+
+def test_setting_hours_for_no_day_says_to_choose_one(pick, tap) -> None:  # noqa: F811
+    _, keyboard = pick("Trabajo", "Elegir días")
+
+    out = tap(data_of(keyboard, SET_HOURS))
+
+    assert (out.toast, out.calls, out.asks) == (WHICH, (), ())
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [("work", "0", "0900", "1800"), ("work", "1", "2400", "1800"), ("work", "1", "0900", "0900"),
+     ("work", "1", "900", "1800"), ("nap", "1", "0900", "1800")],
+    ids=["no day", "no such hour", "starts as it ends", "three digits", "unknown kind"],
+)  # fmt: skip
+def test_a_save_that_names_nothing_writes_nothing(tap, conn, user, parts) -> None:  # noqa: F811
+    before = blocks_of(conn, user, "work")
+
+    out = tap(callbacks.pack(callbacks.WEEK, callbacks.SAVE_HOURS, *parts))
+
+    assert (out.toast, out.calls, blocks_of(conn, user, "work")) == (GONE, (), before)
+
+
+DAY_OFF, WORK_DAY = "Día libre", "Trabajo un día…"
+TODAY_OFF, TOMORROW_OFF, OTHER_DAYS = "Hoy", "Mañana", "Otras fechas…"
+ASK_OFF, ASK_WORK = "¿Qué día o fechas no trabajas?", "¿Qué día o fechas trabajas?"
+
+
+@pytest.fixture
+def days_off(send, tap):  # noqa: F811
+    """The screen of «Día libre», reached from `/horario`."""
+
+    def days_off():
+        return edited(tap(data_of(send("/horario")[1], DAY_OFF)))
+
+    return days_off
+
+
+def test_no_day_off_yet(days_off) -> None:
+    text, keyboard = days_off()
+
+    assert text == "Días libres\nNo hay ninguno"
+    assert labels(keyboard) == [[TODAY_OFF, TOMORROW_OFF, OTHER_DAYS], [WORK_DAY], ["‹ Volver"]]
+
+
+def test_today_off_twice_adds_one(days_off, tap, conn, user) -> None:  # noqa: F811
+    _, keyboard = days_off()
+
+    for _ in range(2):
+        text, _keyboard = edited(tap(data_of(keyboard, TODAY_OFF)))
+
+    assert text == "Días libres\n1. lun 2 mar"
+    [entry] = availability.week(conn, user, LATER, {}).days
+    assert (entry.kind, entry.first_day, entry.last_day) == ("off", TODAY, TODAY)
+
+
+def test_today_tapped_the_next_day_does_nothing(days_off, conn, user) -> None:  # noqa: F811
+    _, keyboard = days_off()
+    later = bot.ChatHandlers(FixedClock(LATER + timedelta(days=1)), {})
+    message = {"message_id": 7, "chat": {"id": 1}}
+
+    out = later.tap(conn, user, {"data": data_of(keyboard, TODAY_OFF), "message": message})
+
+    assert (out.toast, out.calls) == (GONE, ())
+    assert availability.week(conn, user, LATER, {}).days == []
+
+
+def test_a_work_day_is_marked(days_off, conn, user) -> None:  # noqa: F811
+    availability.add_day(conn, user, NOW, "work", day(3, 14))
+
+    assert days_off()[0] == "Días libres\n1. sáb 14 mar (trabajo)"
+
+
+def test_removing_a_change_once(days_off, tap, conn, user) -> None:  # noqa: F811
+    availability.add_day(conn, user, NOW, "off", day(3, 10), day(3, 12))
+    availability.add_day(conn, user, NOW, "work", day(3, 14))
+    text, keyboard = days_off()
+    assert text == "Días libres\n1. 10 al 12 mar\n2. sáb 14 mar (trabajo)"
+    remove = data_of(keyboard, "Quitar 1")
+
+    text, _ = edited(tap(remove))
+
+    assert text == "Días libres\n1. sáb 14 mar (trabajo)"
+    again = tap(remove)
+    assert (again.toast, again.calls) == (GONE, ())
+    assert len(availability.week(conn, user, LATER, {}).days) == 1
+
+
+def test_the_list_holds_a_page_of_changes(days_off, conn, user) -> None:  # noqa: F811
+    settings.registry.set_value(conn, user, "list_page_size", 3, NOW)
+    for number in (10, 11, 12, 13):
+        availability.add_day(conn, user, NOW, "off", day(3, number))
+
+    assert days_off()[0].count("\n") == 3
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        (callbacks.OFF_DAY, "0"),
+        (callbacks.OFF_DAY, "x"),
+        (callbacks.ASK_DAYS, "nap"),
+        (callbacks.REMOVE_DAY, "x"),
+    ],
+    ids=["another day", "no number", "unknown kind", "no id"],
+)
+def test_a_days_tap_that_names_nothing_writes_nothing(tap, conn, user, parts) -> None:  # noqa: F811
+    out = tap(callbacks.pack(callbacks.WEEK, *parts))
+
+    assert (out.toast, out.calls, out.asks) == (GONE, (), ())
+    assert availability.week(conn, user, LATER, {}).days == []
+
+
+@pytest.mark.parametrize("kind, question", [("off", ASK_OFF), ("work", ASK_WORK)])
+def test_typed_dates_are_saved(chat, conn, admin, user, kind, question) -> None:  # noqa: F811
+    chat.tap(callbacks.pack(callbacks.WEEK, callbacks.ASK_DAYS, kind))
+    assert chat.said() == [question]
+
+    chat.write("del 24 al 26 de marzo", to=prompts_of(admin, user)[-1][0])
+    said = chat.said()
+    chat.again()
+
+    assert chat.said() == said and said[0].startswith("Días libres\n1. 24 al 26 mar")
+    [entry] = availability.week(conn, user, LATER, {}).days
+    assert (entry.kind, entry.first_day, entry.last_day) == (kind, day(3, 24), day(3, 26))
+
+
+@pytest.mark.parametrize("text", ["del 1 al 3 de marzo de 2025", "vacaciones"], ids=["over", "no date"])
+def test_dates_that_are_refused_are_asked_again(chat, conn, admin, user, text) -> None:  # noqa: F811
+    chat.tap(callbacks.pack(callbacks.WEEK, callbacks.ASK_DAYS, "off"))
+
+    chat.write(text, to=prompts_of(admin, user)[-1][0])
+
+    [said] = chat.said()
+    assert said.endswith(ASK_OFF) and not prompts_of(admin, user)[-1][1]
+    assert availability.week(conn, user, LATER, {}).days == []

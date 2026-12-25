@@ -9,8 +9,11 @@ import pytest
 from brain import callbacks, follow_up, items, layout, ledger, lists, settings
 from brain.db.session import as_user
 from seed import SEEDS
-from test_messages import NOW, admin, conn, create, queue, user  # noqa: F401  fixtures
+from test_answers import chat  # noqa: F401  fixture
+from test_bot_updates import sender_id  # noqa: F401  fixture
+from test_messages import LATER, NOW, admin, conn, create, queue, user  # noqa: F401  fixtures
 from test_view_taps import BACK, GONE, PLACE, UNDO, View, day_of, entries, money, open_view, state  # noqa: F401  fixtures
+from test_view_answers import held_name_asked, held_of, texts_of
 
 MONEY, CURRENCY, DIRECTION, REMOVE = "Dinero", "Moneda", "Dirección", "Quitar dinero"
 OWE, OWED, HELD, ADVANCE = "Lo debo", "Me deben", "Lo guardo", "Adelanté"
@@ -557,3 +560,24 @@ def test_a_bill_closed_by_hand_after_a_payment_has_no_reverse(open_view, conn, a
     view.press(HISTORY)
 
     assert view.labels == [[BACK]]
+
+
+def test_a_repeated_name_for_held_money_closed_since_leaves_the_person_archived(chat, conn, admin, user):
+    person_id = lists.add(conn, user, "person", "Ana")
+    lists.archive(conn, user, "person", person_id, NOW)
+    archived = "SELECT archived_at IS NOT NULL FROM person WHERE id = %s"
+
+    chat.write("Ana", to=held_name_asked(chat, admin, user))
+
+    [said] = texts_of(chat)
+    assert said.startswith("Dinero de Ana")
+    assert admin.execute(archived, [person_id]).fetchone() == (False,)
+    [(item_id,)] = admin.execute("SELECT id FROM item WHERE user_id = %s", [user]).fetchall()
+    ledger.done(conn, user, item_id, "done:1", LATER)
+    lists.archive(conn, user, "person", person_id, LATER)
+
+    chat.again()
+
+    assert texts_of(chat) == [GONE]
+    assert admin.execute(archived, [person_id]).fetchone() == (True,)
+    assert len(held_of(admin, user)) == 1

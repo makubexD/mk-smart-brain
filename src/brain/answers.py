@@ -6,16 +6,17 @@ for «Posponer todo», whose lines each have their own, as `item_taps` snoozes t
 
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 
 import psycopg
 
 from brain import (
     callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
-    lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, states, view_edit_text,
-    view_money, view_money_text, view_taps,
+    lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, settings_taps,
+    settings_text, states, trip_taps, view_edit_text, view_money, view_money_text, view_taps, week_taps, week_text,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
@@ -90,39 +91,48 @@ def pick_held(
         asked = prompt is not None and (prompt.kind, prompt.subject) == ("new_name", _HELD)
         if not asked or person_id not in {entry.id for entry in people}:
             return gone
-        view = None
-        # An old pick that shows nothing leaves an archived person archived.
-        with conn.transaction():
+
+        def restored() -> uuid.UUID:
             lists.restore_in(conn, user_id, "person", person_id)
-            view = _held_view(conn, user_id, at, person_id, prompt_id)
-            if view is None:
-                raise psycopg.Rollback
+            return person_id
+
+        view = _held_view(conn, user_id, at, prompt_id, restored)
         if view is None:
             return gone
     return Outgoing((say(message["chat"]["id"], *view),))
 
 
 def _held_view(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, person_id: uuid.UUID, prompt_id: uuid.UUID
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    prompt_id: uuid.UUID,
+    take_person: Callable[[], uuid.UUID],
 ) -> tuple[str, layout.Keyboard] | None:
-    """The view of the money kept for the person, which goes back to `/guardado`; None when `held_item_in` is."""
-    item_id = view_money.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}:{person_id}")
-    if item_id is None:
-        return None
-    return screens.item_view_in(conn, user_id, at, item_id, [callbacks.HELD_LIST, "", "", "1"])
+    """The view of the money kept for the person `take_person` gives, which goes back to `/guardado`. None when
+    `held_item_in` is, and then what `take_person` wrote is undone: an archived person stays archived.
+    """
+    view = None
+    with conn.transaction():
+        person_id = take_person()
+        item_id = view_money.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}:{person_id}")
+        if item_id is None:
+            raise psycopg.Rollback
+        view = screens.item_view_in(conn, user_id, at, item_id, [callbacks.HELD_LIST, "", "", "1"])
+    return view
 
 
 def _held_apply(answer: _Answer) -> Outgoing:
     """A typed name for money to keep. A repeat finds the same person and item, so it also says it again."""
     conn, user_id = answer.conn, answer.user_id
+    take_person = partial(lists.take_in, conn, user_id, "person", answer.text)
     try:
-        person_id = lists.take_in(conn, user_id, "person", answer.text)
+        view = _held_view(conn, user_id, answer.at, answer.prompt.id, take_person)
     except SeveralPeople as several:
         entries = lists.entries_in(conn, user_id, "person", archived=True)
         offered = [(entry.id, entry.name) for entry in entries if entry.id in several.people]
         keyboard = view_money_text.held_people(answer.prompt.id, offered)
         return Outgoing((say(answer.chat_id, prompts.say("answer.which"), keyboard),))
-    view = _held_view(conn, user_id, answer.at, person_id, answer.prompt.id)
     if view is None:
         return _said(answer, layout.say("gone"))
     return Outgoing((say(answer.chat_id, *view),))
@@ -175,6 +185,10 @@ def _again(answer: _Answer) -> Outgoing:
     # The question for a new name is about an item, but its text does not name it.
     if prompt.subject == _HELD:
         question = prompts.say("ask.held_name")
+    elif prompt.kind == "setting":
+        question = settings_text.question(prompt.subject)
+    elif prompt.kind == "days":
+        question = week_text.say(f"ask_{prompt.subject}")
     elif prompt.item_id is None or prompt.kind == "new_name":
         question = prompts.say(_PLAIN_QUESTIONS[prompt.kind])
     elif prompt.kind == "money":
@@ -191,6 +205,7 @@ def _again(answer: _Answer) -> Outgoing:
         outbox_id=prompt.outbox_id,
         seen=prompt.seen,
         subject=prompt.subject,
+        trip_id=prompt.trip_id,
     )
     return Outgoing(asks=(asked,))
 
@@ -296,6 +311,60 @@ def _name_said(answer: _Answer) -> Outgoing:
         if people and (holder_id := _refused_holder(answer, people[0])):
             return _held_open_said(answer, holder_id)
     return _view(answer)
+
+
+def _setting_apply(answer: _Answer) -> Outgoing:
+    settings_taps.answer_in(answer.conn, answer.user_id, answer.at, answer.prompt.subject, answer.text)
+    return _setting_said(answer)
+
+
+def _setting_said(answer: _Answer) -> Outgoing:
+    screen = settings_taps.screen_in(answer.conn, answer.user_id, answer.prompt.subject)
+    return Outgoing((say(answer.chat_id, *screen),))
+
+
+def _zone_apply(answer: _Answer) -> Outgoing:
+    settings_taps.zone_answer_in(answer.conn, answer.user_id, answer.at, answer.text)
+    return _zone_said(answer)
+
+
+def _zone_said(answer: _Answer) -> Outgoing:
+    screen = settings_taps.zone_screen_in(answer.conn, answer.user_id)
+    return Outgoing((say(answer.chat_id, *screen),))
+
+
+def _hours_said(answer: _Answer) -> Outgoing:
+    """The typed hours with «Guardar»: the answer itself writes nothing."""
+    screen = week_taps.hours_answer(answer.prompt.subject, answer.prompt.seen, answer.text)
+    return Outgoing((say(answer.chat_id, *screen),))
+
+
+def _days_apply(answer: _Answer) -> Outgoing:
+    week_taps.days_answer_in(
+        answer.conn, answer.user_id, answer.at, answer.prompt.subject, answer.text, answer.said_at
+    )
+    return _days_said(answer)
+
+
+def _days_said(answer: _Answer) -> Outgoing:
+    screen = week_taps.days_off_in(answer.conn, answer.user_id, answer.at)
+    return Outgoing((say(answer.chat_id, *screen),))
+
+
+def _trip_days_apply(answer: _Answer) -> Outgoing:
+    trip_taps.answer_in(
+        answer.conn, answer.user_id, answer.at, answer.prompt.trip_id, answer.text, answer.said_at
+    )
+    return _trip_days_said(answer)
+
+
+def _trip_days_said(answer: _Answer) -> Outgoing:
+    screen = trip_taps.answered_screen_in(
+        answer.conn, answer.user_id, answer.at, answer.prompt.trip_id, answer.text, answer.said_at
+    )
+    if screen is None:
+        return _said(answer, layout.say("gone"))
+    return Outgoing((say(answer.chat_id, *screen),))
 
 
 def _day(answer: _Answer) -> tuple[date | None, date]:
@@ -449,7 +518,7 @@ def _trip_apply(answer: _Answer) -> Outgoing | str:
     day, _ = _day(answer)
     if day is None:
         raise ValueError("no day in the answer")
-    return _confirm_part(answer, day)
+    return _confirm_part(answer, day, _trip_said)
 
 
 def _pay_day_apply(answer: _Answer) -> Outgoing | str:
@@ -459,12 +528,14 @@ def _pay_day_apply(answer: _Answer) -> Outgoing | str:
     return _confirm_part(answer, number)
 
 
-def _confirm_part(answer: _Answer, choice: date | int) -> Outgoing | str:
+def _confirm_part(
+    answer: _Answer, choice: date | int, said: Callable[[_Answer], Outgoing] | None = None
+) -> Outgoing | str:
     conn, user_id, part_id = answer.conn, answer.user_id, answer.prompt.part_id
     if capture_store.part_in(conn, user_id, part_id).status != capture.OFFERED:
         return "gone"
     capture.confirm_part_in(conn, user_id, part_id, answer.at, choice)
-    return _part_said(answer)
+    return (said or _part_said)(answer)
 
 
 def _part_said(answer: _Answer) -> Outgoing:
@@ -472,6 +543,18 @@ def _part_said(answer: _Answer) -> Outgoing:
     part = capture_store.part_in(answer.conn, answer.user_id, answer.prompt.part_id)
     text, keyboard = replies.of_source(answer.conn, answer.user_id, part.source_key)
     return Outgoing((say(answer.chat_id, text, keyboard),), redraw=True)
+
+
+def _trip_said(answer: _Answer) -> Outgoing:
+    """The message's reply, then the review of the trip from the part's day to the answered one, while it is coming."""
+    said = _part_said(answer)
+    part = capture_store.part_in(answer.conn, answer.user_id, answer.prompt.part_id)
+    first_day = date.fromisoformat(part.value["day"])
+    last_day, _ = _day(answer)
+    review = trip_taps.review_of_days_in(answer.conn, answer.user_id, answer.at, first_day, last_day)
+    if review is None:
+        return said
+    return replace(said, calls=(*said.calls, say(answer.chat_id, *review)))
 
 
 def _amount_apply(answer: _Answer) -> Outgoing | str:
@@ -679,7 +762,9 @@ _PART_KINDS = {"trip": "trip", "pay_item": "pay_day"}
 # The text of each question that names no item, and of each about an item.
 _PLAIN_QUESTIONS = {
     "snooze": "ask.snooze_all_date", "trip": "ask.trip", "pay_day": "ask.pay_day",
-    "new_name": "ask.new_name",
+    "new_name": "ask.new_name", "zone": "config.ask_zone",
+    "hours": "week.ask_hours",
+    "trip_days": "trip.ask",
 }  # fmt: skip
 _QUESTIONS = {
     "title": "ask.title", "snooze": "ask.snooze_date", "reschedule": "ask.new_date", "amount": "ask.amount",
@@ -693,8 +778,13 @@ _KINDS = {
     "date": (_date_apply, _view),
     "snooze": (_snooze_apply, _snooze_said),
     "reschedule": (_reschedule_apply, _moved_said),
-    "trip": (_trip_apply, _part_said),
+    "trip": (_trip_apply, _trip_said),
     "pay_day": (_pay_day_apply, _part_said),
     "amount": (_amount_apply, _amount_said),
     "money": (_money_apply, _money_said),
+    "setting": (_setting_apply, _setting_said),
+    "zone": (_zone_apply, _zone_said),
+    "hours": (_hours_said, _hours_said),
+    "days": (_days_apply, _days_said),
+    "trip_days": (_trip_days_apply, _trip_days_said),
 }
