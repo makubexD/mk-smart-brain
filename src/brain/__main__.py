@@ -70,6 +70,7 @@ def _run_bot(once: bool, clock: Clock) -> str:
     _set_up_logging()
     settings = bot.load_config()
     check_dsn(settings.app_dsn, "app_dsn")
+    record = run_state.Recorder(run_state.directory(), "bot", clock)
 
     def connect():
         return connect_as(settings.app_dsn, "app", "app_dsn")
@@ -82,7 +83,7 @@ def _run_bot(once: bool, clock: Clock) -> str:
         chat = TelegramChannel(api, connect, settings.send_timeout_seconds)
         days_off = holidays.load()
         handlers = bot.ChatHandlers(clock, days_off)
-        listener = bot.Bot(api, connect, clock, chat, days_off, settings, handlers)
+        listener = bot.Bot(api, connect, clock, chat, days_off, settings, handlers, record)
         try:
             return f"handled: {listener.run(once)}"
         finally:
