@@ -46,6 +46,7 @@ What the spec leaves open. **Owner: change any of them here before `/next`.**
 | «More than `backup_grace_hours` late» | counted from the first pass that found the run due, so leaving «Nunca» does not alert |
 | «Nunca» and the `copia` check | it keeps getting good pings (not pinging it would alert) |
 | Which days retention uses | UTC days |
+| A backup made while the clock was far ahead | it may remove copies that then look old; accepted, as the newest always stays |
 | A backup on demand, before 9c | `python -m brain backup` |
 | The failing-backup message | once per run of failures, when you may be reminded (not asleep or working); dropped if a backup works first |
 | With no backup ever made | «⚠️ Todavía no hay ninguna copia de seguridad.» |
@@ -77,15 +78,17 @@ Pure functions and the two settings; no I/O.
   module out: without this, both break as soon as the settings are declared.
 - `latest_slot(frequency, at: time, zone, now) -> datetime | None`: the last scheduled instant at or before `now`, in
   UTC; None for `never`.
-- `is_due(slot, ok_at, tried_at, now, retry) -> bool`: false with no slot, or `ok_at >= slot`; true when `tried_at` is
-  None, before `slot`, after `now` or at least `retry` old.
+- `is_outstanding(slot, ok_at, now) -> bool`: false with no slot; else true unless `slot <= ok_at <= now`, so a success
+  stamped by a clock that was ahead does not count.
+- `is_due(slot, ok_at, tried_at, now, retry) -> bool`: outstanding, and `tried_at` is None, before `slot`, after `now` or
+  at least `retry` old.
 - `to_remove(names, now, keep_all_days, keep_daily_days) -> set[str]`: of the names matching the file pattern, keep all
   younger than `keep_all_days`, the newest of each UTC day up to `keep_daily_days`, and always the newest one. Any
   other name is never returned. `name_for(now)` and `instant_of(name)` write and read the pattern.
 
 Cases (B5, B16): each frequency just before, at and after its slot, in `America/Lima`; `every_6h` across midnight;
 `never`; no `ok_at` is due at once; a run missed for three days is due once, and not again after `ok_at`; a failed try
-is due again after 30 minutes, not after 29; a clock gone back; copies of 1, 6, 8, 30, 89, 91 and 400 days, two on one
+is due again after 30 minutes, not after 29; a clock gone back, with `tried_at` and then `ok_at` ahead of `now` (both due); copies of 1, 6, 8, 30, 89, 91 and 400 days, two on one
 day each side of 7 days; only one very old copy stays; foreign names and `.part` files are not returned.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_backup_schedule.py tests/test_week_settings.py tests/test_settings_screen.py`.
@@ -97,15 +100,16 @@ Files: `src/brain/pg_tools.py` (new), `src/brain/backup_files.py` (new), `tests/
 - `pg_tools.environment(dsn, database=None) -> dict[str, str]`: the process environment with `PGHOST`, `PGHOSTADDR`,
   `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGSSLMODE`, `PGOPTIONS` and `PGCONNECT_TIMEOUT` from the DSN.
   `pg_tools.run(arguments, env, timeout)`: raises `ToolError(tool, status)` on a non-zero exit, a timeout or a missing
-  program; the output is discarded.
+  program; returns standard output, which is never logged; the rest is discarded.
 - `make(dsn, public_key, state_dir, name, timeout) -> Path`: empties and creates `work/` (0700); `pg_dump -Fc` into it;
-  `pg_restore --list` on it; `age -r <key> -o copies/<name>`; `work/` is removed in a `finally`. A failure leaves no
-  file in `copies/`.
+  `pg_restore --list` on it; `age -r <key>` into `work/`, renamed into `copies/` only once `age` exits 0; `work/` is
+  removed in a `finally`. A failed or killed run leaves no file in `copies/`.
 
 Cases (B2, B15): the copy decrypts with the test key and `pg_restore --list` reads it; it holds no plain title from the
 seeded data; no other file is left under `state_dir`; `copies/` and the file are closed to group and others; a dump
 `pg_restore` cannot list, a bad public key, a wrong password and a timeout each raise and leave neither a plain file
-nor a copy; a plain file left in `work/` by a killed run is gone after the next; no password is in any argument.
+nor a copy; a plain file left in `work/` by a killed run is gone after the next; an
+`age` stopped halfway leaves nothing in `copies/`; no password is in any argument.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_backup_files.py`.
 
@@ -120,7 +124,7 @@ Files: `src/brain/backup.py` (new), `src/brain/backup_remote.py` (new), `tests/t
 - `backup.linked(state_dir) -> bool`: `rclone.conf` exists.
 - `backup.run(config, state_dir, now, remote) -> int`: not linked raises `NotLinked` before anything; `make`; upload;
   compare size and MD5 with the local file, else raise `NotVerified`; rename; only then remove, from the remote and
-  from `copies/`, what `to_remove` names for each, and the remote's `.part` files. A failure while removing is logged
+  from `copies/`, what `to_remove` names for each, and the remote's `.part` files whose name matches the backup pattern. A failure while removing is logged
   and the run still counts. Returns the size. A run that fails removes its own local copy and nothing else.
 - The whole run holds an exclusive `flock` on `backup.lock` in `BRAIN_STATE_DIR`; a second one raises `AlreadyRunning`
   and touches nothing. `backup.empty_work(state_dir)` empties `work/` under the same lock, and does nothing if it is held.
@@ -130,7 +134,7 @@ Files: `src/brain/backup.py` (new), `src/brain/backup_remote.py` (new), `tests/t
 
 Cases (B3, B5, B15), with a local directory as the remote: the copy arrives with its final name; a failing upload, a
 short one and a wrong hash (a fake `Remote`) each raise, remove nothing and leave no final name; an old `.part` goes
-after a good run; old copies go on both sides only after a good run; a `pg_restore` failure uploads nothing; a failing
+after a good run and a foreign `.part` stays; old copies go on both sides only after a good run; a `pg_restore` failure uploads nothing; a failing
 removal does not fail the run; not linked writes nothing; a failed run leaves earlier local copies and no new one;
 a run started while another holds the lock refuses and leaves `work/` alone; `backup.json` after a success, two
 failures and a success.
@@ -139,8 +143,14 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_backup.py`.
 
 ## Step 5: `jobs` runs the backups and the `copia` check `[inline: worker unavailable]`
 
-Files: `src/brain/jobs.py`, `src/brain/backup_runs.py` (new), `src/brain/__main__.py`, `jobs.example.toml`,
-`tests/test_backup_runs.py` (new), `tests/test_jobs.py`.
+Files: `src/brain/jobs.py`, `src/brain/backup_runs.py` (new), `src/brain/backup.py`, `src/brain/__main__.py`,
+`jobs.example.toml`, `README.md`, `tests/test_backup_runs.py` (new), `tests/test_jobs.py`, `tests/test_config.py`.
+
+- `README.md` says how to set up: the `age` key pair, the two new keys, `rclone config --config
+  $BRAIN_STATE_DIR/rclone.conf` (the default path would leave the account unlinked), `ping_copia` and the third check.
+- `tests/test_config.py`: its `JOBS` text and its expected `jobs.example.toml` gain the new keys.
+- `backup.run` takes an optional `still_due()` asked inside the lock; `jobs` passes one that reads `backup.json` again,
+  so a run the command has just finished is not repeated.
 
 - `jobs.toml`: `backup_folder` and `backup_public_key` required; `ping_copia` optional, as the other pings;
   `keep_all_days` 7, `keep_daily_days` 90, `backup_grace_hours` 24, `backup_retry_minutes` 30,
@@ -150,8 +160,8 @@ Files: `src/brain/jobs.py`, `src/brain/backup_runs.py` (new), `src/brain/__main_
 - The owner is read by a `SELECT` on `app_user` (active, `is_owner`), not `accounts.owner_id`, which `backup` may not
   execute; then `as_user` for the settings and the calendar's zone.
 - `backup_runs.Runs` reads `backup.json` on every pass (step 4 writes it) and keeps only `backup_due_since` in
-  `jobs.json`: the first pass that found a run due, cleared once `backup_ok_at` is at or after it and by `never`. A due
-  run starts on a one-worker thread, so pings go on; only one at a time. `AlreadyRunning` is not a failure. Any other
+  `jobs.json`: set by the first pass that finds a run outstanding (`is_outstanding`, whatever the retry wait), cleared
+  by any pass that finds none, `never` included; one later than `now` counts as `now`. A due run starts on a one-worker thread, so pings go on; only one at a time. `AlreadyRunning` is not a failure. Any other
   error is logged by type, tool and status.
 - `jobs` calls `backup.empty_work` when it starts.
 - `copia` fails when no account is linked, or `backup_due_since` is older than the grace; with `never` it is good.
@@ -162,11 +172,12 @@ Files: `src/brain/jobs.py`, `src/brain/backup_runs.py` (new), `src/brain/__main_
 Cases (B6 `copia`, B16): a due run happens once and not again until the next slot; missed while off: once at start;
 `never`: no run, good ping; not linked: `copia/fail`, no run; failing for 23 hours: good, for 25: fail, then a good run
 recovers; a slow run does not stop the pings of the next pass, and no second one starts; leaving `never` with an old
-copy does not fail; a restart keeps the instants; a disabled owner: no run and no `copia` ping; a run by the command
+copy does not fail; failing daily runs, then monthly with a good copy since the 1st: good; `backup_ok_at` and
+`backup_due_since` ahead of the clock: a run, and late after the grace; a restart keeps the instants; a disabled owner: no run and no `copia` ping; a run by the command
 while `jobs` waits is not repeated by the next pass; a plain file in `work/` is gone when `jobs` starts; `jobs` without `backup_folder` or `backup_public_key` names the key;
 no log line or `repr` holds the folder or the key.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_backup_runs.py tests/test_jobs.py`.
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_backup_runs.py tests/test_backup.py tests/test_jobs.py tests/test_config.py`.
 
 ## Step 6: `bot` tells about failures and recoveries `[inline: worker unavailable]`
 
@@ -200,21 +211,27 @@ Files: `src/brain/restore.py` (new), `src/brain/db/checks.py` (new), `src/brain/
 
 - `python -m brain restore <copy> --identity <key file> (--recovery | --drill)`, reading `config.toml` as
   `setup-database` does (same checks of the role DSNs, taken from `admin`).
-- Order: the copy's name matches the pattern (its instant is the backup's); `create_roles` with no passwords, as
-  superuser; `age -d -i <key file>` into a temporary 0700 directory; `pg_restore --create --exit-on-error` connected to
-  the database `postgres` as superuser; remove the plain file (in a `finally`); `create_roles` with the passwords; check.
+- Before anything is written: the copy's name matches the pattern (its instant is the backup's); with `--recovery`,
+  `run_state.directory()` is valid; the server, reached on the database `postgres`, has no database of the configured
+  name.
+- Order: `age -d -i <key file>` into a temporary 0700 directory; the database name in the dump's `pg_restore --list`
+  header is the configured one; `create_roles` with no passwords, as superuser on `postgres`;
+  `pg_restore --create --exit-on-error -d postgres` (it ignores `PGDATABASE`); remove the plain file (in a `finally`);
+  `create_roles` with the passwords, on `postgres`; check.
+- A failure after `pg_restore` started says to drop the database before trying again; nothing is dropped by the command.
 - Check, against the restored database: no role of the app is superuser; only `ticker`, `resolver` and `backup` bypass
   row security; `resolver` cannot log in (accounts A5); `check_row_security` finds nothing. Print
   one line per table with its row count. A failed check exits 1 and leaves no mark.
-- `--recovery` writes `restored.json` with `backup_at` in `BRAIN_STATE_DIR`; `--drill` writes nothing and needs no
-  state directory. No process is started and nothing is sent.
-- A database that already exists stops with `pg_restore`'s status, changing nothing in it.
+- `--recovery` writes `restored.json` with `backup_at` in `BRAIN_STATE_DIR`, directly and not through `Recorder`, so
+  that a failed write exits 1 and says so; `--drill` writes nothing and needs no state directory. No process is started and nothing is sent.
+- A database that already exists stops the command before anything is written, roles included.
 - The README gives the drill and the recovery commands.
 
-Cases (B1, B14): a backup of two seeded users with locked items, restored after dropping the database: equal row counts
-per table, and accounts A1, A2 and A5 pass; a restored `app` login works with the configured password; `--recovery`
-writes the mark with the copy's instant and `--drill` none; a wrong key, a damaged copy, a failed check and an existing
-database each exit 1 with no mark and no plain file left; neither flag or both is an error; no password or key path in
+Cases (B1, B14): a backup of two seeded users with locked items, restored into a second disposable server with no role of
+the app (the test starts it as `scripts/pg.sh` does): equal row counts
+per table, and accounts A1, A2 and A5 pass; a restored `app` login works with the configured password; nothing is sent and no process starts; `--recovery`
+writes the mark with the copy's instant and `--drill` none; a wrong key, a damaged copy, a failed check, an existing
+database, another database name and an unwritable mark each exit 1 with no mark and no plain file left; neither flag or both is an error; no password or key path in
 any output.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_restore.py tests/test_admin.py tests/test_isolation.py`.
