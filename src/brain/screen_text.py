@@ -39,6 +39,10 @@ SETTING_KEYS = (
     "default_country_code",
 )  # fmt: skip
 _EVERY_DAY = (1, 2, 3, 4, 5, 6, 7)
+# In the order of the command menu and the help; each has a `screen.menu_<name>` description.
+COMMANDS = ("hoy", "pendientes", "hechos", "dinero", "guardado", "horario", "ajustes", "ayuda")
+# The buttons under the text box: the key of each word and the command it runs.
+_BOTTOM_WORDS = {"today": "hoy", "pending": "pendientes", "money": "dinero", "settings": "ajustes"}
 # Fewer consecutive weekdays than this are named one by one.
 _SHORTEST_RUN = 3
 # What the counterparty is to the user, by the direction of the money.
@@ -62,6 +66,7 @@ _KEYS = {
     "days_off": ("days",), "work_days": ("days",), "trips": ("days",), "holiday": ("day", "name"),
     "settings": (), "timezone": ("zone",), "yes": (), "no": (), "setting_line": ("name", "value"),
     **{f"setting_{key}": () for key in SETTING_KEYS},
+    "help_line": ("command", "description"), **{f"menu_{name}": () for name in COMMANDS},
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"screen.{_name}", *_placeholders)
@@ -210,6 +215,26 @@ def item_screen(
     if undo := _undo_button(view):
         keyboard.insert(0, [undo])
     return text, keyboard
+
+
+def bottom_keyboard() -> dict:
+    row = [{"text": say(key)} for key in _BOTTOM_WORDS]
+    return {"keyboard": [row], "is_persistent": True, "resize_keyboard": True}
+
+
+def bottom_command(text: str) -> str | None:
+    """The command of a bottom button's word, typed exactly as written on it."""
+    return next((name for key, name in _BOTTOM_WORDS.items() if text.strip() == say(key)), None)
+
+
+def command_menu() -> list[dict[str, str]]:
+    """As `setMyCommands` takes it."""
+    return [{"command": name, "description": say(f"menu_{name}")} for name in COMMANDS]
+
+
+def help_screen() -> str:
+    lines = [say("help_line", command=name, description=say(f"menu_{name}")) for name in COMMANDS]
+    return "\n".join([layout.say("help"), "", *lines])
 
 
 def money_screen(sums: Mapping[tuple[str, str], Decimal], unknown_titles: Sequence[str]) -> str:

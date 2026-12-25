@@ -1,6 +1,7 @@
 """`/hoy` and `/pendientes`, and the buttons that move through their pages."""
 
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
 
 import pytest
@@ -13,6 +14,8 @@ from seed import SEEDS
 from test_messages import LATER, NOW, admin, conn, create, no_holidays, user  # noqa: F401  fixtures
 
 CHAT, MESSAGE_ID = 5, 77
+# What the `send` fixture gives: a command's text and keyboard.
+Send = Callable[[str], tuple[str, list]]
 FILTERS = ["Categoría", "Proyecto", "Persona"]
 GONE = "Eso ya no aplica"
 

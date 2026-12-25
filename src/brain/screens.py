@@ -38,17 +38,18 @@ def command(
     holidays: Mapping[date, str],
 ) -> Outgoing:
     """What `/name` shows; a name that is no command shows the help."""
-    if money_screen := _MONEY_SCREENS.get(name):
-        return Outgoing((say(chat_id, money_screen(conn, user_id)),))
-    if name == "horario":
-        return Outgoing((say(chat_id, _week(conn, user_id, at, holidays)),))
-    if name == "ajustes":
-        return Outgoing((say(chat_id, _settings(conn, user_id)),))
-    kind = _COMMANDS.get(name)
-    if kind is None:
-        return Outgoing((say(chat_id, layout.say("help")),))
-    text, keyboard = _list(conn, user_id, at, kind, None, 1)
-    return Outgoing((say(chat_id, text, keyboard),))
+    keyboard = []
+    if kind := _COMMANDS.get(name):
+        text, keyboard = _list(conn, user_id, at, kind, None, 1)
+    elif money_screen := _MONEY_SCREENS.get(name):
+        text = money_screen(conn, user_id)
+    elif name == "horario":
+        text = _week(conn, user_id, at, holidays)
+    elif name == "ajustes":
+        text = _settings(conn, user_id)
+    else:
+        text = screen_text.help_screen()
+    return Outgoing((say(chat_id, text, keyboard, reply_keyboard=screen_text.bottom_keyboard()),))
 
 
 def tap(

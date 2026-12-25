@@ -2,8 +2,10 @@
 
 import importlib
 import pkgutil
+import uuid
 from datetime import date, time
 
+import psycopg
 import pytest
 
 import brain
@@ -11,27 +13,27 @@ from brain import availability, bot, screen_text, settings
 from brain.clock import FixedClock
 from brain.schedule import Block
 from test_messages import LATER, NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
-from test_screens import send  # noqa: F401  fixtures
+from test_screens import Send, send  # noqa: F401  fixtures
 
 # The day of `LATER`, a Monday in March, from which what is coming is counted.
 TODAY = LATER.date()
 
 
 @pytest.fixture
-def holidays():
+def holidays() -> dict[date, str]:
     return {}
 
 
 @pytest.fixture
-def handlers(holidays):
+def handlers(holidays: dict[date, str]) -> bot.ChatHandlers:
     return bot.ChatHandlers(FixedClock(LATER), holidays)
 
 
-def block(kind, weekdays, starts, ends):
+def block(kind: str, weekdays: tuple[int, ...], starts: tuple[int, ...], ends: tuple[int, ...]) -> Block:
     return Block(kind, weekdays, time(*starts), time(*ends))
 
 
-def day(month, number, year=TODAY.year):
+def day(month: int, number: int, year: int = TODAY.year) -> date:
     return date(year, month, number)
 
 
@@ -44,12 +46,12 @@ PRESET_LINES = [
 ]
 
 
-def test_the_preset_week(send):
+def test_the_preset_week(send: Send) -> None:
 
     assert send("/horario") == ("\n".join(PRESET_LINES), [])
 
 
-def test_two_hour_ranges_have_a_line_each(send, conn, user):
+def test_two_hour_ranges_have_a_line_each(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
     blocks = [block("work", (1, 2, 3, 4), (9,), (18,)), block("work", (5,), (9,), (15, 30))]
     availability.set_blocks(conn, user, NOW, "work", blocks)
 
@@ -58,7 +60,9 @@ def test_two_hour_ranges_have_a_line_each(send, conn, user):
     assert "Trabajas: lun a jue, 9:00 a 18:00\nTrabajas: vie, 9:00 a 15:30" in text
 
 
-def test_separate_weekdays_are_named_and_equal_hours_joined(send, conn, user):
+def test_separate_weekdays_are_named_and_equal_hours_joined(
+    send: Send, conn: psycopg.Connection, user: uuid.UUID
+) -> None:
     blocks = [block("work", (1,), (9,), (18,)), block("work", (3,), (9,), (18,)), block("work", (6, 7), (9,), (18,))]
     availability.set_blocks(conn, user, NOW, "work", blocks)
     availability.set_blocks(conn, user, NOW, "sleep", [])
@@ -67,14 +71,14 @@ def test_separate_weekdays_are_named_and_equal_hours_joined(send, conn, user):
     assert send("/horario")[0] == "Tu semana\nTrabajas: lun, mié, sáb, dom, 9:00 a 18:00\nLibre: el resto"
 
 
-def test_a_kind_with_no_block_has_no_line(send, conn, user):
+def test_a_kind_with_no_block_has_no_line(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
     availability.set_blocks(conn, user, NOW, "sleep", [])
 
     assert send("/horario")[0] == "\n".join([PRESET_LINES[0], *PRESET_LINES[2:]])
 
 
 @pytest.mark.parametrize("holidays", [{day(4, 2): "Jueves Santo"}])
-def test_what_is_coming(send, conn, user, holidays):
+def test_what_is_coming(send: Send, conn: psycopg.Connection, user: uuid.UUID, holidays: dict[date, str]) -> None:
     availability.add_day(conn, user, NOW, "off", day(3, 9))
     availability.add_day(conn, user, NOW, "work", day(3, 28), day(4, 2))
     availability.add_trip(conn, user, NOW, day(3, 10), day(3, 15), "Cusco")
@@ -90,7 +94,7 @@ def test_what_is_coming(send, conn, user, holidays):
     ]
 
 
-def test_the_settings_of_a_new_user(send):
+def test_the_settings_of_a_new_user(send: Send) -> None:
     text, keyboard = send("/ajustes")
 
     lines = text.split("\n")
@@ -100,13 +104,13 @@ def test_the_settings_of_a_new_user(send):
     assert len(lines) == 2 + len(screen_text.SETTING_KEYS)
 
 
-def test_a_changed_setting_shows_its_value(send, conn, user):
+def test_a_changed_setting_shows_its_value(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
     settings.registry.set_value(conn, user, "snooze_limit", 5, NOW)
 
     assert "Límite de posposiciones: 5" in send("/ajustes")[0].split("\n")
 
 
-def test_every_declared_setting_has_a_name():
+def test_every_declared_setting_has_a_name() -> None:
     for module in pkgutil.walk_packages(brain.__path__, "brain."):
         importlib.import_module(module.name)
 

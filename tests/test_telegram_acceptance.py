@@ -10,7 +10,7 @@ import httpx
 import psycopg
 import pytest
 
-from brain import availability, bot, callbacks, capture, replies, sender, ticker
+from brain import availability, bot, callbacks, capture, replies, screen_text, sender, ticker
 from brain.bot_api import BotApi, Unreachable
 from brain.clock import FixedClock
 from brain.db.session import as_user
@@ -593,3 +593,74 @@ def test_a14_the_same_update_after_a_restart_has_one_effect(world):
     world.poll(update, listener=world.start())
 
     assert world.items() == ["open"]
+
+
+BOTTOM = {
+    "keyboard": [[{"text": "Hoy"}, {"text": "Pendientes"}, {"text": "Dinero"}, {"text": "Ajustes"}]],
+    "is_persistent": True,
+    "resize_keyboard": True,
+}
+
+
+def sent(calls: list) -> list[dict]:
+    return [params for method, params in calls if method == "sendMessage"]
+
+
+@pytest.mark.parametrize(
+    "word, title", [("Hoy", "Hoy"), (" Pendientes ", "Pendientes"), ("Dinero", "Dinero"), ("Ajustes", "Ajustes")]
+)
+def test_g16_a_bottom_word_typed_alone_opens_its_screen_and_stores_nothing(world: World, word: str, title: str) -> None:
+    [params] = sent(world.write(word))
+
+    assert params["text"].split("\n")[0] == title
+    assert world.items() == []
+
+
+def test_g16_a_bottom_word_in_lower_case_is_captured(world: World) -> None:
+    world.write("hoy")
+
+    assert world.items() == ["open"]
+
+
+def test_g16_a_reply_to_a_list_is_captured(world: World) -> None:
+    world.write("/hoy")
+
+    world.write("comprar pan", to=1)
+
+    assert world.items() == ["open"]
+
+
+def test_g16_hoy_replied_to_a_date_question_answers_it(world: World) -> None:
+    world.write("pagar la luz")
+    [(item_id,)] = world.rows("SELECT id FROM item")
+    world.tap(callbacks.pack(callbacks.ASK_NEW_DATE, item_id, 0), 1)
+
+    [params] = sent(world.write("Hoy", to=world.question()))
+
+    assert params["text"].startswith("Nueva fecha")
+    assert world.items() == ["open"]
+
+
+@pytest.mark.parametrize("command", ["/start", "/ayuda", "/x"])
+def test_the_help_lists_every_command_over_the_bottom_buttons(world: World, command: str) -> None:
+    [params] = sent(world.write(command))
+
+    assert params["text"].startswith("Escribe lo que quieras recordar")
+    assert all(f"/{name} — " in params["text"] for name in screen_text.COMMANDS)
+    assert params["reply_markup"] == BOTTOM
+
+
+def test_every_command_of_the_menu_has_a_screen(world: World) -> None:
+    for name in screen_text.COMMANDS:
+        [params] = sent(world.write(f"/{name}"))
+        assert params["text"].startswith("Escribe lo que") == (name == "ayuda"), name
+
+
+def test_only_a_screen_with_no_buttons_carries_the_bottom_ones(world: World) -> None:
+    [with_buttons] = sent(world.write("/pendientes"))
+    [without] = sent(world.write("/hoy"))
+    [saved] = sent(world.write("comprar pan"))
+
+    assert "inline_keyboard" in with_buttons["reply_markup"]
+    assert without["reply_markup"] == BOTTOM
+    assert "keyboard" not in saved.get("reply_markup", {})

@@ -21,8 +21,13 @@ class Outgoing:
     asks: tuple[prompts.Question, ...] = ()  # questions to send after the calls
 
 
-def say(chat_id: int, text: str, keyboard: layout.Keyboard | None = None) -> Call:
+def say(
+    chat_id: int, text: str, keyboard: layout.Keyboard | None = None, *, reply_keyboard: dict | None = None
+) -> Call:
+    """A message takes one markup: `reply_keyboard`, under the text box, goes only where it has no buttons."""
     params = {"chat_id": chat_id, "text": text}
     if keyboard:
         params["reply_markup"] = {"inline_keyboard": keyboard}
+    elif reply_keyboard:
+        params["reply_markup"] = reply_keyboard
     return Call("sendMessage", params)

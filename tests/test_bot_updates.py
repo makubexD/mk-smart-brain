@@ -2,12 +2,13 @@
 
 import logging
 import uuid
+from collections.abc import Callable
 
 import httpx
 import psycopg
 import pytest
 
-from brain import bot, prompts
+from brain import bot, prompts, screen_text
 from brain.bot_api import BotApi, Unreachable
 from brain.clock import FixedClock
 from conftest import connect
@@ -103,6 +104,10 @@ def refusal(code, **extra):
 
 def updates(*each):
     return httpx.Response(200, json={"ok": True, "result": list(each)})
+
+
+# The answer to `setMyCommands`, which `run` calls before it polls.
+MENU_SET = httpx.Response(200, json={"ok": True, "result": True})
 
 
 def test_it_asks_for_messages_and_taps_from_the_offset(fake, make):
@@ -284,7 +289,7 @@ def run_until_stopped(loop, monkeypatch, pauses_to_take):
 
 
 def test_a_refused_get_updates_backs_off(fake, make, monkeypatch, caplog):
-    fake.replies = [refusal(409)] * 8
+    fake.replies = [MENU_SET] + [refusal(409)] * 8
 
     pauses = run_until_stopped(make(), monkeypatch, 8)
 
@@ -295,7 +300,7 @@ def test_a_refused_get_updates_backs_off(fake, make, monkeypatch, caplog):
 def test_a_429_waits_and_is_not_counted(fake, make, handlers, sender_id, monkeypatch):
     fake.updates = [message(1, sender_id)]
     limited = refusal(429, parameters={"retry_after": 7})
-    fake.replies = [updates(message(1, sender_id)), limited] * 3 + [
+    fake.replies = [MENU_SET] + [updates(message(1, sender_id)), limited] * 3 + [
         updates(message(1, sender_id)),
         httpx.Response(200, json={"ok": True, "result": {"message_id": 1}}),
         refusal(409),
@@ -306,6 +311,35 @@ def test_a_429_waits_and_is_not_counted(fake, make, handlers, sender_id, monkeyp
     assert pauses == [7, 7, 7, 1]
     assert handlers.seen == [10] * 4
     assert sent_texts(fake) == ["ok"] * 4
+
+
+def test_the_menu_is_set_once_before_polling(
+    fake: FakeBotApi, make: Callable[..., bot.Bot], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake.replies = [MENU_SET] + [refusal(409)] * 2
+
+    run_until_stopped(make(), monkeypatch, 2)
+
+    assert [method for method, _ in fake.calls] == ["setMyCommands", "getUpdates", "getUpdates"]
+    commands = fake.calls[0][1]["commands"]
+    assert [each["command"] for each in commands] == list(screen_text.COMMANDS)
+    assert commands[0] == {"command": "hoy", "description": "Lo de hoy"}
+
+
+@pytest.mark.parametrize("failure", [refusal(400), httpx.ConnectError("lost")], ids=["refused", "unreachable"])
+def test_a_menu_that_cannot_be_set_does_not_stop_the_bot(
+    fake: FakeBotApi,
+    make: Callable[..., bot.Bot],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failure: httpx.Response | Exception,
+) -> None:
+    fake.replies = [failure] + [refusal(409)]
+
+    run_until_stopped(make(), monkeypatch, 1)
+
+    assert [method for method, _ in fake.calls] == ["setMyCommands", "getUpdates"]
+    assert "command menu not set" in caplog.text
 
 
 def test_the_logs_hold_no_message_text(fake, make, sender_id, caplog):
