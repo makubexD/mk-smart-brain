@@ -36,6 +36,8 @@ _KEYS = {
     "already": (), "gone": (), "money_left": ("amount", "currency"), "paid": (), "forgiven": (), "keep_money": (),
     "recorded": ("amount", "currency"), "not_saved": (), "no_files": (), "help": (),
     "weekdays": (), "months": (), "lost_gap": ("since", "until"), "lost_resend": (),
+    "backup_failing": ("when",), "backup_none": (), "backup_today": ("time",), "backup_yesterday": ("time",),
+    "backup_day": ("day", "time"), "restored": ("day", "time"), "restored_lost": (),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"bot.{_name}", *_placeholders)

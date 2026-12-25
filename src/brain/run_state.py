@@ -36,14 +36,14 @@ def directory() -> Path:
     return path
 
 
-def _file(directory: Path, process: str) -> Path:
+def path_of(directory: Path, process: str) -> Path:
     return directory / f"{process}.json"
 
 
 def read(directory: Path, process: str) -> dict[str, Any]:
     """Empty when there is nothing usable: the next change writes the file again."""
     try:
-        values = json.loads(_file(directory, process).read_text(encoding="utf-8"))
+        values = json.loads(path_of(directory, process).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as error:
@@ -78,7 +78,8 @@ class Recorder:
     """The state of one process. It is held in memory, so a change stands even when the file cannot be written."""
 
     def __init__(self, directory: Path, process: str, clock: Clock) -> None:
-        self._path = _file(directory, process)
+        self.directory = directory
+        self._path = path_of(directory, process)
         self._clock = clock
         self._values = read(directory, process)
         # A problem is what the last run saw: this one has not seen it yet.
