@@ -118,7 +118,7 @@ Avisos:   [Cada cuánto] [Repetir] [Si lo ignoro]
 
 | Key | Text |
 |---|---|
-| `edit.done` / `edit.snooze` / `edit.date` / `edit.reminders` | `✓ Hecho` / `Posponer` / `Fecha` / `Avisos` |
+| `edit.snooze` / `edit.date` / `edit.reminders` | `Posponer` / `Fecha` / `Avisos` |
 | `edit.title` / `edit.note` / `edit.people` / `edit.link` | `Título` / `Nota` / `Personas` / `Relacionar` |
 | `edit.urgent` / `edit.private` / `edit.moment` / `edit.trip` | `Urgente: {value}` / `Privado: {value}` / `Cuándo: {value}` / `En viaje: {value}` |
 | `edit.moment_free` / `edit.moment_work` / `edit.moment_office` / `edit.moment_any` | `tiempo libre` / `trabajo` / `oficina` / `cualquiera` |
@@ -151,21 +151,21 @@ Test: `tests/test_prompts.py tests/test_answers.py tests/test_migrate.py tests/t
 
 ## Step 2: skipping an occurrence `[inline: worker unavailable]`
 
-Files: `src/brain/delivery.py`, `src/brain/follow_up.py`, `src/brain/follow_up_store.py`,
-`tests/test_delivery_voiding.py`, `tests/test_morning_check.py`.
+Files: `src/brain/delivery.py`, `src/brain/follow_up.py`, `src/brain/follow_up_store.py`, `src/brain/messages.py`,
+`docs/plan-r1.md`, `tests/test_delivery_voiding.py`, `tests/test_morning_check.py`.
 
 The phase 6 gaps in `docs/plan-r1.md`, each written as a failing test first:
 
 | Gap | Rule |
 |---|---|
-| the morning check leaves out an item whose reminder was delivered before an earlier occurrence was ticked (`follow_up_store`, `recorded_at >= delivered_at`) | a completion hides the item only when it closed the occurrence the message was about, as `messages.done_since` decides |
+| the morning check leaves out an item whose reminder was delivered before an earlier occurrence was ticked (`follow_up_store`, `recorded_at >= delivered_at`) | a completion hides the item only when it closed the occurrence the message was about. The comparison in `messages.done_since` moves to a function in `follow_up_store` that both use (no import cycle) and that reads only `occurrence_on`, `done_on`, `recorded_at`, `undone_at`: `ticker` has no grant on `request_key` |
 | a question pending about the following occurrence is voided as answered (`delivery.py`, the `ask` rule) | when the only response since was a done or skip of an earlier occurrence, it is sent as a reminder: both `outbox.kind` and `follow_up_attempt.kind` change, or the item would sit in `asked` |
 
 The third gap (`skip_once` voiding the following occurrence's messages) has no real sequence: a skip moves past today
 and the ticker queues only instants that have arrived. Confirm that, and note it in `docs/plan-r1.md`; if a sequence
 does produce it, write it as a test and fix it.
 
-Cases: each gap; a weekly item whose Tuesday nag was about the Monday just ticked is still left out of the check;
+Cases: each gap; the check run as the `ticker` role; a weekly item whose Tuesday nag was about the Monday just ticked is still left out of the check;
 «Mantener» or an edit still voids a pending question; after the converted question, the next day's reminder comes.
 
 Test: `tests/test_delivery_voiding.py tests/test_morning_check.py tests/test_follow_up_close.py
@@ -184,6 +184,9 @@ The place travels in the «Volver» button of the tapped message, read from `rep
 `ls:<list>:<kind>:<filter>:<page>`, on every menu, submenu and picker page it is `v:<item>:<the same>`. With neither,
 it is page 1 of «Pendientes».
 
+Every keyboard drawn on a view carries that `v` button, the money and keep-or-drop questions too («No cerrar» can be
+it). Case: «Pagado» from page 2 of a filtered list, then «Volver».
+
 Done takes the count, as the reminder's button does (G2, G3). On a repeating bill it asks the `amount` question, as the
 reminder's does, and the answer's reply stays as today. `HasBalance` shows the reminder's buttons and texts for the
 direction (`held` is never forgiven), plus «No cerrar» on the drop question too. A drop that releases waiting items
@@ -200,16 +203,19 @@ tests/test_callbacks.py tests/test_texts.py`.
 
 ## Step 4: snooze, skip and turn on the view `[inline: worker unavailable]`
 
-Files: `src/brain/view_taps.py`, `src/brain/view_edit_text.py`, `src/brain/answers.py`, `tests/test_view_taps.py`,
-`tests/test_view_answers.py` (new).
+Files: `src/brain/view_taps.py`, `src/brain/view_edit_text.py`, `src/brain/answers.py`, `src/brain/screens.py`,
+`src/brain/screen_text.py`, `src/brain/follow_up.py`, `tests/test_view_taps.py`, `tests/test_view_answers.py` (new),
+`tests/test_follow_up_operations.py`.
 
 «Posponer» shows `follow_up.snooze_choices`, with the item's revision; after a snooze the view carries «Deshacer».
 «Otra fecha» asks the `snooze` question with subject `view`, answered with the view; one asked by a reminder is
 answered as today. `Snoozed.ask` shows keep, another date or drop on the view. «Saltar esta vez» (repeating, no money)
-and «Cambiar turno» call `skip_once_in` and `swap_turn_in` with the day or anchor shown.
+and «Cambiar turno» call `skip_once_in` and `swap_turn_in` with the day or anchor shown; `follow_up.rhythm_in` returns
+the turn days and anchor for that. «Otra fecha» of that keep-or-drop question asks `reschedule` with subject `view`,
+also answered with the view.
 
 Cases: each choice and its undo; «Más tarde» hidden when free time does not start today; an old revision → `bot.gone`;
-the limit asks; skip with an old day → `bot.gone`; skip is absent on a bill and on a one-off; swap; a snooze question
+the limit asks; skip with an old day → `bot.gone`; skip is absent on a bill and on a one-off; swap; a new date from the keep-or-drop question; a snooze question
 from a reminder is answered as before.
 
 Test: `tests/test_view_taps.py tests/test_view_answers.py tests/test_tap_snooze.py tests/test_answers.py
@@ -250,8 +256,9 @@ Files: `src/brain/view_taps.py`, `src/brain/view_edit_text.py`, `src/brain/answe
 
 A paged list of `lists.entries_in`, the current one marked «✓», with «Quitar» and «Nuevo…». «Personas» picks the role
 first (`counterparty`, `with`, `for`, `from`), then the person; a marked one's button says remove. A money item's
-`counterparty` is replaced in one transaction, or refused with `bot.gone` when the ledger refuses (the database keeps
-one in use). Removing the last `with` person ends the turns.
+`counterparty` has no «Quitar», only replacement: remove the old one, then add the new one, in one transaction (the
+database refuses a second one, not a removal). A stale remove tap on it → `bot.gone`. Removing the last `with` person
+ends the turns. Cases: replace it; a stale remove.
 
 «Nuevo…» asks `new_name`, then the item takes the entry. A name that exists, archived ones included, is taken (and
 restored), not added twice; several people of that name are offered to pick. `capture` already does this for a new
@@ -299,14 +306,15 @@ Test: `tests/test_view_reminders.py tests/test_follow_up_operations.py tests/tes
 
 ## Step 10: turns, waiting and links `[inline: worker unavailable]`
 
-Files: `src/brain/views.py`, `src/brain/view_taps.py`, `src/brain/view_edit_text.py`, `tests/test_views.py`,
-`tests/test_view_reminders.py`.
+Files: `src/brain/views.py`, `src/brain/item_taps.py`, `src/brain/view_taps.py`, `src/brain/view_edit_text.py`,
+`tests/test_views.py`, `tests/test_view_reminders.py`.
 
 «Turnos»: `set_turn_in` with the preset days; with no «con» person the menu opens the person list of step 7 for
 `with`. «Esperar a» picks an open item (`set_wait_in`) or «No esperar». «Relacionar» lists the linked items first,
 whatever their state (their button unlinks), then the open ones (`link_in`). `listing_in` and `count_in` gain an
 `exclude` of ids, so the item itself and the linked ones leave no short page; `without_held=True`. `set_wait` takes
-`lock_waits` before the item lock (`on_item(waits=True)`). A link or a wait locks both items in id order.
+`lock_waits` before the item lock (`on_item(waits=True)`). A link or a wait locks both items in id order: `on_item` takes the other id and locks the two sorted, or the
+tapped item would always go first.
 
 Cases: turns on, changed, off; no «con» person; wait set and cleared; a wait that would form a circle → `bot.gone`;
 link, unlink, a double tap; unlinking a closed item; an awaited item dropped since → `bot.gone`; two pages, with full
@@ -331,14 +339,17 @@ Test: `tests/test_item_view.py tests/test_follow_up_operations.py tests/test_ope
 
 Files: `src/brain/pacing.py`, `tests/test_pacing_dates.py`, `tests/test_follow_up_repeats.py`.
 
-When the awaited item is done, an undated item that is not urgent reminds at its next allowed moment, then goes on at
+When the awaited item is done, an undated item reminds at its next allowed moment, then goes on at
 its pace (first row of «Decisions»). Moving only the start is not enough: the pace after the item's last message
-(`_after_last`) must not hold it back when the wait ended after that message. «No esperar» and dropping the awaited item
+(`_after_last`) must not hold it back when that message is not newer than `waits_since` (once a later one is sent, the
+pace holds, so a repeating awaited item cannot make it remind every time). This applies to every undated item, urgent
+included. «No esperar» and dropping the awaited item
 clear `waits_since`, so they keep today's behaviour. A dated item still follows its date.
 
 Cases: done at 19:00 on a working day → that evening; reminded at 18:00, waiting set at 18:05, done at 19:00 → that
 evening; done during sleep → at wake; done then undone → silent again; a paced item → at once, then every pace; an item
-whose `start` is after the done → at its `start`; a repeating item waiting again; «No esperar» → as today.
+whose `start` is after the done → at its `start`; a repeating item waiting again; the awaited item
+repeats and is done again → the pace holds; an urgent item reminded at 18:00 → that evening; «No esperar» → as today.
 
 Test: `tests/test_pacing_dates.py tests/test_follow_up_repeats.py tests/test_follow_up_acceptance.py`.
 
