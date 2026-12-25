@@ -12,7 +12,10 @@ for _name in ("urgent", "private", "moment", "trip"):
     texts.declare(f"edit.{_name}", "value")
 for _name in ("marked", "marked_remove"):
     texts.declare(f"edit.{_name}", "name")
-for _name in ("people", "new", "snooze", "title", "note", "remove", "trip_pauses", "trip_goes_on", "trip_unknown"):
+for _name in (
+    "date", "due", "on", "start", "change", "people", "new", "snooze", "title", "note", "remove",
+    "trip_pauses", "trip_goes_on", "trip_unknown",
+):  # fmt: skip
     texts.declare(f"edit.{_name}")
 for _name in availability.MOMENTS:
     texts.declare(f"edit.moment_{_name}")
@@ -53,7 +56,8 @@ def actions(
         done = _button("done", item_id, callbacks.DONE, done_count)
         snooze = _named(_say("snooze"), item_id, callbacks.SNOOZE_MENU)
         rows.append([done, snooze, _button("drop", item_id, callbacks.DROP)])
-        rows.append([_button("edit", item_id, callbacks.EDIT_MENU)])
+        date_button = _named(_say("date"), item_id, callbacks.DATE_MENU)
+        rows.append([_button("edit", item_id, callbacks.EDIT_MENU), date_button])
         others = []
         if skip_day:
             others.append(_button("skip", item_id, callbacks.SKIP, skip_day.toordinal()))
@@ -158,6 +162,24 @@ def which_menu(item_id: uuid.UUID, field: str, people: Sequence[Entry], place: S
         [_named(layout.short(each.name), item_id, callbacks.SET_NAMED, CODES[field], each.id)] for each in people
     ]
     return [*rows, [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def date_menu(
+    item_id: uuid.UUID, offered: Sequence[str], dated: Collection[str], place: Sequence[str]
+) -> layout.Keyboard:
+    """The roles of `offered`. One in `dated` opens its choices, an empty one asks at once."""
+    row = [
+        _named(_say(role), item_id, callbacks.DATE_ROLE if role in dated else callbacks.ASK_DATE, role)
+        for role in offered
+    ]
+    return [row, [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def date_role_menu(item_id: uuid.UUID, role: str, place: Sequence[str], *, removable: bool) -> layout.Keyboard:
+    row = [_named(_say("change"), item_id, callbacks.ASK_DATE, role)]
+    if removable:
+        row.append(_named(_say("remove"), item_id, callbacks.REMOVE_DATE, role))
+    return [row, [_back(texts.render("screen.back"), item_id, place)]]
 
 
 def moment_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:

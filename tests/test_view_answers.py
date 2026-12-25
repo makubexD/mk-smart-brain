@@ -8,9 +8,9 @@ from brain import callbacks, items, ledger, lists, states
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
-    LATER, admin, conn, create, no_holidays, queue, user,
+    FRIDAY, LATER, LIMA, admin, at, conn, create, no_holidays, queue, repeating, user,
 )  # fmt: skip
-from test_view_taps import BACK, DONE, DROP, EDIT, PLACE, SNOOZE, UNDO
+from test_view_taps import BACK, DATE, DONE, DROP, EDIT, PLACE, SNOOZE, UNDO
 
 DAY = "20 de marzo"
 
@@ -41,14 +41,14 @@ def test_a_date_to_snooze_to_brings_the_view_and_so_does_a_repeat(chat, conn, ad
     chat.write(DAY, to=question)
 
     assert follow(admin, item_id)[1] == 1
-    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT], [UNDO], [BACK]]]
+    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE], [UNDO], [BACK]]]
     [said] = [params for method, params in chat.fake.calls if method == "sendMessage"]
     assert said["text"].startswith("Foco")
     assert said["reply_markup"]["inline_keyboard"][-1][0]["callback_data"] == callbacks.pack(callbacks.LIST, *PLACE)
 
     chat.again()
 
-    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT], [UNDO], [BACK]]]
+    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE], [UNDO], [BACK]]]
     assert follow(admin, item_id)[1] == 1
 
 
@@ -61,9 +61,9 @@ def test_a_new_date_from_keep_or_drop_brings_the_view(chat, conn, admin, user):
     chat.write(DAY, to=question)
 
     assert admin.execute(query, [item_id]).fetchone()[0] == date(2026, 3, 20)
-    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT], [BACK]]]
+    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]]]
     chat.again()
-    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT], [BACK]]]
+    assert views(chat) == [[[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]]]
 
 
 def test_a_snooze_asked_by_a_reminder_is_answered_as_before(chat, conn, admin, user):
@@ -76,7 +76,7 @@ def test_a_snooze_asked_by_a_reminder_is_answered_as_before(chat, conn, admin, u
     assert chat.said() == ["Pospuesto para vie 20 mar"]
 
 
-VIEW_LABELS = [[DONE, SNOOZE, DROP], [EDIT], [BACK]]
+VIEW_LABELS = [[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]]
 GONE = "Eso ya no aplica"
 
 
@@ -247,3 +247,139 @@ def test_a_new_name_for_a_dropped_item_is_gone_and_adds_nothing(chat, conn, admi
 
     assert texts_of(chat) == [GONE]
     assert entries_of(admin, user, "person") == []
+
+
+DATE_ROWS = [["Vence", "Es el", "Empieza"], [BACK]]
+THURSDAY = date(2026, 3, 5)
+
+
+def dates(admin, item_id):
+    """Each role of the item with its first day and last day, or its local clock time."""
+    query = "SELECT role, first_day, last_day, at FROM item_date WHERE item_id = %s"
+    return {
+        role: at_.astimezone(LIMA) if at_ else (first, last)
+        for role, first, last, at_ in admin.execute(query, [item_id])
+    }
+
+
+def answer_date(chat, admin, user, item_id, role, answer):
+    """Tap a role's «Cambiar», or the role itself if empty, and answer."""
+    tap(chat, item_id, callbacks.ASK_DATE, role)
+    chat.write(answer, to=prompts_of(admin, user)[-1][0])
+
+
+def buttons(chat, item_id, action, *values):
+    """The buttons a menu tap leaves under the view."""
+    tap(chat, item_id, action, *values)
+    edits = [params for method, params in chat.fake.calls if method == "editMessageText"]
+    return [[button["text"] for button in row] for row in edits[-1]["reply_markup"]["inline_keyboard"]]
+
+
+@pytest.mark.parametrize("role", ["due", "start"])
+def test_a_date_is_added_changed_and_removed(chat, conn, admin, user, role):
+    item_id = create(conn, user)
+    assert buttons(chat, item_id, callbacks.DATE_MENU) == DATE_ROWS
+
+    answer_date(chat, admin, user, item_id, role, "20 de marzo")
+
+    assert dates(admin, item_id)[role] == (date(2026, 3, 20), date(2026, 3, 20))
+    assert views(chat) == [VIEW_LABELS]
+    assert buttons(chat, item_id, callbacks.DATE_ROLE, role) == [["Cambiar", "Quitar"], [BACK]]
+
+    answer_date(chat, admin, user, item_id, role, "25 de marzo")
+    assert dates(admin, item_id)[role] == (date(2026, 3, 25), date(2026, 3, 25))
+
+    tap(chat, item_id, callbacks.REMOVE_DATE, role)
+    assert set(dates(admin, item_id)) == {"on"}
+
+
+def test_the_date_that_drives_the_item_moves(chat, conn, admin, user):
+    item_id = create(conn, user)
+
+    answer_date(chat, admin, user, item_id, "on", "20 de marzo")
+
+    assert dates(admin, item_id) == {"on": (date(2026, 3, 20), date(2026, 3, 20))}
+
+
+@pytest.mark.parametrize("role", ["due", "start"])
+def test_change_keeps_the_clock_time(chat, conn, admin, user, role):
+    item_id = create(conn, user)
+    items.set_date(conn, user, item_id, LATER, role, items.At(at(15, day=FRIDAY)))
+
+    answer_date(chat, admin, user, item_id, role, "20 de marzo")
+
+    assert dates(admin, item_id)[role] == at(15, day=date(2026, 3, 20))
+
+
+@pytest.mark.parametrize("role", ["due", "start"])
+def test_change_keeps_the_length_of_a_range(chat, conn, admin, user, role):
+    item_id = create(conn, user)
+    items.set_date(conn, user, item_id, LATER, role, items.Day(THURSDAY, FRIDAY))
+
+    answer_date(chat, admin, user, item_id, role, "20 de marzo")
+
+    assert dates(admin, item_id)[role] == (date(2026, 3, 20), date(2026, 3, 21))
+
+
+def test_a_repeating_item_offers_neither_to_remove_its_date_nor_to_add_one_above_it(chat, conn, admin, user):
+    item_id = repeating(conn, user)
+
+    assert buttons(chat, item_id, callbacks.DATE_MENU) == [["Es el", "Empieza"], [BACK]]
+    assert buttons(chat, item_id, callbacks.DATE_ROLE, "on") == [["Cambiar"], [BACK]]
+
+    tap(chat, item_id, callbacks.REMOVE_DATE, "on")
+    tap(chat, item_id, callbacks.ASK_DATE, "due")
+
+    assert set(dates(admin, item_id)) == {"on"}
+    assert prompts_of(admin, user) == []
+
+
+def test_a_repeating_date_moves_inside_its_period_only(chat, conn, admin, user):
+    item_id = repeating(conn, user)
+
+    answer_date(chat, admin, user, item_id, "on", "10 de marzo")
+    assert dates(admin, item_id)["on"] == (date(2026, 3, 10), date(2026, 3, 10))
+
+    answer_date(chat, admin, user, item_id, "on", "20 de marzo")
+
+    assert texts_of(chat)[-1].startswith("No entendí.")
+    assert dates(admin, item_id)["on"] == (date(2026, 3, 10), date(2026, 3, 10))
+
+
+def test_a_date_answered_after_a_done_on_a_repeating_item_moves_nothing(chat, conn, admin, user):
+    item_id = repeating(conn, user)
+    tap(chat, item_id, callbacks.ASK_DATE, "on")
+    question = prompts_of(admin, user)[-1][0]
+    chat.tap(callbacks.pack(callbacks.DONE, item_id, 0))
+    stored = dates(admin, item_id)
+
+    chat.write("20 de marzo", to=question)
+
+    assert texts_of(chat) == ["Ya estaba hecho"]
+    assert dates(admin, item_id) == stored
+
+
+def test_a_day_that_cannot_be_read_is_asked_again(chat, conn, admin, user):
+    item_id = create(conn, user)
+
+    answer_date(chat, admin, user, item_id, "due", "pronto")
+
+    assert texts_of(chat)[-1].startswith("No entendí.")
+    assert set(dates(admin, item_id)) == {"on"}
+
+
+def test_a_day_before_today_is_taken_and_shows_as_overdue(chat, conn, admin, user):
+    item_id = create(conn, user)
+
+    answer_date(chat, admin, user, item_id, "due", "1 de marzo de 2026")
+
+    assert dates(admin, item_id)["due"] == (date(2026, 3, 1), date(2026, 3, 1))
+    assert "⚠️" in texts_of(chat)[-1]
+
+
+def test_removing_a_date_that_is_gone_is_gone(chat, conn, admin, user):
+    item_id = create(conn, user)
+
+    tap(chat, item_id, callbacks.REMOVE_DATE, "due")
+
+    assert chat.fake.calls[-1][1]["text"] == GONE

@@ -6,13 +6,13 @@ A view button names the item, an action and up to two values; an action that a r
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 
 import psycopg
 
 from brain import (
-    availability, calendar_store, callbacks, follow_up, item_taps, items, layout, ledger, lists, occurrences, prompts,
-    screen_text, screens, settings, states, view_edit_text, views,
+    availability, calendar_store, callbacks, follow_up, item_taps, items, layout, ledger, lists, occurrences, pacing,
+    prompts, screen_text, screens, settings, states, view_edit_text, views,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
@@ -21,6 +21,7 @@ from brain.outgoing import Call, Outgoing, say
 _SWITCH = {"0": False, "1": True}.__getitem__
 _MOMENT = {moment: moment for moment in availability.MOMENTS}.__getitem__
 _FIELD = view_edit_text.FIELDS.__getitem__
+_ROLE = {role: role for role in occurrences.ROLES}.__getitem__
 
 
 def _page(text: str) -> int:
@@ -57,6 +58,10 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.SET_NAMED: (_FIELD, callbacks.to_id),
     callbacks.REMOVE_ENTRY: (_FIELD, callbacks.to_id),
     callbacks.ASK_NAME: (_FIELD,),
+    callbacks.DATE_MENU: (),
+    callbacks.DATE_ROLE: (_ROLE,),
+    callbacks.ASK_DATE: (_ROLE,),
+    callbacks.REMOVE_DATE: (_ROLE,),
     callbacks.SNOOZE: (item_taps._CHOICES.__getitem__, callbacks.to_int),
     callbacks.UNDO_SNOOZE: (callbacks.to_int,),
     callbacks.ASK_SNOOZE_DATE: (callbacks.to_int,),
@@ -68,7 +73,7 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
 # The actions that only change the buttons under the view.
 _MENUS = frozenset({
     callbacks.SNOOZE_MENU, callbacks.EDIT_MENU, callbacks.MOMENT_MENU, callbacks.TRIP_MENU, callbacks.PEOPLE_MENU,
-    callbacks.PICK_MENU,
+    callbacks.PICK_MENU, callbacks.DATE_MENU, callbacks.DATE_ROLE,
 })
 # The actions of a closed item; every other one needs it open.
 _UNDOS = frozenset({callbacks.UNDO_DONE, callbacks.UNDO_DROP})
@@ -183,6 +188,16 @@ def _menu_keyboard(
             return view_edit_text.people_menu(item_id, names, place)
         case callbacks.PICK_MENU:
             return _picker(conn, user_id, item_id, *values, place)
+        case callbacks.DATE_MENU:
+            dates = occurrences.dates_of(conn, user_id, item_id)
+            offered = _offered_roles(conn, user_id, item_id)
+            return view_edit_text.date_menu(item_id, offered, dates, place)
+        case callbacks.DATE_ROLE:
+            [role] = values
+            if role not in occurrences.dates_of(conn, user_id, item_id):
+                raise NotFound
+            removable = role != _repeating_role(conn, user_id, item_id)
+            return view_edit_text.date_role_menu(item_id, role, place, removable=removable)
         case _:
             offered = follow_up.snooze_choices_in(conn, user_id, at)
             revision = item_taps._revision(conn, user_id, item_id)
@@ -206,6 +221,39 @@ def _picker(
     shown = entries[page.offset : page.offset + size]
     removable = not _is_fixed(conn, user_id, item_id, field)
     return view_edit_text.picker(item_id, field, shown, held, moves, place, removable=removable)
+
+
+def _repeating_role(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str | None:
+    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+    return occurrence.role if occurrence else None
+
+
+def _offered_roles(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[str, ...]:
+    """The roles a date can be given in: no other date ranks above the one that repeats."""
+    repeating = _repeating_role(conn, user_id, item_id)
+    if repeating is None:
+        return occurrences.ROLES
+    return occurrences.ROLES[occurrences.ROLES.index(repeating) :]
+
+
+def set_day_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, role: str, day: date
+) -> None:
+    """Put the date of `role` on `day`: a clock time keeps its hour and a range its length. ValueError for a day the
+    repeat does not take.
+    """
+    dates = occurrences.dates_of(conn, user_id, item_id)
+    # The date that drives the item is moved as «Otra fecha» moves it.
+    if role == next((each for each in occurrences.ROLES if each in dates), None):
+        follow_up.reschedule_in(conn, user_id, item_id, at, day)
+        return
+    if role not in dates:
+        items.set_date_in(conn, user_id, item_id, at, role, items.Day(day, day))
+        return
+    zone = calendar_store.zone_of(conn, user_id)
+    moved = occurrences.shifted(dates[role], day - pacing.day_of(dates[role], zone), zone)
+    value = items.At(moved.at) if moved.at else items.Day(moved.first_day, moved.last_day)
+    items.set_date_in(conn, user_id, item_id, at, role, value)
 
 
 def give_in(
@@ -310,6 +358,17 @@ def _ask(tapped: _Tap) -> item_taps.Result:
     return item_taps.Result(asks=(question,))
 
 
+def _ask_date(tapped: _Tap, role: str) -> item_taps.Result:
+    """The day of a role, asked in words; the answer is refused once the item moved on."""
+    conn, user_id, item_id = tapped.conn, tapped.user_id, tapped.item_id
+    if role not in _offered_roles(conn, user_id, item_id):
+        return item_taps.Result(layout.say("gone"))
+    asked = prompts.say("ask.date", title=item_taps.item_title(conn, user_id, item_id))
+    revision = item_taps._revision(conn, user_id, item_id)
+    question = prompts.Question("date", asked, item_id=item_id, seen=revision, subject=role)
+    return item_taps.Result(asks=(question,))
+
+
 def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
     conn, user_id, item_id, at = tapped.conn, tapped.user_id, tapped.item_id, tapped.at
     match tapped.action:
@@ -365,6 +424,14 @@ def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
             asked = prompts.say("ask.new_name")
             question = prompts.Question("new_name", asked, item_id=item_id, subject=tapped.values[0])
             return item_taps.Result(asks=(question,))
+        case callbacks.ASK_DATE:
+            return _ask_date(tapped, *tapped.values)
+        case callbacks.REMOVE_DATE:
+            [role] = tapped.values
+            if role not in occurrences.dates_of(conn, user_id, item_id):
+                return item_taps.Result(layout.say("gone"))
+            items.set_date_in(conn, user_id, item_id, at, role, None)
+            return item_taps.Result()
         case callbacks.ASK_SNOOZE_DATE | callbacks.ASK_NEW_DATE:
             return _ask(tapped)
         case callbacks.SKIP:

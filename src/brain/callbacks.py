@@ -61,6 +61,10 @@ SET_ENTRY = "se"  # field entry
 SET_NAMED = "sn"  # field entry, an archived one is restored
 REMOVE_ENTRY = "re"  # field entry
 ASK_NAME = "nn"  # field
+DATE_MENU = "md"
+DATE_ROLE = "dr"  # role
+ASK_DATE = "da"  # role
+REMOVE_DATE = "dx"  # role
 
 # The lists of a screen.
 TODAY_LIST = "t"

@@ -281,18 +281,38 @@ def _view(answer: _Answer) -> Outgoing:
     return _shown(answer, screens.item_view_in(conn, user_id, answer.at, item_id, screens.place_in([])))
 
 
-def _reschedule_apply(answer: _Answer) -> Outgoing | str:
+def _date_refused(answer: _Answer) -> str | None:
+    """The text that refuses a new date, checked before the text is read, as for a snooze."""
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
-    states.lock_item(conn, user_id, item_id)
-    # The move checks no state and no revision, so both are compared here.
+    # A move checks no state and no revision, so both are compared here.
     query = (
         "SELECT i.state, f.snooze_revision FROM follow_up AS f"
         " JOIN item AS i ON i.user_id = f.user_id AND i.id = f.item_id WHERE f.user_id = %s AND f.item_id = %s"
     )
     if conn.execute(query, [user_id, item_id]).fetchone() != ("open", answer.prompt.seen):
         return "gone"
-    # Before the text is read, as for a snooze.
-    if refused := _outdated(answer):
+    return _outdated(answer)
+
+
+def _date_apply(answer: _Answer) -> Outgoing | str:
+    """The day of one of the item's roles, from its view."""
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    states.lock_item(conn, user_id, item_id)
+    if refused := _date_refused(answer):
+        return refused
+    day, _ = _day(answer)
+    if day is None:
+        raise ValueError("no day in the answer")
+    view_taps.set_day_in(conn, user_id, item_id, answer.at, answer.prompt.subject, day)
+    # Last, as `outbox` rows are locked last.
+    outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _view(answer)
+
+
+def _reschedule_apply(answer: _Answer) -> Outgoing | str:
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    states.lock_item(conn, user_id, item_id)
+    if refused := _date_refused(answer):
         return refused
     day, today = _day(answer)
     if day is None:
@@ -513,6 +533,7 @@ _KINDS = {
     "title": (_title_apply, _title_said),
     "note": (_note_apply, _view),
     "new_name": (_name_apply, _name_said),
+    "date": (_date_apply, _view),
     "snooze": (_snooze_apply, _snooze_said),
     "reschedule": (_reschedule_apply, _moved_said),
     "trip": (_trip_apply, _part_said),
