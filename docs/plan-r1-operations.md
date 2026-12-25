@@ -69,7 +69,7 @@ Files: `src/brain/ticker.py`, `src/brain/sender.py`, `src/brain/__main__.py`, `t
 - `ticker.run` and `sender.run` take `record: run_state.Recorder | None = None`, so existing tests stand. A completed
   pass calls `record.cycle()`; a pass stopped by a database error does not. In `ticker`, neither does a pass in which a
   user's step or an item failed (`tick` reports failures apart from its count); `sender`'s per-user failures leave rows
-  pending, which the stuck rule sees.
+  pending, which the stuck rule sees; a failed edit of a sent message is only logged, by choice.
 - `sender`: a `channel.Misconfigured` answer sets the problem `cannot_send`; a `Sent`, `Rejected`, `Blocked` or `Wait`
   answer clears it, since each shows the token was accepted. A pass that calls nothing, or gets `Transient`, leaves it.
 - `tests/test_sender.py` (its `config_directory` fixture, which `test_bot_config.py` also uses) and
@@ -164,21 +164,22 @@ Read as `backup`, which reads every table. No ping and no file writing here.
 - `alive(database_up: bool, states: Mapping[str, dict], now, stale: timedelta) -> bool`: false when the database is
   down, or `bot`, `ticker` or `sender` has no `last_cycle`, one older than `stale`, or one more than `stale` ahead of
   `now` (the clock went back).
-- `overdue(conn, now, holidays) -> set[uuid.UUID]`: the pending `outbox` rows of active users who are awake and not
-  blocked, whose `next_try_at` is null or past, or whose `error_code` is set. «Awake» is `Calendar.is_asleep` of
+- `overdue(conn, now, holidays) -> set[uuid.UUID]`: the pending `outbox` rows of active users who are awake and have a
+  Telegram identity that is not blocked (a user with none can be sent nothing), whose `next_try_at` is null or past, or whose `error_code` is set. «Awake» is `Calendar.is_asleep` of
   `calendar_store.load_calendar_in` for that user, inside `as_user`.
 - `telegram_ok(conn, states, now, stuck: timedelta, holidays, seen: dict) -> bool | None`: `seen` maps a row to the
   first pass that found it overdue; rows no longer overdue leave it. False when `bot`'s problem is `bad_token`,
   `sender`'s is `cannot_send`, an active user's Telegram identity has `blocked_at`, or a row has been in `seen` for more
-  than `stuck`. With no connection it is judged from the state problems alone, None (no ping) when they are clean, and
-  `seen` is left as it is.
+  than `stuck`. With no connection it is judged from the state problems alone, None (no ping) when they are clean. A pass
+  that cannot read `overdue` (no connection, one lost mid-pass, any other error) empties `seen`.
 
 Cases (B6), each failing and then recovering: database down; each of the three processes with no cycle and with a stale
 one; a cycle in the future; bad token; cannot send; blocked, then unblocked; a row due and not sent for 31 minutes of
 passes; a row failing for 31 minutes with its retry instant ahead. Not failing: 29 minutes; a row held until the owner
 wakes; a failing row while the owner sleeps; a row held by work after a failure (as step 6 leaves it); the first pass
 after downtime with old `scheduled_for`; just unblocked; the first failure of a long-held row; `sent`, `void` and
-`failed` rows; a disabled user's rows. A repeated 429 for 31 minutes fails.
+`failed` rows; a disabled user's rows; a user with no Telegram identity; a row seen, then 40 minutes without a
+database, on the first pass back. A repeated 429 for 31 minutes fails.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_health.py`.
 
@@ -191,13 +192,13 @@ Files: `src/brain/jobs.py` (new), `src/brain/config.py`, `src/brain/__main__.py`
   `ConfigError` naming the key.
 - `jobs.toml`: `backup_dsn` (required); `ping_vivo`, `ping_telegram` (optional; an empty one is not pinged, and the
   check's name is logged at start); `health_every_minutes` 1 (not less than 1), `stale_minutes` 5, `stuck_minutes` 30,
-  `ping_timeout_seconds` 10. An address is `https`, with no query and no trailing slash, else a `ConfigError` naming
+  `ping_timeout_seconds` 10, `connect_timeout_seconds` 10, `statement_timeout_seconds` 30. An address is `https`, with no query and no trailing slash, else a `ConfigError` naming
   the key. The DSN and the addresses are `field(repr=False)`.
 - `jobs.run(settings, clock, holidays, client, once)`: it keeps `seen` between passes. Each pass connects as `backup`
-  with `connect_timeout` and `statement_timeout`, reads the three state files, runs both checks and pings: the address
+  with those two timeouts, reads the three state files, runs both checks and pings: the address
   for good, the address with `/fail` for failing; a failing `vivo` in the first `stale_minutes` after start sends
-  nothing. Any `psycopg.Error` in a pass, connecting included, is «database down» for that pass and is logged by type.
-  Any other error is logged by type and the next pass runs.
+  nothing, except with `--once`, which pings what it finds. Any `psycopg.Error` in a pass, connecting included, is «database down» for that pass and is logged by type.
+  Any other error but `ConfigError` is logged by type and the next pass runs.
 - A ping succeeded only on a 2xx whose body is `OK` (healthchecks.io answers 200 `OK (not found)` to a wrong address).
   Otherwise, and on `httpx.HTTPError` or `httpx.InvalidURL`, log the check's name and the status or error type, never
   the body or the address; the pass goes on. The `httpx` and `httpcore` loggers are silenced, as in `bot_api`.
