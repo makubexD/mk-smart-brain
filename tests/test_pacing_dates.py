@@ -383,3 +383,54 @@ def test_an_hourly_pace_stays_replaced_on_a_day_that_had_an_early_message():
     )
 
     assert when(item, march(4, 9) + timedelta(minutes=1)) == march(4, 20)
+
+
+def released(done=at(MON, 19), **fields):
+    """An undated item whose awaited one was done."""
+    return facts(**{"waits_since": at(MON, 8), "awaited_done_at": done, **fields})
+
+
+@pytest.mark.parametrize(
+    ("item", "now", "expected"),
+    [
+        (released(), at(MON, 19), at(MON, 19)),
+        (
+            released(waits_since=at(MON, 18, 5), attempts=(sent(at(MON, 18)),), last_response_at=at(MON, 18, 5)),
+            at(MON, 19),
+            at(MON, 19),
+        ),
+        (released(done=at(FRI, 23)), at(FRI, 23), at(SAT, 9)),
+        (released(urgent=True, waits_since=at(MON, 18, 5), attempts=(sent(at(MON, 18)),)), at(MON, 19), at(MON, 19)),
+    ],
+    ids=["that evening", "reminded before the wait", "done during sleep", "urgent"],
+)
+def test_an_undated_item_reminds_when_its_wait_ends(item, now, expected):
+    assert when(item, now) == expected
+
+
+def test_an_undone_wait_is_silent_again():
+    assert fire(released(done=None)) is None
+
+
+def test_after_the_wait_the_pace_goes_on():
+    item = released(pace_every=2, pace_unit="day", attempts=(sent(at(MON, 19)),))
+
+    assert when(item, at(MON, 19, 1)) == at(WED, 18)
+
+
+def test_an_awaited_item_done_again_does_not_break_the_pace():
+    item = released(done=at(TUE, 19), attempts=(sent(at(MON, 19)),))
+
+    assert when(item, at(TUE, 19)) == at(date(2026, 3, 9), 18)
+
+
+def test_a_dated_item_still_follows_its_date_after_a_wait():
+    assert when(released(dates={"start": day(WED)}), at(MON, 19)) == at(WED, 18)
+
+
+def test_an_item_done_since_the_awaited_one_waits_again():
+    assert fire(released(done_at=at(MON, 20), attempts=(sent(at(MON, 19)),)), at(MON, 21)) is None
+
+
+def test_a_wait_taken_off_reminds_as_any_undated_item():
+    assert when(facts(last_response_at=at(MON, 19)), at(MON, 19)) == at(date(2026, 3, 9), 18)
