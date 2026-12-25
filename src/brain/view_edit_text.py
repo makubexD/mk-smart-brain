@@ -7,7 +7,8 @@ from datetime import date
 from brain import callbacks, layout
 from brain.texts import texts
 
-texts.declare("edit.snooze")
+for _name in ("snooze", "title", "note", "remove"):
+    texts.declare(f"edit.{_name}")
 # The snoozes of the menu: the choice as `follow_up` names it, the button's text and its code.
 _SNOOZES = (
     ("hour", "hour", callbacks.SNOOZE_HOUR),
@@ -35,8 +36,9 @@ def actions(
     rows = []
     if state == "open":
         done = _button("done", item_id, callbacks.DONE, done_count)
-        snooze = _named(texts.render("edit.snooze"), item_id, callbacks.SNOOZE_MENU)
+        snooze = _named(_say("snooze"), item_id, callbacks.SNOOZE_MENU)
         rows.append([done, snooze, _button("drop", item_id, callbacks.DROP)])
+        rows.append([_button("edit", item_id, callbacks.EDIT_MENU)])
         others = []
         if skip_day:
             others.append(_button("skip", item_id, callbacks.SKIP, skip_day.toordinal()))
@@ -64,6 +66,20 @@ def snooze_menu(
     return [row, [_back(texts.render("screen.back"), item_id, place)]]
 
 
+def edit_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
+    row = [
+        _named(_say("title"), item_id, callbacks.ASK_TITLE),
+        _named(_say("note"), item_id, callbacks.ASK_NOTE),
+    ]
+    return [row, [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def note_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
+    """Shown while the note is asked, if there is one to remove."""
+    remove = _named(_say("remove"), item_id, callbacks.REMOVE_NOTE)
+    return [[remove], [_back(texts.render("screen.back"), item_id, place)]]
+
+
 def keep_or_drop(
     item_id: uuid.UUID, revision: int, day: int, place: Sequence[str]
 ) -> layout.Keyboard:
@@ -88,6 +104,10 @@ def money_question(item_id: uuid.UUID, offered: layout.Keyboard, place: Sequence
             data = callbacks.pack(callbacks.VIEW_ACT, item_id, code, *parts[1:])
             row.append({"text": button["text"], "callback_data": data})
     return [[*row, _back(layout.say("not_close"), item_id, place)]]
+
+
+def _say(name: str) -> str:
+    return texts.render(f"edit.{name}")
 
 
 def _back(text: str, item_id: uuid.UUID, place: Sequence[str]) -> layout.Button:

@@ -11,7 +11,7 @@ from datetime import datetime
 import psycopg
 
 from brain import (
-    callbacks, follow_up, item_taps, layout, ledger, occurrences, prompts, screens, states,
+    callbacks, follow_up, item_taps, items, layout, ledger, occurrences, prompts, screens, states,
     view_edit_text,
 )  # fmt: skip
 from brain.db.session import as_user
@@ -29,6 +29,10 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.DROP_FORGIVING: (),
     callbacks.UNDO_DROP: (),
     callbacks.SNOOZE_MENU: (),
+    callbacks.EDIT_MENU: (),
+    callbacks.ASK_TITLE: (),
+    callbacks.ASK_NOTE: (),
+    callbacks.REMOVE_NOTE: (),
     callbacks.SNOOZE: (item_taps._CHOICES.__getitem__, callbacks.to_int),
     callbacks.UNDO_SNOOZE: (callbacks.to_int,),
     callbacks.ASK_SNOOZE_DATE: (callbacks.to_int,),
@@ -37,6 +41,8 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.SKIP: (item_taps._to_day,),
     callbacks.SWAP_TURN: (item_taps._to_day,),
 }
+# The actions that only change the buttons under the view.
+_MENUS = frozenset({callbacks.SNOOZE_MENU, callbacks.EDIT_MENU})
 # The actions of a closed item; every other one needs it open.
 _UNDOS = frozenset({callbacks.UNDO_DONE, callbacks.UNDO_DROP})
 _DONES = {callbacks.DONE: None, callbacks.DONE_PAID: "paid", callbacks.DONE_FORGIVEN: "forgive"}
@@ -64,8 +70,8 @@ def tap(
         values = [read(text) for read, text in zip(_VALUES[action], texts, strict=True)]
     except (KeyError, ValueError, OverflowError):
         return gone
-    if action == callbacks.SNOOZE_MENU:
-        return _snooze_menu(conn, user_id, at, item_id, message)
+    if action in _MENUS:
+        return _menu(conn, user_id, at, item_id, action, message)
     tapped = _Tap(conn, user_id, at, item_id, action, values)
     undo, title = None, None
 
@@ -74,7 +80,7 @@ def tap(
         if action not in _UNDOS and item_taps._state(conn, user_id, item_id) != "open":
             return item_taps.Result(layout.say("gone"))
         before = _completions(tapped)
-        result = _apply(tapped)
+        result = _apply(tapped, _place(message))
         # A done that leaves the item open, a repeating one, offers its undo on the view.
         if action in _DONES and item_taps._state(conn, user_id, item_id) == "open":
             undo = next(iter(_completions(tapped) - before), None)
@@ -88,14 +94,18 @@ def tap(
     if result.toast in (layout.say("gone"), layout.say("already")):
         return Outgoing(toast=result.toast, redraw=result.redraw is not None)
     out = Outgoing(toast=result.toast, redraw=result.redraw is not None, asks=result.asks)
-    # The amount of a bill is asked in words: the view stays as it is.
+    # A question is answered in words: the view stays, with the buttons its question brings.
     if result.asks:
-        return out
+        if result.keyboard is None:
+            return out
+        params = {"chat_id": message["chat"]["id"], "message_id": message["message_id"]}
+        markup = {"reply_markup": {"inline_keyboard": result.keyboard}}
+        return replace(out, calls=(Call("editMessageReplyMarkup", params | markup),))
     return replace(out, calls=_calls(tapped, result, undo, title, message))
 
 
-def _snooze_menu(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, message: dict
+def _menu(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, action: str, message: dict
 ) -> Outgoing:
     """It changes nothing: only the buttons under the view."""
     gone = Outgoing(toast=layout.say("gone"))
@@ -106,12 +116,33 @@ def _snooze_menu(
             states.lock_item(conn, user_id, item_id)
             if item_taps._state(conn, user_id, item_id) != "open":
                 return gone
-            offered = follow_up.snooze_choices_in(conn, user_id, at)
-            revision = item_taps._revision(conn, user_id, item_id)
+            text, _ = screens.item_view_in(conn, user_id, at, item_id, place)
+            if action == callbacks.EDIT_MENU:
+                keyboard = view_edit_text.edit_menu(item_id, place)
+            else:
+                offered = follow_up.snooze_choices_in(conn, user_id, at)
+                revision = item_taps._revision(conn, user_id, item_id)
+                keyboard = view_edit_text.snooze_menu(item_id, offered, revision, place)
     except NotFound:
         return gone
-    text, _ = screens.item_view(conn, user_id, at, item_id, place)
-    return Outgoing(calls=(_edit(message, text, view_edit_text.snooze_menu(item_id, offered, revision, place)),))
+    return Outgoing(calls=(_edit(message, text, keyboard),))
+
+
+def _ask_text(tapped: _Tap, place: list[str]) -> item_taps.Result:
+    """The title or the note, asked in words; the answer shows the view."""
+    conn, user_id, item_id = tapped.conn, tapped.user_id, tapped.item_id
+    kind = "title" if tapped.action == callbacks.ASK_TITLE else "note"
+    asked = prompts.say(f"ask.{kind}", title=item_taps.item_title(conn, user_id, item_id))
+    question = prompts.Question(kind, asked, item_id=item_id, subject=prompts.VIEW_SUBJECT)
+    keyboard = None
+    if kind == "note" and _note(tapped):
+        keyboard = view_edit_text.note_menu(item_id, place)
+    return item_taps.Result(asks=(question,), keyboard=keyboard)
+
+
+def _note(tapped: _Tap) -> str | None:
+    query = "SELECT note FROM item WHERE user_id = %s AND id = %s"
+    return tapped.conn.execute(query, [tapped.user_id, tapped.item_id]).fetchone()[0]
 
 
 def _ask(tapped: _Tap) -> item_taps.Result:
@@ -133,7 +164,7 @@ def _ask(tapped: _Tap) -> item_taps.Result:
     return item_taps.Result(asks=(question,))
 
 
-def _apply(tapped: _Tap) -> item_taps.Result:
+def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
     conn, user_id, item_id, at = tapped.conn, tapped.user_id, tapped.item_id, tapped.at
     match tapped.action:
         case callbacks.UNDO_DONE:
@@ -152,6 +183,13 @@ def _apply(tapped: _Tap) -> item_taps.Result:
             return item_taps._undo_snooze(conn, user_id, item_id, at, tapped.values[0])
         case callbacks.KEEP:
             return item_taps._keep(conn, user_id, item_id, at, tapped.values[0])
+        case callbacks.ASK_TITLE | callbacks.ASK_NOTE:
+            return _ask_text(tapped, place)
+        case callbacks.REMOVE_NOTE:
+            if not _note(tapped):
+                return item_taps.Result(layout.say("gone"))
+            items.edit_in(conn, user_id, item_id, at, note=None)
+            return item_taps.Result()
         case callbacks.ASK_SNOOZE_DATE | callbacks.ASK_NEW_DATE:
             return _ask(tapped)
         case callbacks.SKIP:

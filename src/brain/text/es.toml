@@ -279,3 +279,6 @@ menu_ayuda = "Qué puedes escribir"
 
 [edit]
 snooze = "Posponer"
+title = "Título"
+note = "Nota"
+remove = "Quitar"

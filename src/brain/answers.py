@@ -141,8 +141,25 @@ def _title_apply(answer: _Answer) -> Outgoing | str:
 
 
 def _title_said(answer: _Answer) -> Outgoing:
+    if answer.prompt.subject == prompts.VIEW_SUBJECT:
+        return _view(answer)
     title = item_taps.item_title(answer.conn, answer.user_id, answer.prompt.item_id)
     return Outgoing((say(answer.chat_id, prompts.say("answer.title", title=title)),), redraw=True)
+
+
+def _note_apply(answer: _Answer) -> Outgoing | str:
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    states.lock_item(conn, user_id, item_id)
+    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
+    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+        return "gone"
+    # A blank one would empty the note, which «Quitar» does.
+    if not answer.text.strip():
+        raise ValueError("a blank note")
+    items.edit_in(conn, user_id, item_id, answer.at, note=answer.text)
+    # Last, as `outbox` rows are locked last.
+    outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _view(answer)
 
 
 def _day(answer: _Answer) -> tuple[date | None, date]:
@@ -455,6 +472,7 @@ _QUESTIONS = {
 # What each kind does with an answer, and how its reply is built again.
 _KINDS = {
     "title": (_title_apply, _title_said),
+    "note": (_note_apply, _view),
     "snooze": (_snooze_apply, _snooze_said),
     "reschedule": (_reschedule_apply, _moved_said),
     "trip": (_trip_apply, _part_said),

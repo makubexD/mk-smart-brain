@@ -45,6 +45,9 @@ FILTERS = "lf"  # filter-kind page
 VIEW_ACT = "va"  # item action [value] [value]
 # The actions only a view has: a menu in place of its buttons.
 SNOOZE_MENU = "ms"
+EDIT_MENU = "me"
+ASK_NOTE = "an"
+REMOVE_NOTE = "nr"
 
 # The lists of a screen.
 TODAY_LIST = "t"
