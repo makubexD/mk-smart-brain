@@ -72,6 +72,15 @@ class Totals:
     missing: list  # ids of the items with no amount, which no sum includes
 
 
+@dataclass(frozen=True)
+class OpenBalance:
+    item_id: uuid.UUID
+    direction: str
+    currency: str
+    outstanding: Decimal = field(repr=False)
+    missing: bool  # as in `Balance`
+
+
 def _is_currency(code):
     return re.fullmatch("[A-Z]{3}", code) is not None
 
@@ -403,6 +412,17 @@ def totals_in(conn, user_id, person_id=None, project_id=None):
         else:
             sums[direction, currency] = sums.get((direction, currency), 0) + outstanding
     return Totals(sums, missing)
+
+
+def open_balances(conn, user_id):
+    with as_user(conn, user_id):
+        return open_balances_in(conn, user_id)
+
+
+def open_balances_in(conn, user_id):
+    """The open money items with what each one holds, repeating ones left out, the oldest first."""
+    require_user(conn, user_id)
+    return [OpenBalance(*row) for row in _open_money(conn, user_id, repeating=False)]
 
 
 def open_with(conn, user_id, person_id, direction, currency=None):

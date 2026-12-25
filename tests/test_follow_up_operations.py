@@ -226,3 +226,15 @@ def test_recompute_writes_the_next_reminder_again(conn: psycopg.Connection, data
     follow_up.recompute(conn, USER_A, NOW)
 
     assert next_reminder(conn, item_id) == at(TUE, 18)
+
+
+def test_the_rhythm_of_an_item(conn: psycopg.Connection) -> None:
+    bare, paced, repeating = create(conn), create(conn), create(conn)
+    follow_up.set_pace(conn, USER_A, paced, NOW, 2, "hour")
+    follow_up.set_repeat(conn, USER_A, repeating, NOW, 2, "day", "done", 3)
+
+    assert follow_up.rhythm(conn, USER_A, bare) == (None, None)
+    assert follow_up.rhythm(conn, USER_A, paced) == ((2, "hour"), None)
+    assert follow_up.rhythm(conn, USER_A, repeating) == (None, (2, "day", 3))
+    with pytest.raises(NotFound):
+        follow_up.rhythm(conn, USER_B, bare)

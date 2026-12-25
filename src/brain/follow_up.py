@@ -445,6 +445,26 @@ def next_reminder_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid
     return row[0]
 
 
+def rhythm(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[tuple | None, tuple | None]:
+    """The item's pace `(every, unit)` and repeat `(every, unit, up_to)`, each None if it has none."""
+    with as_user(conn, user_id):
+        return rhythm_in(conn, user_id, item_id)
+
+
+def rhythm_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[tuple | None, tuple | None]:
+    require_user(conn, user_id)
+    row = conn.execute(
+        "SELECT f.pace_every, f.pace_unit, f.repeat_every, f.repeat_unit, f.repeat_up_to FROM item AS i"
+        " LEFT JOIN follow_up AS f ON f.user_id = i.user_id AND f.item_id = i.id"
+        " WHERE i.user_id = %s AND i.id = %s",
+        [user_id, item_id],
+    ).fetchone()
+    if row is None:
+        raise NotFound
+    every, unit, *repeat = row
+    return (every, unit) if every else None, tuple(repeat) if repeat[0] else None
+
+
 def owed(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> list[date]:
     """The unpaid dates of a repeating bill up to today, the oldest first."""
     with as_user(conn, user_id):
