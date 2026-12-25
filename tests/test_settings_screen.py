@@ -1,18 +1,20 @@
 """`/ajustes`: the list, a setting's screen and what its buttons store."""
 
 import uuid
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
 
-from brain import callbacks, screen_text, settings
+from brain import callbacks, screen_text, settings, words
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
-from test_messages import FRIDAY, NOW, admin, at, conn, create, no_holidays, user  # noqa: F401  fixtures
+from test_messages import FRIDAY, LIMA, NOW, admin, at, conn, create, no_holidays, user  # noqa: F401  fixtures
 from test_screens import GONE, Send, data_of, edited, handlers, send, tap  # noqa: F401  fixtures
 from test_view_answers import keyboards, texts_of
 
 CHANGE, RESET, BACK = "Cambiar", "Volver al predeterminado", "‹ Volver"
+OTHER, ZONE_QUESTION = "Otra…", "¿En qué ciudad estás? (o «Europe/Paris»)"
 
 
 def number_of(key: str) -> str:
@@ -84,13 +86,17 @@ def test_lunch_as_personal_time_moves_the_reminder_into_lunch(opened, tap, conn,
     assert (after, after < before) == (at(13, day=FRIDAY), True)
 
 
-def test_the_zone_has_no_default_and_no_reset(send, tap) -> None:  # noqa: F811
+def test_the_zone_offers_its_cities_and_no_reset(send, tap) -> None:  # noqa: F811
     _, keyboard = send("/ajustes")
 
     text, keyboard = edited(tap(data_of(keyboard, "1")))
 
     assert text == "Zona horaria\nAhora: America/Lima"
-    assert [[button["text"] for button in row] for row in keyboard] == [[BACK]]
+    labels = [[button["text"] for button in row] for row in keyboard]
+    assert labels[0] == ["Lima", "Bogotá", "Quito"] and labels[-2:] == [[OTHER], [BACK]]
+    # One button for each zone, named by its first city.
+    cities = [label for row in labels[:-2] for label in row]
+    assert len(cities) == len(set(words.load()["about"]["cities"].values())) and "Cusco" not in cities
 
 
 def test_back_draws_the_list_again(send, opened, tap) -> None:  # noqa: F811
@@ -190,3 +196,66 @@ def test_asking_for_what_is_not_typed_is_gone(tap, admin, user, key) -> None:  #
     out = tap(callbacks.pack(callbacks.SETTINGS, callbacks.ASK_SETTING, key))
 
     assert (out.toast, out.asks, stored(admin, user)) == (GONE, (), [])
+
+
+def zone_of(admin: psycopg.Connection, user_id: uuid.UUID) -> str:
+    [(name,)] = admin.execute("SELECT timezone FROM app_user WHERE id = %s", [user_id]).fetchall()
+    return name
+
+
+@pytest.fixture
+def zone_keyboard(send, tap):  # noqa: F811
+    _, keyboard = send("/ajustes")
+    return edited(tap(data_of(keyboard, "1")))[1]
+
+
+def test_a_city_sets_the_zone_and_keeps_the_hour(zone_keyboard, tap, conn, admin, user) -> None:  # noqa: F811
+    item_id = create(conn, user, on=FRIDAY)
+    query = "SELECT next_fire_at FROM follow_up WHERE item_id = %s"
+    [(before,)] = admin.execute(query, [item_id]).fetchall()
+
+    text, _ = edited(tap(data_of(zone_keyboard, "Madrid")))
+
+    [(after,)] = admin.execute(query, [item_id]).fetchall()
+    assert text == "Zona horaria\nAhora: Europe/Madrid"
+    assert zone_of(admin, user) == "Europe/Madrid"
+    assert after.astimezone(ZoneInfo("Europe/Madrid")).time() == before.astimezone(LIMA).time()
+
+
+@pytest.mark.parametrize(
+    "parts", [("0", "Madrid"), ("999", "Lima"), ("x", "Lima"), ("0",)],
+    ids=["another city there", "past the table", "no number", "no city"],
+)  # fmt: skip
+def test_a_button_of_a_changed_table_is_gone(tap, admin, user, parts) -> None:  # noqa: F811
+    out = tap(callbacks.pack(callbacks.SETTINGS, callbacks.SET_ZONE, *parts))
+
+    assert (out.toast, out.calls, zone_of(admin, user)) == (GONE, (), "America/Lima")
+
+
+def zone_question(chat, admin, user) -> str:  # noqa: F811
+    chat.tap(callbacks.pack(callbacks.SETTINGS, callbacks.ASK_ZONE))
+    assert texts_of(chat) == [ZONE_QUESTION]
+    return prompts_of(admin, user)[-1][0]
+
+
+@pytest.mark.parametrize(
+    ("answer", "zone"),
+    [("bogota", "America/Bogota"), ("  ciudad  de mexico ", "America/Mexico_City"), ("Europe/Paris", "Europe/Paris")],
+)
+def test_a_typed_city_or_zone_name_is_stored(chat, admin, user, answer, zone) -> None:  # noqa: F811
+    chat.write(answer, to=zone_question(chat, admin, user))
+
+    assert texts_of(chat) == [f"Zona horaria\nAhora: {zone}"]
+    assert zone_of(admin, user) == zone
+
+    chat.again()
+
+    assert texts_of(chat) == [f"Zona horaria\nAhora: {zone}"]
+
+
+@pytest.mark.parametrize("answer", ["CET", "localtime", "Narnia"])
+def test_what_is_no_zone_is_asked_again(chat, admin, user, answer) -> None:  # noqa: F811
+    chat.write(answer, to=zone_question(chat, admin, user))
+
+    assert texts_of(chat) == [f"No entendí. {ZONE_QUESTION}"]
+    assert zone_of(admin, user) == "America/Lima"

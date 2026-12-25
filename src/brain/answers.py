@@ -321,6 +321,16 @@ def _setting_said(answer: _Answer) -> Outgoing:
     return Outgoing((say(answer.chat_id, *screen),))
 
 
+def _zone_apply(answer: _Answer) -> Outgoing:
+    settings_taps.zone_answer_in(answer.conn, answer.user_id, answer.at, answer.text)
+    return _zone_said(answer)
+
+
+def _zone_said(answer: _Answer) -> Outgoing:
+    screen = settings_taps.zone_screen_in(answer.conn, answer.user_id)
+    return Outgoing((say(answer.chat_id, *screen),))
+
+
 def _day(answer: _Answer) -> tuple[date | None, date]:
     """The day the answer names, and today."""
     return read_day(answer.conn, answer.user_id, answer.at, answer.text, answer.said_at)
@@ -702,7 +712,7 @@ _PART_KINDS = {"trip": "trip", "pay_item": "pay_day"}
 # The text of each question that names no item, and of each about an item.
 _PLAIN_QUESTIONS = {
     "snooze": "ask.snooze_all_date", "trip": "ask.trip", "pay_day": "ask.pay_day",
-    "new_name": "ask.new_name",
+    "new_name": "ask.new_name", "zone": "config.ask_zone",
 }  # fmt: skip
 _QUESTIONS = {
     "title": "ask.title", "snooze": "ask.snooze_date", "reschedule": "ask.new_date", "amount": "ask.amount",
@@ -721,4 +731,5 @@ _KINDS = {
     "amount": (_amount_apply, _amount_said),
     "money": (_money_apply, _money_said),
     "setting": (_setting_apply, _setting_said),
+    "zone": (_zone_apply, _zone_said),
 }

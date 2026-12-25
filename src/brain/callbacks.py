@@ -118,6 +118,8 @@ OPEN_ZONE = "z"
 SET_SETTING = "s"  # key 1|0
 RESET_SETTING = "r"  # key
 ASK_SETTING = "a"  # key, its value is typed
+SET_ZONE = "c"  # place city, the place among the zones of the city table
+ASK_ZONE = "t"
 
 # The lists of a screen.
 TODAY_LIST = "t"

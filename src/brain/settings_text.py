@@ -12,7 +12,9 @@ from brain.screen_text import SETTING_KEYS, button
 from brain.settings import Setting
 from brain.texts import texts
 
-_KEYS = {"now": ("value",), "default": ("value",), "reset": (), "ask": ("name",)}
+_CITIES_PER_ROW = 3
+
+_KEYS = {"now": ("value",), "default": ("value",), "reset": (), "ask": ("name",), "ask_zone": (), "other": ()}
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"config.{_name}", *_placeholders)
 
@@ -59,9 +61,15 @@ def question(key: str) -> str:
     return say("ask", name=_name_of(key))
 
 
-def zone_screen(zone: str) -> tuple[str, Keyboard]:
-    """The zone is no `Setting`, so it has no default and no reset."""
-    return "\n".join([_name_of("timezone"), say("now", value=zone)]), [_back()]
+def zone_screen(zone: str, cities: Sequence[str]) -> tuple[str, Keyboard]:
+    """A button for each city, which carries its place in `cities`. The zone is no `Setting`: it has no reset."""
+    buttons = [
+        button(city, callbacks.SETTINGS, callbacks.SET_ZONE, place, city) for place, city in enumerate(cities)
+    ]
+    keyboard = [buttons[start : start + _CITIES_PER_ROW] for start in range(0, len(buttons), _CITIES_PER_ROW)]
+    keyboard.append([button(say("other"), callbacks.SETTINGS, callbacks.ASK_ZONE)])
+    keyboard.append(_back())
+    return "\n".join([_name_of("timezone"), say("now", value=zone)]), keyboard
 
 
 def _back() -> list[dict[str, str]]:

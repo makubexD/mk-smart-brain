@@ -5,7 +5,7 @@ from datetime import datetime
 
 import psycopg
 
-from brain import callbacks, calendar_store, layout, prompts, settings, settings_text
+from brain import accounts, callbacks, calendar_store, layout, prompts, settings, settings_text, words
 from brain.db.session import as_user
 from brain.outgoing import Call, Outgoing
 from brain.screen_text import SETTING_KEYS
@@ -27,6 +27,8 @@ def tap(
         case [callbacks.ASK_SETTING, key] if key in SETTING_KEYS and _setting(key).kind != "bool":
             question = prompts.Question("setting", settings_text.question(key), subject=key)
             return Outgoing(asks=(question,))
+        case [callbacks.ASK_ZONE]:
+            return Outgoing(asks=(prompts.Question("zone", settings_text.say("ask_zone")),))
     with as_user(conn, user_id):
         screen = _screen_in(conn, user_id, at, parts)
     if screen is None:
@@ -44,7 +46,14 @@ def _screen_in(
         case [callbacks.SETTINGS_LIST]:
             return _list_in(conn, user_id)
         case [callbacks.OPEN_ZONE]:
-            return settings_text.zone_screen(calendar_store.zone_of(conn, user_id).key)
+            return zone_screen_in(conn, user_id)
+        case [callbacks.SET_ZONE, place, city]:
+            zones = _zones()
+            number = callbacks.to_int(place) if place.isdecimal() else len(zones)
+            if number >= len(zones) or zones[number][0] != city:
+                return None
+            accounts.set_timezone_in(conn, user_id, zones[number][1], at)
+            return zone_screen_in(conn, user_id)
         case [callbacks.OPEN_SETTING, key] if key in SETTING_KEYS:
             pass
         case [callbacks.RESET_SETTING, key] if key in SETTING_KEYS:
@@ -71,6 +80,27 @@ def answer_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, key: s
     else:
         value = words.upper() if key == "default_currency" else words
     settings.registry.set_value_in(conn, user_id, key, value, at)
+
+
+def zone_screen_in(conn: psycopg.Connection, user_id: uuid.UUID) -> tuple[str, layout.Keyboard]:
+    """The screen of the zone as it is now."""
+    cities = [city for city, _zone in _zones()]
+    return settings_text.zone_screen(calendar_store.zone_of(conn, user_id).key, cities)
+
+
+def zone_answer_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, text: str) -> None:
+    """Store a typed city of the table, accents and case aside, or a zone's name. Raises ValueError for neither."""
+    said = " ".join(text.split())
+    zone = words.folded_keys(words.load()["about"]["cities"]).get(words.fold(said), said)
+    accounts.set_timezone_in(conn, user_id, zone, at)
+
+
+def _zones() -> list[tuple[str, str]]:
+    """Each zone of the city table once, with the first city that names it."""
+    first: dict[str, str] = {}
+    for city, zone in words.load()["about"]["cities"].items():
+        first.setdefault(zone, city)
+    return [(city, zone) for zone, city in first.items()]
 
 
 def _list_in(conn: psycopg.Connection, user_id: uuid.UUID) -> tuple[str, layout.Keyboard]:
