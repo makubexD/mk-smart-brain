@@ -24,7 +24,6 @@ settings.registry.declare(
 # The codes of the screens' buttons.
 CODES = (callbacks.LIST, callbacks.VIEW, callbacks.FILTERS)
 _COMMANDS = {"hoy": callbacks.TODAY_LIST, "pendientes": callbacks.PENDING_LIST}
-_FILTER_NOUNS = {callbacks.BY_CATEGORY: "category", callbacks.BY_PROJECT: "project", callbacks.BY_PERSON: "person"}
 
 
 def command(
@@ -53,14 +52,16 @@ def tap(
 ) -> Outgoing:
     """What the tapped message turns into."""
     gone = Outgoing(toast=layout.say("gone"))
-    # shortcut: an item's view (plan step 6) and the filters (step 5) are not built yet.
-    if code != callbacks.LIST:
+    # shortcut: an item's view (plan step 6) is not built yet.
+    if code == callbacks.VIEW:
         return gone
     try:
-        kind, filtered, number = _list_parts(parts)
+        if code == callbacks.FILTERS:
+            text, keyboard = _filters(conn, user_id, *_filter_parts(parts))
+        else:
+            text, keyboard = _list(conn, user_id, at, *_list_parts(parts))
     except ValueError:
         return gone
-    text, keyboard = _list(conn, user_id, at, kind, filtered, number)
     # An edit without the keyboard would keep the old buttons.
     params = {"chat_id": message["chat"]["id"], "message_id": message["message_id"], "text": text}
     return Outgoing((Call("editMessageText", params | {"reply_markup": {"inline_keyboard": keyboard}}),))
@@ -74,13 +75,33 @@ def _list_parts(parts: list[str]) -> tuple[str, tuple[str, uuid.UUID] | None, in
     filtered = None
     if by or entry_id:
         # «Hoy» takes no filter.
-        if by not in _FILTER_NOUNS or kind != callbacks.PENDING_LIST:
+        if by not in screen_text.FILTER_NOUNS or kind != callbacks.PENDING_LIST:
             raise ValueError("no such filter")
         filtered = (by, callbacks.to_id(entry_id))
-    number = callbacks.to_int(page)
+    return kind, filtered, _page_number(page)
+
+
+def _filter_parts(parts: list[str]) -> tuple[str, int]:
+    """The kind of filter being chosen and the page. Raises ValueError like `_list_parts`."""
+    by, page = parts
+    if by not in screen_text.FILTER_NOUNS:
+        raise ValueError("no such filter")
+    return by, _page_number(page)
+
+
+def _page_number(text: str) -> int:
+    number = callbacks.to_int(text)
     if not number:
         raise ValueError("pages count from 1")
-    return kind, filtered, number
+    return number
+
+
+def _filters(conn: psycopg.Connection, user_id: uuid.UUID, by: str, requested: int) -> tuple[str, layout.Keyboard]:
+    with as_user(conn, user_id):
+        size = settings.registry.value(conn, user_id, PAGE_SIZE_KEY)
+        entries = lists.entries_in(conn, user_id, screen_text.FILTER_NOUNS[by])
+    page = screen_text.page_of(requested, len(entries), size)
+    return screen_text.filter_screen(by, entries[page.offset : page.offset + size], page)
 
 
 def _list(
@@ -97,7 +118,7 @@ def _list(
         shown_filter, narrowed = None, {}
         if filtered:
             by, entry_id = filtered
-            noun = _FILTER_NOUNS[by]
+            noun = screen_text.FILTER_NOUNS[by]
             entries = lists.entries_in(conn, user_id, noun, archived=True)
             name = next((entry.name for entry in entries if entry.id == entry_id), None)
             shown_filter = screen_text.Filter(by, entry_id, name)

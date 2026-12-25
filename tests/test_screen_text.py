@@ -14,6 +14,7 @@ LIMA = ZoneInfo("America/Lima")
 TODAY = date(2026, 1, 14)
 AT = datetime(2026, 1, 14, 3, 0, tzinfo=UTC)  # still the 13th in Lima
 CATEGORY = uuid.UUID(int=99)
+FILTER_ROW = ["Categoría", "Proyecto", "Persona"]
 
 
 def item(number, title="Arreglar el foco", *, state="open", dates=None, locked=False, overdue=False, closed_at=None):
@@ -58,7 +59,10 @@ def test_the_page_asked_for(requested, count, page):
     ],
 )
 def test_an_empty_list(kind, text):
-    assert show([], kind) == (text, [])
+    shown, keyboard = show([], kind)
+
+    filters = [FILTER_ROW] if kind == callbacks.PENDING_LIST else []
+    assert (shown, [[button["text"] for button in row] for row in keyboard]) == (text, filters)
 
 
 def test_the_rows_of_an_open_list():
@@ -82,7 +86,8 @@ def test_the_rows_of_an_open_list():
     )
     assert [button["text"] for button in keyboard[0]] == ["1", "2", "3", "4", "5"]
     assert keyboard[0][0]["callback_data"] == pack(callbacks.VIEW, rows[0].id, "p", "", "", 1)
-    assert len(keyboard) == 1
+    assert len(keyboard) == 2
+    assert [button["callback_data"] for button in keyboard[1]] == ["lf:c:1", "lf:j:1", "lf:p:1"]
 
 
 def test_the_rows_of_the_closed_list():
@@ -104,11 +109,11 @@ def test_more_than_one_page(number, offset, moves):
     text, keyboard = show([item(n) for n in range(7)], page=screen_text.Page(number, 3, offset))
 
     assert text.startswith(f"Pendientes ({number} de 3)\n\n1. ")
-    assert [len(row) for row in keyboard] == [5, 2, len(moves)]
-    assert [button["text"] for button in keyboard[-1]] == moves
+    assert [len(row) for row in keyboard] == [5, 2, len(moves), 3]
+    assert [button["text"] for button in keyboard[-2]] == moves
     pages = {"Siguiente ›": number + 1, "‹ Anterior": number - 1}
     expected = [pack(callbacks.LIST, "p", "", "", pages[move]) for move in moves]
-    assert [button["callback_data"] for button in keyboard[-1]] == expected
+    assert [button["callback_data"] for button in keyboard[-2]] == expected
 
 
 def test_a_filter_names_the_title_and_travels_in_every_button():
@@ -141,7 +146,7 @@ def test_long_titles_are_cut_shorter_until_the_list_fits():
     assert fits(text)
     lines = text.split("\n")[2:]
     assert [line.split(".")[0] for line in lines] == [str(n) for n in range(1, 21)]
-    assert [button["text"] for row in keyboard for button in row] == [str(n) for n in range(1, 21)]
+    assert [button["text"] for row in keyboard for button in row] == [*(str(n) for n in range(1, 21)), *FILTER_ROW]
     assert all(line.endswith("…") for line in lines)
 
 

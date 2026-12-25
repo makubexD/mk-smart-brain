@@ -13,6 +13,7 @@ from seed import SEEDS
 from test_messages import LATER, NOW, admin, conn, create, no_holidays, user  # noqa: F401  fixtures
 
 CHAT, MESSAGE_ID = 5, 77
+FILTERS = ["Categoría", "Proyecto", "Persona"]
 GONE = "Eso ya no aplica"
 
 
@@ -78,12 +79,18 @@ def two_today_items(conn, user_id):
     today_item(conn, user_id, "Dos", at=NOW + timedelta(minutes=1))
 
 
-@pytest.mark.parametrize(
-    ("command", "text"),
-    [("/hoy", "Hoy\n\nNada para hoy"), ("/pendientes", "Pendientes\n\nNo hay nada pendiente")],
-)
-def test_an_empty_list_says_so(send, command, text):
-    assert send(command) == (text, [])
+def labels(keyboard):
+    return [button["text"] for row in keyboard for button in row]
+
+
+def test_an_empty_today_says_so_with_no_buttons(send):
+    assert send("/hoy") == ("Hoy\n\nNada para hoy", [])
+
+
+def test_an_empty_pending_list_still_offers_the_filters(send):
+    text, keyboard = send("/pendientes")
+
+    assert (text, labels(keyboard)) == ("Pendientes\n\nNo hay nada pendiente", FILTERS)
 
 
 @pytest.mark.parametrize("command", ["/hoy", "/hoy@invented_bot", "/hoy ahora"])
@@ -126,13 +133,13 @@ def test_a_page_past_the_end_of_a_shrunk_list_is_the_last(tap, conn, user):
     text, keyboard = edited(tap(callbacks.pack(callbacks.LIST, callbacks.PENDING_LIST, "", "", 2)))
 
     assert text.startswith("Pendientes\n\n1. Uno")
-    assert [button["text"] for row in keyboard for button in row] == ["1"]
+    assert labels(keyboard) == ["1", *FILTERS]
 
 
 def test_an_edit_with_no_buttons_carries_an_empty_keyboard(tap):
-    text, keyboard = edited(tap(callbacks.pack(callbacks.LIST, callbacks.PENDING_LIST, "", "", 2)))
+    text, keyboard = edited(tap(callbacks.pack(callbacks.LIST, callbacks.TODAY_LIST, "", "", 2)))
 
-    assert (text, keyboard) == ("Pendientes\n\nNo hay nada pendiente", [])
+    assert (text, keyboard) == ("Hoy\n\nNada para hoy", [])
 
 
 @pytest.mark.parametrize(
@@ -179,13 +186,14 @@ def test_another_users_filter_shows_an_empty_list(tap, conn, user, other, by, no
 
     out = tap(callbacks.pack(callbacks.LIST, "p", by, theirs, 1))
 
-    assert edited(out) == ("Pendientes\n\nNo hay nada pendiente", [])
+    text, keyboard = edited(out)
+    assert (text, labels(keyboard)) == ("Pendientes\n\nNo hay nada pendiente", [*FILTERS, "Todo"])
 
 
 def test_an_item_of_another_user_is_not_listed(send, conn, other):
     create(conn, other, "Ajeno", on=LATER.date())
 
-    assert send("/pendientes") == ("Pendientes\n\nNo hay nada pendiente", [])
+    assert send("/pendientes")[0] == "Pendientes\n\nNo hay nada pendiente"
 
 
 def test_a_screen_not_built_yet_is_gone(tap):
@@ -206,3 +214,85 @@ def test_nothing_is_left_open_in_the_transaction(send, conn, user):
 
     with as_user(conn, user):
         assert conn.execute("SELECT 1").fetchone() == (1,)
+
+
+KINDS = [("Categoría", "category"), ("Proyecto", "project"), ("Persona", "person")]
+
+
+def linked_item(conn, user_id, noun, entry_id, title):
+    links = {"people": [(entry_id, "with")]} if noun == "person" else {f"{noun}_id": entry_id}
+    return create(conn, user_id, title, **links)
+
+
+@pytest.mark.parametrize(("label", "noun"), KINDS)
+def test_each_kind_filters_and_todo_returns_to_the_whole_list(send, tap, conn, user, label, noun):
+    entry_id = lists.add(conn, user, noun, "Inventada")
+    linked_item(conn, user, noun, entry_id, "Dentro")
+    create(conn, user, "Fuera")
+    whole, keyboard = send("/pendientes")
+
+    choice, buttons = edited(tap(data_of(keyboard, label)))
+    filtered, keyboard_of_filtered = edited(tap(data_of(buttons, "Inventada")))
+
+    assert choice == label
+    assert filtered.startswith("Pendientes · Inventada\n\n1. Dentro")
+    assert "Fuera" not in filtered
+    assert labels(keyboard_of_filtered) == ["1", *FILTERS, "Todo"]
+    assert edited(tap(data_of(keyboard_of_filtered, "Todo"))) == (whole, keyboard)
+
+
+@pytest.mark.parametrize(("label", "noun"), KINDS)
+def test_a_kind_with_no_entries_says_so(send, tap, label, noun):
+    _, keyboard = send("/pendientes")
+
+    text, buttons = edited(tap(data_of(keyboard, label)))
+
+    # A new user has no category, project or person in these tests.
+    assert (text, labels(buttons)) == (f"{label}\n\nTodavía no hay ninguno", ["‹ Volver"])
+    assert edited(tap(data_of(buttons, "‹ Volver")))[0].startswith("Pendientes")
+
+
+def test_more_entries_than_a_page(tap, conn, user):
+    page_size(conn, user, 1)
+    for name in ("Alfa", "Beta"):
+        lists.add(conn, user, "project", name)
+
+    first, buttons = edited(tap(callbacks.pack(callbacks.FILTERS, callbacks.BY_PROJECT, 1)))
+    second, buttons_of_second = edited(tap(data_of(buttons, "Siguiente ›")))
+
+    assert (first, labels(buttons)) == ("Proyecto (1 de 2)", ["Alfa", "Siguiente ›", "‹ Volver"])
+    assert (second, labels(buttons_of_second)) == ("Proyecto (2 de 2)", ["Beta", "‹ Anterior", "‹ Volver"])
+
+
+def test_an_archived_entry_is_not_offered(tap, conn, user):
+    project_id = lists.add(conn, user, "project", "Vieja")
+    lists.archive(conn, user, "project", project_id, NOW)
+
+    text, _ = edited(tap(callbacks.pack(callbacks.FILTERS, callbacks.BY_PROJECT, 1)))
+
+    assert text == "Proyecto\n\nTodavía no hay ninguno"
+
+
+def test_a_long_name_is_cut_in_its_button(tap, conn, user):
+    lists.add(conn, user, "project", "x" * 200)
+
+    _, buttons = edited(tap(callbacks.pack(callbacks.FILTERS, callbacks.BY_PROJECT, 1)))
+
+    assert labels(buttons)[0] == "x" * 99 + "…"
+
+
+def test_a_removed_category_in_an_old_button_is_an_empty_list(tap, conn, user):
+    category_id = lists.add(conn, user, "category", "Quitada")
+    create(conn, user, "Suelta", category_id=category_id)
+    lists.remove_category(conn, user, category_id)
+
+    text, _ = edited(tap(callbacks.pack(callbacks.LIST, "p", callbacks.BY_CATEGORY, category_id, 1)))
+
+    assert text == "Pendientes\n\nNo hay nada pendiente"
+
+
+@pytest.mark.parametrize("parts", [("c",), ("c", "1", "1"), ("z", "1"), ("", "1"), ("c", "0"), ("c", "x")])
+def test_a_bad_filter_tap_is_gone(tap, parts):
+    out = tap(":".join((callbacks.FILTERS, *parts)))
+
+    assert (out.calls, out.toast) == ((), GONE)
