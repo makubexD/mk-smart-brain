@@ -43,7 +43,7 @@ def _password(config, role):
     return parts["password"]
 
 
-def _database(config, key):
+def database_of(config, key):
     try:
         parts = conninfo_to_dict(config[key])
     except (psycopg.Error, UnicodeError):
@@ -51,13 +51,19 @@ def _database(config, key):
     return parts.get("dbname") or parts.get("user")
 
 
-def setup_database():
+def database_config():
+    """The DSNs of `config.toml`, all naming one database, and the password of each login role."""
     config = load(["superuser_dsn", *(f"{role}_dsn" for role in _LOGIN_ROLES)])
     passwords = {role: _password(config, role) for role in _LOGIN_ROLES}
     for role in _LOGIN_ROLES:
         # Otherwise the wrong database would be prepared, and that looks like success.
-        if _database(config, f"{role}_dsn") != _database(config, "superuser_dsn"):
+        if database_of(config, f"{role}_dsn") != database_of(config, "superuser_dsn"):
             raise ConfigError(f"{role}_dsn and superuser_dsn name different databases")
+    return config, passwords
+
+
+def setup_database():
+    _config, passwords = database_config()
     with _connect("superuser_dsn") as conn:
         create_roles(conn, passwords)
         prepare_database(conn)

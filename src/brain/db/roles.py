@@ -11,6 +11,9 @@ _ATTRIBUTES = {
 }
 
 
+ROLES = tuple(_ATTRIBUTES)
+
+
 class RoleError(Exception):
     pass
 

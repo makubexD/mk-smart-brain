@@ -94,6 +94,29 @@ Without the steps below no backup is made and the `copia` check fails.
    uv run python -m brain backup
    ```
 
+### 6. Restore
+
+A restore needs the private key and an empty PostgreSQL 17: one with no database of the name in your DSNs. Set
+`config.toml` to that server, copy the newest `brain-….dump.age` from your folder (`rclone copy`), and put the key in a
+file.
+
+A **drill**, before real data goes in and after any change of key or folder. Use a separate server, never the live one,
+and run no process against it: a second bot would take the live one's messages.
+
+```sh
+uv run python -m brain restore <copy> --identity <key file> --drill
+```
+
+A real **recovery**, with `BRAIN_STATE_DIR` set. Start the processes afterwards; the bot tells you which backup the data
+came from:
+
+```sh
+uv run python -m brain restore <copy> --identity <key file> --recovery
+```
+
+Delete the key file after either one. If it fails after the data started going in, drop the database before trying
+again; the command drops nothing.
+
 ## Tests
 
 Needs uv, Docker and the three backup tools above. `scripts/pg.sh` starts a disposable PostgreSQL 17 and removes it

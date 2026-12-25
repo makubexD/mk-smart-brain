@@ -4,11 +4,12 @@ import argparse
 import logging
 import signal
 import sys
+from pathlib import Path
 
 import httpx
 import psycopg
 
-from brain import admin, backup, bot, holidays, jobs, pg_tools, run_state, sender, ticker
+from brain import admin, backup, bot, holidays, jobs, pg_tools, restore, run_state, sender, ticker
 from brain.bot_api import BotApi
 from brain.clock import Clock, SystemClock
 from brain.config import ConfigError, load
@@ -40,6 +41,12 @@ def _parser():
     watch = commands.add_parser("jobs", help="ping healthchecks.io about the other processes, until stopped")
     watch.add_argument("--once", action="store_true", help="one pass, then exit")
     commands.add_parser("backup", help="back up the database now")
+    rebuild = commands.add_parser("restore", help="rebuild an empty PostgreSQL from a backup")
+    rebuild.add_argument("copy", type=Path, help="the encrypted backup")
+    rebuild.add_argument("--identity", type=Path, required=True, help="the file with the private key")
+    kind = rebuild.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--recovery", action="store_true", help="the real one: the bot tells you about it")
+    kind.add_argument("--drill", action="store_true", help="a test: leaves no mark")
     return parser
 
 
@@ -133,6 +140,8 @@ def _run(arguments, clock):
             return _run_jobs(arguments.once, clock)
         case "backup":
             return _run_backup(clock)
+        case "restore":
+            return restore.run(arguments.copy, arguments.identity, arguments.recovery)
 
 
 def main(argv=None):
