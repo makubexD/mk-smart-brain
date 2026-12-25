@@ -44,7 +44,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 8d Telegram item changes (done 2026-12-25) | `plan-r1-telegram-changes.md` | `spec-telegram.md` | section 5: changing from the view |
 | 8e Telegram money (done 2026-12-25) | `plan-r1-telegram-money.md` | `spec-telegram.md`, `spec-ledger.md` | money from the view and `/guardado` |
 | 8f Telegram settings (done 2026-12-25) | `plan-r1-telegram-settings.md` | `spec-telegram.md`, `spec-availability.md` | `/ajustes`, the week, trips; the 17 examples |
-| 9a Operations: knowing it stopped | `plan-r1-operations.md` | `spec-operations.md` | operations B7, B8; B6 `vivo` and `telegram` |
+| 9a Operations: knowing it stopped (done 2026-12-25) | `plan-r1-operations.md` | `spec-operations.md` | operations B7, B8; B6 `vivo` and `telegram` |
 | 9b Operations: backups and restore | `plan-r1-operations-backups.md` | `spec-operations.md` | operations B1-B3, B5, B13-B16; B6 `copia` |
 | 9c Operations: the backup screen | `plan-r1-operations-account.md` | `spec-operations.md` | operations B17, B18 |
 | 9d Operations: deployment | `plan-r1-operations-deploy.md` | `spec-operations.md` | section 2, and the notes below left for phase 9 |

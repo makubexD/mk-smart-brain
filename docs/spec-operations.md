@@ -115,14 +115,29 @@ A ping is a request to a secret address with no body: no user data leaves.
 | Check | Fails when |
 |---|---|
 | `vivo` | no ping arrives; or the database is down; or `bot`, `ticker` or `sender` has not completed a cycle in `stale_minutes` (for `bot`, a successful poll) |
-| `telegram` | the token is rejected, the bot is blocked, or a pending message has been due for more than `stuck_minutes` (one held for sleep is not due) |
+| `telegram` | the token is rejected, the bot is blocked, or `jobs` has seen a message overdue, pass after pass, for more than `stuck_minutes` |
 | `copia` | a scheduled backup is more than `backup_grace_hours` late, or no account is linked |
 
-**Chat notices.** The three messages below are sent by `bot` itself, not through the outbox. Each waits for the next
-allowed instant (`availability`) and is sent once; `bot` records it as sent in the state volume.
+**Chat notices.** The three messages below are sent by `bot` itself, not through the outbox. Each is sent once; `bot`
+keeps what it still has to send in its state file. Recovery and backup notices wait for the next allowed instant
+(`availability`).
 
-Each process writes its last good cycle and its current problem (a code) to a shared state volume. `jobs` reads them
-every `health_every_minutes` and pings. The service mails once when a check goes down and once when it recovers.
+**State files.** `ticker`, `sender`, `bot` and `jobs` share a directory, named by the environment variable
+`BRAIN_STATE_DIR`; none starts without it. Each of the first three writes there one file with its last good cycle and
+its current problem (a code). A file that cannot be written is logged and the process goes on, so `vivo` fails on its
+own. A `ticker` pass in which a user's step or an item failed records no cycle: reminders have stopped for someone.
+
+**Pings.** `jobs` reads the files every `health_every_minutes`. A good check is a `GET` to its address, a failing one a
+`GET` to the address with `/fail` after it. The service mails once when a check goes down and once when it recovers.
+
+- For `stale_minutes` after `jobs` starts, a failing `vivo` is not sent: the others may not have completed a cycle. If it
+  stays broken, the missing pings are noticed.
+- A cycle more than `stale_minutes` ahead of now (the clock went back) fails `vivo`.
+- **Stuck** measures how long delivery has been failing, not how old the message is. Overdue means pending, for an
+  active and awake user with a Telegram identity that is not blocked, and either due or with a failed last try
+  (`delivery` section 2). A pass that cannot read the database forgets what it had seen.
+- While the database is down, `vivo` fails and `telegram` is not pinged unless a process reports a problem, so the
+  service may mail for both once it has waited too long.
 
 A failing backup is also told in the chat:
 
@@ -131,15 +146,17 @@ A failing backup is also told in the chat:
 ```
 
 **Updates lost while off.** Telegram keeps them for 24 hours. When polling works again after more than
-`lost_after_hours` without it, the owner gets, once, after sleep:
+`lost_after_hours` without it, the owner gets, once, as soon as they are not asleep (work hours included), with the dates
+as the bot writes them in the owner's zone (the year added when it is not this one):
 
 ```
-Estuve sin conexión del sáb 19 al lun 21.
+Estuve sin conexión del sáb 19 dic al lun 21 dic.
 Si escribiste algo en ese tiempo, puede que no lo tenga: envíalo otra vez.
 ```
 
 This needs no outside service. A first start, with no earlier poll, says nothing. Late reminders already carry their
-own notice (`delivery` section 3).
+own notice (`delivery` section 3). A second gap before the notice went makes one notice, from the start of the first to
+the end of the second. A send that may work later is tried again at the next poll; any other refusal drops the notice.
 
 ## 6. Export (later, not R1)
 
@@ -191,7 +208,9 @@ The rest are server configuration, changed without code.
 | `stale_minutes` | 5 |
 | `stuck_minutes` | 30 |
 | `lost_after_hours` | 24 |
-| `ping_vivo`, `ping_telegram`, `ping_copia` | none; an empty one is not pinged |
+| `ping_vivo`, `ping_telegram`, `ping_copia` | none; an empty one is not pinged. `https`, no query, no trailing slash |
+| `ping_timeout_seconds`, `connect_timeout_seconds` | 10 |
+| `statement_timeout_seconds` | 30 |
 
 | Module | Contract |
 |---|---|
