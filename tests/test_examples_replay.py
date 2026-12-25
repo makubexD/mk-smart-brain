@@ -1,4 +1,4 @@
-"""The owner's examples 1 to 8 (P1 to P8 of spec-capture.md), and P10: typed, confirmed by their buttons, and run
+"""The owner's examples 1 to 17 (P1 to P17 of spec-capture.md): typed, confirmed by their buttons, and run
 forward to the first reminder. The instants are the specs', with no holidays: 1 January is a working Friday.
 """
 
@@ -15,6 +15,8 @@ from test_telegram_acceptance import button, keyboard_of, sent_texts, world  # n
 from test_ticker import LIMA, no_holidays  # noqa: F401  fixture
 
 PAY = "Cobrar sueldo"
+# The morning check names items too, and is no reminder.
+CHECK = "Ayer quedó pendiente"
 # Far more passes than any of the examples needs.
 PASSES = 300
 
@@ -67,7 +69,7 @@ def first_message(home, title):
     for _ in range(PASSES):
         [(due,)] = home.rows("SELECT min(next_fire_at) FROM follow_up WHERE user_id = %s", [home.user])
         for message_id, params in home.run_at(due):
-            if title in params["text"]:
+            if title in params["text"] and not params["text"].startswith(CHECK):
                 return due.astimezone(LIMA), message_id, keyboard_of(params)
     pytest.fail("no reminder")
 
@@ -85,6 +87,15 @@ def money_of(home, database, item_id):  # noqa: F811
     with connect(database, "app") as conn, as_user(conn, home.user):
         record = ledger.balance_in(conn, home.user, item_id)
     return record.outstanding, record.currency
+
+
+def view(home, title):
+    """The text of the item's view, opened by its number in «Pendientes»."""
+    [listed] = [params for method, params in home.write("/pendientes") if method == "sendMessage"]
+    [number] = [line.split(".")[0] for line in listed["text"].splitlines() if f". {title}" in line]
+    _, calls = home.tap(button(keyboard_of(listed), number), 1)
+    [shown] = [params["text"] for method, params in calls if method == "editMessageText"]
+    return shown
 
 
 @pytest.mark.parametrize(
@@ -173,9 +184,105 @@ def test_p8_a_tick_moves_the_next_one_15_days_on(home):
     assert next_fire(home, title).astimezone(LIMA) == at(2027, 1, 6, 18)
 
 
-def test_p10_money_advanced_never_reminds(home):
-    keyboard = typed(home, "adelanté 4 mil soles a Beto de la remodelación")
-    home.tap(button(keyboard, "Confirmar monto"), 1)
+def test_p9_reminds_in_a_week_and_shows_the_project(home):
+    typed(home, "recordarle a Beto que revisemos los colores de la remodelación")
     _, title = captured(home)
 
+    when, _, _ = first_message(home, title)
+
+    # No date, not urgent: 7 days after it was added (F3), after work.
+    assert when == at(2026, 12, 29, 18)
+    assert "remodelación" in view(home, title)
+
+
+def test_p10_money_advanced_is_recorded_and_never_reminds(home, database):  # noqa: F811
+    keyboard = typed(home, "adelanté 4 mil soles a Beto de la remodelación")
+    home.tap(button(keyboard, "Confirmar monto"), 1)
+    item_id, title = captured(home)
+
+    assert next_fire(home, title) is None
+    assert money_of(home, database, item_id) == (Decimal(4000), "PEN")
+    assert "4000 soles" in view(home, title)
+
+
+def test_p11_reminds_each_hour_and_never_in_sleep(home):
+    typed(home, "arreglar el foco, recuérdame a diario cada hora hasta que lo haga")
+    _, title = captured(home)
+
+    times = [first_message(home, title)[0] for _ in range(5)]
+
+    # A free item: each hour until sleep at 22:00, and next after work.
+    assert times == [*(at(2026, 12, 22, hour) for hour in (18, 19, 20, 21)), at(2026, 12, 23, 18)]
+
+
+def test_p12_money_owed_reminds_before_it_is_due(home):
+    keyboard = typed(home, "Rosa me debe 80 soles, a más tardar fin de mes")
+    home.tap(button(keyboard, "Confirmar monto"), 1)
+    _, title = captured(home)
+    assert "Rosa" in view(home, title)
+    [said] = sent_texts(home.write("/dinero"))
+    assert "Te deben: 80 soles" in said
+
+    when, _, _ = first_message(home, title)
+
+    # `due` only: 3 days before (F4).
+    assert when == at(2026, 12, 28, 18)
+
+
+def test_p13_a_daily_work_item_reminds_in_work_hours(home):
+    typed(home, "revisar los objetivos del trabajo todos los días")
+    _, title = captured(home)
+    when, message_id, shown = first_message(home, title)
+    # Added at noon of a working day.
+    assert when == at(2026, 12, 22, 12)
+
+    tick(home, title, message_id, shown)
+    when, _, _ = first_message(home, title)
+
+    assert when == at(2026, 12, 23, 9)
+
+
+def test_p14_reminds_two_days_after_it_is_done(home):
+    typed(home, "escribir a mamá al menos cada 2 o 3 días")
+    _, title = captured(home)
+    _, message_id, shown = first_message(home, title)
+
+    tick(home, title, message_id, shown)
+    when, _, _ = first_message(home, title)
+
+    # Done on the 22nd: it starts 2 days later (F6).
+    assert when == at(2026, 12, 24, 18)
+
+
+def test_p15_a_turn_speaks_once_in_each_of_its_weeks(home):
+    typed(home, "esta semana me toca el arenero, la próxima a Ana")
+    _, title = captured(home)
+
+    times = [first_message(home, title)[0] for _ in range(3)]
+
+    # This week, then each other Monday (F7): nothing from 28 December to 3 January.
+    assert times == [at(2026, 12, 22, 18), at(2027, 1, 4, 18), at(2027, 1, 18, 18)]
+
+
+def test_p16_an_urgent_item_reminds_today(home):
+    typed(home, "comprar pan")
+    typed(home, "comprar arena lo antes posible")
+
+    when, _, _ = first_message(home, "comprar arena")
+
+    # Urgent: already at lunch (D1).
+    assert when == at(2026, 12, 22, 13)
+    assert when < next_fire(home, "comprar pan")
+
+
+def test_p17_keeps_reminding_until_it_is_done(home):
+    typed(home, "preguntar a Beto cómo quedó el estudio")
+    _, title = captured(home)
+
+    first, _, _ = first_message(home, title)
+    second, message_id, shown = first_message(home, title)
+
+    # Weekly: ignored, its pace is slower than daily.
+    assert [first, second] == [at(2026, 12, 29, 18), at(2027, 1, 5, 18)]
+    tick(home, title, message_id, shown)
     assert next_fire(home, title) is None
