@@ -6,6 +6,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 import psycopg
+import pytest
 
 from brain import items, layout, ledger, lists, screen_text
 from test_messages import NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
@@ -135,3 +136,22 @@ def test_many_held_lines_are_left_out_whole() -> None:
     lines = text.split("\n")[1:]
     assert layout.fits(text) and 0 < len(lines) < 200
     assert set(lines) == {f"{'😀' * 100}: 5 soles"}
+
+
+def test_a_returned_advance_leaves_no_zero_line(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
+    item_id = money_item(conn, user, "Adelanto", "advance", "40")
+    ledger.record(conn, user, item_id, NOW + timedelta(days=1), "repayment", Decimal(40), f"test:back:{item_id}")
+
+    assert send("/dinero")[0] == NO_MONEY
+
+
+def test_long_titles_are_cut_in_few_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    say = screen_text.say
+    monkeypatch.setattr(screen_text, "say", lambda name, /, **values: calls.append(name) or say(name, **values))
+
+    text = screen_text.money_screen({}, ["😀" * 2000, "😀" * 2000])
+
+    assert layout.fits(text)
+    assert not layout.fits(text + "😀")
+    assert calls.count("no_amount") <= 20

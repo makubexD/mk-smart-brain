@@ -5,7 +5,7 @@ A screen stores nothing: the list, its filter and its page travel in `callback_d
 
 import math
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, tzinfo
 from decimal import Decimal
@@ -128,9 +128,7 @@ def list_screen(
         return "\n".join([title, "", *(lines or [say(f"{key}_empty")])])
 
     # Titles are cut shorter until the message fits: a row with a number button is never dropped.
-    title_chars = _TITLE_CHARS
-    while not fits(text := text_with(title_chars)) and title_chars > 1:
-        title_chars -= 1
+    text = _longest_that_fits(text_with, _TITLE_CHARS)
 
     where = (filtered.kind, filtered.id) if filtered else ("", "")
     numbers = [
@@ -254,10 +252,7 @@ def money_screen(sums: Mapping[tuple[str, str], Decimal], unknown_titles: Sequen
         return "\n".join([head, say("no_amount", titles=_clip(titles, chars))])
 
     # The line is cut inside itself, so it never disappears.
-    chars = min(len(titles), layout.MAX_TEXT_UTF16_UNITS)
-    while not fits(text := text_with(chars)) and chars > 1:
-        chars -= 1
-    return text
+    return _longest_that_fits(text_with, min(len(titles), layout.MAX_TEXT_UTF16_UNITS))
 
 
 def held_screen(rows: Sequence[Held]) -> str:
@@ -443,6 +438,24 @@ def _row(number: int, item: Item, title_chars: int, zone: tzinfo, today: date) -
     if item.is_private:
         marks += say("locked")
     return say("line", number=number, marks=marks, title=_cut(item.title, title_chars), date=date_words)
+
+
+def _longest_that_fits(text_with: Callable[[int], str], most: int) -> str:
+    """The text of the longest cut, from 1 to `most` characters, that fits in a message.
+
+    Searched by halves: each try renders the text, and one character at a time is too slow.
+    """
+    text = text_with(most)
+    if fits(text):
+        return text
+    low, high = 1, most - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if fits(text_with(middle)):
+            low = middle
+        else:
+            high = middle - 1
+    return text_with(low)
 
 
 def _cut(text: str, chars: int) -> str:

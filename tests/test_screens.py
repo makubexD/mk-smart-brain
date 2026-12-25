@@ -399,3 +399,14 @@ def test_a_repeating_item_is_not_in_hechos_while_open(send, conn, user):
     states.done(conn, user, item_id, "test:done:repeat", LATER)
 
     assert send("/hechos")[0] == "Hechos\n\nTodavía no hay nada hecho"
+
+
+@pytest.mark.parametrize("command", ["/hoy", "/pendientes"])
+def test_held_money_is_on_neither_list(send, conn, user, command):
+    item_id = today_item(conn, user, "Ana: 500 soles")
+    ledger.set_money(conn, user, item_id, NOW, "held", "PEN")
+
+    text, keyboard = send(command)
+
+    assert "Ana" not in text
+    assert "1" not in labels(keyboard)

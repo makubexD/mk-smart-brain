@@ -84,7 +84,8 @@ def _money(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
         unknown = [item_id for item_id in totals.missing if item_id not in held]
         query = "SELECT title FROM item WHERE user_id = %s AND id = ANY(%s) ORDER BY created_at, id"
         titles = [title for (title,) in conn.execute(query, [user_id, unknown])]
-    sums = {key: amount for key, amount in totals.sums.items() if key[0] != "held"}
+    # An advance returned in full stays open at zero; it is not money pending.
+    sums = {key: amount for key, amount in totals.sums.items() if key[0] != "held" and amount}
     return screen_text.money_screen(sums, titles)
 
 

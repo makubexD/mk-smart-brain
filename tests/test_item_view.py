@@ -1,14 +1,14 @@
 """An item's view: what a number button opens."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
 
 from brain import bot, callbacks, follow_up, items, ledger, lists, states
 from brain.clock import FixedClock
-from brain.layout import fits
+from brain.layout import day_text, fits
 from seed import SEEDS
 from test_messages import LATER, NOW, admin, conn, create, no_holidays, user  # noqa: F401  fixtures
 
@@ -259,3 +259,21 @@ def test_a_done_plain_item_says_when(lines, conn, user):
     states.done(conn, user, item_id, f"test:done:{item_id}", LATER)
 
     assert lines(item_id)[-1].startswith("✓ Hecho el ")
+
+
+def test_the_next_reminder_is_in_the_users_zone(lines, conn, admin, user):
+    item_id = create(conn, user)
+    fire = datetime(LATER.year + 1, 1, 2, 3, 15, tzinfo=UTC)
+    admin.execute("UPDATE follow_up SET next_fire_at = %s WHERE item_id = %s", [fire, item_id])
+
+    day = day_text(date(LATER.year + 1, 1, 1), LATER.year)
+    assert lines(item_id)[-1] == f"⏰ Próximo aviso: {day} 22:15"  # Lima
+
+
+@pytest.mark.parametrize(("close", "start"), [(ledger.done, "✓ Hecho el "), (ledger.drop, "✗ Dejado el ")])
+def test_the_closing_day_is_in_the_users_zone(lines, conn, user, close, start):
+    item_id = bare(conn, user)
+    at = datetime(LATER.year + 1, 1, 2, 3, 15, tzinfo=UTC)
+    close(conn, user, item_id, f"test:close:{item_id}", at)
+
+    assert lines(item_id)[-1] == start + day_text(date(LATER.year + 1, 1, 1), LATER.year)
