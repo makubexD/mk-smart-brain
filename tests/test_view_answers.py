@@ -1,10 +1,11 @@
 """The questions an item's view asks, and the view their answers bring (spec-telegram.md section 5)."""
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
-from brain import callbacks, items, ledger, lists, states
+from brain import callbacks, follow_up, items, ledger, lists, states
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
@@ -383,3 +384,84 @@ def test_removing_a_date_that_is_gone_is_gone(chat, conn, admin, user):
     tap(chat, item_id, callbacks.REMOVE_DATE, "due")
 
     assert chat.fake.calls[-1][1]["text"] == GONE
+
+
+def test_a_date_question_is_gone_once_the_role_is_no_longer_offered(chat, conn, admin, user):
+    item_id = create(conn, user)
+    question = asked_date(chat, admin, user, item_id, "due")
+    follow_up.set_repeat(conn, user, item_id, LATER, 1, "week")
+
+    chat.write("20 de marzo", to=question)
+
+    assert texts_of(chat) == [GONE]
+    assert set(dates(admin, item_id)) == {"on"}
+
+
+def test_a_date_answered_after_a_snooze_moves_nothing(chat, conn, admin, user):
+    item_id = create(conn, user)
+    question = asked_date(chat, admin, user, item_id, "due")
+    admin.execute("UPDATE follow_up SET snooze_revision = snooze_revision + 1 WHERE item_id = %s", [item_id])
+
+    chat.write("20 de marzo", to=question)
+
+    assert texts_of(chat) == [GONE]
+    assert set(dates(admin, item_id)) == {"on"}
+
+
+def held(conn, user, person_id):
+    item_id = create(conn, user)
+    ledger.set_money(conn, user, item_id, LATER, "held", "PEN")
+    ledger.record(conn, user, item_id, LATER, "principal", Decimal(50), f"principal:{item_id}")
+    items.add_person(conn, user, item_id, LATER, person_id, "counterparty")
+    return item_id
+
+
+def counterparties(admin, item_id):
+    query = "SELECT p.name FROM item_person AS ip JOIN person AS p ON p.id = ip.person_id WHERE ip.item_id = %s"
+    return admin.execute(query, [item_id]).fetchall()
+
+
+def test_a_name_the_ledger_refuses_is_gone_and_changes_nothing(chat, conn, admin, user):
+    held(conn, user, lists.add(conn, user, "person", "Ana"))
+    item_id = held(conn, user, lists.add(conn, user, "person", "Beto"))
+
+    named(chat, admin, user, item_id, "o", "Ana")
+
+    assert texts_of(chat) == [GONE]
+    assert counterparties(admin, item_id) == [("Beto",)]
+
+
+def test_a_refused_pick_of_an_archived_person_leaves_them_archived(chat, conn, admin, user):
+    ana = lists.add(conn, user, "person", "Ana")
+    held(conn, user, ana)
+    item_id = held(conn, user, lists.add(conn, user, "person", "Beto"))
+    admin.execute("UPDATE person SET archived_at = %s WHERE id = %s", [LATER, ana])
+
+    tap(chat, item_id, callbacks.SET_NAMED, "o", ana)
+
+    assert counterparties(admin, item_id) == [("Beto",)]
+    assert admin.execute("SELECT archived_at IS NULL FROM person WHERE id = %s", [ana]).fetchone() == (False,)
+
+
+@pytest.mark.parametrize(
+    ("action", "parts", "answer"),
+    [
+        (callbacks.ASK_NOTE, (), "Llevar el recibo"),
+        (callbacks.ASK_NAME, ("j",), "Casa"),
+        (callbacks.ASK_DATE, ("on",), "20 de marzo"),
+    ],
+    ids=["a note", "a name", "a date"],
+)
+def test_an_answer_marks_the_reminder_for_editing(chat, conn, admin, user, queue, action, parts, answer):
+    item_id = create(conn, user)
+    queue.send(queue.row(item_id))
+    tap(chat, item_id, action, *parts)
+
+    chat.write(answer, to=prompts_of(admin, user)[-1][0])
+
+    assert "editMessageText" in [method for method, _ in chat.fake.calls]
+
+
+def asked_date(chat, admin, user, item_id, role):
+    tap(chat, item_id, callbacks.ASK_DATE, role)
+    return prompts_of(admin, user)[-1][0]

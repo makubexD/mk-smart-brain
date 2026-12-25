@@ -265,21 +265,21 @@ def item_view_in(
     zone = calendar_store.zone_of(conn, user_id)
     # `balance_in` refuses an item without a money record.
     balance = ledger.balance_in(conn, user_id, item_id) if ledger.has_money_in(conn, user_id, item_id) else None
-    pace, repeat, turns, on_ignore, awaited_id = follow_up.rhythm_in(conn, user_id, item_id)
+    rhythm = follow_up.rhythm_in(conn, user_id, item_id)
     rules = calendar_store.item_rules_in(conn, user_id, item_id)
     reminder, done_count, skip_day = None, 0, None
     if view.item.state == "open":
         reminder = follow_up.next_reminder_in(conn, user_id, item_id)
         done_count = line_facts.done_count(conn, user_id, item_id)
         # Each unpaid date of a bill stays owed, so money is never skipped.
-        if repeat and balance is None:
+        if rhythm.repeat and balance is None:
             occurrence = occurrences.occurrence_of(conn, user_id, item_id)
             skip_day = occurrence.day if occurrence else None
     return screen_text.item_screen(
         view,
         balance=balance,
-        pace=pace,
-        repeat=repeat,
+        pace=rhythm.pace,
+        repeat=rhythm.repeat,
         reminder=reminder,
         overdue=views.is_overdue(view.item, zone.key, at),
         zone=zone,
@@ -289,12 +289,12 @@ def item_view_in(
         undo=undo,
         undo_snooze=undo_snooze,
         skip_day=skip_day,
-        turn_anchor=turns[1] if turns else None,
+        turn_anchor=rhythm.turns[1] if rhythm.turns else None,
         moment=rules.moment,
         needs_home=rules.needs_home,
-        on_ignore=on_ignore,
-        turn_days=turns[0] if turns else None,
-        awaited_title=item_taps.item_title(conn, user_id, awaited_id) if awaited_id else None,
+        on_ignore=rhythm.on_ignore,
+        turn_days=rhythm.turns[0] if rhythm.turns else None,
+        awaited_title=item_taps.item_title(conn, user_id, rhythm.awaited_id) if rhythm.awaited_id else None,
     )
 
 

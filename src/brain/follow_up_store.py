@@ -373,8 +373,21 @@ def yesterday_open_in(
         item_id
         for item_id, about, delivered_at in rows
         if not closing_in(conn, user_id, item_id, about, delivered_at, day)
+        and not _money_answered(conn, user_id, item_id, delivered_at, day)
     )
     return tuple(still_open)
+
+
+def _money_answered(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime, day: date
+) -> bool:
+    """A payment closes the oldest date owed, which can be long past: on an item with money, any one since counts."""
+    query = (
+        "SELECT 1 FROM completion AS c WHERE c.user_id = %s AND c.item_id = %s AND c.undone_at IS NULL"
+        " AND (c.recorded_at >= %s OR c.done_on = %s)"
+        " AND EXISTS (SELECT 1 FROM money AS m WHERE m.user_id = c.user_id AND m.item_id = c.item_id)"
+    )
+    return conn.execute(query, [user_id, item_id, since, day]).fetchone() is not None
 
 
 def closing_in(
@@ -406,6 +419,7 @@ def closing_in(
         for completion_id, closed_on, on in completions
         if not repeat or not closed_on or repeat.next_date(closed_on, on, closed) > day
     ]
+
 
 def clear_pause(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> None:
     """End a snooze. The caller holds the row's lock."""

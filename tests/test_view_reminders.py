@@ -345,3 +345,17 @@ def test_a_bad_turn_wait_or_link_is_gone(open_view, conn, user, values):
     out = view.send(callbacks.pack(callbacks.VIEW_ACT, view.item_id, *values))
 
     assert (out.toast, out.calls) == (GONE, ())
+
+
+def test_an_ended_wait_on_a_repeating_item_can_be_set_again(open_view, conn, admin, user):
+    other = create(conn, user, "Cobrar")
+    follow_up.set_repeat(conn, user, other, NOW, 1, "week")
+    view = open_view(create(conn, user))
+    follow_up.set_wait(conn, user, view.item_id, NOW, other)
+    states.done(conn, user, other, "k1", LATER)
+    menu(view, WAIT)
+    assert view.labels[0] == ["Cobrar"]
+
+    view.press("Cobrar")
+
+    assert follow_up.rhythm(conn, user, view.item_id).awaited_id == other

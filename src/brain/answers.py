@@ -19,7 +19,7 @@ from brain import (
 from brain.calendar_store import zone_of
 from brain.channel import Line
 from brain.db.session import as_user
-from brain.errors import NotFound, SeveralPeople
+from brain.errors import HeldOpen, NotFound, SeveralPeople
 from brain.outgoing import Outgoing, say
 
 
@@ -174,10 +174,15 @@ def _name_apply(answer: _Answer) -> Outgoing | str:
         return "gone"
     kind = "person" if field.startswith("person_") else field
     try:
-        entry_id = lists.take_in(conn, user_id, kind, answer.text)
+        # Together, so that a refused name is neither added nor restored.
+        with conn.transaction():
+            entry_id = lists.take_in(conn, user_id, kind, answer.text)
+            view_taps.give_in(conn, user_id, item_id, answer.at, field, entry_id)
     except SeveralPeople as several:
         return _which(answer, several.people)
-    view_taps.give_in(conn, user_id, item_id, answer.at, field, entry_id)
+    except HeldOpen:
+        # The name was read: asking it again would only be refused again.
+        return "gone"
     # Last, as `outbox` rows are locked last.
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
     return _view(answer)
@@ -300,6 +305,9 @@ def _date_apply(answer: _Answer) -> Outgoing | str:
     states.lock_item(conn, user_id, item_id)
     if refused := _date_refused(answer):
         return refused
+    # A repeat set since the question can rule the role out: asked again, it would be refused for ever.
+    if answer.prompt.subject not in view_taps.offered_roles(conn, user_id, item_id):
+        return "gone"
     day, _ = _day(answer)
     if day is None:
         raise ValueError("no day in the answer")

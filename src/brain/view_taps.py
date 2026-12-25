@@ -157,6 +157,8 @@ def tap(
     other_id = values[0] if action in _ON_OTHER else None
     result = item_taps.on_item(conn, user_id, item_id, at, act, waits=waits, other_id=other_id)
     # A second tap says so and leaves the view, with its «Deshacer», as the first one drew it.
+    # shortcut: if Telegram refused the first tap's edit, its redelivery says so and leaves the old menu, though
+    # the change was saved. «Volver» draws the view again.
     if result.toast in (layout.say("gone"), layout.say("already")):
         return Outgoing(toast=result.toast, redraw=result.redraw is not None)
     out = Outgoing(toast=result.toast, redraw=result.redraw is not None, asks=result.asks)
@@ -243,7 +245,7 @@ def _menu_keyboard(
             return _link_menu(conn, user_id, at, item_id, values[0], place)
         case callbacks.DATE_MENU:
             dates = occurrences.dates_of(conn, user_id, item_id)
-            offered = _offered_roles(conn, user_id, item_id)
+            offered = offered_roles(conn, user_id, item_id)
             return view_edit_text.date_menu(item_id, offered, dates, place)
         case callbacks.DATE_ROLE:
             [role] = values
@@ -284,7 +286,7 @@ def _set_turn(tapped: _Tap, preset: str) -> item_taps.Result:
     offered = {str(days): days for days in _listed_presets("turns")} | {"": None}
     if preset not in offered:
         return item_taps.Result(layout.say("gone"))
-    turns = follow_up.rhythm_in(conn, user_id, item_id)[2]
+    turns = follow_up.rhythm_in(conn, user_id, item_id).turns
     # The same length again would start the turns over, and lose whose turn it is.
     if offered[preset] != (turns[0] if turns else None):
         follow_up.set_turn_in(conn, user_id, item_id, tapped.at, offered[preset])
@@ -304,10 +306,10 @@ def _wait_menu(
     page = screen_text.page_of(requested, views.count_in(conn, user_id, **filters), size)
     moves = screen_text.moves(page, callbacks.VIEW_ACT, item_id, callbacks.WAIT_MENU)
     shown = views.listing_in(conn, user_id, at, **filters, limit=size, offset=page.offset)
-    query = "SELECT waits_for_item_id FROM follow_up WHERE user_id = %s AND item_id = %s"
-    row = conn.execute(query, [user_id, item_id]).fetchone()
+    # An ended wait is not marked: it can be set again.
+    awaited_id = follow_up.rhythm_in(conn, user_id, item_id).awaited_id
     others = [(other.id, other.title) for other in shown]
-    return view_edit_text.wait_menu(item_id, others, row[0] if row else None, moves, place)
+    return view_edit_text.wait_menu(item_id, others, awaited_id, moves, place)
 
 
 def _link_menu(
@@ -393,7 +395,7 @@ def _repeating_role(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.
     return occurrence.role if occurrence else None
 
 
-def _offered_roles(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[str, ...]:
+def offered_roles(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[str, ...]:
     """The roles a date can be given in: no other date ranks above the one that repeats."""
     repeating = _repeating_role(conn, user_id, item_id)
     if repeating is None:
@@ -456,7 +458,7 @@ def _take_away(tapped: _Tap, field: str, entry_id: uuid.UUID) -> item_taps.Resul
     role = field.removeprefix("person_")
     items.remove_person_in(conn, user_id, item_id, at, entry_id, role)
     # Turns are taken with the `with` person: with nobody left they end.
-    turns = follow_up.rhythm_in(conn, user_id, item_id)[2]
+    turns = follow_up.rhythm_in(conn, user_id, item_id).turns
     if role == "with" and turns and not _held(conn, user_id, item_id, field):
         follow_up.set_turn_in(conn, user_id, item_id, at, None)
     return item_taps.Result()
@@ -526,7 +528,7 @@ def _ask(tapped: _Tap) -> item_taps.Result:
 def _ask_date(tapped: _Tap, role: str) -> item_taps.Result:
     """The day of a role, asked in words; the answer is refused once the item moved on."""
     conn, user_id, item_id = tapped.conn, tapped.user_id, tapped.item_id
-    if role not in _offered_roles(conn, user_id, item_id):
+    if role not in offered_roles(conn, user_id, item_id):
         return item_taps.Result(layout.say("gone"))
     asked = prompts.say("ask.date", title=item_taps.item_title(conn, user_id, item_id))
     revision = item_taps._revision(conn, user_id, item_id)
@@ -579,9 +581,11 @@ def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
             return item_taps.Result()
         case callbacks.SET_NAMED:
             field, entry_id = tapped.values
-            if _kind(field) != "category":
-                lists.restore_in(conn, user_id, _kind(field), entry_id)
-            give_in(conn, user_id, item_id, at, field, entry_id)
+            # A refused one stays archived.
+            with conn.transaction():
+                if _kind(field) != "category":
+                    lists.restore_in(conn, user_id, _kind(field), entry_id)
+                give_in(conn, user_id, item_id, at, field, entry_id)
             return item_taps.Result()
         case callbacks.REMOVE_ENTRY:
             return _take_away(tapped, *tapped.values)

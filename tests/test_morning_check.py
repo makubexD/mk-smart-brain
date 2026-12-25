@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 
-from brain import availability, follow_up, follow_up_store, items, settings, states, ticker
+from brain import availability, follow_up, follow_up_store, items, ledger, settings, states, ticker
 from brain.clock import FixedClock
 from brain.db.session import as_user
 from conftest import USER_A, USER_B, connect
@@ -316,3 +316,19 @@ def test_an_earlier_date_ticked_after_the_reminder(
 
     assert follow_up.yesterday_open(conn, USER_A, WAKE) == ((item_id,) if listed else ())
     assert tick(ticking, WAKE) == int(listed)
+
+
+def test_a_bill_paid_since_its_reminder_is_left_out_though_it_still_owes(
+    conn: psycopg.Connection, ticking: psycopg.Connection, database: str
+) -> None:
+    owed = date(2026, 1, 3)
+    item_id = items.create(conn, USER_A, NOW, "secret title", dates={"due": items.Day(owed, owed)}).item_id
+    ledger.set_money(conn, USER_A, item_id, NOW, "owe", "PEN")
+    follow_up.set_repeat(conn, USER_A, item_id, NOW, 1, "month")
+    remind(ticking, database)
+    stop_reminding(database)
+
+    states.done(conn, USER_A, item_id, "k1", at(3, 20))
+
+    assert follow_up.yesterday_open(conn, USER_A, WAKE) == ()
+    assert tick(ticking, WAKE) == 0

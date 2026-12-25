@@ -193,7 +193,7 @@ def test_the_rhythm_has_the_turns(conn: psycopg.Connection) -> None:
     item_id = shared(conn)
     follow_up.set_turn(conn, USER_A, item_id, NOW, 7, MON)
 
-    assert follow_up.rhythm(conn, USER_A, item_id)[2] == (7, MON)
+    assert follow_up.rhythm(conn, USER_A, item_id).turns == (7, MON)
 
 
 def test_the_rhythm_has_ignoring_and_a_wait_until_the_awaited_is_done(conn: psycopg.Connection) -> None:
@@ -201,9 +201,10 @@ def test_the_rhythm_has_ignoring_and_a_wait_until_the_awaited_is_done(conn: psyc
     follow_up.set_on_ignore(conn, USER_A, item_id, NOW, "never")
     follow_up.set_wait(conn, USER_A, item_id, NOW, other)
 
-    assert follow_up.rhythm(conn, USER_A, item_id)[3:] == ("never", other)
+    before = follow_up.rhythm(conn, USER_A, item_id)
+    assert (before.on_ignore, before.awaited_id) == ("never", other)
     states.done(conn, USER_A, other, "done", LATER)
-    assert follow_up.rhythm(conn, USER_A, item_id)[4] is None
+    assert follow_up.rhythm(conn, USER_A, item_id).awaited_id is None
 
 
 def test_a_turn_needs_a_person_to_take_turns_with(conn: psycopg.Connection) -> None:
@@ -250,8 +251,8 @@ def test_the_rhythm_of_an_item(conn: psycopg.Connection) -> None:
     follow_up.set_pace(conn, USER_A, paced, NOW, 2, "hour")
     follow_up.set_repeat(conn, USER_A, repeating, NOW, 2, "day", "done", 3)
 
-    assert follow_up.rhythm(conn, USER_A, bare) == (None, None, None, "ask", None)
-    assert follow_up.rhythm(conn, USER_A, paced) == ((2, "hour"), None, None, "ask", None)
-    assert follow_up.rhythm(conn, USER_A, repeating) == (None, (2, "day", 3), None, "ask", None)
+    assert follow_up.rhythm(conn, USER_A, bare) == follow_up.Rhythm(None, None, None, "ask", None)
+    assert follow_up.rhythm(conn, USER_A, paced) == follow_up.Rhythm((2, "hour"), None, None, "ask", None)
+    assert follow_up.rhythm(conn, USER_A, repeating) == follow_up.Rhythm(None, (2, "day", 3), None, "ask", None)
     with pytest.raises(NotFound):
         follow_up.rhythm(conn, USER_B, bare)

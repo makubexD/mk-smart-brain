@@ -797,3 +797,12 @@ def test_a_bad_picker_tap_is_gone(open_view, conn, user, values):
     out = view.send(callbacks.pack(callbacks.VIEW_ACT, view.item_id, callbacks.PICK_MENU, *values))
 
     assert (out.toast, out.calls) == (GONE, ())
+
+
+def test_a_menu_does_not_open_on_a_closed_item(open_view, conn, admin, user):
+    view = open_view(create(conn, user))
+    states.done(conn, user, view.item_id, "elsewhere", LATER)
+
+    out = view.send(callbacks.pack(callbacks.VIEW_ACT, view.item_id, callbacks.EDIT_MENU))
+
+    assert (out.toast, out.calls) == (GONE, ())
