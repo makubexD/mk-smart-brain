@@ -284,8 +284,10 @@ When `_offer_payment` finds no item, the message is still saved as an item, and 
 transaction: the person of that name (found or added) as counterparty, `set_money`, a `principal` and a `repayment` of
 the amount, which closes the item; the reply gets the `settled` notice with «Deshacer». Several people of that name:
 pick one first, as for a new person.
+Any `money`, `amount` or `direction` part the line rules read from the same message is dropped, as for a deposit that
+says more, so the reply never holds two money offers.
 
-Cases: owe and owed; a known and a new name; two people of the name; a double tap; the item given money meanwhile; a
+Cases: owe and owed, with and without a currency (no other money offer); a known and a new name; two people of the name; a double tap; the item given money meanwhile; a
 repeating item refused; the part removed with ✕; a payment that does match is unchanged.
 
 Test: `tests/test_capture_money.py tests/test_capture_confirm.py tests/test_part_taps.py tests/test_replies.py
