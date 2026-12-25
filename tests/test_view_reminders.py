@@ -8,7 +8,7 @@ import pytest
 from brain import callbacks, follow_up, items, ledger, lists, settings, states, view_taps
 from brain.db.session import as_user
 from test_messages import LATER, NOW, admin, conn, create, no_holidays, queue, user  # noqa: F401  fixtures
-from test_view_taps import BACK, DATE, DONE, DROP, EDIT, GONE, REMIND, SNOOZE, open_view  # noqa: F401  fixture
+from test_view_taps import BACK, DATE, DONE, DROP, EDIT, GONE, MONEY, REMIND, SNOOZE, open_view  # noqa: F401  fixture
 
 PACE, REPEAT, IGNORE = "Cada cuánto", "Repetir", "Si lo ignoro"
 TURNS, WAIT, LINK = "Turnos", "Esperar a", "Relacionar"
@@ -36,7 +36,7 @@ def menu(view, *path):
 
 def test_the_menus_change_only_the_buttons(open_view, conn, user):
     view = open_view(create(conn, user))
-    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]]
+    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND, MONEY], [BACK]]
     before = view.text
 
     view.press(REMIND)
@@ -65,7 +65,7 @@ def test_each_pace_and_back_to_normal(open_view, conn, admin, user, label, store
     out = view.press(label)
 
     assert (pace(admin, view.item_id), out.redraw) == (stored, True)
-    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]]
+    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND, MONEY], [BACK]]
     menu(view, PACE)
     view.press("Normal")
     assert pace(admin, view.item_id) == (None, None)

@@ -5,11 +5,12 @@ The data is the action's code and its parts, joined by `:`. Telegram takes at mo
 
 import base64
 import uuid
+from decimal import Decimal
 
 # The parts of each code follow it.
 DONE = "d"  # item count
-DONE_PAID = "dp"  # item count [outbox], with the outbox for a morning-check tick
-DONE_FORGIVEN = "df"  # item count [outbox]
+DONE_PAID = "dp"  # item count revision [outbox], with the outbox for a morning-check tick
+DONE_FORGIVEN = "df"  # item count revision [outbox]
 UNDO_DONE = "du"  # item completion
 SNOOZE = "s"  # item choice revision
 UNDO_SNOOZE = "su"  # item revision
@@ -21,7 +22,7 @@ MORE = "m"  # item
 BACK = "b"
 DROP = "x"  # item
 DROP_KEEPING_BALANCE = "xk"  # item
-DROP_FORGIVING = "xf"  # item
+DROP_FORGIVING = "xf"  # item revision
 UNDO_DROP = "xu"  # item
 KEEP = "k"  # item revision
 SKIP = "sk"  # item day
@@ -35,6 +36,8 @@ ASK_SNOOZE_ALL_DATE = "aa"
 ASK_NEW_DATE = "ar"  # item revision
 ASK_PART = "ap"  # part
 REDRAW_REPLY = "pv"  # part
+# A choice for a payment above the balance, under its reply.
+PART_ABOVE = "pa"  # part item choice revision
 PICK_ITEM = "pq"  # outbox, the row of the item's line in the reminder replied to
 UNDO_NOTE = "un"  # item handled-row hash, the hash being the CRC-32 of the added line
 # The screens. No filter is two empty parts.
@@ -80,11 +83,38 @@ SET_WAIT = "sw"  # item, empty to stop waiting
 LINK_MENU = "mk"  # page
 LINK = "ka"  # item
 UNLINK = "kr"  # item
+# The money record. A field button carries the value it sets, so a double tap has one effect.
+MONEY_MENU = "ym"
+NEW_MONEY = "yn"  # direction, only for an item with no record
+CURRENCY_MENU = "yc"
+SET_CURRENCY = "ys"  # currency code
+DIRECTION_MENU = "yd"
+SET_DIRECTION = "yt"  # direction
+REMOVE_MONEY = "yx"
+ASK_ENTRY = "ya"  # entry type, its amount is asked in words
+# The amounts a record holds beside its entries: the total of an advance and what a bill usually costs.
+FIELDS = ("agreed_total", "usual_amount")
+FIELD_MENU = "yf"  # field, to change or remove one that is set
+ASK_FIELD = "yq"  # field, its amount is asked in words
+REMOVE_FIELD = "yo"  # field
+HISTORY = "yh"  # page, the entries in place of the view
+REVERSE = "yz"  # entry page
+# The buttons of «¿Cuánto fue?» on a bill with a usual amount. `count` is all its completions.
+PAY_USUAL = "yv"  # item count cents currency
+OTHER_AMOUNT = "yw"  # item count, the amount is asked in words
+# What an offer for an amount above the balance records. Both carry the amount typed, so it can be offered again.
+PAY_REST = "yr"  # entry type letter, cents, revision
+PAY_RAISE = "yu"  # entry type letter, cents, revision
+
+# «Nuevo…» of the held money, which has no item yet, and the pick among several people of the typed name.
+NEW_HELD = "gn"
+PICK_HELD = "gp"  # prompt person
 
 # The lists of a screen.
 TODAY_LIST = "t"
 PENDING_LIST = "p"
 DONE_LIST = "d"
+HELD_LIST = "g"
 
 # What a list is filtered by.
 BY_CATEGORY = "c"
@@ -133,6 +163,14 @@ def to_int(text: str) -> int:
     if text.isascii() and text.isdigit():
         return int(text)
     raise ValueError("not a number")
+
+
+def to_cents(text: str) -> Decimal:
+    """An amount of money as a button has it, in whole cents."""
+    # An amount is below 10^14, so its cents are 16 digits at most.
+    if len(text) > 16:
+        raise ValueError("too many digits")
+    return Decimal(to_int(text)) / 100
 
 
 def _text(part: uuid.UUID | int | str) -> str:

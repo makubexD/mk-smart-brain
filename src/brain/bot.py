@@ -103,11 +103,16 @@ class ChatHandlers:
             return view_taps.tap(conn, user_id, self._clock.now(), parts, callback["message"])
         if code in item_taps.CODES:
             return self._item_tap(conn, user_id, callback["message"], code, parts)
+        if code == callbacks.NEW_HELD:
+            return answers.ask_held()
+        if code == callbacks.PICK_HELD:
+            return answers.pick_held(conn, user_id, self._clock.now(), callback["message"], parts)
         if code == callbacks.ASK_PART:
             return answers.ask_part(conn, user_id, parts)
         if code == callbacks.PICK_ITEM:
             return swipes.pick(conn, user_id, self._clock.now(), callback["message"], parts)
-        if code not in (callbacks.REMOVE_PART, callbacks.CHOOSE_PART, callbacks.REDRAW_REPLY):
+        part_codes = (callbacks.REMOVE_PART, callbacks.CHOOSE_PART, callbacks.REDRAW_REPLY, callbacks.PART_ABOVE)
+        if code not in part_codes:
             return Outgoing(toast=layout.say("gone"))
         tapped = replies.tap(conn, user_id, self._clock.now(), code, parts)
         message = callback["message"]
@@ -134,7 +139,7 @@ class ChatHandlers:
         if done.keyboard is not None:
             params = {"chat_id": chat_id, "message_id": message_id}
             calls.append(Call("editMessageReplyMarkup", params | {"reply_markup": {"inline_keyboard": done.keyboard}}))
-        calls += [say(chat_id, *each) for each in done.follow_ups]
+        calls += [say(chat_id, *each) for each in (*done.follow_ups, *done.notices)]
         return Outgoing(tuple(calls), done.toast, done.redraw is not None, done.asks)
 
     def _capture(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict, text: str) -> Call:

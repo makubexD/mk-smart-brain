@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 
-from brain import bot, callbacks, lists, replies
+from brain import bot, callbacks, ledger, lists, replies
 from brain.bot_api import BotApi
 from brain.clock import FixedClock
 from conftest import connect
@@ -137,16 +137,121 @@ def test_a_payment_that_settles_the_item_says_so(send, tap, conn, admin, user):
     assert sorted(entries(admin, user)) == [(500, "PEN"), (500, "PEN")]
 
 
-def test_a_payment_above_the_balance_says_what_is_left(send, tap, conn, admin, user):
+def above(send, tap, conn, user, amount=600):
+    """A confirmed debt of 500 and a payment above it, tapped: the offer."""
     owing(send, tap, conn, user)
-    _, (_, keyboard), _ = send("le pagué 600 a Ana")
+    _, (_, keyboard), _ = send(f"le pagué {amount} a Ana")
     [label] = all_labels(keyboard)
+    return keyboard, tap(keyboard, label)
 
-    tapped = tap(keyboard, label)
 
-    assert tapped.toast == "El pago es mayor que el saldo: quedan 500 soles"
-    assert entries(admin, user) == [(500, "PEN")]
+REST, RAISE, SKIP = "Anotar solo 500 soles", "Subir la deuda y anotar 600 soles", "No anotar"
+
+
+def add_entry(conn, admin, user, entry_type, amount, key):
+    [(item_id,)] = admin.execute("SELECT item_id FROM money WHERE user_id = %s", [user]).fetchall()
+    ledger.record(conn, user, item_id, AT, entry_type, amount, key)
+    return item_id
+
+
+def test_a_payment_above_the_balance_offers_the_rest_or_a_raise(send, tap, conn, admin, user):
+    _, tapped = above(send, tap, conn, user)
+
+    text, keyboard = tapped.edit
+    assert text.endswith("Solo queda 500 soles. ¿Qué hago?")
+    assert all_labels(keyboard) == [REST, RAISE, SKIP]
+    assert (tapped.toast, entries(admin, user)) == (None, [(500, "PEN")])
     assert part_status(admin, user, "payment") == ["offered"]
+
+
+@pytest.mark.parametrize(
+    "label, written",
+    [(REST, [(500, "PEN"), (500, "PEN")]), (RAISE, [(100, "PEN"), (500, "PEN"), (600, "PEN")])],
+    ids=["rest", "raise"],
+)
+def test_each_choice_confirms_the_part_once(send, tap, conn, admin, user, label, written):
+    keyboard, tapped = above(send, tap, conn, user)
+
+    done = tap(tapped.edit[1], label)
+    again = tap(tapped.edit[1], label)
+    confirm = tap(keyboard, all_labels(keyboard)[0])
+
+    assert entries(admin, user) == written
+    assert part_status(admin, user, "payment") == ["confirmed"]
+    assert done.notice[0].startswith("Con ese pago queda cerrado: ")
+    assert (again.notice, again.toast, confirm.toast) == (done.notice, None, None)
+
+
+def test_not_recording_redraws_the_reply(send, tap, conn, admin, user):
+    keyboard, tapped = above(send, tap, conn, user)
+
+    skipped = tap(tapped.edit[1], SKIP)
+
+    assert skipped.edit[1] == keyboard
+    assert entries(admin, user) == [(500, "PEN")]
+
+
+def test_a_balance_changed_since_the_offer_is_offered_again(send, tap, conn, admin, user):
+    _, tapped = above(send, tap, conn, user)
+    add_entry(conn, admin, user, "repayment", 100, "paid:1")
+
+    again = tap(tapped.edit[1], REST)
+
+    assert again.toast == "El saldo cambió"
+    assert all_labels(again.edit[1]) == ["Anotar solo 400 soles", RAISE, SKIP]
+    assert entries(admin, user) == [(100, "PEN"), (500, "PEN")]
+
+
+def test_a_payment_that_fits_since_the_offer_brings_confirm_back(send, tap, conn, admin, user):
+    keyboard, tapped = above(send, tap, conn, user)
+    add_entry(conn, admin, user, "adjustment_up", 200, "raise:1")
+
+    again = tap(tapped.edit[1], RAISE)
+
+    assert (again.toast, again.edit[1]) == ("El saldo cambió", keyboard)
+    assert entries(admin, user) == [(200, "PEN"), (500, "PEN")]
+
+
+def test_an_amount_missing_since_the_offer_says_it_is_unknown(send, tap, conn, admin, user):
+    keyboard, tapped = above(send, tap, conn, user)
+    [(item_id,)] = admin.execute("SELECT item_id FROM money WHERE user_id = %s", [user]).fetchall()
+    [first] = ledger.history(conn, user, item_id)
+    ledger.reverse(conn, user, first.id, AT, "reversed:1")
+
+    stale = tap(tapped.edit[1], RAISE)
+    fresh = tap(keyboard, all_labels(keyboard)[0])
+
+    missing = "No sé cuánto es. Anota primero el monto"
+    assert (stale.toast, fresh.toast) == (missing, missing)
+    assert all_labels(stale.edit[1]) == all_labels(keyboard)
+
+
+def test_an_item_closed_since_the_offer_takes_no_choice(send, tap, conn, admin, user):
+    _, tapped = above(send, tap, conn, user)
+    add_entry(conn, admin, user, "repayment", 500, "paid:1")
+
+    late = tap(tapped.edit[1], RAISE)
+
+    assert (late.toast, entries(admin, user)) == (GONE, [(500, "PEN"), (500, "PEN")])
+
+
+def test_the_choices_are_of_the_item_picked(send, tap, conn, admin, user):
+    owing(send, tap, conn, user)
+    _, (_, second), _ = send("le debo 50 soles a Ana por la cena")
+    tap(second, "Confirmar monto")
+    admin.execute(
+        "UPDATE item SET title = 'la cena' WHERE id = (SELECT item_id FROM ledger_entry WHERE user_id = %s AND amount = 50)",
+        [user],
+    )
+    _, (_, keyboard), _ = send("le pagué 600 a Ana")
+    offered = all_labels(keyboard)
+    assert len(offered) == 2
+    [small] = [label for label in offered if label == "la cena"]
+
+    tapped = tap(keyboard, small)
+    tap(tapped.edit[1], "Anotar solo 50 soles")
+
+    assert entries(admin, user) == [(50, "PEN"), (50, "PEN"), (500, "PEN")]
 
 
 def test_a_day_off_is_removed(send, tap, admin, user):
@@ -230,3 +335,56 @@ def test_the_bot_answers_the_tap_and_edits_the_message(database, admin, user, se
     assert (edited["chat_id"], edited["message_id"]) == (sender_id, 1)
     assert "📅" not in edited["text"]
     assert [method for method, _ in fake.calls].count("answerCallbackQuery") == 1
+
+
+def test_a_payment_of_no_debt_is_recorded_as_paid(send, tap, conn, admin, user):
+    lists.add(conn, user, "person", "Ana")
+
+    _, (text, keyboard), _ = send("le pagué 200 a Ana")
+
+    assert "No tengo una deuda abierta con Ana" in text
+    assert "sin confirmar" not in text
+    assert "✕ Dinero" in all_labels(keyboard)
+    tapped = tap(keyboard, "Anotar como pagado")
+    again = tap(keyboard, "Anotar como pagado")
+
+    said, buttons = tapped.notice
+    assert said.startswith("Con ese pago queda cerrado: ")
+    assert all_labels(buttons) == ["Deshacer"]
+    assert "💰 pago de 200 soles" in tapped.edit[0]
+    assert "Anotar como pagado" not in all_labels(tapped.edit[1])
+    assert again.notice == tapped.notice
+    assert entries(admin, user) == [(200, "PEN"), (200, "PEN")]
+
+
+def test_the_payment_offer_of_a_new_person_leaves_no_offer_to_add_them(send, tap, admin, user):
+    _, (_, keyboard), _ = send("le pagué 200 a Carla")
+
+    tapped = tap(keyboard, "Anotar como pagado")
+
+    assert "sin agregar" not in tapped.edit[0]
+    assert "Agregar Carla" not in all_labels(tapped.edit[1])
+
+
+def test_a_payment_offer_asks_which_of_two_people(send, tap, conn, admin, user):
+    for name in ("Carla Ruiz", "Carla Díaz"):
+        lists.add(conn, user, "person", name, ["Carla"])
+    _, (_, keyboard), _ = send("le pagué 200 a Carla")
+
+    asked = tap(keyboard, "Anotar como pagado")
+
+    assert sorted(all_labels(asked.edit[1])) == ["Carla Díaz", "Carla Ruiz"]
+    assert entries(admin, user) == []
+    done = tap(asked.edit[1], "Carla Ruiz")
+    assert done.notice[0].startswith("Con ese pago queda cerrado: ")
+    assert part_status(admin, user, "payment_new") == ["confirmed"]
+
+
+def test_the_payment_offer_is_removed_with_its_button(send, tap, admin, user):
+    _, (_, keyboard), _ = send("le pagué 200 a Ana")
+
+    tapped = tap(keyboard, "✕ Dinero")
+
+    assert "deuda" not in tapped.edit[0]
+    assert "Anotar como pagado" not in all_labels(tapped.edit[1])
+    assert entries(admin, user) == []

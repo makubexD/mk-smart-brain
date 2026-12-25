@@ -344,7 +344,7 @@ def test_a_closed_item_is_undone_from_its_view(send, tap, conn, admin, user, mak
 
     assert line in text
     assert labels(keyboard) == ["Deshacer", "‹ Volver"]
-    drawn = ["✓ Hecho", "Posponer", "Dejar", "Editar", "Fecha", "Avisos", "‹ Volver"]
+    drawn = ["✓ Hecho", "Posponer", "Dejar", "Editar", "Fecha", "Avisos", "Dinero", "‹ Volver"]
     assert (labels(after), state_of(admin, item_id)) == (drawn, "open")
 
 
@@ -356,7 +356,7 @@ def test_a_second_tap_on_a_done_changes_nothing(send, tap, conn, admin, user):
 
     _, after = edited(tap(data_of(keyboard, "Deshacer")))
 
-    assert labels(after) == ["✓ Hecho", "Posponer", "Dejar", "Editar", "Fecha", "Avisos", "‹ Volver"]
+    assert labels(after) == ["✓ Hecho", "Posponer", "Dejar", "Editar", "Fecha", "Avisos", "Dinero", "‹ Volver"]
     assert admin.execute("SELECT updated_at FROM item WHERE id = %s", [item_id]).fetchone() == updated
 
 
@@ -368,7 +368,7 @@ def test_a_second_tap_on_a_drop_is_gone(send, tap, conn, user):
     assert tap(data_of(keyboard, "Deshacer")).toast == GONE
 
 
-def test_an_undo_the_ledger_refuses_is_gone(send, tap, conn, admin, user):
+def test_an_undo_the_ledger_refuses_says_who_holds_the_money(send, tap, conn, admin, user):
     person_id = lists.add(conn, user, "person", "Ana")
 
     def held(title):
@@ -383,7 +383,9 @@ def test_an_undo_the_ledger_refuses_is_gone(send, tap, conn, admin, user):
 
     out = tap(data_of(keyboard, "Deshacer"))
 
-    assert (out.toast, state_of(admin, first)) == (GONE, "done")
+    [said] = [call for call in out.calls if call.method == "sendMessage"]
+    assert said.params["text"] == "Ya guardas dinero de Ana en «Dos»"
+    assert (out.toast, state_of(admin, first)) == (None, "done")
 
 
 def test_a_repeating_item_is_not_in_hechos_while_open(send, conn, user):

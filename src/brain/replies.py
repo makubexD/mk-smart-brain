@@ -15,12 +15,14 @@ from zoneinfo import ZoneInfo
 from psycopg import Connection
 
 # `messages` declares the setting `line_max_chars`.
-from brain import callbacks, capture, capture_store, layout, messages, occurrences, settings, words  # noqa: F401
+from brain import (
+    callbacks, capture, capture_store, layout, ledger, messages, occurrences, settings, words,  # noqa: F401
+)  # fmt: skip
 from brain.callbacks import pack
 from brain.calendar_store import zone_of
 from brain.capture_store import Stored
 from brain.db.session import as_user, require_user
-from brain.errors import AboveBalance, NotFound, SeveralPeople
+from brain.errors import AboveBalance, BalanceChanged, NotFound, SeveralPeople
 from brain.layout import Button, Keyboard, day_text, fits, short
 from brain.texts import texts
 
@@ -32,15 +34,19 @@ _ON_IGNORE = ("escalate", "never")
 # The kinds with a remove button of their own name; `date` and `person` may add which one.
 _REMOVABLE = (
     "date", "person", "category", "project", "urgent", "lock", "repeat", "pace", "on_ignore", "turn", "moment",
-    "money", "amount", "wait", "day_off",
+    "money", "amount", "wait", "day_off", "payment_new",
 )  # fmt: skip
 _CONFIRMS_PER_ROW, _REMOVES_PER_ROW = 2, 3
 # The choice of «Cambiar moneda»: it asks which one, and no currency code looks like it.
 _ASK_CURRENCY = "?"
 # How many parts follow the code of each tap on a reply.
-_PART_TAPS = {callbacks.REMOVE_PART: 1, callbacks.CHOOSE_PART: 2, callbacks.REDRAW_REPLY: 1}
+_PART_TAPS = {
+    callbacks.REMOVE_PART: 1, callbacks.CHOOSE_PART: 2, callbacks.REDRAW_REPLY: 1, callbacks.PART_ABOVE: 4,
+}  # fmt: skip
+# The choice of a `pa` button, by its letter.
+_ABOVE = {"r": capture.ABOVE_REST, "u": capture.ABOVE_RAISE}
 # The kinds whose choice is the id of a person or an item.
-_ID_CHOICES = ("person", "new_person", "payment", "pay_item")
+_ID_CHOICES = ("person", "new_person", "payment", "payment_new", "pay_item")
 
 # Every key a reply says, with its placeholders.
 _KEYS = {
@@ -57,6 +63,14 @@ _KEYS = {
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"reply.{_name}", *_placeholders)
+# What is said of a payment above the balance, under a reply and on a view.
+for _name in ("changed", "skip", "unknown"):
+    texts.declare(f"money.{_name}")
+texts.declare("money.paid_new")
+texts.declare("money.no_debt", "name")
+texts.declare("money.above", "left")
+texts.declare("money.rest", "left")
+texts.declare("money.raise", "amount")
 for _role in _ROLES:
     texts.declare(f"reply.role_{_role}")
 for _direction in _DIRECTIONS:
@@ -143,7 +157,7 @@ def tap(conn: Connection, user_id: uuid.UUID, at: datetime, code: str, parts: Se
             part = capture_store.part_in(conn, user_id, callbacks.to_id(parts[0]))
     except (KeyError, ValueError, NotFound):
         return Tapped(gone)
-    toast, keyboard, notice = None, None, None
+    toast, keyboard, notice, offer, item_id = None, None, None, None, None
     try:
         if code == callbacks.REMOVE_PART:
             after = capture.remove_part(conn, user_id, part.id, at)
@@ -152,26 +166,83 @@ def tap(conn: Connection, user_id: uuid.UUID, at: datetime, code: str, parts: Se
                 toast = gone
         elif code == callbacks.REDRAW_REPLY:
             pass  # «Volver»: it writes nothing, and the reply is redrawn below.
+        elif code == callbacks.PART_ABOVE:
+            item_id, choice, seen = callbacks.to_id(parts[1]), _ABOVE[parts[2]], callbacks.to_int(parts[3])
+            after = capture.confirm_part(conn, user_id, part.id, at, item_id, above=choice, seen=seen)
+            if after.status == capture.CONFIRMED:
+                notice = _settled(conn, user_id, part)
         elif part.kind == "amount" and parts[1] == _ASK_CURRENCY:
             if part.status == capture.OFFERED:
                 back = _button(layout.say("back"), callbacks.REDRAW_REPLY, part.id)
                 keyboard = [_currency_buttons(part), [back]]
         else:
-            after = capture.confirm_part(conn, user_id, part.id, at, _choice(part.kind, parts[1]))
+            picked = _choice(part.kind, parts[1])
+            # Of a payment, the item tapped: what an offer above its balance is about.
+            item_id = picked if part.kind == "payment" else None
+            after = capture.confirm_part(conn, user_id, part.id, at, picked)
             # Also on a repeated tap: a send that failed after the confirm would otherwise lose the notice.
             if after.status == capture.CONFIRMED:
                 notice = _settled(conn, user_id, part)
     except SeveralPeople as error:
         with as_user(conn, user_id):
             keyboard = [[_choose(short(_person_name(conn, user_id, each)), part, each)] for each in error.people]
-    except AboveBalance as error:
-        number, name = money_words(error.left, error.currency)
-        toast = layout.say("above_balance", amount=number, currency=name)
-    except (ValueError, NotFound):
+    except AboveBalance:
+        # Only a payment takes from a balance, so the item tapped is known.
+        toast, offer = _offer_above(conn, user_id, part, item_id)
+    except BalanceChanged:
+        toast, offer = _offer_above(conn, user_id, part, item_id)
+        toast = toast or texts.render("money.changed")
+    except (KeyError, ValueError, NotFound):
         toast = gone
     with as_user(conn, user_id):
         text, redrawn = of_source(conn, user_id, part.source_key)
+    if offer:
+        asked, keyboard = offer
+        text = f"{text}\n{asked}"
     return Tapped(toast, (text, keyboard or redrawn), notice)
+
+
+def _offer_above(
+    conn: Connection, user_id: uuid.UUID, part: Stored, item_id: uuid.UUID
+) -> tuple[str | None, tuple[str, Keyboard] | None]:
+    """What to say in a toast and what to offer for a payment above the balance of `item_id`. Neither when the
+    payment fits now: the reply has its «Confirmar».
+    """
+    amount = Decimal(part.value["amount"])
+    with as_user(conn, user_id):
+        query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
+        if conn.execute(query, [user_id, item_id]).fetchone() != ("open",):
+            return layout.say("gone"), None
+        # With the amount of the debt missing there is nothing to offer.
+        if "repayment" not in ledger.entry_types_in(conn, user_id, item_id):
+            return texts.render("money.unknown"), None
+        record = ledger.balance_in(conn, user_id, item_id)
+        revision = ledger.revision_in(conn, user_id, item_id)
+    if amount <= record.outstanding:
+        return None, None
+
+    def choose(letter: str) -> str:
+        return pack(callbacks.PART_ABOVE, part.id, item_id, letter, str(revision))
+
+    skip = pack(callbacks.REDRAW_REPLY, part.id)
+    return None, money_above(amount, record.outstanding, record.currency, choose("r"), choose("u"), skip)
+
+
+def money_above(
+    amount: Decimal, left: Decimal, currency: str, rest: str, raised: str | None, skip: str
+) -> tuple[str, Keyboard]:
+    """The question and the buttons for an `amount` above what is `left`. `rest`, `raised` and `skip` are the data of
+    the buttons; `raised` is None where the debt cannot be raised. With nothing left there is no «only the rest».
+    """
+    left_words = money_text(left, currency)
+    buttons = []
+    if left > 0:
+        buttons.append((texts.render("money.rest", left=left_words), rest))
+    if raised:
+        buttons.append((texts.render("money.raise", amount=money_text(amount, currency)), raised))
+    buttons.append((texts.render("money.skip"), skip))
+    rows = [[{"text": label, "callback_data": data}] for label, data in buttons]
+    return texts.render("money.above", left=left_words), rows
 
 
 def say(name: str, /, **values: object) -> str:
@@ -401,6 +472,12 @@ def _line(ctx: _Context, part: Stored) -> str:
             line = say("trip", day=_day(ctx, value["day"]))
         case "payment":
             line = _payment_line(ctx, part)
+        case "payment_new":
+            # Once recorded there is a debt, so only the payment is said.
+            if part.status == capture.CONFIRMED:
+                line = say("payment", sum=money_text(Decimal(value["amount"]), value["currency"]))
+            else:
+                line = texts.render("money.no_debt", name=value["name"])
         case "deposit":
             total = money_text(Decimal(value["amount"]), value["currency"])
             line = say("deposit", sum=total, title=_name(ctx, "item", part.item_id))
@@ -438,6 +515,8 @@ def _confirm_buttons(ctx: _Context, part: Stored) -> list[Button]:
         case "payment":
             offered = [uuid.UUID(each["item_id"]) for each in part.value["items"]]
             return [_choose(short(_name(ctx, "item", each)), part, each) for each in offered]
+        case "payment_new":
+            return [_choose(texts.render("money.paid_new"), part)]
         case "deposit" | "week" | "day_off" | "timezone":
             return [_choose(say("confirm"), part)]
         case "trip":  # The day of the return is asked in words.
@@ -470,8 +549,9 @@ def _swap_button(ctx: _Context, part: Stored) -> list[Button]:
 
 
 def _remove_button(ctx: _Context, part: Stored, several: bool) -> Button | None:
-    # An offered amount can be taken out too, as the example of the spec shows.
-    removable = part.status == capture.APPLIED or (part.kind == "amount" and part.status == capture.OFFERED)
+    # An offered amount can be taken out too, as the example of the spec shows, and so can an offered payment.
+    offered_money = part.kind in ("amount", "payment_new") and part.status == capture.OFFERED
+    removable = part.status == capture.APPLIED or offered_money
     if not removable:
         return None
     if part.kind == "day_off" and "id" not in part.value:

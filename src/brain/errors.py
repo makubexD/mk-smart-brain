@@ -37,6 +37,10 @@ class HasBalance(ValueError):
         self.left, self.currency = left, currency
 
 
+class BalanceChanged(HasBalance):
+    """An entry was written or reversed since the balance was shown. `left` is what there is now."""
+
+
 class SeveralPeople(ValueError):
     """A name is more than one person's. `people` are their ids, for the tap to pick from."""
 
@@ -72,6 +76,8 @@ _REFUSED = {
     "LG012": "a money item has one counterparty",
     "LG013": "not a valid amount",
     "LG014": "a repeating item cannot take this money",
+    "LG015": "the item has no money",
+    "LG016": "only a repeating item has a usual amount",
     "23505": "the request key was used for something else",
 }
 

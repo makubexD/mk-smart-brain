@@ -8,13 +8,13 @@ import psycopg
 
 from brain import (
     availability, calendar_store, callbacks, follow_up, item_taps, layout, ledger, line_facts, lists, occurrences,
-    screen_text, settings, view_edit_text, views,
+    screen_text, settings, view_edit_text, view_money, views,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
 from brain.outgoing import Call, Outgoing, say
 
-PAGE_SIZE_KEY = "list_page_size"
+PAGE_SIZE_KEY = screen_text.PAGE_SIZE_KEY
 _DEFAULT_PAGE_SIZE = 8
 # More rows than this leave too little of each title in one message.
 _MAX_PAGE_SIZE = 20
@@ -29,7 +29,12 @@ settings.registry.declare(
 CODES = (callbacks.LIST, callbacks.VIEW, callbacks.FILTERS)
 # Where «Volver» of a view goes when the tapped message does not say.
 _FIRST_PLACE = (callbacks.PENDING_LIST, "", "", "1")
-_COMMANDS = {"hoy": callbacks.TODAY_LIST, "pendientes": callbacks.PENDING_LIST, "hechos": callbacks.DONE_LIST}
+_COMMANDS = {
+    "hoy": callbacks.TODAY_LIST,
+    "pendientes": callbacks.PENDING_LIST,
+    "hechos": callbacks.DONE_LIST,
+    "guardado": callbacks.HELD_LIST,
+}
 
 
 def command(
@@ -92,32 +97,7 @@ def _money(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
     return screen_text.money_screen(sums, titles)
 
 
-def _held(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
-    with as_user(conn, user_id):
-        balances = [row for row in ledger.open_balances_in(conn, user_id) if row.direction == "held"]
-        # A money item has one counterparty at most.
-        query = (
-            "SELECT i.id, i.title, p.id, p.name FROM item AS i"
-            " LEFT JOIN item_person AS ip"
-            " ON ip.user_id = i.user_id AND ip.item_id = i.id AND ip.role = 'counterparty'"
-            " LEFT JOIN person AS p ON p.user_id = ip.user_id AND p.id = ip.person_id"
-            " WHERE i.user_id = %s AND i.id = ANY(%s)"
-        )
-        found = conn.execute(query, [user_id, [row.item_id for row in balances]])
-        owners = {item_id: (title, person_id, name) for item_id, title, person_id, name in found}
-    rows = {}
-    for balance in balances:
-        title, person_id, name = owners[balance.item_id]
-        key = (person_id or balance.item_id, balance.currency)
-        amount = None if balance.missing else balance.outstanding
-        if key in rows:
-            before = rows[key].amount
-            amount = None if amount is None or before is None else before + amount
-        rows[key] = screen_text.Held(name if person_id else title, balance.currency, amount)
-    return screen_text.held_screen(list(rows.values()))
-
-
-_MONEY_SCREENS = {"dinero": _money, "guardado": _held}
+_MONEY_SCREENS = {"dinero": _money}
 
 
 def _week(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, holidays: Mapping[date, str]) -> str:
@@ -203,6 +183,29 @@ def _filters(conn: psycopg.Connection, user_id: uuid.UUID, by: str, requested: i
     return screen_text.filter_screen(by, entries[page.offset : page.offset + size], page)
 
 
+def _held(conn: psycopg.Connection, user_id: uuid.UUID, requested: int) -> tuple[str, layout.Keyboard]:
+    """One page of the money kept for others, an item a row: one person has one open `held` item per currency."""
+    with as_user(conn, user_id):
+        size = settings.registry.value(conn, user_id, PAGE_SIZE_KEY)
+        balances = [row for row in ledger.open_balances_in(conn, user_id) if row.direction == "held"]
+        page = screen_text.page_of(requested, len(balances), size)
+        shown = balances[page.offset : page.offset + size]
+        # A money item has one counterparty at most.
+        query = (
+            "SELECT i.id, coalesce(p.name, i.title) FROM item AS i"
+            " LEFT JOIN item_person AS ip"
+            " ON ip.user_id = i.user_id AND ip.item_id = i.id AND ip.role = 'counterparty'"
+            " LEFT JOIN person AS p ON p.user_id = ip.user_id AND p.id = ip.person_id"
+            " WHERE i.user_id = %s AND i.id = ANY(%s)"
+        )
+        names = dict(conn.execute(query, [user_id, [row.item_id for row in shown]]).fetchall())
+    rows = [
+        screen_text.Held(row.item_id, names[row.item_id], row.currency, None if row.missing else row.outstanding)
+        for row in shown
+    ]
+    return screen_text.held_screen(rows, page)
+
+
 def _list(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
@@ -211,6 +214,8 @@ def _list(
     filtered: tuple[str, uuid.UUID] | None,
     requested: int,
 ) -> tuple[str, layout.Keyboard]:
+    if kind == callbacks.HELD_LIST:
+        return _held(conn, user_id, requested)
     with as_user(conn, user_id):
         size = settings.registry.value(conn, user_id, PAGE_SIZE_KEY)
         zone = calendar_store.zone_of(conn, user_id)
@@ -267,10 +272,11 @@ def item_view_in(
     balance = ledger.balance_in(conn, user_id, item_id) if ledger.has_money_in(conn, user_id, item_id) else None
     rhythm = follow_up.rhythm_in(conn, user_id, item_id)
     rules = calendar_store.item_rules_in(conn, user_id, item_id)
-    reminder, done_count, skip_day = None, 0, None
+    reminder, done_count, skip_day, money = None, 0, None, False
     if view.item.state == "open":
         reminder = follow_up.next_reminder_in(conn, user_id, item_id)
         done_count = line_facts.done_count(conn, user_id, item_id)
+        money = view_money.offered_in(conn, user_id, item_id)
         # Each unpaid date of a bill stays owed, so money is never skipped.
         if rhythm.repeat and balance is None:
             occurrence = occurrences.occurrence_of(conn, user_id, item_id)
@@ -295,6 +301,7 @@ def item_view_in(
         on_ignore=rhythm.on_ignore,
         turn_days=rhythm.turns[0] if rhythm.turns else None,
         awaited_title=item_taps.item_title(conn, user_id, rhythm.awaited_id) if rhythm.awaited_id else None,
+        money=money,
     )
 
 

@@ -115,6 +115,25 @@ def test_a_tick_on_money_asks_and_its_undo_reverses_the_payment(conn, admin, use
     assert ledger.balance(conn, user, item_id).outstanding == Decimal(50)
 
 
+def test_the_rest_of_a_tick_whose_balance_changed_is_asked_again(conn, admin, user):
+    item_id = money(conn, user, "owe")
+    shown = keyboard(conn, user, check_row(admin, user), item_id)
+    [(_, [row])] = press(conn, user, shown).follow_ups
+    ledger.record(conn, user, item_id, NOW, "repayment", Decimal(20), f"part:{item_id}")
+
+    changed = press(conn, user, shown, data=row[0]["callback_data"])
+
+    assert changed.toast == "El saldo cambió"
+    [(text, [again])] = changed.follow_ups
+    assert text == "Queda un saldo de 30 soles. ¿Qué pasó?"
+    assert entries(admin, item_id) == ["principal", "repayment"]
+
+    paid = press(conn, user, shown, data=again[0]["callback_data"])
+
+    assert paid.toast == "Anotado: 30 soles"
+    assert (state(admin, item_id), done_days(admin, item_id)) == ("done", [YESTERDAY])
+
+
 def test_two_ticks_from_the_first_keyboard_stay_ticked(conn, admin, user):
     first, second = create(conn, user, on=MON), create(conn, user, on=MON)
     shown = keyboard(conn, user, check_row(admin, user), first, second)

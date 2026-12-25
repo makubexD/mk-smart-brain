@@ -9,7 +9,7 @@ import pytest
 
 from brain import accounts, items, ledger, states, views
 from brain.db.session import as_user
-from brain.errors import HasBalance, HeldOpen, NotFound
+from brain.errors import BalanceChanged, HasBalance, HeldOpen, NotFound
 from conftest import USER_A, USER_B, connect
 from seed import row_id
 
@@ -425,3 +425,54 @@ def test_done_waits_for_a_payment_and_records_what_is_left(seeded_database, conn
 
     assert done.new and left(admin, item_id) == 0
     assert [e.amount for e in ledger.history(conn, USER_A, item_id)][1:] == [100, 400]
+
+
+def revision(conn, item_id):
+    with as_user(conn, USER_A):
+        return ledger.revision_in(conn, USER_A, item_id)
+
+
+@pytest.mark.parametrize("operation, choice", [(ledger.done, "paid"), (ledger.done, "forgive"), (ledger.drop, "forgive")])
+def test_a_rest_of_a_balance_that_changed_is_refused(conn, admin, operation, choice):
+    item_id = money(conn)
+    seen = revision(conn, item_id)
+    ledger.record(conn, USER_A, item_id, AT, "repayment", 100, "tg:part")
+
+    with pytest.raises(BalanceChanged) as error:
+        operation(conn, USER_A, item_id, "k1", AT, None, choice, seen=seen) if operation is ledger.done else operation(
+            conn, USER_A, item_id, "k1", AT, choice, seen=seen
+        )
+
+    assert (error.value.left, error.value.currency) == (400, "PEN")
+    assert (state(conn, item_id), types(conn, item_id)) == ("open", ["principal", "repayment"])
+
+
+def test_an_entry_reversed_since_is_a_change_though_the_amount_is_the_same(conn):
+    item_id = money(conn)
+    seen = revision(conn, item_id)
+    entry = ledger.record(conn, USER_A, item_id, AT, "repayment", 100, "tg:part")
+    ledger.reverse(conn, USER_A, entry.entry_id, AT, "tg:back")
+
+    with pytest.raises(BalanceChanged):
+        ledger.done(conn, USER_A, item_id, "k1", AT, rest="paid", seen=seen)
+
+
+def test_the_revision_shown_is_accepted_and_a_retry_is_still_the_same_request(conn):
+    item_id = money(conn)
+    seen = revision(conn, item_id)
+
+    first = ledger.done(conn, USER_A, item_id, "k1", AT, rest="paid", seen=seen)
+    second = ledger.done(conn, USER_A, item_id, "k1", AT, rest="paid", seen=seen)
+
+    assert (first.new, second.new, second.completion_id) == (True, False, first.completion_id)
+
+
+def test_nothing_left_since_the_question_is_not_a_change(conn):
+    item_id = held(conn)
+    seen = revision(conn, item_id)
+    ledger.record(conn, USER_A, item_id, AT, "repayment", 500, "tg:all")
+
+    with pytest.raises(ValueError) as error:
+        ledger.done(conn, USER_A, item_id, "k1", AT, rest="paid", seen=seen)
+
+    assert not isinstance(error.value, HasBalance)

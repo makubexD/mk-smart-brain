@@ -42,7 +42,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 8b Telegram questions and swipes (done 2026-12-24) | `plan-r1-telegram-questions.md` | `spec-telegram.md` | G7, G14, G15 |
 | 8c Telegram lists and views (done 2026-12-24) | `plan-r1-telegram-screens.md` | `spec-telegram.md` | G16 |
 | 8d Telegram item changes (done 2026-12-25) | `plan-r1-telegram-changes.md` | `spec-telegram.md` | section 5: changing from the view |
-| 8e Telegram money | `plan-r1-telegram-money.md` | `spec-telegram.md`, `spec-ledger.md` | money from the view and `/guardado` |
+| 8e Telegram money (done 2026-12-25) | `plan-r1-telegram-money.md` | `spec-telegram.md`, `spec-ledger.md` | money from the view and `/guardado` |
 | 8f Telegram settings | `plan-r1-telegram-settings.md` | `spec-telegram.md`, `spec-availability.md` | `/ajustes`, the week, trips; the 17 examples |
 | 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |

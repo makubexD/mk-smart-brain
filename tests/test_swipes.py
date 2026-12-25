@@ -541,3 +541,16 @@ def test_a_failed_send_after_a_pick_has_one_effect_and_edits_the_question(chat, 
 
     assert edited(chat) == [DONE]
     assert completions(admin, foco) == (1, 1)
+
+
+def test_a_done_word_on_a_bill_with_a_usual_amount_offers_it(chat, conn, admin, user, remind):
+    item_id = repeating(conn, user)
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+    ledger.set_usual_amount(conn, user, item_id, NOW, 80)
+    remind(item_id)
+
+    chat.write("listo", to=REMINDER)
+
+    assert chat.said() == ["¿Cuánto fue? Foco"]
+    assert [button["text"] for button in buttons(chat)] == ["80 soles", "Otro monto"]
+    assert completions(admin, item_id) == (0, 0)

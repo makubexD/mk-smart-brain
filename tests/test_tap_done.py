@@ -23,8 +23,10 @@ def tap(conn, user_id, code, *parts, at=LATER):
     return item_taps.tap(conn, user_id, at, *callbacks.unpack(callbacks.pack(code, *parts)))
 
 
-def done(conn, user_id, item_id, count=0, code=callbacks.DONE):
-    return tap(conn, user_id, code, item_id, count)
+def done(conn, user_id, item_id, count=0, code=callbacks.DONE, revision=1):
+    # The buttons about money left also name the revision of the entries they showed.
+    seen = () if code == callbacks.DONE else (revision,)
+    return tap(conn, user_id, code, item_id, count, *seen)
 
 
 def state(admin, item_id):
@@ -137,6 +139,40 @@ def test_the_rest_is_recorded_once_and_closes(conn, admin, user, code, entry):
     assert (state(admin, item_id), entries(admin, item_id)) == ("done", ["principal", entry])
 
 
+def buttons(asked):
+    return {button["text"]: button["callback_data"] for button in asked[1][0]}
+
+
+@pytest.mark.parametrize(("label", "entry"), [("Pagado", "repayment"), ("Me lo perdonaron", "write_off")])
+def test_the_rest_of_a_changed_balance_is_asked_again(conn, admin, user, label, entry):
+    item_id = money(conn, user, "owe")
+    data = buttons(done(conn, user, item_id).follow_ups[0])[label]
+    ledger.record(conn, user, item_id, NOW, "repayment", Decimal(20), f"part:{item_id}")
+
+    result = item_taps.tap(conn, user, LATER, *callbacks.unpack(data))
+
+    assert (result.toast, result.keyboard) == ("El saldo cambió", [])
+    [asked] = result.follow_ups
+    assert asked[0] == "Queda un saldo de 30 soles. ¿Qué pasó?"
+    assert (state(admin, item_id), entries(admin, item_id)) == ("open", ["principal", "repayment"])
+
+    again = item_taps.tap(conn, user, LATER, *callbacks.unpack(buttons(asked)[label]))
+
+    assert again.toast == "Anotado: 30 soles"
+    assert (state(admin, item_id), entries(admin, item_id)) == ("done", sorted(["principal", "repayment", entry]))
+
+
+@pytest.mark.parametrize("data", ["dp:{item}:0", "df:{item}:0"])
+def test_a_money_button_without_a_revision_is_gone(conn, admin, user, data):
+    item_id = money(conn, user, "owe")
+    packed = callbacks.pack("", item_id)[1:]
+
+    result = item_taps.tap(conn, user, LATER, *callbacks.unpack(data.format(item=packed)))
+
+    assert result == item_taps.Result(GONE)
+    assert (state(admin, item_id), entries(admin, item_id)) == ("open", ["principal"])
+
+
 def test_paid_when_nothing_is_left_is_gone(conn, admin, user):
     # Held money does not close by its entries, so it can be open with nothing left.
     item_id = money(conn, user, "held")
@@ -222,3 +258,122 @@ def test_the_money_question_is_sent_and_its_buttons_are_taken_off(press, conn, u
         "editMessageReplyMarkup",
         {"chat_id": question["chat_id"], "message_id": 7, "reply_markup": {"inline_keyboard": []}},
     )
+
+
+OTHER = "Otro monto"
+
+
+def usual_bill(conn, user, amount=80):
+    item_id = bill(conn, user)
+    ledger.set_usual_amount(conn, user, item_id, NOW, Decimal(amount))
+    return item_id
+
+
+def asked_usual(conn, user_id, item_id, count=0):
+    """✓ on the bill, and the two buttons of what it says."""
+    out = done(conn, user_id, item_id, count)
+    [(text, [row])] = out.notices
+    assert (text, out.asks) == ("¿Cuánto fue? Foco", ())
+    return {button["text"]: button["callback_data"] for button in row}
+
+
+def tap_sent(conn, user_id, data, sent_at=LATER):
+    return item_taps.tap(conn, user_id, LATER, *callbacks.unpack(data), sent_at=sent_at)
+
+
+def payments(admin, item_id):
+    """The amounts of the payments not reversed."""
+    query = (
+        "SELECT e.amount FROM ledger_entry AS e WHERE e.item_id = %s AND e.entry_type = 'occurrence_payment'"
+        " AND NOT EXISTS (SELECT FROM ledger_entry AS r WHERE r.reverses_entry_id = e.id)"
+    )
+    return [amount for (amount,) in admin.execute(query, [item_id])]
+
+
+def undo_of(out):
+    [(text, [[button]])] = out.notices
+    assert button["text"] == "Deshacer"
+    return text, button["callback_data"]
+
+
+def test_the_usual_amount_is_one_tap_and_a_double_tap_pays_once(conn, admin, user):
+    item_id = usual_bill(conn, user)
+    buttons = asked_usual(conn, user, item_id)
+    assert list(buttons) == ["80 soles", OTHER]
+    assert completions(admin, item_id) == (0, 0)
+
+    out = tap_sent(conn, user, buttons["80 soles"])
+    again = tap_sent(conn, user, buttons["80 soles"])
+
+    assert (undo_of(out)[0], out.keyboard, out.redraw) == ("Anotado: 80 soles", [], item_id)
+    assert (again.toast, again.notices, again.keyboard) == (ALREADY, (), [])
+    assert (payments(admin, item_id), completions(admin, item_id)) == ([Decimal(80)], (1, 1))
+
+
+def test_another_amount_is_asked_in_words(conn, admin, user):
+    item_id = usual_bill(conn, user)
+
+    out = tap_sent(conn, user, asked_usual(conn, user, item_id)[OTHER])
+
+    [question] = out.asks
+    assert (question.kind, question.item_id, question.seen) == ("amount", item_id, 0)
+    assert (out.keyboard, completions(admin, item_id)) == ([], (0, 0))
+
+
+def test_it_is_paid_again_after_an_undo(conn, admin, user):
+    item_id = usual_bill(conn, user)
+    old = asked_usual(conn, user, item_id)["80 soles"]
+    _, undo = undo_of(tap_sent(conn, user, old))
+    tap_sent(conn, user, undo)
+    assert payments(admin, item_id) == []
+    assert tap_sent(conn, user, old).toast == ALREADY
+
+    tap_sent(conn, user, asked_usual(conn, user, item_id, count=1)["80 soles"])
+
+    assert (payments(admin, item_id), completions(admin, item_id)) == ([Decimal(80)], (1, 2))
+
+
+@pytest.mark.parametrize("label", ["80 soles", OTHER])
+def test_a_payment_made_meanwhile_is_not_made_again(conn, admin, user, label):
+    item_id = usual_bill(conn, user)
+    data = asked_usual(conn, user, item_id)[label]
+    ledger.record(conn, user, item_id, LATER, "occurrence_payment", Decimal(30), "paid:elsewhere")
+
+    out = tap_sent(conn, user, data)
+
+    assert (out.toast, out.asks, payments(admin, item_id)) == (ALREADY, (), [Decimal(30)])
+
+
+@pytest.mark.parametrize("label", ["80 soles", OTHER])
+@pytest.mark.parametrize("change", ["skipped", "dropped", "no date"])
+def test_the_buttons_of_a_time_that_is_over_are_gone(conn, admin, user, label, change):
+    item_id = usual_bill(conn, user)
+    data = asked_usual(conn, user, item_id)[label]
+    if change == "skipped":
+        admin.execute("UPDATE follow_up SET skipped_at = %s WHERE item_id = %s", [LATER, item_id])
+    elif change == "dropped":
+        states.drop(conn, user, item_id, LATER)
+
+    out = tap_sent(conn, user, data, sent_at=None if change == "no date" else LATER)
+
+    assert (out.toast, out.asks, payments(admin, item_id)) == (GONE, (), [])
+
+
+def test_the_button_records_what_it_shows(conn, admin, user):
+    item_id = usual_bill(conn, user)
+    data = asked_usual(conn, user, item_id)["80 soles"]
+    ledger.set_usual_amount(conn, user, item_id, NOW, Decimal(95))
+
+    tap_sent(conn, user, data)
+
+    assert payments(admin, item_id) == [Decimal(80)]
+
+
+def test_a_button_in_the_old_currency_writes_nothing(conn, admin, user):
+    item_id = usual_bill(conn, user)
+    data = asked_usual(conn, user, item_id)["80 soles"]
+    ledger.set_money(conn, user, item_id, NOW, "owe", "USD")
+
+    out = tap_sent(conn, user, data)
+
+    assert (out.toast, payments(admin, item_id)) == (GONE, [])

@@ -14,8 +14,8 @@ HASH = 4_294_967_295
 # Every code with the longest parts it takes.
 LONGEST = [
     (callbacks.DONE, ITEM, COUNT),
-    (callbacks.DONE_PAID, ITEM, COUNT),
-    (callbacks.DONE_FORGIVEN, ITEM, COUNT),
+    (callbacks.DONE_PAID, ITEM, COUNT, COUNT, OTHER),
+    (callbacks.DONE_FORGIVEN, ITEM, COUNT, COUNT, OTHER),
     (callbacks.UNDO_DONE, ITEM, OTHER),
     (callbacks.SNOOZE, ITEM, callbacks.SNOOZE_TOMORROW, COUNT),
     (callbacks.UNDO_SNOOZE, ITEM, COUNT),
@@ -27,7 +27,7 @@ LONGEST = [
     (callbacks.BACK,),
     (callbacks.DROP, ITEM),
     (callbacks.DROP_KEEPING_BALANCE, ITEM),
-    (callbacks.DROP_FORGIVING, ITEM),
+    (callbacks.DROP_FORGIVING, ITEM, COUNT),
     (callbacks.UNDO_DROP, ITEM),
     (callbacks.KEEP, ITEM, COUNT),
     (callbacks.SKIP, ITEM, DAY),
@@ -42,6 +42,7 @@ LONGEST = [
     (callbacks.ASK_PART, OTHER),
     (callbacks.REDRAW_REPLY, OTHER),
     (callbacks.PICK_ITEM, OTHER),
+    (callbacks.PART_ABOVE, OTHER, ITEM, "r", COUNT),
     (callbacks.UNDO_NOTE, ITEM, OTHER, HASH),
     (callbacks.LIST, callbacks.PENDING_LIST, callbacks.BY_CATEGORY, ITEM, COUNT),
     (callbacks.VIEW, ITEM, callbacks.PENDING_LIST, callbacks.BY_CATEGORY, OTHER, COUNT),
@@ -56,11 +57,24 @@ LONGEST = [
     (callbacks.VIEW_ACT, ITEM, callbacks.PICK_MENU, "o", COUNT),
     (callbacks.VIEW_ACT, ITEM, callbacks.SET_WAIT, OTHER),
     (callbacks.VIEW_ACT, ITEM, callbacks.UNLINK, OTHER),
+    (callbacks.VIEW_ACT, ITEM, callbacks.NEW_MONEY, "advance"),
+    (callbacks.VIEW_ACT, ITEM, callbacks.SET_DIRECTION, "advance"),
+    (callbacks.VIEW_ACT, ITEM, callbacks.SET_CURRENCY, "PEN"),
+    (callbacks.VIEW_ACT, ITEM, callbacks.ASK_ENTRY, "adjustment_down"),
+    (callbacks.VIEW_ACT, ITEM, callbacks.FIELD_MENU, "usual_amount"),
+    (callbacks.VIEW_ACT, ITEM, callbacks.REVERSE, OTHER, COUNT),
+    (callbacks.VIEW_ACT, ITEM, callbacks.DONE_PAID, COUNT, COUNT),
+    (callbacks.VIEW_ACT, ITEM, callbacks.PAY_REST, "r", 10**16 - 1, COUNT),
+    (callbacks.VIEW_ACT, ITEM, callbacks.PAY_RAISE, "r", 10**16 - 1, COUNT),
+    (callbacks.PAY_USUAL, ITEM, COUNT, 10**16 - 1, "PEN"),
+    (callbacks.OTHER_AMOUNT, ITEM, COUNT),
+    (callbacks.NEW_HELD,),
+    (callbacks.PICK_HELD, ITEM, OTHER),
 ]
 
 
 def test_the_codes_are_the_ones_of_the_plan():
-    codes = "d dp df du s su n tu sa sA m b x xk xf xu k sk w t pr pc et ad aa ar ap pv pq un ls v lf va va va va va va va va va va".split()
+    codes = "d dp df du s su n tu sa sA m b x xk xf xu k sk w t pr pc et ad aa ar ap pv pq pa un ls v lf va va va va va va va va va va va va va va va va va va va yv yw gn gp".split()
     assert [code for code, *_ in LONGEST] == codes
 
 

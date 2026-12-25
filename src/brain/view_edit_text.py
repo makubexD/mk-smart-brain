@@ -47,21 +47,31 @@ def actions(
     undo_snooze: int | None = None,
     skip_day: date | None = None,
     turn_anchor: date | None = None,
+    money: bool = False,
+    held: bool = False,
 ) -> layout.Keyboard:
     """What can be done to the item as it is. `done_count` goes with «✓ Hecho», so that a double tap has one effect.
     `undo` is the completion that «Deshacer» takes back and `undo_snooze` the revision of the snooze it takes back.
-    `skip_day` is the occurrence that can be skipped, `turn_anchor` the turns that can be swapped.
+    `skip_day` is the occurrence that can be skipped, `turn_anchor` the turns that can be swapped. `money` is whether
+    the item can have a money record, and `held`
+    whether it keeps someone's money, which is closed and not done.
     """
     if state == "dropped":
         return [[_button("undo", item_id, callbacks.UNDO_DROP)]]
     rows = []
     if state == "open":
-        done = _button("done", item_id, callbacks.DONE, done_count)
+        if held:
+            done = _named(texts.render("money.close"), item_id, callbacks.DONE, done_count)
+        else:
+            done = _button("done", item_id, callbacks.DONE, done_count)
         snooze = _named(_say("snooze"), item_id, callbacks.SNOOZE_MENU)
         rows.append([done, snooze, _button("drop", item_id, callbacks.DROP)])
         date_button = _named(_say("date"), item_id, callbacks.DATE_MENU)
         remind_button = _named(_say("reminders"), item_id, callbacks.REMIND_MENU)
-        rows.append([_button("edit", item_id, callbacks.EDIT_MENU), date_button, remind_button])
+        changes = [_button("edit", item_id, callbacks.EDIT_MENU), date_button, remind_button]
+        if money:
+            changes.append(_named(texts.render("screen.money"), item_id, callbacks.MONEY_MENU))
+        rows.append(changes)
         others = []
         if skip_day:
             others.append(_button("skip", item_id, callbacks.SKIP, skip_day.toordinal()))

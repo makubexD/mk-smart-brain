@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, tzinfo
 from decimal import Decimal
 
-from brain import callbacks, layout, occurrences, replies, schedule, view_edit_text
+from brain import callbacks, layout, occurrences, replies, schedule, view_edit_text, view_money_text
 from brain.callbacks import pack
 from brain.items import At, Day
 from brain.layout import Button, Keyboard, day_text, fits
@@ -20,6 +20,8 @@ from brain.texts import texts
 from brain.views import Item, View
 
 _TITLE_CHARS = 100
+# The setting with the rows of a page, of a list or of a history.
+PAGE_SIZE_KEY = "list_page_size"
 _NUMBERS_PER_ROW = 5
 # The key of each list's name; `<key>_empty` says it has no rows.
 _LIST_KEYS = {callbacks.TODAY_LIST: "today", callbacks.PENDING_LIST: "pending", callbacks.DONE_LIST: "done"}
@@ -33,7 +35,7 @@ _VIEW_CHARS_STEP = 20
 _ROLE_WORDS = {"due": "role_due", "on": "role_event", "start": "role_start"}
 # In the order `/ajustes` lists them; each needs a `screen.setting_<key>` name.
 SETTING_KEYS = (
-    "list_page_size", "default_currency", "due_lead_days", "undated_every_days", "ask_after_days", "ask_again_days",
+    PAGE_SIZE_KEY, "default_currency", "due_lead_days", "undated_every_days", "ask_after_days", "ask_again_days",
     "escalate_after_days", "escalate_every_hours", "snooze_short_minutes", "snooze_limit", "morning_check",
     "lunch_is_personal", "urgent_at_lunch", "late_after_minutes", "group_max_items", "line_max_chars",
     "default_country_code",
@@ -66,7 +68,7 @@ _KEYS = {
     "person_role": ("name", "role"), "next_reminder": ("day", "time"), "no_reminder": (), "note": ("text",),
     "links": ("titles",), "mentions": ("titles",), "done_on": ("day",), "dropped_on": ("day",),
     "money": (), "no_money": (), "owe": ("sums",), "owed": ("sums",), "advance": ("sums",), "no_amount": ("titles",),
-    "title_money": (), "no_held": (), "held_line": ("name", "sum"), "held_no_amount": ("name",),
+    "title_money": (), "no_held": (), "held_line": ("number", "name", "sum"), "held_no_amount": ("number", "name"),
     "week": (), "sleep": ("when",), "work": ("when",), "lunch": ("when",), "free": (), "every_day": (),
     "weekdays": ("first", "last"), "hours": ("days", "start", "end"), "days": ("first", "last"),
     "days_off": ("days",), "work_days": ("days",), "trips": ("days",), "holiday": ("day", "name"),
@@ -94,8 +96,9 @@ class Filter:
 
 @dataclass(frozen=True)
 class Held:
-    """What is kept for one person in one currency, or in one item that names nobody."""
+    """What one item keeps: its person's money in one currency, or the money of an item that names nobody."""
 
+    item_id: uuid.UUID
     name: str = field(repr=False)  # the person's, else the item's title
     currency: str
     amount: Decimal | None = field(repr=False)  # None when it is unknown
@@ -137,10 +140,7 @@ def list_screen(
     text = _longest_that_fits(text_with, _TITLE_CHARS)
 
     where = (filtered.kind, filtered.id) if filtered else ("", "")
-    numbers = [
-        _button(str(number), callbacks.VIEW, item.id, kind, *where, page.number) for number, item in enumerate(rows, 1)
-    ]
-    keyboard = [numbers[start : start + _NUMBERS_PER_ROW] for start in range(0, len(numbers), _NUMBERS_PER_ROW)]
+    keyboard = _numbers([item.id for item in rows], kind, *where, page.number)
     keyboard += moves(page, callbacks.LIST, kind, *where)
     if kind == callbacks.PENDING_LIST:
         row = [_button(say(noun), callbacks.FILTERS, by, 1) for by, noun in FILTER_NOUNS.items()]
@@ -148,6 +148,12 @@ def list_screen(
             row.append(_button(say("all"), callbacks.LIST, kind, "", "", 1))
         keyboard.append(row)
     return text, keyboard
+
+
+def _numbers(item_ids: Sequence[uuid.UUID], *place: uuid.UUID | int | str) -> Keyboard:
+    """A button for each numbered row, that opens its item; `place` is where its «Volver» returns."""
+    numbers = [_button(str(number), callbacks.VIEW, item_id, *place) for number, item_id in enumerate(item_ids, 1)]
+    return [numbers[start : start + _NUMBERS_PER_ROW] for start in range(0, len(numbers), _NUMBERS_PER_ROW)]
 
 
 def role_name(role: str, direction: str | None) -> str:
@@ -192,6 +198,7 @@ def item_screen(
     on_ignore: str = "ask",
     turn_days: int | None = None,
     awaited_title: str | None = None,
+    money: bool = False,
 ) -> tuple[str, Keyboard]:
     """An item's view. A part with nothing to show has no line.
 
@@ -237,8 +244,12 @@ def item_screen(
         # The latest done not undone yet.
         undo = next((done.id for done in reversed(view.completions) if done.undone_at is None), None)
     keyboard = view_edit_text.actions(
-        item.id, item.state, done_count, undo, undo_snooze=undo_snooze, skip_day=skip_day, turn_anchor=turn_anchor
+        item.id, item.state, done_count, undo, undo_snooze=undo_snooze, skip_day=skip_day, turn_anchor=turn_anchor,
+        money=money, held=direction == "held",
     )
+    # An open item has its history in the menu of «Dinero».
+    if item.state != "open" and balance is not None:
+        keyboard.append([view_money_text.history_button(item.id)])
     keyboard.append([_button(say("back"), callbacks.LIST, *place)])
     return text, keyboard
 
@@ -283,19 +294,26 @@ def money_screen(sums: Mapping[tuple[str, str], Decimal], unknown_titles: Sequen
     return _longest_that_fits(text_with, min(len(titles), layout.MAX_TEXT_UTF16_UNITS))
 
 
-def held_screen(rows: Sequence[Held]) -> str:
-    """The money kept for others, a line each; the lines that do not fit are left out at the end."""
-    lines = []
-    for row in rows:
-        name = _cut(row.name, _TITLE_CHARS)
+def held_screen(rows: Sequence[Held], page: Page) -> tuple[str, Keyboard]:
+    """One page of the money kept for others, its rows numbered from 1, a button for each number."""
+    title = say("title_money")
+    if page.total > 1:
+        title = say("page", title=title, page=page.number, pages=page.total)
+
+    def line(number: int, row: Held, name_chars: int) -> str:
+        name = _cut(row.name, name_chars)
         if row.amount is None:
-            lines.append(say("held_no_amount", name=name))
-        else:
-            lines.append(say("held_line", name=name, sum=replies.money_text(row.amount, row.currency)))
-    text = "\n".join([say("title_money"), *(lines or [say("no_held")])])
-    while not fits(text):
-        text = text.rpartition("\n")[0]
-    return text
+            return say("held_no_amount", number=number, name=name)
+        return say("held_line", number=number, name=name, sum=replies.money_text(row.amount, row.currency))
+
+    def text_with(name_chars: int) -> str:
+        lines = [line(number, row, name_chars) for number, row in enumerate(rows, 1)]
+        return "\n".join([title, *(lines or [say("no_held")])])
+
+    text = _longest_that_fits(text_with, _TITLE_CHARS)
+    keyboard = _numbers([row.item_id for row in rows], callbacks.HELD_LIST, "", "", page.number)
+    moving = moves(page, callbacks.LIST, callbacks.HELD_LIST, "", "")
+    return text, [*keyboard, *moving, view_money_text.new_held()]
 
 
 def week_screen(
@@ -436,7 +454,11 @@ def _money_lines(balance: Balance | None, state: str, *, bill: bool) -> list[str
     direction = replies.say(f"direction_{balance.direction}")
     # A repeating bill has no balance: each payment closes one month of it.
     if bill:
-        return [say("view_bill", direction=direction)]
+        lines = [say("view_bill", direction=direction)]
+        if balance.usual_amount is not None:
+            usual = replies.money_text(balance.usual_amount, balance.currency)
+            lines.append(view_money_text.say("usual_line", sum=usual))
+        return lines
     if state != "open" and not balance.outstanding:
         return []
     if balance.missing:

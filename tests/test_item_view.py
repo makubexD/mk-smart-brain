@@ -67,7 +67,7 @@ def test_a_bare_item(view, conn, user):
     title, reminder = text.split("\n")
     assert title == "Foco"
     assert reminder.startswith("⏰ ")
-    assert [[button["text"] for button in row] for row in keyboard] == [["✓ Hecho", "Posponer", "Dejar"], ["Editar", "Fecha", "Avisos"], ["‹ Volver"]]
+    assert [[button["text"] for button in row] for row in keyboard] == [["✓ Hecho", "Posponer", "Dejar"], ["Editar", "Fecha", "Avisos", "Dinero"], ["‹ Volver"]]
 
 
 def test_an_item_with_every_field(view, conn, user):
@@ -329,3 +329,14 @@ def test_a_long_awaited_title_is_cut_and_all_fits(view, conn, user):
     [wait] = [line for line in text.split("\n") if line.startswith("⏳")]
     assert wait.endswith("…") and len(wait) < 250
     assert fits(text)
+
+
+def test_a_bill_shows_its_usual_amount_while_it_has_one(lines, conn, user):
+    item_id = money(conn, user, "owe", dates={"due": items.Day(LATER.date(), LATER.date())})
+    follow_up.set_repeat(conn, user, item_id, NOW, 1, "month")
+    ledger.set_usual_amount(conn, user, item_id, NOW, Decimal(50))
+    assert money_lines(lines(item_id)) == ["💰 debo", "💰 Monto habitual: 50 soles"]
+
+    ledger.set_usual_amount(conn, user, item_id, NOW, None)
+
+    assert money_lines(lines(item_id)) == ["💰 debo"]

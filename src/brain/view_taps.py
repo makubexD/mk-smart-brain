@@ -14,10 +14,10 @@ import psycopg
 
 from brain import (
     availability, calendar_store, callbacks, follow_up, item_taps, items, layout, ledger, lists, occurrences, pacing,
-    prompts, replies, screen_text, screens, settings, states, view_edit_text, views,
+    prompts, replies, screen_text, screens, settings, states, view_edit_text, view_money, views,
 )  # fmt: skip
 from brain.db.session import as_user
-from brain.errors import NotFound
+from brain.errors import HeldOpen, NotFound
 from brain.outgoing import Call, Outgoing, say
 
 # The choices of «Avisos», read on each use.
@@ -47,12 +47,12 @@ def _page(text: str) -> int:
 # What each value of an action is read with.
 _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.DONE: (callbacks.to_int,),
-    callbacks.DONE_PAID: (callbacks.to_int,),
-    callbacks.DONE_FORGIVEN: (callbacks.to_int,),
+    callbacks.DONE_PAID: (callbacks.to_int, callbacks.to_int),
+    callbacks.DONE_FORGIVEN: (callbacks.to_int, callbacks.to_int),
     callbacks.UNDO_DONE: (callbacks.to_id,),
     callbacks.DROP: (),
     callbacks.DROP_KEEPING_BALANCE: (),
-    callbacks.DROP_FORGIVING: (),
+    callbacks.DROP_FORGIVING: (callbacks.to_int,),
     callbacks.UNDO_DROP: (),
     callbacks.SNOOZE_MENU: (),
     callbacks.EDIT_MENU: (),
@@ -97,13 +97,14 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.ASK_NEW_DATE: (callbacks.to_int, callbacks.to_int),
     callbacks.SKIP: (item_taps._to_day,),
     callbacks.SWAP_TURN: (item_taps._to_day,),
+    **view_money.VALUES,
 }
 # The actions that only change the buttons under the view.
 _MENUS = frozenset({
     callbacks.SNOOZE_MENU, callbacks.EDIT_MENU, callbacks.MOMENT_MENU, callbacks.TRIP_MENU, callbacks.PEOPLE_MENU,
     callbacks.PICK_MENU, callbacks.DATE_MENU, callbacks.DATE_ROLE, callbacks.REMIND_MENU, callbacks.PACE_MENU,
     callbacks.REPEAT_MENU, callbacks.REPEAT_FROM_MENU, callbacks.IGNORE_MENU, callbacks.TURNS_MENU,
-    callbacks.WAIT_MENU, callbacks.LINK_MENU,
+    callbacks.WAIT_MENU, callbacks.LINK_MENU, *view_money.MENUS,
 })
 # The actions whose value is a second item they change or wait for.
 _ON_OTHER = frozenset({callbacks.SET_WAIT, callbacks.LINK, callbacks.UNLINK})
@@ -136,15 +137,22 @@ def tap(
         return gone
     if action in _MENUS:
         return _menu(conn, user_id, at, item_id, action, values, message)
+    if action == callbacks.HISTORY:
+        return _history(conn, user_id, at, item_id, values[0], message)
     tapped = _Tap(conn, user_id, at, item_id, action, values)
     undo, title = None, None
 
     def act() -> item_taps.Result:
         nonlocal undo, title
-        if action not in _UNDOS and item_taps._state(conn, user_id, item_id) != "open":
+        if action not in _UNDOS | view_money.ON_CLOSED and item_taps._state(conn, user_id, item_id) != "open":
             return item_taps.Result(layout.say("gone"))
         before = _completions(tapped)
-        result = _apply(tapped, _place(message))
+        try:
+            result = _apply(tapped, _place(message))
+        except HeldOpen as held:
+            # Caught here and not by `on_item`, so that its «Volver» goes where the view's does.
+            said = item_taps.held_open_in(conn, user_id, held.item_id, _place(message))
+            return item_taps.Result(notices=(said,), refused=True)
         # A done that leaves the item open, a repeating one, offers its undo on the view.
         if action in _DONES and item_taps._state(conn, user_id, item_id) == "open":
             undo = next(iter(_completions(tapped) - before), None)
@@ -162,6 +170,8 @@ def tap(
     if result.toast in (layout.say("gone"), layout.say("already")):
         return Outgoing(toast=result.toast, redraw=result.redraw is not None)
     out = Outgoing(toast=result.toast, redraw=result.redraw is not None, asks=result.asks)
+    if result.screen:
+        return replace(out, calls=(_edit(message, *result.screen),))
     # A question is answered in words: the view stays, with the buttons its question brings.
     if result.asks:
         if result.keyboard is None:
@@ -197,6 +207,20 @@ def _menu(
     return Outgoing(calls=(_edit(message, text, keyboard),))
 
 
+def _history(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, page: int, message: dict
+) -> Outgoing:
+    """It changes nothing and is of a closed item too: the message becomes the history."""
+    try:
+        with as_user(conn, user_id):
+            # Another user's item is not found.
+            states.lock_item(conn, user_id, item_id)
+            screen = view_money.history_in(conn, user_id, at, item_id, page, _place(message))
+    except NotFound:
+        return Outgoing(toast=layout.say("gone"))
+    return Outgoing(calls=(_edit(message, *screen),))
+
+
 def _menu_keyboard(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
@@ -216,6 +240,8 @@ def _menu_keyboard(
             )
         case callbacks.MOMENT_MENU:
             return view_edit_text.moment_menu(item_id, place)
+        case action if action in view_money.MENUS:
+            return view_money.menu_in(conn, user_id, item_id, action, values, place)
         case callbacks.TRIP_MENU:
             return view_edit_text.trip_menu(item_id, place)
         case callbacks.PEOPLE_MENU:
@@ -624,10 +650,13 @@ def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
             if not follow_up.swap_turn_in(conn, user_id, item_id, at, tapped.values[0]):
                 return item_taps.Result(layout.say("gone"))
             return item_taps.Result(layout.say("swapped"))
+        case action if action in view_money.VALUES:
+            return view_money.apply_in(conn, user_id, item_id, at, action, tapped.values, place)
         case action if action in _DROPS:
-            return item_taps._drop(conn, user_id, item_id, at, _DROPS[action])
+            return item_taps._drop(conn, user_id, item_id, at, _DROPS[action], *tapped.values)
         case action:
-            return item_taps._done(conn, user_id, item_id, tapped.values[0], at, _DONES[action])
+            count, *seen = tapped.values
+            return item_taps._done(conn, user_id, item_id, count, at, _DONES[action], *seen)
 
 
 def _completions(tapped: _Tap) -> set[uuid.UUID]:
@@ -656,7 +685,8 @@ def _calls(
     else:
         text, keyboard = screens.item_view(tapped.conn, tapped.user_id, tapped.at, tapped.item_id, place, undo)
     said = (say(chat_id, words) for words, buttons in result.follow_ups if not buttons)
-    return _edit(message, text, keyboard), *said
+    noticed = (say(chat_id, *each) for each in result.notices)
+    return _edit(message, text, keyboard), *said, *noticed
 
 
 def _place(message: dict) -> list[str]:
