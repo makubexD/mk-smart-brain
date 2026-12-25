@@ -3,25 +3,34 @@
 A view button names the item, an action and up to two values; an action that a reminder has too is named by its code.
 """
 
+import tomllib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from pathlib import Path
 
 import psycopg
 
 from brain import (
     availability, calendar_store, callbacks, follow_up, item_taps, items, layout, ledger, lists, occurrences, pacing,
-    prompts, screen_text, screens, settings, states, view_edit_text, views,
+    prompts, replies, screen_text, screens, settings, states, view_edit_text, views,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
 from brain.outgoing import Call, Outgoing, say
 
+# The choices of «Avisos», read on each use.
+PRESETS = Path(__file__).parent / "data" / "presets.toml"
+_UNITS = {"h": "hour", "d": "day", "w": "week", "m": "month", "y": "year"}
 _SWITCH = {"0": False, "1": True}.__getitem__
 _MOMENT = {moment: moment for moment in availability.MOMENTS}.__getitem__
 _FIELD = view_edit_text.FIELDS.__getitem__
 _ROLE = {role: role for role in occurrences.ROLES}.__getitem__
+_SOURCE = {source: source for source in follow_up.REPEAT_FROM}.__getitem__
+# Empty when the repeat ends.
+_SOURCE_OR_NONE = {source: source for source in (*follow_up.REPEAT_FROM, "")}.__getitem__
+_IGNORE = {way: way for way in follow_up.ON_IGNORE}.__getitem__
 
 
 def _page(text: str) -> int:
@@ -62,6 +71,14 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.DATE_ROLE: (_ROLE,),
     callbacks.ASK_DATE: (_ROLE,),
     callbacks.REMOVE_DATE: (_ROLE,),
+    callbacks.REMIND_MENU: (),
+    callbacks.PACE_MENU: (),
+    callbacks.SET_PACE: (str,),
+    callbacks.REPEAT_MENU: (),
+    callbacks.REPEAT_FROM_MENU: (_SOURCE,),
+    callbacks.SET_REPEAT: (str, _SOURCE_OR_NONE),
+    callbacks.IGNORE_MENU: (),
+    callbacks.SET_IGNORE: (_IGNORE,),
     callbacks.SNOOZE: (item_taps._CHOICES.__getitem__, callbacks.to_int),
     callbacks.UNDO_SNOOZE: (callbacks.to_int,),
     callbacks.ASK_SNOOZE_DATE: (callbacks.to_int,),
@@ -73,7 +90,8 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
 # The actions that only change the buttons under the view.
 _MENUS = frozenset({
     callbacks.SNOOZE_MENU, callbacks.EDIT_MENU, callbacks.MOMENT_MENU, callbacks.TRIP_MENU, callbacks.PEOPLE_MENU,
-    callbacks.PICK_MENU, callbacks.DATE_MENU, callbacks.DATE_ROLE,
+    callbacks.PICK_MENU, callbacks.DATE_MENU, callbacks.DATE_ROLE, callbacks.REMIND_MENU, callbacks.PACE_MENU,
+    callbacks.REPEAT_MENU, callbacks.REPEAT_FROM_MENU, callbacks.IGNORE_MENU,
 })
 # The actions of a closed item; every other one needs it open.
 _UNDOS = frozenset({callbacks.UNDO_DONE, callbacks.UNDO_DROP})
@@ -188,6 +206,16 @@ def _menu_keyboard(
             return view_edit_text.people_menu(item_id, names, place)
         case callbacks.PICK_MENU:
             return _picker(conn, user_id, item_id, *values, place)
+        case callbacks.REMIND_MENU:
+            return view_edit_text.remind_menu(item_id, place)
+        case callbacks.PACE_MENU:
+            return view_edit_text.pace_menu(item_id, _choices("pace"), place)
+        case callbacks.REPEAT_MENU:
+            return view_edit_text.repeat_menu(item_id, place)
+        case callbacks.REPEAT_FROM_MENU:
+            return view_edit_text.repeat_from_menu(item_id, values[0], _choices("repeat"), place)
+        case callbacks.IGNORE_MENU:
+            return view_edit_text.ignore_menu(item_id, follow_up.ON_IGNORE, place)
         case callbacks.DATE_MENU:
             dates = occurrences.dates_of(conn, user_id, item_id)
             offered = _offered_roles(conn, user_id, item_id)
@@ -202,6 +230,39 @@ def _menu_keyboard(
             offered = follow_up.snooze_choices_in(conn, user_id, at)
             revision = item_taps._revision(conn, user_id, item_id)
             return view_edit_text.snooze_menu(item_id, offered, revision, place)
+
+
+def _presets(name: str) -> dict[str, tuple[int, str]]:
+    """Each preset of `name` as the file writes it, with its number and unit."""
+    listed = tomllib.loads(PRESETS.read_text(encoding="utf-8"))[name]
+    return {preset: (int(preset[:-1]), _UNITS[preset[-1]]) for preset in listed}
+
+
+def _choices(name: str) -> list[tuple[str, str]]:
+    return [
+        (preset, replies.every_words({"every": every, "unit": unit, "up_to": None}))
+        for preset, (every, unit) in _presets(name).items()
+    ]
+
+
+def _set_pace(tapped: _Tap, preset: str) -> item_taps.Result:
+    offered = _presets("pace") | {"": (None, None)}
+    if preset not in offered:
+        return item_taps.Result(layout.say("gone"))
+    follow_up.set_pace_in(tapped.conn, tapped.user_id, tapped.item_id, tapped.at, *offered[preset])
+    return item_taps.Result()
+
+
+def _set_repeat(tapped: _Tap, preset: str, source: str) -> item_taps.Result:
+    conn, user_id, item_id, at = tapped.conn, tapped.user_id, tapped.item_id, tapped.at
+    if not preset and not source:
+        follow_up.set_repeat_in(conn, user_id, item_id, at, None, None)
+        return item_taps.Result()
+    offered = _presets("repeat")
+    if preset not in offered or not source:
+        return item_taps.Result(layout.say("gone"))
+    follow_up.set_repeat_in(conn, user_id, item_id, at, *offered[preset], source)
+    return item_taps.Result()
 
 
 def _picker(
@@ -424,6 +485,13 @@ def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
             asked = prompts.say("ask.new_name")
             question = prompts.Question("new_name", asked, item_id=item_id, subject=tapped.values[0])
             return item_taps.Result(asks=(question,))
+        case callbacks.SET_PACE:
+            return _set_pace(tapped, *tapped.values)
+        case callbacks.SET_REPEAT:
+            return _set_repeat(tapped, *tapped.values)
+        case callbacks.SET_IGNORE:
+            follow_up.set_on_ignore_in(conn, user_id, item_id, at, tapped.values[0])
+            return item_taps.Result()
         case callbacks.ASK_DATE:
             return _ask_date(tapped, *tapped.values)
         case callbacks.REMOVE_DATE:

@@ -344,7 +344,7 @@ def test_a_closed_item_is_undone_from_its_view(send, tap, conn, admin, user, mak
 
     assert line in text
     assert labels(keyboard) == ["Deshacer", "‹ Volver"]
-    drawn = ["✓ Hecho", "Posponer", "Dejar", "Editar", "Fecha", "‹ Volver"]
+    drawn = ["✓ Hecho", "Posponer", "Dejar", "Editar", "Fecha", "Avisos", "‹ Volver"]
     assert (labels(after), state_of(admin, item_id)) == (drawn, "open")
 
 
@@ -356,7 +356,7 @@ def test_a_second_tap_on_a_done_changes_nothing(send, tap, conn, admin, user):
 
     _, after = edited(tap(data_of(keyboard, "Deshacer")))
 
-    assert labels(after) == ["✓ Hecho", "Posponer", "Dejar", "Editar", "Fecha", "‹ Volver"]
+    assert labels(after) == ["✓ Hecho", "Posponer", "Dejar", "Editar", "Fecha", "Avisos", "‹ Volver"]
     assert admin.execute("SELECT updated_at FROM item WHERE id = %s", [item_id]).fetchone() == updated
 
 

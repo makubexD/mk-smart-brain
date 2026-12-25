@@ -14,7 +14,8 @@ for _name in ("marked", "marked_remove"):
     texts.declare(f"edit.{_name}", "name")
 for _name in (
     "date", "due", "on", "start", "change", "people", "new", "snooze", "title", "note", "remove",
-    "trip_pauses", "trip_goes_on", "trip_unknown",
+    "trip_pauses", "trip_goes_on", "trip_unknown", "reminders", "pace", "repeat", "ignore", "normal", "no_repeat",
+    "from_date", "from_done", "ignore_ask", "ignore_never", "ignore_escalate",
 ):  # fmt: skip
     texts.declare(f"edit.{_name}")
 for _name in availability.MOMENTS:
@@ -26,6 +27,7 @@ FIELDS = {
     "o": "person_counterparty", "w": "person_with", "f": "person_for", "r": "person_from",
 }  # fmt: skip
 CODES = {field: code for code, field in FIELDS.items()}
+_CHOICES_PER_ROW = 3
 _PEOPLE_ROWS = (("counterparty", "with"), ("for", "from"))
 # The snoozes of the menu: the choice as `follow_up` names it, the button's text and its code.
 _SNOOZES = (
@@ -57,7 +59,8 @@ def actions(
         snooze = _named(_say("snooze"), item_id, callbacks.SNOOZE_MENU)
         rows.append([done, snooze, _button("drop", item_id, callbacks.DROP)])
         date_button = _named(_say("date"), item_id, callbacks.DATE_MENU)
-        rows.append([_button("edit", item_id, callbacks.EDIT_MENU), date_button])
+        remind_button = _named(_say("reminders"), item_id, callbacks.REMIND_MENU)
+        rows.append([_button("edit", item_id, callbacks.EDIT_MENU), date_button, remind_button])
         others = []
         if skip_day:
             others.append(_button("skip", item_id, callbacks.SKIP, skip_day.toordinal()))
@@ -182,6 +185,44 @@ def date_role_menu(item_id: uuid.UUID, role: str, place: Sequence[str], *, remov
     return [row, [_back(texts.render("screen.back"), item_id, place)]]
 
 
+def remind_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
+    row = [
+        _named(_say("pace"), item_id, callbacks.PACE_MENU),
+        _named(_say("repeat"), item_id, callbacks.REPEAT_MENU),
+        _named(_say("ignore"), item_id, callbacks.IGNORE_MENU),
+    ]
+    return [row, [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def pace_menu(item_id: uuid.UUID, choices: Sequence[tuple[str, str]], place: Sequence[str]) -> layout.Keyboard:
+    """`choices` are the preset and what it is called."""
+    buttons = [_named(words, item_id, callbacks.SET_PACE, preset) for preset, words in choices]
+    normal = _named(_say("normal"), item_id, callbacks.SET_PACE, "")
+    return [*_rows(buttons), [normal], [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def repeat_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
+    """What the repeat counts from is picked first."""
+    sources = [
+        _named(_say("from_date"), item_id, callbacks.REPEAT_FROM_MENU, "date"),
+        _named(_say("from_done"), item_id, callbacks.REPEAT_FROM_MENU, "done"),
+    ]
+    none = _named(_say("no_repeat"), item_id, callbacks.SET_REPEAT, "", "")
+    return [sources, [none], [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def repeat_from_menu(
+    item_id: uuid.UUID, repeat_from: str, choices: Sequence[tuple[str, str]], place: Sequence[str]
+) -> layout.Keyboard:
+    buttons = [_named(words, item_id, callbacks.SET_REPEAT, preset, repeat_from) for preset, words in choices]
+    return [*_rows(buttons), [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def ignore_menu(item_id: uuid.UUID, ways: Sequence[str], place: Sequence[str]) -> layout.Keyboard:
+    row = [_named(_say(f"ignore_{way}"), item_id, callbacks.SET_IGNORE, way) for way in ways]
+    return [row, [_back(texts.render("screen.back"), item_id, place)]]
+
+
 def moment_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
     buttons = [
         _named(_say(f"moment_{moment}"), item_id, callbacks.SET_MOMENT, moment) for moment in availability.MOMENTS
@@ -224,6 +265,10 @@ def money_question(item_id: uuid.UUID, offered: layout.Keyboard, place: Sequence
             data = callbacks.pack(callbacks.VIEW_ACT, item_id, code, *parts[1:])
             row.append({"text": button["text"], "callback_data": data})
     return [[*row, _back(layout.say("not_close"), item_id, place)]]
+
+
+def _rows(buttons: Sequence[layout.Button]) -> layout.Keyboard:
+    return [list(buttons[start : start + _CHOICES_PER_ROW]) for start in range(0, len(buttons), _CHOICES_PER_ROW)]
 
 
 def _say(name: str, /, **values: object) -> str:

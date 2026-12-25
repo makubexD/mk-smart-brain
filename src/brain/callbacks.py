@@ -65,6 +65,14 @@ DATE_MENU = "md"
 DATE_ROLE = "dr"  # role
 ASK_DATE = "da"  # role
 REMOVE_DATE = "dx"  # role
+REMIND_MENU = "mr"
+PACE_MENU = "mp"
+SET_PACE = "sp"  # a preset such as 2h, empty for the default
+REPEAT_MENU = "mq"
+REPEAT_FROM_MENU = "mf"  # date or done
+SET_REPEAT = "sr"  # a preset such as 1w and date or done, both empty to end it
+IGNORE_MENU = "mi"
+SET_IGNORE = "si"  # ask, never or escalate
 
 # The lists of a screen.
 TODAY_LIST = "t"

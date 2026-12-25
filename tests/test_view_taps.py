@@ -16,7 +16,7 @@ GONE, ALREADY = "Eso ya no aplica", "Ya estaba hecho"
 DONE, DROP, UNDO, BACK, NOT_CLOSE = "✓ Hecho", "Dejar", "Deshacer", "‹ Volver", "No cerrar"
 SNOOZE, SKIP, SWAP = "Posponer", "Saltar esta vez", "Cambiar turno"
 EDIT, TITLE, NOTE, REMOVE = "Editar", "Título", "Nota", "Quitar"
-DATE = "Fecha"
+DATE, REMIND = "Fecha", "Avisos"
 PLACE = ["p", "", "", "1"]
 
 
@@ -83,7 +83,7 @@ def day_of(admin, item_id):
 
 def test_done_and_undo_draw_the_view_again(open_view, conn, admin, user):
     view = open_view(create(conn, user))
-    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]]
+    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]]
 
     out = view.press(DONE)
 
@@ -93,7 +93,7 @@ def test_done_and_undo_draw_the_view_again(open_view, conn, admin, user):
 
     view.press(UNDO)
 
-    assert (state(admin, view.item_id), view.labels) == ("open", [[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]])
+    assert (state(admin, view.item_id), view.labels) == ("open", [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]])
 
 
 def test_a_double_tap_has_one_effect(open_view, conn, admin, user):
@@ -116,7 +116,7 @@ def test_done_on_a_repeating_item_moves_it_and_undoes(open_view, conn, admin, us
     view.send(data)
 
     assert (state(admin, item_id), day_of(admin, item_id)) == ("open", before + timedelta(days=7))
-    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE], [SKIP], [UNDO], [BACK]]
+    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [SKIP], [UNDO], [BACK]]
     assert view.text != first_text
 
     # The first button again, as a double tap sends it: the view keeps its «Deshacer».
@@ -148,7 +148,7 @@ def test_drop_and_undo_draw_the_view_again(open_view, conn, admin, user):
 
     assert (state(admin, view.item_id), view.labels) == ("dropped", [[UNDO], [BACK]])
     view.press(UNDO)
-    assert (state(admin, view.item_id), view.labels) == ("open", [[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]])
+    assert (state(admin, view.item_id), view.labels) == ("open", [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]])
 
 
 def test_dropping_an_awaited_item_says_so(open_view, conn, user):
@@ -311,7 +311,7 @@ def test_the_snooze_menu_changes_only_the_buttons(open_view, conn, admin, user):
     assert (view.text, view.labels, out.redraw) == (before, [SNOOZES, [BACK]], False)
     assert follow(admin, view.item_id) == (None, 0, 0)
     view.press(BACK)
-    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]]
+    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]]
 
 
 @pytest.mark.parametrize("choice", SNOOZES[:3])
@@ -323,12 +323,12 @@ def test_each_snooze_and_its_undo(open_view, conn, admin, user, choice):
 
     assert (follow(admin, view.item_id)[1:], out.redraw) == ((1, 1), True)
     assert follow(admin, view.item_id)[0] > LATER
-    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE], [UNDO], [BACK]]
+    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [UNDO], [BACK]]
 
     view.press(UNDO)
 
     assert follow(admin, view.item_id)[:2] == (None, 0)
-    assert (view.text, view.labels) == (before, [[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]])
+    assert (view.text, view.labels) == (before, [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]])
 
 
 def test_later_is_hidden_once_no_free_time_starts_today(open_view, conn, user):
@@ -362,7 +362,7 @@ def test_the_third_snooze_asks_keep_or_drop_and_keep_answers(open_view, conn, ad
     out = view.press("Mantener")
 
     assert follow(admin, view.item_id)[:2] == (None, 0)
-    assert (out.toast, view.labels) == ("Se mantiene", [[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]])
+    assert (out.toast, view.labels) == ("Se mantiene", [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]])
 
 
 def test_another_date_of_keep_or_drop_asks_for_the_new_date(open_view, conn, user):
@@ -405,7 +405,7 @@ def test_skip_moves_a_repeating_item_once(open_view, conn, admin, user):
     follow_up.set_repeat(conn, user, item_id, NOW, 1, "week")
     before = day_of(admin, item_id)
     view = open_view(item_id)
-    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE], [SKIP], [BACK]]
+    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [SKIP], [BACK]]
     data = view.data(SKIP)
 
     view.send(data)
@@ -421,7 +421,7 @@ def test_skip_is_not_offered(open_view, conn, user, bill):
         ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
         follow_up.set_repeat(conn, user, item_id, NOW, 1, "month")
 
-    assert open_view(item_id).labels == [[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]]
+    assert open_view(item_id).labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]]
 
 
 def test_swap_turns_once(open_view, conn, admin, user):
@@ -430,7 +430,7 @@ def test_swap_turns_once(open_view, conn, admin, user):
     items.add_person(conn, user, item_id, NOW, person_id, "with")
     follow_up.set_turn(conn, user, item_id, NOW, 7)
     view = open_view(item_id)
-    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE], [SWAP], [BACK]]
+    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [SWAP], [BACK]]
     data = view.data(SWAP)
 
     swapped = view.send(data)
@@ -475,7 +475,7 @@ def test_a_note_is_removed_once(open_view, conn, admin, user):
     data = view.data(REMOVE)
 
     view.send(data)
-    assert (note_of(admin, item_id), view.labels) == (None, [[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]])
+    assert (note_of(admin, item_id), view.labels) == (None, [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]])
     assert view.send(data).toast == GONE
 
 
@@ -620,7 +620,7 @@ def test_a_category_or_project_is_set_changed_and_removed(open_view, conn, admin
     out = view.press("Casa")
 
     assert (assigned(admin, view.item_id, kind), out.redraw) == ("Casa", True)
-    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE], [BACK]]
+    assert view.labels == [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND], [BACK]]
 
     picker(view, button)
     assert view.labels == [["Auto"], ["✓ Casa"], [REMOVE, NEW], [BACK]]
@@ -663,7 +663,9 @@ def test_a_stale_remove_leaves_the_category_that_replaced_it(open_view, conn, ad
     assert (out.toast, assigned(admin, view.item_id, "category")) == (GONE, "Auto")
 
 
-@pytest.mark.parametrize(("role", "code"), [("la otra parte", "counterparty"), (WITH, "with"), (FOR, "for"), ("de", "from")])
+@pytest.mark.parametrize(
+    ("role", "code"), [(OTHER_SIDE, "counterparty"), (WITH, "with"), (FOR, "for"), ("de", "from")]
+)
 def test_a_person_is_added_and_removed_in_each_role(open_view, conn, admin, user, role, code):
     add(conn, user, "person", "Ana")
     view = open_view(create(conn, user))
