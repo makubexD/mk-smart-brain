@@ -7,6 +7,12 @@ thing is done. The bot speaks Spanish. In progress: release 1.
 
 Needs [uv](https://docs.astral.sh/uv/) and a PostgreSQL 17 server with an empty database.
 
+Backups also need these on `PATH`, on the machine that runs `jobs`:
+
+- the PostgreSQL client tools (`pg_dump`, `pg_restore`), version 17 or later;
+- [age](https://github.com/FiloSottile/age);
+- [rclone](https://rclone.org/).
+
 ### 1. Create the bot
 
 In Telegram, open `@BotFather`, send `/newbot`, choose a name and a username ending in `bot`, and keep the token it
@@ -69,7 +75,7 @@ Then open the bot in Telegram, press Start and write, for example, «pagar la lu
 
 ## Tests
 
-Needs uv and Docker. `scripts/pg.sh` starts a disposable PostgreSQL 17 and removes it
+Needs uv, Docker and the three backup tools above. `scripts/pg.sh` starts a disposable PostgreSQL 17 and removes it
 afterwards:
 
 ```sh
