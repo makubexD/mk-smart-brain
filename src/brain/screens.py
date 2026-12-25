@@ -24,7 +24,7 @@ settings.registry.declare(
 
 # The codes of the screens' buttons.
 CODES = (callbacks.LIST, callbacks.VIEW, callbacks.FILTERS)
-_COMMANDS = {"hoy": callbacks.TODAY_LIST, "pendientes": callbacks.PENDING_LIST}
+_COMMANDS = {"hoy": callbacks.TODAY_LIST, "pendientes": callbacks.PENDING_LIST, "hechos": callbacks.DONE_LIST}
 
 
 def command(
@@ -74,7 +74,7 @@ def _list_parts(parts: list[str]) -> tuple[str, tuple[str, uuid.UUID] | None, in
         raise ValueError("no such list")
     filtered = None
     if by or entry_id:
-        # «Hoy» takes no filter.
+        # Only «Pendientes» takes a filter.
         if by not in screen_text.FILTER_NOUNS or kind != callbacks.PENDING_LIST:
             raise ValueError("no such filter")
         filtered = (by, callbacks.to_id(entry_id))
@@ -135,10 +135,12 @@ def _list(
             page = screen_text.page_of(requested, count, size)
             rows = views.today_in(conn, user_id, at, without_held=True, limit=size, offset=page.offset)
         else:
-            count = views.count_in(conn, user_id, without_held=True, **narrowed)
+            state = "closed" if kind == callbacks.DONE_LIST else "open"
+            # Held money is left out of the open items only.
+            count = views.count_in(conn, user_id, state=state, without_held=True, **narrowed)
             page = screen_text.page_of(requested, count, size)
             rows = views.listing_in(
-                conn, user_id, at, without_held=True, limit=size, offset=page.offset, **narrowed
+                conn, user_id, at, state=state, without_held=True, limit=size, offset=page.offset, **narrowed
             )
     today = at.astimezone(zone).date()
     return screen_text.list_screen(kind, rows, page, zone=zone, today=today, filtered=shown_filter)

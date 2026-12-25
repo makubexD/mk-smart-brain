@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 
-from brain import bot, callbacks, items, lists, settings
+from brain import bot, callbacks, follow_up, items, ledger, lists, settings, states
 from brain.clock import FixedClock
 from brain.db.session import as_user
 from brain.screens import PAGE_SIZE_KEY
@@ -148,7 +148,7 @@ def test_an_edit_with_no_buttons_carries_an_empty_keyboard(tap):
         ("p", "", ""),  # a part short
         ("p", "", "", "1", "1"),  # a part too many
         ("z", "", "", "1"),  # no such list
-        ("d", "", "", "1"),  # closed items: not listed yet
+        ("d", "c", "AAAAAAAAAAAAAAAAAAAAAA", "1"),  # «Hechos» takes no filter
         ("p", "z", "AAAAAAAAAAAAAAAAAAAAAA", "1"),  # no such filter
         ("p", "c", "", "1"),  # a filter with no id
         ("p", "", "AAAAAAAAAAAAAAAAAAAAAA", "1"),  # an id with no filter
@@ -290,3 +290,109 @@ def test_a_bad_filter_tap_is_gone(tap, parts):
     out = tap(":".join((callbacks.FILTERS, *parts)))
 
     assert (out.calls, out.toast) == ((), GONE)
+
+
+def done_item(conn, user_id, title, at=LATER):
+    item_id = create(conn, user_id, title)
+    states.done(conn, user_id, item_id, f"test:done:{item_id}", at)
+    return item_id
+
+
+def dropped_item(conn, user_id, title, at=LATER):
+    item_id = create(conn, user_id, title)
+    states.drop(conn, user_id, item_id, at)
+    return item_id
+
+
+def state_of(admin, item_id):
+    return admin.execute("SELECT state FROM item WHERE id = %s", [item_id]).fetchone()[0]
+
+
+def open_from_hechos(send, tap):
+    _, keyboard = send("/hechos")
+    return edited(tap(data_of(keyboard, "1")))
+
+
+def undone(out):
+    """The one call takes the buttons off the view."""
+    [call] = out.calls
+    assert call.method == "editMessageReplyMarkup"
+    assert call.params["reply_markup"] == {"inline_keyboard": []}
+    return out.toast
+
+
+def test_an_empty_hechos(send):
+    assert send("/hechos") == ("Hechos\n\nTodavía no hay nada hecho", [])
+
+
+def test_two_pages_of_hechos_latest_first(send, tap, conn, user):
+    page_size(conn, user, 1)
+    done_item(conn, user, "Antes")
+    dropped_item(conn, user, "Después", at=LATER + timedelta(minutes=1))
+    create(conn, user, "Abierto")
+
+    first, keyboard = send("/hechos")
+    second, _ = edited(tap(data_of(keyboard, "Siguiente ›")))
+
+    assert first.startswith("Hechos (1 de 2)\n\n1. ✗ Después · ")
+    assert second.startswith("Hechos (2 de 2)\n\n1. ✓ Antes · ")
+
+
+@pytest.mark.parametrize(
+    ("make", "line"), [(done_item, "✓ Hecho el "), (dropped_item, "✗ Dejado el ")], ids=["done", "dropped"]
+)
+def test_a_closed_item_is_undone_from_its_view(send, tap, conn, admin, user, make, line):
+    item_id = make(conn, user, "Foco")
+    text, keyboard = open_from_hechos(send, tap)
+
+    toast = undone(tap(data_of(keyboard, "Deshacer")))
+
+    assert line in text
+    assert labels(keyboard) == ["Deshacer", "‹ Volver"]
+    assert (toast, state_of(admin, item_id)) == ("Deshecho", "open")
+
+
+def test_a_second_tap_on_a_done_changes_nothing(send, tap, conn, admin, user):
+    item_id = done_item(conn, user, "Foco")
+    _, keyboard = open_from_hechos(send, tap)
+    tap(data_of(keyboard, "Deshacer"))
+    updated = admin.execute("SELECT updated_at FROM item WHERE id = %s", [item_id]).fetchone()
+
+    toast = undone(tap(data_of(keyboard, "Deshacer")))
+
+    assert toast == "Deshecho"
+    assert admin.execute("SELECT updated_at FROM item WHERE id = %s", [item_id]).fetchone() == updated
+
+
+def test_a_second_tap_on_a_drop_is_gone(send, tap, conn, user):
+    dropped_item(conn, user, "Foco")
+    _, keyboard = open_from_hechos(send, tap)
+    tap(data_of(keyboard, "Deshacer"))
+
+    assert undone(tap(data_of(keyboard, "Deshacer"))) == GONE
+
+
+def test_an_undo_the_ledger_refuses_is_gone(send, tap, conn, admin, user):
+    person_id = lists.add(conn, user, "person", "Ana")
+
+    def held(title):
+        item_id = create(conn, user, title, people=[(person_id, "counterparty")])
+        ledger.set_money(conn, user, item_id, NOW, "held", "PEN")
+        return item_id
+
+    first = held("Uno")
+    ledger.done(conn, user, first, f"test:done:{first}", LATER)
+    held("Dos")
+    _, keyboard = open_from_hechos(send, tap)
+
+    out = tap(data_of(keyboard, "Deshacer"))
+
+    assert (out.toast, state_of(admin, first)) == (GONE, "done")
+
+
+def test_a_repeating_item_is_not_in_hechos_while_open(send, conn, user):
+    item_id = today_item(conn, user, "Foco")
+    follow_up.set_repeat(conn, user, item_id, NOW, 1, "week")
+    states.done(conn, user, item_id, "test:done:repeat", LATER)
+
+    assert send("/hechos")[0] == "Hechos\n\nTodavía no hay nada hecho"

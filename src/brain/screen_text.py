@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, tzinfo
 
-from brain import callbacks, occurrences, replies
+from brain import callbacks, layout, occurrences, replies
 from brain.callbacks import pack
 from brain.items import At, Day
 from brain.layout import Button, Keyboard, day_text, fits
@@ -179,7 +179,22 @@ def item_screen(
     # Only very many people get here: their lines are not cut one by one.
     while not fits(text):
         text = _clip(text, len(text) * 9 // 10)
-    return text, [[_button(say("back"), callbacks.LIST, *place)]]
+    keyboard = [[_button(say("back"), callbacks.LIST, *place)]]
+    if undo := _undo_button(view):
+        keyboard.insert(0, [undo])
+    return text, keyboard
+
+
+def _undo_button(view: View) -> Button | None:
+    """«Deshacer» of a closed item: the latest done not undone yet, or the drop."""
+    item = view.item
+    if item.state == "dropped":
+        return _button(layout.say("undo"), callbacks.UNDO_DROP, item.id)
+    if item.state == "done":
+        standing = [completion for completion in view.completions if completion.undone_at is None]
+        if standing:
+            return _button(layout.say("undo"), callbacks.UNDO_DONE, item.id, standing[-1].id)
+    return None
 
 
 def _date_lines(item: Item, overdue: bool, zone: tzinfo, this_year: int) -> list[str]:
