@@ -76,11 +76,12 @@ LONGEST = [
     (callbacks.SETTINGS, callbacks.SET_ZONE, 99, "Ciudad de México"),
     (callbacks.WEEK, callbacks.DROP_DAYS, "lunch", 127),
     (callbacks.WEEK, callbacks.SAVE_HOURS, "lunch", 127, "0930", "1800"),
+    (callbacks.WEEK, callbacks.REMOVE_DAY, OTHER),
 ]
 
 
 def test_the_codes_are_the_ones_of_the_plan():
-    codes = "d dp df du s su n tu sa sA m b x xk xf xu k sk w t pr pc et ad aa ar ap pv pq pa un ls v lf va va va va va va va va va va va va va va va va va va va yv yw gn gp cf cf cf cf wk wk".split()
+    codes = "d dp df du s su n tu sa sA m b x xk xf xu k sk w t pr pc et ad aa ar ap pv pq pa un ls v lf va va va va va va va va va va va va va va va va va va va yv yw gn gp cf cf cf cf wk wk wk".split()
     assert [code for code, *_ in LONGEST] == codes
 
 

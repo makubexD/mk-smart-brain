@@ -3,7 +3,7 @@
 import importlib
 import pkgutil
 import uuid
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 import psycopg
 import pytest
@@ -335,3 +335,118 @@ def test_a_save_that_names_nothing_writes_nothing(tap, conn, user, parts) -> Non
     out = tap(callbacks.pack(callbacks.WEEK, callbacks.SAVE_HOURS, *parts))
 
     assert (out.toast, out.calls, blocks_of(conn, user, "work")) == (GONE, (), before)
+
+
+DAY_OFF, WORK_DAY = "Día libre", "Trabajo un día…"
+TODAY_OFF, TOMORROW_OFF, OTHER_DAYS = "Hoy", "Mañana", "Otras fechas…"
+ASK_OFF, ASK_WORK = "¿Qué día o fechas no trabajas?", "¿Qué día o fechas trabajas?"
+
+
+@pytest.fixture
+def days_off(send, tap):  # noqa: F811
+    """The screen of «Día libre», reached from `/horario`."""
+
+    def days_off():
+        return edited(tap(data_of(send("/horario")[1], DAY_OFF)))
+
+    return days_off
+
+
+def test_no_day_off_yet(days_off) -> None:
+    text, keyboard = days_off()
+
+    assert text == "Días libres\nNo hay ninguno"
+    assert labels(keyboard) == [[TODAY_OFF, TOMORROW_OFF, OTHER_DAYS], [WORK_DAY], ["‹ Volver"]]
+
+
+def test_today_off_twice_adds_one(days_off, tap, conn, user) -> None:  # noqa: F811
+    _, keyboard = days_off()
+
+    for _ in range(2):
+        text, _keyboard = edited(tap(data_of(keyboard, TODAY_OFF)))
+
+    assert text == "Días libres\n1. lun 2 mar"
+    [entry] = availability.week(conn, user, LATER, {}).days
+    assert (entry.kind, entry.first_day, entry.last_day) == ("off", TODAY, TODAY)
+
+
+def test_today_tapped_the_next_day_does_nothing(days_off, conn, user) -> None:  # noqa: F811
+    _, keyboard = days_off()
+    later = bot.ChatHandlers(FixedClock(LATER + timedelta(days=1)), {})
+    message = {"message_id": 7, "chat": {"id": 1}}
+
+    out = later.tap(conn, user, {"data": data_of(keyboard, TODAY_OFF), "message": message})
+
+    assert (out.toast, out.calls) == (GONE, ())
+    assert availability.week(conn, user, LATER, {}).days == []
+
+
+def test_a_work_day_is_marked(days_off, conn, user) -> None:  # noqa: F811
+    availability.add_day(conn, user, NOW, "work", day(3, 14))
+
+    assert days_off()[0] == "Días libres\n1. sáb 14 mar (trabajo)"
+
+
+def test_removing_a_change_once(days_off, tap, conn, user) -> None:  # noqa: F811
+    availability.add_day(conn, user, NOW, "off", day(3, 10), day(3, 12))
+    availability.add_day(conn, user, NOW, "work", day(3, 14))
+    text, keyboard = days_off()
+    assert text == "Días libres\n1. 10 al 12 mar\n2. sáb 14 mar (trabajo)"
+    remove = data_of(keyboard, "Quitar 1")
+
+    text, _ = edited(tap(remove))
+
+    assert text == "Días libres\n1. sáb 14 mar (trabajo)"
+    again = tap(remove)
+    assert (again.toast, again.calls) == (GONE, ())
+    assert len(availability.week(conn, user, LATER, {}).days) == 1
+
+
+def test_the_list_holds_a_page_of_changes(days_off, conn, user) -> None:  # noqa: F811
+    settings.registry.set_value(conn, user, "list_page_size", 3, NOW)
+    for number in (10, 11, 12, 13):
+        availability.add_day(conn, user, NOW, "off", day(3, number))
+
+    assert days_off()[0].count("\n") == 3
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        (callbacks.OFF_DAY, "0"),
+        (callbacks.OFF_DAY, "x"),
+        (callbacks.ASK_DAYS, "nap"),
+        (callbacks.REMOVE_DAY, "x"),
+    ],
+    ids=["another day", "no number", "unknown kind", "no id"],
+)
+def test_a_days_tap_that_names_nothing_writes_nothing(tap, conn, user, parts) -> None:  # noqa: F811
+    out = tap(callbacks.pack(callbacks.WEEK, *parts))
+
+    assert (out.toast, out.calls, out.asks) == (GONE, (), ())
+    assert availability.week(conn, user, LATER, {}).days == []
+
+
+@pytest.mark.parametrize("kind, question", [("off", ASK_OFF), ("work", ASK_WORK)])
+def test_typed_dates_are_saved(chat, conn, admin, user, kind, question) -> None:  # noqa: F811
+    chat.tap(callbacks.pack(callbacks.WEEK, callbacks.ASK_DAYS, kind))
+    assert chat.said() == [question]
+
+    chat.write("del 24 al 26 de marzo", to=prompts_of(admin, user)[-1][0])
+    said = chat.said()
+    chat.again()
+
+    assert chat.said() == said and said[0].startswith("Días libres\n1. 24 al 26 mar")
+    [entry] = availability.week(conn, user, LATER, {}).days
+    assert (entry.kind, entry.first_day, entry.last_day) == (kind, day(3, 24), day(3, 26))
+
+
+@pytest.mark.parametrize("text", ["del 1 al 3 de marzo de 2025", "vacaciones"], ids=["over", "no date"])
+def test_dates_that_are_refused_are_asked_again(chat, conn, admin, user, text) -> None:  # noqa: F811
+    chat.tap(callbacks.pack(callbacks.WEEK, callbacks.ASK_DAYS, "off"))
+
+    chat.write(text, to=prompts_of(admin, user)[-1][0])
+
+    [said] = chat.said()
+    assert said.endswith(ASK_OFF) and not prompts_of(admin, user)[-1][1]
+    assert availability.week(conn, user, LATER, {}).days == []

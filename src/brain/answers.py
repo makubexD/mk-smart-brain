@@ -16,7 +16,7 @@ import psycopg
 from brain import (
     callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
     lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, settings_taps,
-    settings_text, states, view_edit_text, view_money, view_money_text, view_taps, week_taps,
+    settings_text, states, view_edit_text, view_money, view_money_text, view_taps, week_taps, week_text,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
@@ -187,6 +187,8 @@ def _again(answer: _Answer) -> Outgoing:
         question = prompts.say("ask.held_name")
     elif prompt.kind == "setting":
         question = settings_text.question(prompt.subject)
+    elif prompt.kind == "days":
+        question = week_text.say(f"ask_{prompt.subject}")
     elif prompt.item_id is None or prompt.kind == "new_name":
         question = prompts.say(_PLAIN_QUESTIONS[prompt.kind])
     elif prompt.kind == "money":
@@ -334,6 +336,18 @@ def _zone_said(answer: _Answer) -> Outgoing:
 def _hours_said(answer: _Answer) -> Outgoing:
     """The typed hours with «Guardar»: the answer itself writes nothing."""
     screen = week_taps.hours_answer(answer.prompt.subject, answer.prompt.seen, answer.text)
+    return Outgoing((say(answer.chat_id, *screen),))
+
+
+def _days_apply(answer: _Answer) -> Outgoing:
+    week_taps.days_answer_in(
+        answer.conn, answer.user_id, answer.at, answer.prompt.subject, answer.text, answer.said_at
+    )
+    return _days_said(answer)
+
+
+def _days_said(answer: _Answer) -> Outgoing:
+    screen = week_taps.days_off_in(answer.conn, answer.user_id, answer.at)
     return Outgoing((say(answer.chat_id, *screen),))
 
 
@@ -740,4 +754,5 @@ _KINDS = {
     "setting": (_setting_apply, _setting_said),
     "zone": (_zone_apply, _zone_said),
     "hours": (_hours_said, _hours_said),
+    "days": (_days_apply, _days_said),
 }

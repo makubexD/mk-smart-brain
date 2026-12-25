@@ -131,6 +131,9 @@ DROP_DAYS = "x"  # kind days
 ASK_HOURS = "h"  # kind days
 SAVE_HOURS = "w"  # kind days start end, a time as 0930
 DAYS_OFF = "d"
+OFF_DAY = "o"  # day, as its ordinal
+ASK_DAYS = "a"  # off or work
+REMOVE_DAY = "r"  # change
 TRIP = "tp"
 TRIP_LIST = "l"
 

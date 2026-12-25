@@ -93,3 +93,31 @@ def test_other_words_are_not_done(text):
 )
 def test_a_range_of_hours(text, kind, expected):
     assert read_answers.hours(text, kind) == expected
+
+
+TUESDAY = datetime(2026, 12, 22, 10, 0, tzinfo=ZONE)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("del 24 al 26 de diciembre", (date(2026, 12, 24), date(2026, 12, 26))),
+        ("el viernes", (date(2026, 12, 25), date(2026, 12, 25))),
+        ("mañana", (date(2026, 12, 23), date(2026, 12, 23))),
+        ("del 28 de diciembre al 2 de enero", (date(2026, 12, 28), date(2027, 1, 2))),
+        ("10 al 15 de marzo", (date(2027, 3, 10), date(2027, 3, 15))),
+        ("del 20 al 26 de diciembre", (date(2026, 12, 20), date(2026, 12, 26))),
+        ("del 20 al 26", (date(2026, 12, 20), date(2026, 12, 26))),
+        ("24 al 26 dic", (date(2026, 12, 24), date(2026, 12, 26))),
+        ("del 1 al 3 de marzo de 2026", (date(2026, 3, 1), date(2026, 3, 3))),
+        ("vacaciones", None),
+        ("ayer", None),
+        ("del 26 al 24 de diciembre", None),
+        ("del 2 de marzo al 1 de febrero", None),
+        ("del 30 al 31 de febrero", None),
+        ("mañana a las 5", None),
+        ("del 24 al 26 de diciembre me voy", None),
+    ],
+)
+def test_a_day_or_a_range(text, expected):
+    assert read_answers.days(text, TUESDAY, ZONE) == expected

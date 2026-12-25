@@ -1,5 +1,6 @@
 """The words and buttons of `/horario`. Pure: the week is read already."""
 
+import uuid
 from collections.abc import Sequence
 from datetime import date, time
 
@@ -18,9 +19,11 @@ _DAYS_PER_ROW = 4
 CLOCK_PART = "%H%M"
 
 _KEYS = ("sleep", "work", "lunch", "which", "all", "workweek", "weekend", "pick", "remove_days", "day_off", "trip",
-         "set_hours", "ask_hours", "save", "cancel", "no_awake")
+         "set_hours", "ask_hours", "save", "cancel", "no_awake",
+         "days_title", "no_days", "other_days", "work_day", "work_mark", "ask_off", "ask_work")
 for _name in _KEYS:
     texts.declare(f"week.{_name}")
+texts.declare("week.remove", "number")
 
 
 def say(name: str) -> str:
@@ -83,7 +86,30 @@ def confirm_screen(block: schedule.Block, days: int) -> tuple[str, Keyboard]:
     return "\n".join(_block_lines([block])), [[save, _week_button(say("cancel"), callbacks.SHOW_WEEK)]]
 
 
-def _week_button(label: str, action: str, *values: int | str) -> layout.Button:
+def days_off_screen(entries: Sequence[tuple[str, date, date, uuid.UUID]], today: date) -> tuple[str, Keyboard]:
+    """The coming changes, each as (kind, first day, last day, id), and what adds or removes one."""
+    lines, removals = [say("days_title")], []
+    for number, (kind, first, last, change_id) in enumerate(entries, 1):
+        mark = f" {say('work_mark')}" if kind == "work" else ""
+        lines.append(f"{number}. {_range_words(first, last, today.year)}{mark}")
+        label = texts.render("week.remove", number=number)
+        removals.append(_week_button(label, callbacks.REMOVE_DAY, change_id))
+    if not entries:
+        lines.append(say("no_days"))
+    keyboard = [
+        [
+            _week_button(screen_text.say("today"), callbacks.OFF_DAY, today.toordinal()),
+            _week_button(layout.say("tomorrow").capitalize(), callbacks.OFF_DAY, today.toordinal() + 1),
+            _week_button(say("other_days"), callbacks.ASK_DAYS, "off"),
+        ],
+        [_week_button(say("work_day"), callbacks.ASK_DAYS, "work")],
+        *[removals[start : start + _DAYS_PER_ROW] for start in range(0, len(removals), _DAYS_PER_ROW)],
+        [_week_button(screen_text.say("back"), callbacks.SHOW_WEEK)],
+    ]
+    return "\n".join(lines), keyboard
+
+
+def _week_button(label: str, action: str, *values: uuid.UUID | int | str) -> layout.Button:
     return button(label, callbacks.WEEK, action, *values)
 
 

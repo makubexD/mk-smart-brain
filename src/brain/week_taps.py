@@ -3,11 +3,13 @@
 import dataclasses
 import uuid
 from collections.abc import Mapping
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 import psycopg
 
-from brain import availability, callbacks, calendar_store, layout, prompts, read_answers, schedule, week_text
+from brain import (
+    availability, callbacks, calendar_store, layout, prompts, read_answers, schedule, screen_text, settings, week_text,
+)  # fmt: skip
 from brain.db.session import as_user
 from brain.outgoing import Outgoing, edit
 
@@ -27,6 +29,27 @@ def hours_answer(kind: str, days: int, text: str) -> tuple[str, layout.Keyboard]
     return week_text.confirm_screen(schedule.Block(kind, _weekdays(days), *hours), days)
 
 
+def days_answer_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, kind: str, text: str, said_at: datetime
+) -> None:
+    """Save the typed day or range as days off or worked. Raises ValueError for no date and for one that is over."""
+    zone = calendar_store.zone_of(conn, user_id)
+    days = read_answers.days(text, said_at, zone)
+    if days is None or days[1] < at.astimezone(zone).date():
+        raise ValueError("not a day to come")
+    availability.add_day_in(conn, user_id, at, kind, *days)
+
+
+def days_off_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> tuple[str, layout.Keyboard]:
+    """The screen of «Día libre»: the soonest changes, a page of them."""
+    # The holidays do not change which days were saved.
+    days = availability.week_in(conn, user_id, at, {}).days
+    size = settings.registry.value(conn, user_id, screen_text.PAGE_SIZE_KEY)
+    entries = [(day.kind, day.first_day, day.last_day, day.id) for day in days[:size]]
+    today = at.astimezone(calendar_store.zone_of(conn, user_id)).date()
+    return week_text.days_off_screen(entries, today)
+
+
 def tap(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
@@ -42,10 +65,27 @@ def tap(
             return _ask_hours(kind, bits)
         case [callbacks.SAVE_HOURS, kind, bits, start, end] if kind in availability.KINDS:
             return _save_hours(conn, user_id, at, holidays, message, kind, bits, start, end)
+        case [callbacks.ASK_DAYS, kind] if kind in availability.DAY_KINDS:
+            question = prompts.Question("days", week_text.say(f"ask_{kind}"), subject=kind)
+            return Outgoing(asks=(question,))
     with as_user(conn, user_id):
         match parts:
             case [callbacks.SHOW_WEEK]:
                 screen = _week_in(conn, user_id, at, holidays)
+            case [callbacks.DAYS_OFF]:
+                screen = days_off_in(conn, user_id, at)
+            case [callbacks.OFF_DAY, number]:
+                today = at.astimezone(calendar_store.zone_of(conn, user_id)).date()
+                # A button of another day names none of these two.
+                offered = {str(day.toordinal()): day for day in (today, today + timedelta(days=1))}
+                if number not in offered:
+                    return gone
+                availability.add_day_in(conn, user_id, at, "off", offered[number])
+                screen = days_off_in(conn, user_id, at)
+            case [callbacks.REMOVE_DAY, packed]:
+                if not _remove_day(conn, user_id, at, packed):
+                    return gone
+                screen = days_off_in(conn, user_id, at)
             case [callbacks.WEEK_KIND, kind] if kind in availability.KINDS:
                 screen = week_text.kind_screen(kind, _blocks_in(conn, user_id, at, holidays, kind))
             case [callbacks.PICK_DAYS | callbacks.DROP_DAYS as action, kind, bits] if kind in availability.KINDS:
@@ -62,6 +102,15 @@ def tap(
             case _:
                 return gone
     return Outgoing((edit(message, *screen),))
+
+
+def _remove_day(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, packed: str) -> bool:
+    """Whether the button named a change that was still there."""
+    try:
+        change_id = callbacks.to_id(packed)
+    except ValueError:
+        return False
+    return availability.remove_day_in(conn, user_id, at, change_id)
 
 
 def _ask_hours(kind: str, bits: str) -> Outgoing:
