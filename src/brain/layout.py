@@ -35,7 +35,7 @@ _KEYS = {
     "state_skipped": (), "owed": ("dates",), "ask": (), "check_top": (), "check_bottom": (), "turn": ("title",),
     "already": (), "gone": (), "money_left": ("amount", "currency"), "paid": (), "forgiven": (), "keep_money": (),
     "recorded": ("amount", "currency"), "not_saved": (), "no_files": (), "help": (),
-    "weekdays": (), "months": (),
+    "weekdays": (), "months": (), "lost_gap": ("since", "until"), "lost_resend": (),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"bot.{_name}", *_placeholders)

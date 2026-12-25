@@ -89,8 +89,27 @@ def test_two_concurrent_unlinks_leave_one_channel(seeded_database, admin):
     assert channels(admin, USER_A) == ["whatsapp"]
 
 
+def make_owner(admin, user_id):
+    admin.execute("UPDATE app_user SET is_owner = true WHERE id = %s", [user_id])
+
+
+def test_the_owner_is_found_with_no_user_set(conn, admin):
+    make_owner(admin, USER_A)
+    assert accounts.owner_id(conn) == USER_A
+
+
+def test_a_disabled_owner_is_not_found(conn, admin):
+    make_owner(admin, USER_A)
+    admin.execute("UPDATE app_user SET status = 'disabled' WHERE id = %s", [USER_A])
+    assert accounts.owner_id(conn) is None
+
+
+def test_without_an_owner_there_is_none(conn):
+    assert accounts.owner_id(conn) is None
+
+
 @pytest.mark.parametrize("role", ["ticker", "backup"])
-@pytest.mark.parametrize("call", ["resolve_identity('telegram', '1')", "unlink_identity('telegram')"])
+@pytest.mark.parametrize("call", ["resolve_identity('telegram', '1')", "unlink_identity('telegram')", "owner_id()"])
 def test_other_roles_cannot_execute_the_functions(seeded_database, role, call):
     dsn = make_conninfo(seeded_database, user=role, password=PASSWORDS[role])
     with connect(dsn) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="function"):

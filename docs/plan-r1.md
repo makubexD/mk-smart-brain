@@ -44,7 +44,10 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 8d Telegram item changes (done 2026-12-25) | `plan-r1-telegram-changes.md` | `spec-telegram.md` | section 5: changing from the view |
 | 8e Telegram money (done 2026-12-25) | `plan-r1-telegram-money.md` | `spec-telegram.md`, `spec-ledger.md` | money from the view and `/guardado` |
 | 8f Telegram settings (done 2026-12-25) | `plan-r1-telegram-settings.md` | `spec-telegram.md`, `spec-availability.md` | `/ajustes`, the week, trips; the 17 examples |
-| 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
+| 9a Operations: knowing it stopped (done 2026-12-25) | `plan-r1-operations.md` | `spec-operations.md` | operations B7, B8; B6 `vivo` and `telegram` |
+| 9b Operations: backups and restore | `plan-r1-operations-backups.md` | `spec-operations.md` | operations B1-B3, B5, B13-B16; B6 `copia` |
+| 9c Operations: the backup screen | `plan-r1-operations-account.md` | `spec-operations.md` | operations B17, B18 |
+| 9d Operations: deployment | `plan-r1-operations-deploy.md` | `spec-operations.md` | section 2, and the notes below left for phase 9 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
 
 Not in R1: accounts A8 and A9 (R2), operations B9-B11 (export).
@@ -140,6 +143,12 @@ integration needs.
 - Phase 9, from the phase 5 audit: `ticker` can still read `trip.name`, `day_change.note` (0009) and
   `user_identity.external_id` (0001): narrow those grants to columns. Give the ticker connection `connect_timeout`,
   `statement_timeout` and `lock_timeout`. Mount only `ticker.toml` for it, apart from `config.toml`.
+
+- Phase 9d, from the 9a review: `jobs` holds back a failing `vivo` for `stale_minutes` after it starts, but not
+  `telegram`, so a problem left in a state file by the previous run can mail a false «down» on restart. Owner to decide.
+  State files are 0600: the Compose services run as one user.
+- Before a second user exists, from the 9a audit: `telegram` fails on any user's blocked bot or stuck rows, so a guest
+  could mute the owner's alert. Limit both to the owner.
 
 ## Delivery
 

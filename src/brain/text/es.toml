@@ -63,6 +63,8 @@ no_files = "Todavía no guardo archivos"
 help = "Escribe lo que quieras recordar, por ejemplo: «pagar la luz el viernes», «llamar a mamá cada 3 días», «Ana me debe 50 soles»."
 weekdays = "lun mar mié jue vie sáb dom"
 months = "ene feb mar abr may jun jul ago sep oct nov dic"
+lost_gap = "Estuve sin conexión del {since} al {until}."
+lost_resend = "Si escribiste algo en ese tiempo, puede que no lo tenga: envíalo otra vez."
 
 [reply]
 saved = "Guardado: {title}"

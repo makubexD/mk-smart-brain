@@ -8,7 +8,7 @@ import sys
 import httpx
 import psycopg
 
-from brain import admin, bot, holidays, sender, ticker
+from brain import admin, bot, holidays, jobs, run_state, sender, ticker
 from brain.bot_api import BotApi
 from brain.clock import Clock, SystemClock
 from brain.config import ConfigError, load
@@ -37,6 +37,8 @@ def _parser():
     send.add_argument("--once", action="store_true", help="one pass, then exit")
     listen = commands.add_parser("bot", help="answer what is written and tapped in Telegram, until stopped")
     listen.add_argument("--once", action="store_true", help="one poll, then exit")
+    watch = commands.add_parser("jobs", help="ping healthchecks.io about the other processes, until stopped")
+    watch.add_argument("--once", action="store_true", help="one pass, then exit")
     return parser
 
 
@@ -49,25 +51,28 @@ def _set_up_logging() -> None:
 def _run_ticker(once, clock):
     _set_up_logging()
     dsn = load(["ticker_dsn"], "ticker.toml")["ticker_dsn"]
-    return f"queued: {ticker.run(dsn, clock, holidays.load(), once)}"
+    record = run_state.Recorder(run_state.directory(), "ticker", clock)
+    return f"queued: {ticker.run(dsn, clock, holidays.load(), once, record)}"
 
 
 def _run_sender(once: bool, clock: Clock) -> str:
     _set_up_logging()
     settings = sender.load_config()
+    record = run_state.Recorder(run_state.directory(), "sender", clock)
     with httpx.Client() as client:
         chat = TelegramChannel(
             BotApi(settings.bot_token, client),
             lambda: connect_as(settings.app_dsn, "app", "app_dsn"),
             settings.send_timeout.total_seconds(),
         )
-        return f"sent: {sender.run(settings, chat, clock, holidays.load(), once)}"
+        return f"sent: {sender.run(settings, chat, clock, holidays.load(), once, record)}"
 
 
 def _run_bot(once: bool, clock: Clock) -> str:
     _set_up_logging()
     settings = bot.load_config()
     check_dsn(settings.app_dsn, "app_dsn")
+    record = run_state.Recorder(run_state.directory(), "bot", clock)
 
     def connect():
         return connect_as(settings.app_dsn, "app", "app_dsn")
@@ -80,11 +85,19 @@ def _run_bot(once: bool, clock: Clock) -> str:
         chat = TelegramChannel(api, connect, settings.send_timeout_seconds)
         days_off = holidays.load()
         handlers = bot.ChatHandlers(clock, days_off)
-        listener = bot.Bot(api, connect, clock, chat, days_off, settings, handlers)
+        listener = bot.Bot(api, connect, clock, chat, days_off, settings, handlers, record)
         try:
             return f"handled: {listener.run(once)}"
         finally:
             listener.close()
+
+
+def _run_jobs(once: bool, clock: Clock) -> str:
+    _set_up_logging()
+    settings = jobs.load_config()
+    with httpx.Client() as client:
+        jobs.run(settings, clock, holidays.load(), client, once)
+    return "checked"
 
 
 def _run(arguments, clock):
@@ -105,6 +118,8 @@ def _run(arguments, clock):
             return _run_sender(arguments.once, clock)
         case "bot":
             return _run_bot(arguments.once, clock)
+        case "jobs":
+            return _run_jobs(arguments.once, clock)
 
 
 def main(argv=None):

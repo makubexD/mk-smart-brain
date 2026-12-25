@@ -1,6 +1,9 @@
 """Who a user is and which chat identities are theirs (spec-accounts.md)."""
 
+import uuid
 from zoneinfo import available_timezones
+
+import psycopg
 
 from brain.db.session import as_user, require_user
 from brain.follow_up_store import changing_schedule
@@ -9,6 +12,11 @@ from brain.follow_up_store import changing_schedule
 def resolve_identity(conn, channel, external_id):
     """The id of the active user behind a chat identity, or None. Needs no user set."""
     return conn.execute("SELECT resolve_identity(%s, %s)", [channel, external_id]).fetchone()[0]
+
+
+def owner_id(conn: psycopg.Connection) -> uuid.UUID | None:
+    """The id of the owner while active, or None. Needs no user set."""
+    return conn.execute("SELECT owner_id()").fetchone()[0]
 
 
 def unlink_identity(conn, user_id, channel):

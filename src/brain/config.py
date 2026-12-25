@@ -3,7 +3,7 @@
 import os
 import stat
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +21,12 @@ def _check_private(path, label):
         raise ConfigError(f"{label} is open to group or others")
 
 
+def is_in_repository(directory: Path) -> bool:
+    return any((parent / ".git").exists() for parent in (directory, *directory.parents))
+
+
 def _check_outside_repository(directory):
-    if any((parent / ".git").exists() for parent in (directory, *directory.parents)):
+    if is_in_repository(directory):
         raise ConfigError("the configuration is inside a git repository")
 
 
@@ -54,6 +58,16 @@ def load(required, name="config.toml"):
         if not isinstance(value, str) or not value.strip():
             raise ConfigError(f"{key} is missing, empty or not a text in {name}")
     return {key: values[key] for key in required}
+
+
+def load_optional(keys: Iterable[str], name: str) -> dict[str, str]:
+    """The keys from the file `name`, each a text; `""` for one not written."""
+    values = _read(name)
+    texts = {key: values.get(key, "") for key in keys}
+    for key, value in texts.items():
+        if not isinstance(value, str):
+            raise ConfigError(f"{key} is not a text in {name}")
+    return texts
 
 
 def load_secret(key: str, variable: str, name: str) -> str:

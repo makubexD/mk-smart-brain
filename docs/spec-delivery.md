@@ -26,7 +26,7 @@ Every table has `id` and `user_id`, left out below. References between them are 
 | | `kind` | `reminder`, `ask`, `turn`, `check` |
 | | `scheduled_for`, `skipped` | from the attempt; for `check`, the end of sleep |
 | | `status` | `pending`, `sent`, `merged`, `void`, `failed` |
-| | `tries`, `next_try_at`, `error_code` | no provider text, no titles |
+| | `tries`, `next_try_at`, `error_code` | no provider text, no titles. `error_code` says the last try of the row failed: a row held for the calendar loses it, and a «wait» answer sets `429` on the rows of the message sent |
 | | `delivered_at` | set on each row sent, also when one message carries several |
 | | `message_id` | the `sent_message` that carried it; set on `merged` rows too |
 | | `stale_at` | set when a sent message has to be edited; the sender clears it |

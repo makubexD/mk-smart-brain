@@ -8,11 +8,13 @@ import logging
 import time as timer
 import uuid
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from functools import partial
 
 import psycopg
 
-from brain import follow_up_store, pacing, schedule, settings
+from brain import follow_up_store, pacing, run_state, schedule, settings
 from brain.calendar_store import load_calendar_in
 from brain.clock import Clock
 from brain.db.session import as_user, check_dsn, connect_as
@@ -33,7 +35,19 @@ NO_SLEEP_WAKE = time(9)
 YESTERDAY_REACH = timedelta(days=3)
 
 
-def run(dsn: str, clock: Clock, holidays: Mapping[date, str], once: bool = False) -> int:
+@dataclass
+class _Tally:
+    queued: int = 0
+    failed: int = 0  # users' steps and items
+
+
+def run(
+    dsn: str,
+    clock: Clock,
+    holidays: Mapping[date, str],
+    once: bool = False,
+    record: run_state.Recorder | None = None,
+) -> int:
     """Pass every `PASS_INTERVAL` until the process ends, connecting again after a database error.
 
     With `once`, one pass, whose errors are the caller's: returns how many messages it queued.
@@ -43,9 +57,12 @@ def run(dsn: str, clock: Clock, holidays: Mapping[date, str], once: bool = False
         try:
             with connect_as(dsn, ROLE, "ticker_dsn") as conn:
                 while True:
-                    queued = tick(conn, clock, holidays)
+                    tally = _pass(conn, clock, holidays)
+                    # A failure means that someone's reminders have stopped.
+                    if record and not tally.failed:
+                        record.cycle()
                     if once:
-                        return queued
+                        return tally.queued
                     timer.sleep(PASS_INTERVAL.total_seconds())
         except psycopg.Error as error:
             if once:
@@ -60,6 +77,11 @@ def tick(conn: psycopg.Connection, clock: Clock, holidays: Mapping[date, str]) -
 
     Returns how many messages were queued.
     """
+    return _pass(conn, clock, holidays).queued
+
+
+def _pass(conn: psycopg.Connection, clock: Clock, holidays: Mapping[date, str]) -> _Tally:
+    tally = _Tally()
     now = clock.now()
     # No lock: the rows are claimed, and read again, in each user's own transaction.
     due = conn.execute(
@@ -67,14 +89,15 @@ def tick(conn: psycopg.Connection, clock: Clock, holidays: Mapping[date, str]) -
         " WHERE u.status = 'active' AND f.next_fire_at <= %s ORDER BY f.user_id",
         [now],
     ).fetchall()
-    queued = _each_user(conn, due, _tick_user, now, holidays)
+    _each_user(conn, due, partial(_tick_user, tally=tally), now, holidays, tally)
     # Due rows or not: what was delivered yesterday is what counts.
     reminded = conn.execute(
         "SELECT DISTINCT o.user_id FROM outbox AS o JOIN app_user AS u ON u.id = o.user_id"
         " WHERE u.status = 'active' AND o.kind IN ('reminder', 'ask') AND o.delivered_at >= %s ORDER BY o.user_id",
         [now - YESTERDAY_REACH],
     ).fetchall()
-    return queued + _each_user(conn, reminded, _check_morning, now, holidays)
+    _each_user(conn, reminded, _check_morning, now, holidays, tally)
+    return tally
 
 
 def _each_user(
@@ -83,17 +106,17 @@ def _each_user(
     step: Callable[[psycopg.Connection, uuid.UUID, datetime, Mapping[date, str]], int],
     now: datetime,
     holidays: Mapping[date, str],
-) -> int:
-    queued = 0
+    tally: _Tally,
+) -> None:
     for (user_id,) in users:
         try:
-            queued += step(conn, user_id, now, holidays)
+            tally.queued += step(conn, user_id, now, holidays)
         except Exception as error:
             # A lost connection is for the caller to open again; anything else is this user's alone.
             if conn.broken:
                 raise
+            tally.failed += 1
             log.error("the pass failed, user_id=%s error=%s", user_id, type(error).__name__)
-    return queued
 
 
 def _check_morning(conn: psycopg.Connection, user_id: uuid.UUID, now: datetime, holidays: Mapping[date, str]) -> int:
@@ -133,7 +156,9 @@ def _wake_of_window(calendar: schedule.Calendar, now: datetime) -> datetime | No
     return wake if wake and now - MORNING_WINDOW < wake <= now else None
 
 
-def _tick_user(conn: psycopg.Connection, user_id: uuid.UUID, now: datetime, holidays: Mapping[date, str]) -> int:
+def _tick_user(
+    conn: psycopg.Connection, user_id: uuid.UUID, now: datetime, holidays: Mapping[date, str], tally: _Tally
+) -> int:
     queued = 0
     with as_user(conn, user_id):
         rows = conn.execute(
@@ -153,6 +178,7 @@ def _tick_user(conn: psycopg.Connection, user_id: uuid.UUID, now: datetime, holi
             except Exception as error:
                 if conn.broken:
                     raise
+                tally.failed += 1
                 log.error("the item failed, user_id=%s item_id=%s error=%s", user_id, item_id, type(error).__name__)
     return queued
 

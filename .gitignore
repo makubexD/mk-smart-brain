@@ -5,6 +5,7 @@ config.toml
 ticker.toml
 sender.toml
 bot.toml
+jobs.toml
 *.dump
 *.age
 .claude/settings.local.json

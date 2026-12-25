@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from brain import sender
-from brain.config import ConfigError, load
+from brain import jobs, sender
+from brain.config import ConfigError, load, load_optional
 
 SECRET = "s3cret-value"
 GOOD = f'owner_dsn = "{SECRET}"\napp_dsn = "{SECRET}-app"\n'
@@ -192,3 +192,86 @@ def test_the_sender_example_file_holds_only_its_own_empty_values():
     example = tomllib.loads((Path(__file__).parent.parent / "sender.example.toml").read_text(encoding="utf-8"))
 
     assert example == {"ticker_dsn": "", "app_dsn": "", "bot_token": ""}
+
+
+def test_an_optional_key_not_written_is_empty(directory):
+    write(directory, 'one = "a"\n')
+
+    assert load_optional(["one", "two"], "config.toml") == {"one": "a", "two": ""}
+
+
+def test_an_optional_key_that_is_not_a_text_is_named(directory):
+    write(directory, "one = 5\n")
+
+    with pytest.raises(ConfigError, match="one is not a text in config.toml"):
+        load_optional(["one"], "config.toml")
+
+
+def write_jobs(directory, content):
+    path = directory / "jobs.toml"
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o600)
+
+
+JOBS = f'backup_dsn = "{SECRET}"\n'
+PING = f"https://hc-ping.example/{SECRET}"
+
+
+def test_jobs_reads_its_addresses_and_numbers_or_their_defaults(directory):
+    write_jobs(directory, f'{JOBS}ping_vivo = "{PING}"\nstuck_minutes = 45\n')
+
+    loaded = jobs.load_config()
+
+    assert (loaded.backup_dsn, loaded.ping_vivo, loaded.ping_telegram) == (SECRET, PING, "")
+    assert (loaded.health_every, loaded.stale, loaded.stuck) == (
+        timedelta(minutes=1),
+        timedelta(minutes=5),
+        timedelta(minutes=45),
+    )
+    assert (loaded.ping_timeout, loaded.connect_timeout, loaded.statement_timeout) == (
+        timedelta(seconds=10),
+        timedelta(seconds=10),
+        timedelta(seconds=30),
+    )
+    assert SECRET not in repr(loaded)
+
+
+def test_b12_a_missing_backup_dsn_is_named(directory):
+    write_jobs(directory, "")
+
+    with pytest.raises(ConfigError, match="backup_dsn is missing"):
+        jobs.load_config()
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        f"http://hc-ping.example/{SECRET}",
+        f"https://hc-ping.example/{SECRET}/",
+        f"https://hc-ping.example/{SECRET}?a=1",
+        f"https://hc-ping.example/{SECRET}?",
+        f"https://hc-ping.example/{SECRET}#a",
+        f"https:///{SECRET}",
+        f"https://[{SECRET}",
+        SECRET,
+    ],
+)
+def test_a_wrong_ping_address_is_named_and_not_shown(directory, address):
+    write_jobs(directory, f'{JOBS}ping_telegram = "{address}"\n')
+
+    with pytest.raises(ConfigError, match="ping_telegram") as error:
+        jobs.load_config()
+    assert SECRET not in str(error.value)
+
+
+def test_jobs_checks_no_more_than_once_a_minute(directory):
+    write_jobs(directory, f"{JOBS}health_every_minutes = 0.5\n")
+
+    with pytest.raises(ConfigError, match="health_every_minutes"):
+        jobs.load_config()
+
+
+def test_the_jobs_example_file_holds_only_its_own_empty_values():
+    example = tomllib.loads((Path(__file__).parent.parent / "jobs.example.toml").read_text(encoding="utf-8"))
+
+    assert example == {"backup_dsn": "", "ping_vivo": "", "ping_telegram": ""}

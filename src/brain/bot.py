@@ -10,14 +10,14 @@ import uuid
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
 
 import psycopg
 
 from brain import (
-    accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, prompts,
-    replies, screen_text, screens, settings_taps, swipes, view_taps,
+    accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, lost_updates, prompts,
+    replies, run_state, screen_text, screens, settings_taps, swipes, view_taps,
     trip_taps,
     week_taps,
 )  # fmt: skip
@@ -30,7 +30,13 @@ log = logging.getLogger(__name__)
 
 _FILE = "bot.toml"
 _TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"
-_DEFAULT_NUMBERS = {"long_poll_seconds": 30, "update_tries": 3, "send_timeout_seconds": 10}
+_LOST_AFTER_HOURS = 24
+_DEFAULT_NUMBERS = {
+    "long_poll_seconds": 30,
+    "update_tries": 3,
+    "send_timeout_seconds": 10,
+    "lost_after_hours": _LOST_AFTER_HOURS,
+}
 _CHANNEL = "telegram"
 _TOO_MANY = 429
 _KINDS = ("message", "callback_query")
@@ -48,6 +54,7 @@ class Config:
     send_timeout_seconds: float
     app_dsn: str = field(default="", repr=False)
     bot_token: str = field(default="", repr=False)
+    lost_after_hours: float = _LOST_AFTER_HOURS
 
 
 def load_config() -> Config:
@@ -183,11 +190,13 @@ class Bot:
         holidays: Mapping[date, str],
         settings: Config,
         handlers: Handlers,
+        record: run_state.Recorder | None = None,
     ) -> None:
         self.api = api
         self.clock = clock
         self.chat = chat
         self.holidays = holidays
+        self.record = record
         self._connect = connect
         self._settings = settings
         self._handlers = handlers
@@ -219,6 +228,8 @@ class Bot:
             params = {"commands": screen_text.command_menu()}
             self.api.call("setMyCommands", params, timeout=self._settings.send_timeout_seconds)
         except (Refused, Unreachable) as error:
+            if isinstance(error, Refused):
+                self._note_refusal(error)
             log.warning("command menu not set, code=%s", error.code)
 
     def _poll_until_stopped(self) -> None:
@@ -230,6 +241,7 @@ class Bot:
                 backoff = _FIRST_BACKOFF_SECONDS
                 continue
             except Refused as error:
+                self._note_refusal(error)
                 if error.code == _TOO_MANY:
                     time.sleep(error.retry_after or DEFAULT_RETRY_AFTER_SECONDS)
                     continue
@@ -242,6 +254,10 @@ class Bot:
                 self.close()
             time.sleep(backoff)
             backoff = min(backoff * 2, _MAX_BACKOFF_SECONDS)
+
+    def _note_refusal(self, refused: Refused) -> None:
+        if self.record and refused.code in BAD_TOKEN_CODES:
+            self.record.problem(run_state.BAD_TOKEN)
 
     def _confirm(self) -> None:
         """Without a last `getUpdates`, the last update handled is delivered again."""
@@ -258,7 +274,13 @@ class Bot:
         conn = self._connection()
         params = {"offset": offset, "timeout": self._settings.long_poll_seconds, "allowed_updates": list(_KINDS)}
         timeout = self._settings.long_poll_seconds + _POLL_MARGIN_SECONDS
-        for update in self.api.call("getUpdates", params, timeout=timeout):
+        polled = self.api.call("getUpdates", params, timeout=timeout)
+        if self.record:
+            self.record.solved()
+            longest = timedelta(hours=self._settings.lost_after_hours)
+            lost_updates.note_gap(self.record, self.clock.now(), longest)
+            self.record.cycle()
+        for update in polled:
             update_id = update["update_id"]
             if update_id not in self._handled:
                 if not self._handle(conn, update):
@@ -267,6 +289,9 @@ class Bot:
                 self._failures.pop(update_id, None)
                 self._handled_count += 1
             offset = self._offset = update_id + 1
+        if self.record:
+            timeout = self._settings.send_timeout_seconds
+            lost_updates.send_notice(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
         return offset
 
     def close(self) -> None:
