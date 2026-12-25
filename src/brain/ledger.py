@@ -380,6 +380,12 @@ def balance(conn, user_id, item_id):
         return balance_in(conn, user_id, item_id)
 
 
+def has_money_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+    require_user(conn, user_id)
+    query = "SELECT 1 FROM money WHERE user_id = %s AND item_id = %s"
+    return conn.execute(query, [user_id, item_id]).fetchone() is not None
+
+
 def balance_in(conn, user_id, item_id):
     require_user(conn, user_id)
     if not conn.execute("SELECT 1 FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone():

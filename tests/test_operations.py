@@ -34,6 +34,7 @@ CALENDAR = schedule.Calendar(ZoneInfo("America/Lima"), schedule.PRESET, (), (), 
 
 # Each `_in` operation, with arguments that would work inside user A's transaction.
 INSIDE = {
+    "ledger.has_money_in": lambda c: ledger.has_money_in(c, USER_A, ITEM),
     "accounts.set_timezone_in": lambda c: accounts.set_timezone_in(c, USER_A, "Europe/Madrid", AT),
     "follow_up.yesterday_open_in": lambda c: follow_up.yesterday_open_in(c, USER_A, AT),
     "follow_up.set_pace_in": lambda c: follow_up.set_pace_in(c, USER_A, ITEM, AT, 1, "day"),

@@ -6,8 +6,9 @@ from datetime import date, datetime
 
 import psycopg
 
-from brain import calendar_store, callbacks, layout, lists, screen_text, settings, views
+from brain import calendar_store, callbacks, follow_up, layout, ledger, lists, screen_text, settings, views
 from brain.db.session import as_user
+from brain.errors import NotFound
 from brain.outgoing import Call, Outgoing, say
 
 PAGE_SIZE_KEY = "list_page_size"
@@ -52,15 +53,14 @@ def tap(
 ) -> Outgoing:
     """What the tapped message turns into."""
     gone = Outgoing(toast=layout.say("gone"))
-    # shortcut: an item's view (plan step 6) is not built yet.
-    if code == callbacks.VIEW:
-        return gone
     try:
-        if code == callbacks.FILTERS:
+        if code == callbacks.VIEW:
+            text, keyboard = _item(conn, user_id, at, *_view_parts(parts))
+        elif code == callbacks.FILTERS:
             text, keyboard = _filters(conn, user_id, *_filter_parts(parts))
         else:
             text, keyboard = _list(conn, user_id, at, *_list_parts(parts))
-    except ValueError:
+    except (ValueError, NotFound):
         return gone
     # An edit without the keyboard would keep the old buttons.
     params = {"chat_id": message["chat"]["id"], "message_id": message["message_id"], "text": text}
@@ -87,6 +87,13 @@ def _filter_parts(parts: list[str]) -> tuple[str, int]:
     if by not in screen_text.FILTER_NOUNS:
         raise ValueError("no such filter")
     return by, _page_number(page)
+
+
+def _view_parts(parts: list[str]) -> tuple[uuid.UUID, list[str]]:
+    """The item and the list parts to go back to. Raises ValueError like `_list_parts`."""
+    item_id, *place = parts
+    _list_parts(place)
+    return callbacks.to_id(item_id), place
 
 
 def _page_number(text: str) -> int:
@@ -135,3 +142,26 @@ def _list(
             )
     today = at.astimezone(zone).date()
     return screen_text.list_screen(kind, rows, page, zone=zone, today=today, filtered=shown_filter)
+
+
+def _item(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, place: list[str]
+) -> tuple[str, layout.Keyboard]:
+    with as_user(conn, user_id):
+        view = views.get_in(conn, user_id, item_id)
+        zone = calendar_store.zone_of(conn, user_id)
+        # `balance_in` refuses an item without a money record.
+        balance = ledger.balance_in(conn, user_id, item_id) if ledger.has_money_in(conn, user_id, item_id) else None
+        pace, repeat = follow_up.rhythm_in(conn, user_id, item_id)
+        reminder = follow_up.next_reminder_in(conn, user_id, item_id) if view.item.state == "open" else None
+    return screen_text.item_screen(
+        view,
+        balance=balance,
+        pace=pace,
+        repeat=repeat,
+        reminder=reminder,
+        overdue=views.is_overdue(view.item, zone.key, at),
+        zone=zone,
+        this_year=at.astimezone(zone).year,
+        place=place,
+    )

@@ -196,12 +196,6 @@ def test_an_item_of_another_user_is_not_listed(send, conn, other):
     assert send("/pendientes")[0] == "Pendientes\n\nNo hay nada pendiente"
 
 
-def test_a_screen_not_built_yet_is_gone(tap):
-    out = tap(callbacks.pack(callbacks.VIEW, uuid.uuid4(), "p", "", "", 1))
-
-    assert (out.calls, out.toast) == ((), GONE)
-
-
 @pytest.mark.parametrize("command", ["/x", "/", "/ayuda"])
 def test_an_unknown_command_shows_the_help(send, command):
     text, _ = send(command)

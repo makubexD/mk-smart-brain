@@ -7,15 +7,16 @@ import math
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date, tzinfo
+from datetime import date, datetime, tzinfo
 
 from brain import callbacks, occurrences, replies
 from brain.callbacks import pack
-from brain.items import At
+from brain.items import At, Day
 from brain.layout import Button, Keyboard, day_text, fits
+from brain.ledger import Balance
 from brain.lists import Entry
 from brain.texts import texts
-from brain.views import Item
+from brain.views import Item, View
 
 _TITLE_CHARS = 100
 _NUMBERS_PER_ROW = 5
@@ -25,12 +26,24 @@ _LIST_KEYS = {callbacks.TODAY_LIST: "today", callbacks.PENDING_LIST: "pending", 
 # What each filter narrows by; also the key of its button and title.
 FILTER_NOUNS = {callbacks.BY_CATEGORY: "category", callbacks.BY_PROJECT: "project", callbacks.BY_PERSON: "person"}
 
+# The most of a title, a note or a line of joined titles in an item's view.
+_VIEW_CHARS = 500
+_VIEW_CHARS_STEP = 20
+_ROLE_WORDS = {"due": "role_due", "on": "role_event", "start": "role_start"}
+# What the counterparty is to the user, by the direction of the money.
+_COUNTERPARTY_KEYS = {"owe": "role_owe", "owed": "role_owed"}
+
 # Every key a screen says, with its placeholders.
 _KEYS = {
     "today": (), "pending": (), "done": (), "today_empty": (), "pending_empty": (), "done_empty": (),
     "page": ("title", "page", "pages"), "next": (), "previous": (), "line": ("number", "marks", "title", "date"),
     "overdue": (), "locked": (), "filtered": ("title", "name"), "done_mark": (), "dropped_mark": (),
     "closed_date": ("day",), "category": (), "project": (), "person": (), "all": (), "back": (), "no_entries": (),
+    "view_owe": ("sum",), "view_owed": ("sum",), "view_held": ("sum",), "view_advance": ("sum",),
+    "view_no_amount": ("direction",), "view_bill": ("direction",), "view_total": ("sum",), "role_owe": (),
+    "role_owed": (), "role_counterparty": (), "role_from": (), "role_for": (), "role_with": (),
+    "person_role": ("name", "role"), "next_reminder": ("day", "time"), "no_reminder": (), "note": ("text",),
+    "links": ("titles",), "mentions": ("titles",), "done_on": ("day",), "dropped_on": ("day",),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"screen.{_name}", *_placeholders)
@@ -116,6 +129,101 @@ def filter_screen(by: str, entries: Sequence[Entry], page: Page) -> tuple[str, K
     return text, keyboard
 
 
+def item_screen(
+    view: View,
+    *,
+    balance: Balance | None,
+    pace: tuple[int, str] | None,
+    repeat: tuple[int, str, int | None] | None,
+    reminder: datetime | None,
+    overdue: bool,
+    zone: tzinfo,
+    this_year: int,
+    place: Sequence[str],
+) -> tuple[str, Keyboard]:
+    """An item's view. A part with nothing to show has no line.
+
+    `reminder` is the next one of an open item; `place` is the list, filter and page to go back to.
+    """
+    item = view.item
+    details = _date_lines(item, overdue, zone, this_year)
+    if view.category:
+        details.append(replies.say("category", name=view.category.name))
+    if view.project:
+        details.append(replies.say("project", name=view.project.name))
+    direction = balance.direction if balance else None
+    for person, role in view.people:
+        key = _COUNTERPARTY_KEYS.get(direction, "role_counterparty") if role == "counterparty" else f"role_{role}"
+        details.append(replies.say("person", name=say("person_role", name=person.name, role=say(key))))
+    details += _money_lines(balance, item.state, bill=repeat is not None)
+    if repeat:
+        every, unit, up_to = repeat
+        details.append(replies.say("repeat", words=replies.every_words({"every": every, "unit": unit, "up_to": up_to})))
+    if pace:
+        every, unit = pace
+        details.append(replies.say("pace", words=replies.every_words({"every": every, "unit": unit, "up_to": None})))
+    details.append(_state_line(item, reminder, zone, this_year))
+
+    def text_with(chars: int) -> str:
+        more = []
+        if item.note:
+            more.append(say("note", text=_clip(item.note, chars)))
+        for key, others in (("links", view.links), ("mentions", view.mentions)):
+            if others:
+                more.append(_cut(say(key, titles=", ".join(other.title for other in others)), chars))
+        return "\n".join([_cut(item.title, chars), *details, *(["", *more] if more else [])])
+
+    chars = _VIEW_CHARS
+    while not fits(text := text_with(chars)) and chars > _VIEW_CHARS_STEP:
+        chars -= _VIEW_CHARS_STEP
+    # Only very many people get here: their lines are not cut one by one.
+    while not fits(text):
+        text = _clip(text, len(text) * 9 // 10)
+    return text, [[_button(say("back"), callbacks.LIST, *place)]]
+
+
+def _date_lines(item: Item, overdue: bool, zone: tzinfo, this_year: int) -> list[str]:
+    lines = []
+    for role in occurrences.ROLES:
+        if role not in item.dates:
+            continue
+        dated = item.dates[role]
+        days = _days(dated, zone, this_year)
+        if isinstance(dated, At):
+            days = f"{days} {dated.instant.astimezone(zone):%H:%M}"
+        line = replies.say("date", role=replies.say(_ROLE_WORDS[role]), day=days)
+        lines.append(say("overdue") + line if overdue and role == "due" else line)
+    return lines
+
+
+def _money_lines(balance: Balance | None, state: str, *, bill: bool) -> list[str]:
+    if balance is None:
+        return []
+    direction = replies.say(f"direction_{balance.direction}")
+    # A repeating bill has no balance: each payment closes one month of it.
+    if bill:
+        return [say("view_bill", direction=direction)]
+    if state != "open" and not balance.outstanding:
+        return []
+    if balance.missing:
+        lines = [say("view_no_amount", direction=direction)]
+    else:
+        lines = [say(f"view_{balance.direction}", sum=replies.money_text(balance.outstanding, balance.currency))]
+    if balance.agreed_total is not None:
+        lines.append(say("view_total", sum=replies.money_text(balance.agreed_total, balance.currency)))
+    return lines
+
+
+def _state_line(item: Item, reminder: datetime | None, zone: tzinfo, this_year: int) -> str:
+    if item.state != "open":
+        key = "done_on" if item.state == "done" else "dropped_on"
+        return say(key, day=day_text(item.closed_at.astimezone(zone).date(), this_year))
+    if reminder is None:
+        return say("no_reminder")
+    local = reminder.astimezone(zone)
+    return say("next_reminder", day=day_text(local.date(), this_year), time=f"{local:%H:%M}")
+
+
 def _moves(page: Page, code: str, *parts: uuid.UUID | str) -> Keyboard:
     """The row to the pages around this one, if there are any."""
     row = []
@@ -144,8 +252,21 @@ def _row(number: int, item: Item, title_chars: int, zone: tzinfo, today: date) -
 
 def _cut(text: str, chars: int) -> str:
     """One line of at most `chars` characters."""
-    line = " ".join(text.split())
-    return line if len(line) <= chars else line[: chars - 1] + "…"
+    return _clip(" ".join(text.split()), chars)
+
+
+def _clip(text: str, chars: int) -> str:
+    return text if len(text) <= chars else text[: chars - 1] + "…"
+
+
+def _days(dated: Day | At, zone: tzinfo, this_year: int) -> str:
+    """The day or days of a date; a moment gives its day."""
+    if isinstance(dated, At):
+        return day_text(dated.instant.astimezone(zone).date(), this_year)
+    if dated.first == dated.last:
+        return day_text(dated.first, this_year)
+    first, last = day_text(dated.first, this_year), day_text(dated.last, this_year)
+    return replies.say("range", first=first, last=last)
 
 
 def _date_words(item: Item, zone: tzinfo, this_year: int) -> str:
@@ -153,13 +274,5 @@ def _date_words(item: Item, zone: tzinfo, this_year: int) -> str:
     role = next((role for role in occurrences.ROLES if role in item.dates), None)
     if role is None:
         return ""
-    dated = item.dates[role]
-    if isinstance(dated, At):
-        days = day_text(dated.instant.astimezone(zone).date(), this_year)
-    elif dated.first == dated.last:
-        days = day_text(dated.first, this_year)
-    else:
-        first, last = day_text(dated.first, this_year), day_text(dated.last, this_year)
-        days = replies.say("range", first=first, last=last)
-    word = replies.say({"due": "role_due", "on": "role_event", "start": "role_start"}[role])
-    return say("closed_date", day=f"{word} {days}")
+    word = replies.say(_ROLE_WORDS[role])
+    return say("closed_date", day=f"{word} {_days(item.dates[role], zone, this_year)}")
