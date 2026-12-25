@@ -223,8 +223,8 @@ def test_a_city_sets_the_zone_and_keeps_the_hour(zone_keyboard, tap, conn, admin
 
 
 @pytest.mark.parametrize(
-    "parts", [("0", "Madrid"), ("999", "Lima"), ("x", "Lima"), ("0",)],
-    ids=["another city there", "past the table", "no number", "no city"],
+    "parts", [("0", "Madrid"), ("999", "Lima"), ("x", "Lima"), ("0",), ("٣", "Lima")],
+    ids=["another city there", "past the table", "no number", "no city", "not an ASCII digit"],
 )  # fmt: skip
 def test_a_button_of_a_changed_table_is_gone(tap, admin, user, parts) -> None:  # noqa: F811
     out = tap(callbacks.pack(callbacks.SETTINGS, callbacks.SET_ZONE, *parts))

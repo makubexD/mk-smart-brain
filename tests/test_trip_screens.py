@@ -101,6 +101,16 @@ def test_changed_dates_keep_the_name(opened, reply, chat, admin, conn, user) -> 
     assert trips(conn, user) == [(day(3, 20), day(3, 22), "Cusco")]
 
 
+def test_a_trip_is_not_moved_to_the_days_of_another(opened, reply, admin, conn, user) -> None:  # noqa: F811
+    availability.add_trip(conn, user, NOW, day(3, 10), day(3, 15))
+    availability.add_trip(conn, user, NOW, day(3, 20), day(3, 22))
+
+    [said] = reply(data_of(opened()[1], CHANGE), "del 20 al 22 de marzo")
+
+    assert said.endswith(ASK) and not prompts_of(admin, user)[-1][1]
+    assert trips(conn, user) == [(day(3, 10), day(3, 15), None), (day(3, 20), day(3, 22), None)]
+
+
 def test_a_removed_trip(opened, tap, chat, admin, conn, user) -> None:  # noqa: F811
     availability.add_trip(conn, user, NOW, day(3, 10), day(3, 15))
     _, keyboard = opened()

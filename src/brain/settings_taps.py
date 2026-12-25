@@ -47,7 +47,7 @@ def _screen_in(
             return zone_screen_in(conn, user_id)
         case [callbacks.SET_ZONE, place, city]:
             zones = _zones()
-            number = callbacks.to_int(place) if place.isdecimal() else len(zones)
+            number = callbacks.to_int(place) if place.isascii() and place.isdecimal() else len(zones)
             if number >= len(zones) or zones[number][0] != city:
                 return None
             accounts.set_timezone_in(conn, user_id, zones[number][1], at)

@@ -85,6 +85,7 @@ def test_other_words_are_not_done(text):
         ("1 a 2", "lunch", (time(13), time(14))),
         ("de 8 a 8", "work", (time(8), time(20))),
         ("9:00-18:00", "work", (time(9), time(18))),
+        ("9 a 0", "work", (time(9), time(0))),
         ("de 8 a 8", "sleep", None),
         ("9", "work", None),
         ("25 a 3", "work", None),
@@ -117,6 +118,13 @@ TUESDAY = datetime(2026, 12, 22, 10, 0, tzinfo=ZONE)
         ("del 30 al 31 de febrero", None),
         ("mañana a las 5", None),
         ("del 24 al 26 de diciembre me voy", None),
+        ("hasta el 5 de enero", None),
+        ("desde el 5 de enero", None),
+        ("antes del 5 de enero", None),
+        ("a partir del 5 de enero", None),
+        ("10 al 15", (date(2027, 1, 10), date(2027, 1, 15))),
+        ("del 1 de enero de 0001 al 31 de diciembre de 9999", None),
+        ("del 1 al 3 de marzo de 2101", None),
     ],
 )
 def test_a_day_or_a_range(text, expected):

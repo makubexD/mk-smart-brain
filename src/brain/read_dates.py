@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from brain import words
 
 # A year or a count beyond these is not read: the words stay in the title.
-_YEARS = range(2000, 2101)
+YEARS = range(2000, 2101)
 _MOST_UNITS = 1000
 # A day number, not the start of a longer number, a decimal, a clock time, «15/03» or a percentage.
 _DAY_OF_MONTH = r"(?:3[01]|[12]\d|0?[1-9])"
@@ -86,7 +86,7 @@ def _next_date(day, month, today):
 def _named_date(day, month, year, today):
     if year is None:
         return _next_date(day, month, today)
-    return _date(int(year), month, day) if int(year) in _YEARS else None
+    return _date(int(year), month, day) if int(year) in YEARS else None
 
 
 def _part_of_month(first, last, month, year, today):
@@ -97,7 +97,7 @@ def _part_of_month(first, last, month, year, today):
         return date(of_year, month, first), date(of_year, month, end)
 
     if year is not None:
-        return within(int(year)) if int(year) in _YEARS else None
+        return within(int(year)) if int(year) in YEARS else None
     found = within(today.year)
     return found if found[1] >= today else within(today.year + 1)
 

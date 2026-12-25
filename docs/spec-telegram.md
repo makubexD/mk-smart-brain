@@ -31,7 +31,7 @@ The bot holds no rules of its own: every button and command calls the operation 
 | | `kind`, `item_id`, `used_at` | «Otra fecha», an amount, a new title, a note (`note`), the day of one of the item's dates (`date`), the name of a new category, project or person, or of whose money to keep (`new_name`), an amount typed from a view's money buttons (`money`), a setting's value (`setting`), a city or zone (`zone`), new hours (`hours`), days off or worked (`days`), a trip's dates (`trip_days`) |
 | | `subject` | what an answer from a view is about, or empty: `view`, a date role, or what a new name is for (`category`, `project`, `person_<role>`, `held`), or what a typed amount is (an entry type, `agreed_total`, `usual_amount`), the setting's key, the block kind of the new hours, or `off` or `work`. A code name, never what the user typed |
 | | `part_id`, `sent_message_id`, `outbox_id`, `seen` | what the question is about, and what its button named. For `hours`, `seen` is the weekdays as seven bits, Monday the lowest |
-| `trip_id` | the trip being changed; empty for a new one. Removing the trip removes its questions |
+| | `trip_id` | the trip being changed; empty for a new one. Removing the trip removes its questions |
 | | `answer_message_id` | the reply that answered it, so a repeat of its update gets its answer again |
 
 Only ids, numbers and code names are stored, never message text.

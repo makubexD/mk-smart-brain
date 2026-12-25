@@ -24,23 +24,23 @@ def day(
     text: str, now: datetime, zone: ZoneInfo, asleep: Callable[[datetime], bool]
 ) -> date | None:
     """The one day the text names, with no clock time."""
-    only = _only_date(_core(text), now, zone, asleep)
+    _, only = _only_date(_core(text), now, zone, asleep)
     return only.first if only and only.first == only.last else None
 
 
 def _only_date(
     core: str, now: datetime, zone: ZoneInfo, asleep: Callable[[datetime], bool]
-) -> read_dates.Day | None:
-    """The date or range the whole text is, with no clock time."""
+) -> tuple[str, read_dates.Day | None]:
+    """The date or range the whole text is, with no clock time, and its role: `on`, `start` or `due`."""
     said = _as_read_dates_takes_it(core, words.load())
-    found = list(read_dates.dates(said, now, zone, asleep).values())
+    found = list(read_dates.dates(said, now, zone, asleep).items())
     if len(found) != 1:
-        return None
-    [only] = found
+        return "", None
+    [(role, only)] = found
     left = said[: only.start] + said[only.end :]
     if only.at or any(character.isalnum() for character in left):
-        return None
-    return only
+        return "", None
+    return role, only
 
 
 def _range(
@@ -54,6 +54,8 @@ def _range(
     else:
         starts_in = [int(first_year)] if first_year else range(today.year - 1, today.year + 2)
     for year in starts_in:
+        if year not in read_dates.YEARS or (last_year and int(last_year) not in read_dates.YEARS):
+            continue
         start = _dated(year, *first)
         end = _dated(int(last_year) if last_year else year + wraps, *last)
         if start is None or end is None or not timedelta() <= end - start:
@@ -101,8 +103,11 @@ def days(text: str, now: datetime, zone: ZoneInfo) -> tuple[date, date] | None:
         this_month = _dated(today.year, today.month, first), _dated(today.year, today.month, last)
         if None not in this_month and today.day <= last and first <= last:
             return this_month
-    only = _only_date(said, now, zone, lambda instant: False)
-    return (only.first, only.last) if only else None
+        # Over this month: read as the same words with «del».
+        said = f"del {said.removeprefix('del ')}"
+    role, only = _only_date(said, now, zone, lambda instant: False)
+    # «hasta el 5» and «desde el 5» name one end of a range, not a day.
+    return (only.first, only.last) if only and role == "on" else None
 
 
 def amount(text: str) -> tuple[Decimal, str | None] | None:
@@ -129,7 +134,8 @@ def hours(text: str, kind: str) -> tuple[time, time] | None:
     starts, ends = clock(match[1]), clock(match[2])
     if kind == "lunch" and starts.hour < _EARLIEST_LUNCH_HOUR:
         starts = starts.replace(hour=starts.hour + 12)
-    if kind != "sleep":
+    # An end of midnight is as written: «9 a 0».
+    if kind != "sleep" and ends.hour:
         ends = afternoon_end(starts, ends)
     return (starts, ends) if starts != ends else None
 

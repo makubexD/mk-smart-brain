@@ -67,7 +67,7 @@ def answer_in(
     said_at: datetime,
 ) -> None:
     """Add the typed trip, or with `trip_id` move that one. Raises ValueError for no date and for one that is over,
-    NotFound for a trip that ended since the question.
+    NotFound for a trip that ended since the question. Moving a trip to the days of another raises ValueError too.
     """
     days = _typed_days(conn, user_id, text, said_at)
     if days is None or days[1] < _today(conn, user_id, at):
@@ -78,6 +78,8 @@ def answer_in(
     trip = _coming(conn, user_id, at).get(trip_id)
     if trip is None:
         raise NotFound
+    if any((other.first_day, other.last_day) == days for other in _coming(conn, user_id, at).values() if other != trip):
+        raise ValueError("another trip has those days")
     availability.edit_trip_in(conn, user_id, at, trip.id, *days, trip.name)
 
 
