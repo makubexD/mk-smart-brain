@@ -6,7 +6,9 @@ from datetime import date, datetime
 
 import psycopg
 
-from brain import calendar_store, callbacks, follow_up, layout, ledger, lists, screen_text, settings, views
+from brain import (
+    availability, calendar_store, callbacks, follow_up, layout, ledger, lists, screen_text, settings, views,
+)  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
 from brain.outgoing import Call, Outgoing, say
@@ -38,6 +40,10 @@ def command(
     """What `/name` shows; a name that is no command shows the help."""
     if money_screen := _MONEY_SCREENS.get(name):
         return Outgoing((say(chat_id, money_screen(conn, user_id)),))
+    if name == "horario":
+        return Outgoing((say(chat_id, _week(conn, user_id, at, holidays)),))
+    if name == "ajustes":
+        return Outgoing((say(chat_id, _settings(conn, user_id)),))
     kind = _COMMANDS.get(name)
     if kind is None:
         return Outgoing((say(chat_id, layout.say("help")),))
@@ -107,6 +113,31 @@ def _held(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
 
 
 _MONEY_SCREENS = {"dinero": _money, "guardado": _held}
+
+
+def _week(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, holidays: Mapping[date, str]) -> str:
+    with as_user(conn, user_id):
+        week = availability.week_in(conn, user_id, at, holidays)
+        zone = calendar_store.zone_of(conn, user_id)
+    days = {kind: [(day.first_day, day.last_day) for day in week.days if day.kind == kind] for kind in ("off", "work")}
+    return screen_text.week_screen(
+        week.blocks,
+        days_off=days["off"],
+        work_days=days["work"],
+        trips=[(trip.first_day, trip.last_day) for trip in week.trips],
+        holiday=week.next_holiday,
+        this_year=at.astimezone(zone).year,
+    )
+
+
+def _settings(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
+    with as_user(conn, user_id):
+        zone = calendar_store.zone_of(conn, user_id)
+        values = [
+            (setting.key, settings.registry.value(conn, user_id, setting.key))
+            for setting in settings.registry.settings()
+        ]
+    return screen_text.settings_screen(zone.key, values)
 
 
 def _list_parts(parts: list[str]) -> tuple[str, tuple[str, uuid.UUID] | None, int]:
