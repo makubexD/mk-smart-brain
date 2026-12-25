@@ -9,7 +9,7 @@ from psycopg import Connection
 
 from brain import capture, capture_store, follow_up, items, ledger, lists
 from brain.db.session import as_user
-from brain.errors import AboveBalance, BalanceChanged, NotFound
+from brain.errors import AboveBalance, BalanceChanged, NotFound, SeveralPeople
 from brain.parse import Part
 from conftest import USER_A, USER_B, connect
 from test_capture_create import AT, app, send  # noqa: F401  `app` is a fixture
@@ -252,3 +252,99 @@ def test_another_users_part_is_not_found(app: Connection) -> None:
 
     with pytest.raises(NotFound):
         capture.confirm_part(app, USER_B, part_of(result, "amount"), AT)
+
+
+def unmatched(app: Connection, message: str = "le pagué 200 a Ana") -> tuple[capture.Captured, uuid.UUID]:
+    result = send(app, message)
+    return result, part_of(result, "payment_new")
+
+
+def counterparties(conn: Connection, item_id: uuid.UUID) -> list[str]:
+    query = (
+        "SELECT p.name FROM item_person AS i JOIN person AS p ON p.user_id = i.user_id AND p.id = i.person_id"
+        " WHERE i.item_id = %s AND i.role = 'counterparty'"
+    )
+    with as_user(conn, USER_A):
+        return [name for (name,) in conn.execute(query, [item_id])]
+
+
+def state(conn: Connection, item_id: uuid.UUID) -> str:
+    with as_user(conn, USER_A):
+        return conn.execute("SELECT state FROM item WHERE id = %s", [item_id]).fetchone()[0]
+
+
+@pytest.mark.parametrize(
+    ("message", "name", "currency"),
+    [
+        ("le pagué 200 a Ana", "Ana", "PEN"),
+        ("le pagué 200 dólares a Carla", "Carla", "USD"),
+        ("me pagó 200 Rosa", "Rosa", "PEN"),
+    ],
+    ids=["known", "new", "owed"],
+)
+def test_a_payment_of_no_debt_records_the_debt_and_closes_it(
+    app: Connection, message: str, name: str, currency: str
+) -> None:
+    result, part_id = unmatched(app, message)
+
+    assert confirm(app, part_id) == "confirmed"
+    assert confirm(app, part_id) == "confirmed"
+
+    assert entries(app) == [
+        (result.item_id, "principal", Decimal("200"), currency),
+        (result.item_id, "repayment", Decimal("200"), currency),
+    ]
+    assert counterparties(app, result.item_id) == [name]
+    assert state(app, result.item_id) == "done"
+    assert len(lists.match(app, USER_A, "person", name)) == 1
+    with as_user(app, USER_A):
+        parts = capture_store.parts_in(app, USER_A, "telegram:1:0")
+    assert {part.status for part in parts if part.kind in ("new_person", "person")} <= {"confirmed", "applied"}
+
+
+def test_two_people_of_the_name_are_asked_before_a_payment_is_recorded(app: Connection) -> None:
+    result, part_id = unmatched(app, "le pagué 200 a Carla")
+    lists.add(app, USER_A, "person", "Carla Ruiz", ["Carla"])
+    soto = lists.add(app, USER_A, "person", "Carla Soto", ["Carla"])
+
+    with pytest.raises(SeveralPeople):
+        confirm(app, part_id)
+    assert entries(app) == []
+
+    assert confirm(app, part_id, soto) == "confirmed"
+    assert counterparties(app, result.item_id) == ["Carla Soto"]
+
+
+def given_money(conn: Connection, item_id: uuid.UUID) -> None:
+    ledger.set_money(conn, USER_A, item_id, AT, "owed", "USD")
+
+
+def made_repeating(conn: Connection, item_id: uuid.UUID) -> None:
+    day = items.Day(date(2026, 12, 31), date(2026, 12, 31))
+    items.set_date(conn, USER_A, item_id, AT, "due", day)
+    follow_up.set_repeat(conn, USER_A, item_id, AT, 1, "month")
+
+
+def dropped(conn: Connection, item_id: uuid.UUID) -> None:
+    ledger.drop(conn, USER_A, item_id, "k1", AT)
+
+
+@pytest.mark.parametrize("change", [given_money, made_repeating, dropped])
+def test_a_changed_item_refuses_the_payment_and_adds_nothing(app: Connection, change: Callable) -> None:
+    result, part_id = unmatched(app, "le pagué 200 a Carla")
+    change(app, result.item_id)
+
+    with pytest.raises(ValueError):
+        confirm(app, part_id)
+
+    assert entries(app) == []
+    assert lists.match(app, USER_A, "person", "Carla") == []
+    assert confirm_status(app, part_id) == "offered"
+
+
+def test_a_removed_payment_offer_records_nothing(app: Connection) -> None:
+    result, part_id = unmatched(app)
+
+    assert capture.remove_part(app, USER_A, part_id, AT).status == "removed"
+    assert confirm(app, part_id) == "removed"
+    assert entries(app) == []

@@ -196,3 +196,31 @@ def test_two_connections_with_one_deposit_make_one_proposal(app: Connection, fre
 
     assert results == [first]
     assert len(rows(app, "SELECT 1 FROM capture_part WHERE kind = 'deposit'")) == 1
+
+
+@pytest.mark.parametrize(
+    ("message", "direction", "currency", "name"),
+    [
+        ("le pagué 200 a Ana", "owe", "PEN", "Ana"),
+        ("le pagué 200 dólares a Ana", "owe", "USD", "Ana"),
+        ("me pagó 200 Rosa", "owed", "PEN", "Rosa"),
+        ("Rosa me pagó 200 dólares", "owed", "USD", "Rosa"),
+    ],
+)
+def test_a_payment_of_no_debt_is_an_item_with_that_one_money_offer(
+    app: Connection, message: str, direction: str, currency: str, name: str
+) -> None:
+    result = send(app, message)
+
+    assert title(app, result.item_id) == message
+    assert not {"money", "amount", "direction"} & set(statuses(result))
+    [offered] = [part for part in result.parts if part.kind == "payment_new"]
+    assert (offered.status, offered.item_id) == ("offered", result.item_id)
+    assert offered.value == {"amount": "200", "direction": direction, "currency": currency, "name": name}
+    assert record(app, result.item_id) is None
+
+
+def test_money_given_back_offers_nothing(app: Connection) -> None:
+    result = send(app, "le devolví 200 a Ana")
+
+    assert "payment_new" not in statuses(result)

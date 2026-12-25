@@ -28,6 +28,7 @@ from brain import (
     read_about,
     read_dates,
     schedule,
+    settings,
     states,
     words,
 )
@@ -146,15 +147,19 @@ def capture_in(
 
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
     reading, known, failure = _read(conn, user_id, said_at, text, calendar)
+    # A payment of a debt no open item matches: the message is an item that offers to record it as paid. A `held`
+    # or `advance` payment offers nothing, as those never close by themselves.
+    unmatched = isinstance(about, read_about.Payment) and about.direction in ("owe", "owed")
+    if unmatched:
+        # The payment is the one money offer of the reply.
+        reading = _without_kinds(reading, "money", "amount", "direction")
     deposit = _deposit(reading, known)
     if deposit and deposit.is_whole_line:
         offered = [(deposit.part, OFFERED)]
         return Proposed(tuple(capture_store.add_in(conn, user_id, at, key, deposit.item_id, offered)))
     if deposit:
         # The line says more than the deposit, so it is kept as an item, which records no money of its own.
-        reading = Reading(
-            tuple(part for part in reading.parts if part.kind not in ("money", "amount")), reading.title
-        )
+        reading = _without_kinds(reading, "money", "amount")
     if any(part.kind == "wait" for part in reading.parts):
         follow_up_store.lock_waits(conn, user_id)  # Before any item lock, as `set_wait_in` asks.
     created, kept = _create(conn, user_id, at, key, reading, known, text)
@@ -171,7 +176,21 @@ def capture_in(
     if deposit:
         offered = [(deposit.part, OFFERED)]
         saved += capture_store.add_in(conn, user_id, at, key, deposit.item_id, offered, len(saved))
+    if unmatched:
+        offered = [(_new_payment(conn, user_id, about), OFFERED)]
+        saved += capture_store.add_in(conn, user_id, at, key, created.item_id, offered, len(saved))
     return Captured(created.item_id, True, tuple(saved), bool(saved))
+
+
+def _without_kinds(reading: Reading, *kinds: str) -> Reading:
+    return Reading(tuple(part for part in reading.parts if part.kind not in kinds), reading.title)
+
+
+def _new_payment(conn: Connection, user_id: uuid.UUID, payment: read_about.Payment) -> Part:
+    # The currency is settled now, so that a tap writes the one that was shown.
+    currency = payment.currency or settings.registry.value(conn, user_id, "default_currency")
+    value = {"amount": str(payment.amount), "direction": payment.direction, "currency": currency, "name": payment.name}
+    return Part("payment_new", value)
 
 
 def _earlier(conn: Connection, user_id: uuid.UUID, key: str) -> Captured | Proposed | None:
@@ -622,6 +641,42 @@ def _confirm_payment(
     _record(conn, user_id, at, part, item_id, entry_type, currency)
 
 
+def _confirm_payment_new(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+) -> None:
+    """Record a debt to the person named and its payment, which closes the item. Several people: `choice` says which."""
+    value, item_id = part.value, part.item_id
+    # It takes the lock for adding, which comes before any item lock.
+    person_id = lists.take_in(conn, user_id, "person", value["name"], choice)
+    states.lock_item(conn, user_id, item_id)
+    if _row(conn, user_id, item_id, "item", "state") != ("open",):
+        raise ValueError("the item is not open")
+    # `set_money_in` would overwrite a record made since, and takes a repeating item.
+    if _row(conn, user_id, item_id, "money", "direction"):
+        raise ValueError("the item has a record made since")
+    if occurrences.occurrence_of(conn, user_id, item_id):
+        raise ValueError("a repeating item takes no payment of this kind")
+    items.add_person_in(conn, user_id, item_id, at, person_id, "counterparty")
+    ledger.set_money_in(conn, user_id, item_id, at, value["direction"], value["currency"])
+    amount = Decimal(value["amount"])
+    ledger.record_in(conn, user_id, item_id, at, "principal", amount, f"capture:{part.id}:principal")
+    _record(conn, user_id, at, part, item_id, "repayment")
+    _settle_person_offers(conn, user_id, part.source_key, value["name"], person_id)
+
+
+def _settle_person_offers(
+    conn: Connection, user_id: uuid.UUID, key: str, name: str, person_id: uuid.UUID
+) -> None:
+    """The message may also offer to add or to pick the person just linked: that is done now."""
+    for each in capture_store.parts_in(conn, user_id, key):
+        if each.status != OFFERED:
+            continue
+        added = each.kind == "new_person" and lists.normalise(each.value["name"]) == lists.normalise(name)
+        picked = each.kind == "person" and str(person_id) in each.value["people"]
+        if added or picked:
+            capture_store.set_status_in(conn, user_id, each.id, CONFIRMED)
+
+
 def _confirm_above(
     conn: Connection,
     user_id: uuid.UUID,
@@ -782,6 +837,7 @@ _CONFIRM = {
     "direction": _confirm_direction,
     "deposit": _confirm_deposit,
     "payment": _confirm_payment,
+    "payment_new": _confirm_payment_new,
 }
 
 

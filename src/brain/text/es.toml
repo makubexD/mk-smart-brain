@@ -151,6 +151,7 @@ remove_money = "✕ Dinero"
 remove_amount = "✕ Monto"
 remove_wait = "✕ Espera"
 remove_day_off = "✕ Día libre"
+remove_payment_new = "✕ Dinero"
 
 [ask]
 title = "Escribe el nuevo título de: {title}"
@@ -327,6 +328,8 @@ view_turns = "🔁 Turnos cada {days} días"
 view_wait = "⏳ Espera a: {title}"
 
 [money]
+no_debt = "No tengo una deuda abierta con {name}"
+paid_new = "Anotar como pagado"
 changed = "El saldo cambió"
 currency = "Moneda"
 direction = "Dirección"

@@ -34,7 +34,7 @@ _ON_IGNORE = ("escalate", "never")
 # The kinds with a remove button of their own name; `date` and `person` may add which one.
 _REMOVABLE = (
     "date", "person", "category", "project", "urgent", "lock", "repeat", "pace", "on_ignore", "turn", "moment",
-    "money", "amount", "wait", "day_off",
+    "money", "amount", "wait", "day_off", "payment_new",
 )  # fmt: skip
 _CONFIRMS_PER_ROW, _REMOVES_PER_ROW = 2, 3
 # The choice of «Cambiar moneda»: it asks which one, and no currency code looks like it.
@@ -46,7 +46,7 @@ _PART_TAPS = {
 # The choice of a `pa` button, by its letter.
 _ABOVE = {"r": capture.ABOVE_REST, "u": capture.ABOVE_RAISE}
 # The kinds whose choice is the id of a person or an item.
-_ID_CHOICES = ("person", "new_person", "payment", "pay_item")
+_ID_CHOICES = ("person", "new_person", "payment", "payment_new", "pay_item")
 
 # Every key a reply says, with its placeholders.
 _KEYS = {
@@ -66,6 +66,8 @@ for _name, _placeholders in _KEYS.items():
 # What is said of a payment above the balance, under a reply and on a view.
 for _name in ("changed", "skip", "unknown"):
     texts.declare(f"money.{_name}")
+texts.declare("money.paid_new")
+texts.declare("money.no_debt", "name")
 texts.declare("money.above", "left")
 texts.declare("money.rest", "left")
 texts.declare("money.raise", "amount")
@@ -470,6 +472,12 @@ def _line(ctx: _Context, part: Stored) -> str:
             line = say("trip", day=_day(ctx, value["day"]))
         case "payment":
             line = _payment_line(ctx, part)
+        case "payment_new":
+            # Once recorded there is a debt, so only the payment is said.
+            if part.status == capture.CONFIRMED:
+                line = say("payment", sum=money_text(Decimal(value["amount"]), value["currency"]))
+            else:
+                line = texts.render("money.no_debt", name=value["name"])
         case "deposit":
             total = money_text(Decimal(value["amount"]), value["currency"])
             line = say("deposit", sum=total, title=_name(ctx, "item", part.item_id))
@@ -507,6 +515,8 @@ def _confirm_buttons(ctx: _Context, part: Stored) -> list[Button]:
         case "payment":
             offered = [uuid.UUID(each["item_id"]) for each in part.value["items"]]
             return [_choose(short(_name(ctx, "item", each)), part, each) for each in offered]
+        case "payment_new":
+            return [_choose(texts.render("money.paid_new"), part)]
         case "deposit" | "week" | "day_off" | "timezone":
             return [_choose(say("confirm"), part)]
         case "trip":  # The day of the return is asked in words.
@@ -539,8 +549,9 @@ def _swap_button(ctx: _Context, part: Stored) -> list[Button]:
 
 
 def _remove_button(ctx: _Context, part: Stored, several: bool) -> Button | None:
-    # An offered amount can be taken out too, as the example of the spec shows.
-    removable = part.status == capture.APPLIED or (part.kind == "amount" and part.status == capture.OFFERED)
+    # An offered amount can be taken out too, as the example of the spec shows, and so can an offered payment.
+    offered_money = part.kind in ("amount", "payment_new") and part.status == capture.OFFERED
+    removable = part.status == capture.APPLIED or offered_money
     if not removable:
         return None
     if part.kind == "day_off" and "id" not in part.value:

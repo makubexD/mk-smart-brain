@@ -335,3 +335,56 @@ def test_the_bot_answers_the_tap_and_edits_the_message(database, admin, user, se
     assert (edited["chat_id"], edited["message_id"]) == (sender_id, 1)
     assert "📅" not in edited["text"]
     assert [method for method, _ in fake.calls].count("answerCallbackQuery") == 1
+
+
+def test_a_payment_of_no_debt_is_recorded_as_paid(send, tap, conn, admin, user):
+    lists.add(conn, user, "person", "Ana")
+
+    _, (text, keyboard), _ = send("le pagué 200 a Ana")
+
+    assert "No tengo una deuda abierta con Ana" in text
+    assert "sin confirmar" not in text
+    assert "✕ Dinero" in all_labels(keyboard)
+    tapped = tap(keyboard, "Anotar como pagado")
+    again = tap(keyboard, "Anotar como pagado")
+
+    said, buttons = tapped.notice
+    assert said.startswith("Con ese pago queda cerrado: ")
+    assert all_labels(buttons) == ["Deshacer"]
+    assert "💰 pago de 200 soles" in tapped.edit[0]
+    assert "Anotar como pagado" not in all_labels(tapped.edit[1])
+    assert again.notice == tapped.notice
+    assert entries(admin, user) == [(200, "PEN"), (200, "PEN")]
+
+
+def test_the_payment_offer_of_a_new_person_leaves_no_offer_to_add_them(send, tap, admin, user):
+    _, (_, keyboard), _ = send("le pagué 200 a Carla")
+
+    tapped = tap(keyboard, "Anotar como pagado")
+
+    assert "sin agregar" not in tapped.edit[0]
+    assert "Agregar Carla" not in all_labels(tapped.edit[1])
+
+
+def test_a_payment_offer_asks_which_of_two_people(send, tap, conn, admin, user):
+    for name in ("Carla Ruiz", "Carla Díaz"):
+        lists.add(conn, user, "person", name, ["Carla"])
+    _, (_, keyboard), _ = send("le pagué 200 a Carla")
+
+    asked = tap(keyboard, "Anotar como pagado")
+
+    assert sorted(all_labels(asked.edit[1])) == ["Carla Díaz", "Carla Ruiz"]
+    assert entries(admin, user) == []
+    done = tap(asked.edit[1], "Carla Ruiz")
+    assert done.notice[0].startswith("Con ese pago queda cerrado: ")
+    assert part_status(admin, user, "payment_new") == ["confirmed"]
+
+
+def test_the_payment_offer_is_removed_with_its_button(send, tap, admin, user):
+    _, (_, keyboard), _ = send("le pagué 200 a Ana")
+
+    tapped = tap(keyboard, "✕ Dinero")
+
+    assert "deuda" not in tapped.edit[0]
+    assert "Anotar como pagado" not in all_labels(tapped.edit[1])
+    assert entries(admin, user) == []
