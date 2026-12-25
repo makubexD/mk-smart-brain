@@ -14,7 +14,7 @@ import psycopg
 from brain import (
     callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
     lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, states, view_edit_text,
-    view_taps,
+    view_money, view_taps,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
@@ -113,6 +113,8 @@ def _again(answer: _Answer) -> Outgoing:
     # The question for a new name is about an item, but its text does not name it.
     if prompt.item_id is None or prompt.kind == "new_name":
         question = prompts.say(_PLAIN_QUESTIONS[prompt.kind])
+    elif prompt.kind == "money":
+        question = view_money.question_in(answer.conn, answer.user_id, prompt.item_id, prompt.subject)
     else:
         title = item_taps.item_title(answer.conn, answer.user_id, prompt.item_id)
         question = prompts.say(_QUESTIONS[prompt.kind], title=title)
@@ -403,6 +405,26 @@ def _amount_apply(answer: _Answer) -> Outgoing | str:
     return _amount_said(answer)
 
 
+def _money_apply(answer: _Answer) -> Outgoing | str:
+    """An entry typed from the view, on today."""
+    conn, user_id, item_id, prompt = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt
+    states.lock_item(conn, user_id, item_id)
+    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
+    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+        return "gone"
+    # The record may have changed since the question: a type it no longer takes would be asked again forever.
+    if prompt.subject not in ledger.entry_types_in(conn, user_id, item_id):
+        return "gone"
+    found = read_answers.amount(answer.text)
+    if found is None:
+        raise ValueError("no amount in the answer")
+    value, currency = found
+    ledger.record_in(conn, user_id, item_id, answer.at, prompt.subject, value, f"tg:entry:{prompt.id}", currency)
+    # Last, as `outbox` rows are locked last.
+    outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _view(answer)
+
+
 def _payment_of(answer: _Answer) -> tuple[str, date | None] | str:
     """The request key of the payment and its day, none for today; or the text that refuses it."""
     conn, user_id, item_id, prompt = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt
@@ -547,4 +569,5 @@ _KINDS = {
     "trip": (_trip_apply, _part_said),
     "pay_day": (_pay_day_apply, _part_said),
     "amount": (_amount_apply, _amount_said),
+    "money": (_money_apply, _view),
 }

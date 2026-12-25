@@ -23,7 +23,7 @@ _KEYS = {
     "ask.title": ("title",), "ask.again": ("question",), "answer.answered": (), "answer.title": ("title",),
     "ask.snooze_date": ("title",), "ask.snooze_all_date": (), "answer.snoozed": ("day",),
     "ask.new_date": ("title",), "answer.moved": ("day", "old"), "answer.moved_new": ("day",),
-    "ask.trip": (), "ask.pay_day": (), "ask.amount": ("title",),
+    "ask.trip": (), "ask.pay_day": (), "ask.amount": ("title",), "ask.money_amount": ("what", "title"),
     "ask.note": ("title",), "ask.date": ("title",), "ask.new_name": (),
     "answer.noted": ("title", "line"), "answer.note_removed": (), "answer.note_full": (), "answer.which": (), "answer.not_snoozed": ("titles",),
 }  # fmt: skip

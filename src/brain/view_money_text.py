@@ -6,7 +6,11 @@ from collections.abc import Sequence
 from brain import callbacks, layout, replies
 from brain.texts import texts
 
-for _name in ("changed", "currency", "direction", "remove", "refused"):
+for _name in (
+    "changed", "currency", "direction", "remove", "refused", "up", "down", "forgiven", "forgave",
+    "principal_owe", "principal_owed", "principal_held", "principal_advance",
+    "repayment_owe", "repayment_owed", "repayment_held", "repayment_advance",
+):  # fmt: skip
     texts.declare(f"money.{_name}")
 texts.declare("money.held_open", "name", "title")
 
@@ -15,20 +19,45 @@ def say(name: str, /, **values: object) -> str:
     return texts.render(f"money.{name}", **values)
 
 
+def entry_name(entry_type: str, direction: str) -> str:
+    """What an entry is called on an item of `direction`, as «Pagué»."""
+    match entry_type:
+        case "principal" | "repayment":
+            return say(f"{entry_type}_{direction}")
+        case "adjustment_up":
+            return say("up")
+        case "adjustment_down":
+            return say("down")
+        case _:
+            return say("forgiven" if direction == "owe" else "forgave")
+
+
 def new_record_menu(item_id: uuid.UUID, directions: Sequence[str], place: Sequence[str]) -> layout.Keyboard:
     return [_directions(item_id, callbacks.NEW_MONEY, directions), [_back(item_id, place)]]
 
 
 def record_menu(
-    item_id: uuid.UUID, place: Sequence[str], *, currency: bool, direction: bool, removable: bool
+    item_id: uuid.UUID,
+    place: Sequence[str],
+    entries: Sequence[tuple[str, str]],
+    *,
+    currency: bool,
+    direction: bool,
+    removable: bool,
 ) -> layout.Keyboard:
-    """Only what the ledger would take is offered."""
+    """Only what the ledger would take is offered. `entries` are the type and what it is called; those of the balance
+    come first.
+    """
+    balance, other = [], []
+    for entry_type, name in entries:
+        row = balance if entry_type in ("principal", "repayment") else other
+        row.append(_named(name, item_id, callbacks.ASK_ENTRY, entry_type))
     changes = []
     if currency:
         changes.append(_named(say("currency"), item_id, callbacks.CURRENCY_MENU))
     if direction:
         changes.append(_named(say("direction"), item_id, callbacks.DIRECTION_MENU))
-    rows = [changes] if changes else []
+    rows = [row for row in (balance, other, changes) if row]
     if removable:
         rows.append([_named(say("remove"), item_id, callbacks.REMOVE_MONEY)])
     return [*rows, [_back(item_id, place)]]

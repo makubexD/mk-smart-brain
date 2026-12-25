@@ -88,6 +88,7 @@ SET_CURRENCY = "ys"  # currency code
 DIRECTION_MENU = "yd"
 SET_DIRECTION = "yt"  # direction
 REMOVE_MONEY = "yx"
+ASK_ENTRY = "ya"  # entry type, its amount is asked in words
 
 # The lists of a screen.
 TODAY_LIST = "t"

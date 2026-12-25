@@ -9,7 +9,7 @@ from brain import callbacks, follow_up, items, ledger, lists, states
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
-    FRIDAY, LATER, LIMA, admin, at, conn, create, no_holidays, queue, repeating, user,
+    FRIDAY, LATER, LIMA, NOW, admin, at, conn, create, no_holidays, queue, repeating, user,
 )  # fmt: skip
 from test_view_taps import BACK, DATE, DONE, DROP, EDIT, MONEY, PLACE, REMIND, SNOOZE, UNDO
 
@@ -477,3 +477,138 @@ def test_a_refused_typed_name_of_an_archived_person_leaves_them_archived(chat, c
 
     assert texts_of(chat) == [GONE]
     assert admin.execute("SELECT archived_at IS NULL FROM person WHERE id = %s", [ana]).fetchone() == (False,)
+
+
+def money_item(conn, user_id, direction, amount=50, total=None):
+    item_id = create(conn, user_id)
+    ledger.set_money(conn, user_id, item_id, NOW, direction, "PEN", total)
+    if amount:
+        ledger.record(conn, user_id, item_id, NOW, "principal", Decimal(amount), f"principal:{item_id}")
+    return item_id
+
+
+def asked_entry(chat, admin, user, item_id, entry_type):
+    tap(chat, item_id, callbacks.ASK_ENTRY, entry_type)
+    return prompts_of(admin, user)[-1][0]
+
+
+def written(admin, item_id):
+    """The entries made from a chat."""
+    query = "SELECT entry_type, amount FROM ledger_entry WHERE item_id = %s AND request_key LIKE 'tg:entry:%%'"
+    return admin.execute(query, [item_id]).fetchall()
+
+
+def state_of(admin, item_id):
+    return admin.execute("SELECT state FROM item WHERE id = %s", [item_id]).fetchone()[0]
+
+
+@pytest.mark.parametrize(
+    "direction, entry_type, what",
+    [
+        ("owe", "principal", "Debo"),
+        ("owe", "repayment", "Pagué"),
+        ("owe", "adjustment_up", "Subió"),
+        ("owe", "adjustment_down", "Bajó"),
+        ("owe", "write_off", "Me perdonaron"),
+        ("owed", "principal", "Me deben"),
+        ("owed", "repayment", "Me pagaron"),
+        ("owed", "write_off", "Perdoné"),
+        ("held", "principal", "Guardé"),
+        ("held", "repayment", "Devolví"),
+        ("advance", "principal", "Adelanté"),
+        ("advance", "repayment", "Me devolvieron"),
+    ],
+)
+def test_each_entry_is_asked_and_written(chat, conn, admin, user, direction, entry_type, what):
+    item_id = money_item(conn, user, direction)
+    question = asked_entry(chat, admin, user, item_id, entry_type)
+    assert texts_of(chat) == [f"¿Cuánto? {what} · «Foco»"]
+
+    chat.write("20 soles", to=question)
+
+    assert written(admin, item_id) == [(entry_type, Decimal(20))]
+    [said] = texts_of(chat)
+    assert said.startswith("Foco\n")
+
+
+@pytest.mark.parametrize("entry_type", ["repayment", "write_off"])
+def test_an_entry_that_settles_the_debt_shows_it_done_with_its_undo(chat, conn, admin, user, entry_type):
+    item_id = money_item(conn, user, "owe")
+    question = asked_entry(chat, admin, user, item_id, entry_type)
+
+    chat.write("50", to=question)
+
+    assert (state_of(admin, item_id), views(chat)) == ("done", [[[UNDO], [BACK]]])
+    completion = admin.execute("SELECT id FROM completion WHERE item_id = %s", [item_id]).fetchone()[0]
+
+    tap(chat, item_id, callbacks.UNDO_DONE, completion)
+
+    assert state_of(admin, item_id) == "open"
+
+
+def test_held_money_returned_in_full_stays_open(chat, conn, admin, user):
+    item_id = money_item(conn, user, "held")
+
+    chat.write("50", to=asked_entry(chat, admin, user, item_id, "repayment"))
+
+    assert (state_of(admin, item_id), written(admin, item_id)) == ("open", [("repayment", Decimal(50))])
+
+
+def test_an_advance_takes_more_than_its_total(chat, conn, admin, user):
+    item_id = money_item(conn, user, "advance", 100, Decimal(100))
+
+    chat.write("30", to=asked_entry(chat, admin, user, item_id, "principal"))
+
+    assert written(admin, item_id) == [("principal", Decimal(30))]
+
+
+@pytest.mark.parametrize("answer", ["20 dólares", "mucho", "0"], ids=["other currency", "no number", "zero"])
+def test_an_answer_that_is_no_amount_of_the_record_is_asked_again(chat, conn, admin, user, answer):
+    item_id = money_item(conn, user, "owe")
+    question = asked_entry(chat, admin, user, item_id, "repayment")
+
+    chat.write(answer, to=question)
+
+    assert texts_of(chat) == ["No entendí. ¿Cuánto? Pagué · «Foco»"]
+    assert written(admin, item_id) == []
+
+
+def test_the_same_entry_answer_twice_writes_once(chat, conn, admin, user):
+    item_id = money_item(conn, user, "owe")
+    chat.write("20", to=asked_entry(chat, admin, user, item_id, "repayment"))
+    first = texts_of(chat)
+
+    chat.again()
+
+    assert (texts_of(chat), written(admin, item_id)) == (first, [("repayment", Decimal(20))])
+
+
+def test_an_entry_on_an_item_dropped_since_is_refused(chat, conn, admin, user):
+    item_id = money_item(conn, user, "held", 0)
+    question = asked_entry(chat, admin, user, item_id, "principal")
+    ledger.drop(conn, user, item_id, "drop:1", NOW)
+
+    chat.write("20", to=question)
+
+    assert (texts_of(chat), written(admin, item_id)) == ([GONE], [])
+
+
+def test_an_entry_the_record_no_longer_takes_is_refused(chat, conn, admin, user):
+    item_id = money_item(conn, user, "owe")
+    question = asked_entry(chat, admin, user, item_id, "repayment")
+    [first] = ledger.history(conn, user, item_id)
+    ledger.reverse(conn, user, first.id, NOW, "reversed:1")
+
+    chat.write("20", to=question)
+
+    assert (texts_of(chat), written(admin, item_id)) == ([GONE], [])
+
+
+def test_an_entry_marks_the_reminder_for_editing(chat, conn, admin, user, queue):
+    item_id = money_item(conn, user, "owe")
+    queue.send(queue.row(item_id))
+    question = asked_entry(chat, admin, user, item_id, "repayment")
+
+    chat.write("20", to=question)
+
+    assert "editMessageText" in [method for method, _ in chat.fake.calls]

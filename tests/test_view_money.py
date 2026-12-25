@@ -15,6 +15,15 @@ OWE, OWED, HELD, ADVANCE = "Lo debo", "Me deben", "Lo guardo", "Adelanté"
 SOLES, DOLLARS = "Soles", "Dólares"
 REFUSED = "Ese cambio no se puede hacer"
 NEW = [[OWE, OWED, HELD, ADVANCE], [BACK]]
+# The entry buttons of each direction, those of a balance first.
+ENTRIES = {
+    "owe": [["Debo", "Pagué"], ["Subió", "Bajó", "Me perdonaron"]],
+    "owed": [["Me deben", "Me pagaron"], ["Subió", "Bajó", "Perdoné"]],
+    "held": [["Guardé", "Devolví"]],
+    "advance": [["Adelanté", "Me devolvieron"]],
+}
+# With no amount yet, only the principal is offered.
+FIRST = {direction: [rows[0][:1]] for direction, rows in ENTRIES.items()}
 NOTHING_LIVE = [[CURRENCY, DIRECTION], [REMOVE], [BACK]]
 
 
@@ -54,7 +63,47 @@ def test_each_direction_makes_a_record_in_the_default_currency(open_view, conn, 
 
     assert (record(admin, view.item_id), out.toast, out.redraw) == ((direction, "PEN", None), None, True)
     view.press(MONEY)
+    assert view.labels == [*FIRST[direction], *NOTHING_LIVE]
+
+
+@pytest.mark.parametrize("direction", ENTRIES)
+def test_each_direction_has_its_entries(open_view, conn, admin, user, direction):
+    view = open_view(money(conn, user, direction))
+
+    view.press(MONEY)
+
+    assert view.labels == [*ENTRIES[direction], [CURRENCY], [BACK]]
+
+
+def test_a_repeating_item_has_no_entry_buttons(open_view, conn, admin, user):
+    item_id = recorded(conn, user, "owe")
+    follow_up.set_repeat(conn, user, item_id, NOW, 1, "month")
+    view = open_view(item_id)
+
+    view.press(MONEY)
+
     assert view.labels == NOTHING_LIVE
+
+
+def test_a_reversed_principal_with_a_live_raise_offers_only_the_principal(open_view, conn, admin, user):
+    item_id = money(conn, user, "owe")
+    ledger.record(conn, user, item_id, NOW, "adjustment_up", Decimal(10), "up:1")
+    [first] = [each for each in ledger.history(conn, user, item_id) if each.entry_type == "principal"]
+    ledger.reverse(conn, user, first.id, NOW, "reversed:1")
+    view = open_view(item_id)
+
+    view.press(MONEY)
+
+    assert view.labels == [*FIRST["owe"], [BACK]]
+
+
+@pytest.mark.parametrize("entry_type", ["write_off", "adjustment_up", "occurrence_payment"])
+def test_a_button_for_an_entry_the_record_does_not_take_is_gone(open_view, conn, admin, user, entry_type):
+    view = open_view(money(conn, user, "held"))
+
+    out = view.send(callbacks.pack(callbacks.VIEW_ACT, view.item_id, callbacks.ASK_ENTRY, entry_type))
+
+    assert (out.toast, out.asks) == (GONE, ())
 
 
 def test_a_repeating_item_is_only_owed_one_way_or_the_other(open_view, conn, admin, user):
@@ -98,7 +147,7 @@ def test_the_currency_changes_with_no_entry(open_view, conn, admin, user):
 def test_a_single_principal_is_rewritten_in_the_new_currency(open_view, conn, admin, user):
     view = open_view(money(conn, user, "owe"))
     view.press(MONEY)
-    assert view.labels == [[CURRENCY], [BACK]]
+    assert view.labels == [*ENTRIES["owe"], [CURRENCY], [BACK]]
     view.press(CURRENCY)
 
     view.press(DOLLARS)
@@ -115,7 +164,7 @@ def test_more_than_a_principal_leaves_nothing_to_change(open_view, conn, admin, 
 
     view.press(MONEY)
 
-    assert view.labels == [[BACK]]
+    assert view.labels == [*ENTRIES["owe"], [BACK]]
 
 
 def test_a_reversed_principal_allows_the_changes_but_not_removal(open_view, conn, admin, user):
@@ -126,7 +175,7 @@ def test_a_reversed_principal_allows_the_changes_but_not_removal(open_view, conn
 
     view.press(MONEY)
 
-    assert view.labels == [[CURRENCY, DIRECTION], [BACK]]
+    assert view.labels == [*FIRST["owe"], [CURRENCY, DIRECTION], [BACK]]
 
 
 def test_an_advance_keeps_its_total_on_a_new_currency_and_on_its_own_direction(open_view, conn, admin, user):

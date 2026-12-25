@@ -6,7 +6,7 @@ from datetime import datetime
 
 import psycopg
 
-from brain import callbacks, follow_up_store, item_taps, layout, ledger, view_money_text, views, words
+from brain import callbacks, follow_up_store, item_taps, layout, ledger, prompts, view_money_text, views, words
 from brain.errors import HeldOpen, NotFound
 
 # The directions a repeating item takes: each of its dates is money that goes one way or the other.
@@ -15,6 +15,12 @@ _REPEATING = ("owe", "owed")
 
 def _direction(text: str) -> str:
     return {way: way for way in ledger.DIRECTIONS}[text]
+
+
+def _entry_type(text: str) -> str:
+    # Which of these the item takes is the ledger's to say, when the button is tapped.
+    types = ("principal", "repayment", "adjustment_up", "adjustment_down", "write_off")
+    return {entry_type: entry_type for entry_type in types}[text]
 
 
 def _currency(text: str) -> str:
@@ -30,6 +36,7 @@ VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.DIRECTION_MENU: (),
     callbacks.SET_DIRECTION: (_direction,),
     callbacks.REMOVE_MONEY: (),
+    callbacks.ASK_ENTRY: (_entry_type,),
 }
 # The actions that only change the buttons under the view.
 MENUS = frozenset({callbacks.MONEY_MENU, callbacks.CURRENCY_MENU, callbacks.DIRECTION_MENU})
@@ -57,8 +64,13 @@ def menu_in(
         raise NotFound
     can = ledger.changeable_in(conn, user_id, item_id)
     if action == callbacks.MONEY_MENU:
+        way = ledger.balance_in(conn, user_id, item_id).direction
+        entries = [
+            (entry_type, view_money_text.entry_name(entry_type, way))
+            for entry_type in ledger.entry_types_in(conn, user_id, item_id)
+        ]
         return view_money_text.record_menu(
-            item_id, place, currency=can.currency, direction=can.direction, removable=can.removable
+            item_id, place, entries, currency=can.currency, direction=can.direction, removable=can.removable
         )
     if action == callbacks.CURRENCY_MENU and can.currency:
         # The plural, as the name of the currency.
@@ -82,6 +94,8 @@ def apply_in(
     # An old «no record» menu never rewrites a record, and the other buttons need one.
     if (action == callbacks.NEW_MONEY) != (record is None):
         return item_taps.Result(layout.say("gone"))
+    if action == callbacks.ASK_ENTRY:
+        return _ask_entry(conn, user_id, item_id, values[0])
     try:
         # A change of currency reverses the principal before the database can refuse: it is all or nothing.
         with conn.transaction():
@@ -104,6 +118,22 @@ def apply_in(
     except ValueError:
         return item_taps.Result(view_money_text.say("refused"))
     return item_taps.Result()
+
+
+def question_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, entry_type: str) -> str:
+    """The text that asks the amount of an entry. The item has a money record."""
+    what = view_money_text.entry_name(entry_type, ledger.balance_in(conn, user_id, item_id).direction)
+    title = item_taps.item_title(conn, user_id, item_id)
+    return prompts.say("ask.money_amount", what=what, title=title)
+
+
+def _ask_entry(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, entry_type: str
+) -> item_taps.Result:
+    if entry_type not in ledger.entry_types_in(conn, user_id, item_id):
+        return item_taps.Result(layout.say("gone"))
+    asked = question_in(conn, user_id, item_id, entry_type)
+    return item_taps.Result(asks=(prompts.Question("money", asked, item_id=item_id, subject=entry_type),))
 
 
 def _held_open(

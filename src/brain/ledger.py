@@ -432,6 +432,20 @@ def changeable_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UU
     return Changeable(direction=not live, currency=live in ([], ["principal"]), removable=not entries)
 
 
+def entry_types_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[str, ...]:
+    """What an entry typed by the user can be, on the item as it is. A repeating item takes only the payment of one of
+    its dates. With no live principal the amount is missing, so only that one says it.
+    """
+    if not has_money_in(conn, user_id, item_id) or occurrences.occurrence_of(conn, user_id, item_id):
+        return ()
+    entries = history_in(conn, user_id, item_id)
+    if not any(each.entry_type == "principal" and not each.reversed for each in entries):
+        return ("principal",)
+    if balance_in(conn, user_id, item_id).direction in ("owe", "owed"):
+        return ("principal", "repayment", "adjustment_up", "adjustment_down", "write_off")
+    return ("principal", "repayment")
+
+
 def revision_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> int:
     """How many entries the item has. None is ever removed, so this only grows."""
     require_user(conn, user_id)
