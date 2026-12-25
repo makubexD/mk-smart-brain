@@ -126,7 +126,9 @@ def test_every_declared_setting_has_a_name() -> None:
     for module in pkgutil.walk_packages(brain.__path__, "brain."):
         importlib.import_module(module.name)
 
-    assert {setting.key for setting in settings.registry.settings()} == set(screen_text.SETTING_KEYS)
+    # The settings of `operations` have no place in `/ajustes`: they get their own screen.
+    listed = {setting.key for setting in settings.registry.settings() if setting.module != "operations"}
+    assert listed == set(screen_text.SETTING_KEYS)
 
 
 WHICH, REMOVE_DAYS = "¿Qué días cambias?", "No en estos días"
