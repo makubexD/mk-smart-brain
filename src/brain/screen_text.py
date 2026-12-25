@@ -8,12 +8,13 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, tzinfo
+from decimal import Decimal
 
 from brain import callbacks, layout, occurrences, replies
 from brain.callbacks import pack
 from brain.items import At, Day
 from brain.layout import Button, Keyboard, day_text, fits
-from brain.ledger import Balance
+from brain.ledger import DIRECTIONS, Balance
 from brain.lists import Entry
 from brain.texts import texts
 from brain.views import Item, View
@@ -44,6 +45,8 @@ _KEYS = {
     "role_owed": (), "role_counterparty": (), "role_from": (), "role_for": (), "role_with": (),
     "person_role": ("name", "role"), "next_reminder": ("day", "time"), "no_reminder": (), "note": ("text",),
     "links": ("titles",), "mentions": ("titles",), "done_on": ("day",), "dropped_on": ("day",),
+    "money": (), "no_money": (), "owe": ("sums",), "owed": ("sums",), "advance": ("sums",), "no_amount": ("titles",),
+    "title_money": (), "no_held": (), "held_line": ("name", "sum"), "held_no_amount": ("name",),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"screen.{_name}", *_placeholders)
@@ -61,6 +64,15 @@ class Filter:
     kind: str  # `callbacks.BY_CATEGORY`, `BY_PROJECT` or `BY_PERSON`
     id: uuid.UUID
     name: str | None = field(repr=False)  # None once the entry is gone
+
+
+@dataclass(frozen=True)
+class Held:
+    """What is kept for one person in one currency, or in one item that names nobody."""
+
+    name: str = field(repr=False)  # the person's, else the item's title
+    currency: str
+    amount: Decimal | None = field(repr=False)  # None when it is unknown
 
 
 def page_of(requested: int, count: int, size: int) -> Page:
@@ -183,6 +195,49 @@ def item_screen(
     if undo := _undo_button(view):
         keyboard.insert(0, [undo])
     return text, keyboard
+
+
+def money_screen(sums: Mapping[tuple[str, str], Decimal], unknown_titles: Sequence[str]) -> str:
+    """What is owed, to the user or by them. `sums` is by direction and currency, with nothing held."""
+    if not sums and not unknown_titles:
+        return "\n".join([say("money"), say("no_money")])
+    by_direction: dict[str, list[str]] = {}
+    for (direction, currency), amount in sorted(sums.items(), key=_money_order):
+        by_direction.setdefault(direction, []).append(replies.money_text(amount, currency))
+    lines = [say(direction, sums=", ".join(words)) for direction, words in by_direction.items()]
+    head = "\n".join([say("money"), *lines])
+    if not unknown_titles:
+        return head
+    titles = ", ".join(" ".join(title.split()) for title in unknown_titles)
+
+    def text_with(chars: int) -> str:
+        return "\n".join([head, say("no_amount", titles=_clip(titles, chars))])
+
+    # The line is cut inside itself, so it never disappears.
+    chars = min(len(titles), layout.MAX_TEXT_UTF16_UNITS)
+    while not fits(text := text_with(chars)) and chars > 1:
+        chars -= 1
+    return text
+
+
+def held_screen(rows: Sequence[Held]) -> str:
+    """The money kept for others, a line each; the lines that do not fit are left out at the end."""
+    lines = []
+    for row in rows:
+        name = _cut(row.name, _TITLE_CHARS)
+        if row.amount is None:
+            lines.append(say("held_no_amount", name=name))
+        else:
+            lines.append(say("held_line", name=name, sum=replies.money_text(row.amount, row.currency)))
+    text = "\n".join([say("title_money"), *(lines or [say("no_held")])])
+    while not fits(text):
+        text = text.rpartition("\n")[0]
+    return text
+
+
+def _money_order(entry: tuple[tuple[str, str], Decimal]) -> tuple[int, str]:
+    direction, currency = entry[0]
+    return DIRECTIONS.index(direction), currency
 
 
 def _undo_button(view: View) -> Button | None:

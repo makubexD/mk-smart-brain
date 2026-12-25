@@ -36,6 +36,8 @@ def command(
     holidays: Mapping[date, str],
 ) -> Outgoing:
     """What `/name` shows; a name that is no command shows the help."""
+    if money_screen := _MONEY_SCREENS.get(name):
+        return Outgoing((say(chat_id, money_screen(conn, user_id)),))
     kind = _COMMANDS.get(name)
     if kind is None:
         return Outgoing((say(chat_id, layout.say("help")),))
@@ -65,6 +67,46 @@ def tap(
     # An edit without the keyboard would keep the old buttons.
     params = {"chat_id": message["chat"]["id"], "message_id": message["message_id"], "text": text}
     return Outgoing((Call("editMessageText", params | {"reply_markup": {"inline_keyboard": keyboard}}),))
+
+
+def _money(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
+    with as_user(conn, user_id):
+        totals = ledger.totals_in(conn, user_id)
+        # Held money is not the user's: it has its own screen.
+        held = {row.item_id for row in ledger.open_balances_in(conn, user_id) if row.direction == "held"}
+        unknown = [item_id for item_id in totals.missing if item_id not in held]
+        query = "SELECT title FROM item WHERE user_id = %s AND id = ANY(%s) ORDER BY created_at, id"
+        titles = [title for (title,) in conn.execute(query, [user_id, unknown])]
+    sums = {key: amount for key, amount in totals.sums.items() if key[0] != "held"}
+    return screen_text.money_screen(sums, titles)
+
+
+def _held(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
+    with as_user(conn, user_id):
+        balances = [row for row in ledger.open_balances_in(conn, user_id) if row.direction == "held"]
+        # A money item has one counterparty at most.
+        query = (
+            "SELECT i.id, i.title, p.id, p.name FROM item AS i"
+            " LEFT JOIN item_person AS ip"
+            " ON ip.user_id = i.user_id AND ip.item_id = i.id AND ip.role = 'counterparty'"
+            " LEFT JOIN person AS p ON p.user_id = ip.user_id AND p.id = ip.person_id"
+            " WHERE i.user_id = %s AND i.id = ANY(%s)"
+        )
+        found = conn.execute(query, [user_id, [row.item_id for row in balances]])
+        owners = {item_id: (title, person_id, name) for item_id, title, person_id, name in found}
+    rows = {}
+    for balance in balances:
+        title, person_id, name = owners[balance.item_id]
+        key = (person_id or balance.item_id, balance.currency)
+        amount = None if balance.missing else balance.outstanding
+        if key in rows:
+            before = rows[key].amount
+            amount = None if amount is None or before is None else before + amount
+        rows[key] = screen_text.Held(name if person_id else title, balance.currency, amount)
+    return screen_text.held_screen(list(rows.values()))
+
+
+_MONEY_SCREENS = {"dinero": _money, "guardado": _held}
 
 
 def _list_parts(parts: list[str]) -> tuple[str, tuple[str, uuid.UUID] | None, int]:
