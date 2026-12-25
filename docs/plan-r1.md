@@ -41,7 +41,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 8a Telegram bot (done 2026-12-24) | `plan-r1-telegram.md` | `spec-telegram.md` | G1-G6, G8-G13; accounts A10, A14 |
 | 8b Telegram questions and swipes (done 2026-12-24) | `plan-r1-telegram-questions.md` | `spec-telegram.md` | G7, G14, G15 |
 | 8c Telegram lists and views (done 2026-12-24) | `plan-r1-telegram-screens.md` | `spec-telegram.md` | G16 |
-| 8d Telegram item changes | `plan-r1-telegram-changes.md` | `spec-telegram.md` | section 5: changing from the view |
+| 8d Telegram item changes (done 2026-12-25) | `plan-r1-telegram-changes.md` | `spec-telegram.md` | section 5: changing from the view |
 | 8e Telegram money | `plan-r1-telegram-money.md` | `spec-telegram.md`, `spec-ledger.md` | money from the view and `/guardado` |
 | 8f Telegram settings | `plan-r1-telegram-settings.md` | `spec-telegram.md`, `spec-availability.md` | `/ajustes`, the week, trips; the 17 examples |
 | 9 Operations | `plan-r1-operations.md` | `spec-operations.md` | operations B1-B3, B5-B8, B13-B18 |
@@ -100,6 +100,9 @@ integration needs.
   balance; the real-phone try of `group_max_items` and of the bottom buttons after a question; and, now that «Saltar
   esta vez» is a button, the phase 6 `skip_once` gap below. The phase 7 capture limits below stay unfixed.
 
+- Phase 9, from the 8d audit: `views.get_in` reads every open item for unlinked mentions, and the view's menus and
+  pickers call it only for people, category, project and links, so one tap scans twice (3.5 s with 1,000 items of long
+  notes). Query those directly, or cap the scan.
 - Phases 3, 5 and 7, from phase 2: `complete_item` and `reopen_item` are replaced in place (same signature), and a
   request key starting `ledger:` must be refused from anywhere but `ledger`. «Any edit is a response» hooks into
   `items.changing`; write `follow_up` rows and move dates only when `Created.new` or `Done.new` is true. `capture`
