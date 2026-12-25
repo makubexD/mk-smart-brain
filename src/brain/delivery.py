@@ -23,6 +23,8 @@ from brain.errors import NotFound
 
 # How long a row is held when no instant is allowed at all: the default cap of the retry delay.
 NO_INSTANT_DELAY = timedelta(minutes=30)
+# The `error_code` of a row whose send was answered with `channel.Wait`.
+_WAIT_CODE = "429"
 # Past this many doublings any delay is over the cap, and the multiplication would overflow.
 MAX_DOUBLINGS = 20
 # A message that still cannot be edited after this long is left as it reads.
@@ -248,7 +250,11 @@ def _send(
         case channel.Sent():
             _record_sent(conn, user_id, group, chat.name, answer.provider_message_id, now)
         case channel.Wait():
-            return Outcome(answer, retry_at=_wait(conn, user_id, answer, now))
+            retry_at = _wait(conn, user_id, answer, now)
+            # These rows only: the others are held too, and no try of theirs failed.
+            query = "UPDATE outbox SET error_code = %s WHERE user_id = %s AND id = ANY(%s)"
+            conn.execute(query, [_WAIT_CODE, user_id, ids])
+            return Outcome(answer, retry_at=retry_at)
         case channel.Transient():
             _back_off(conn, user_id, rows, answer.code, now, retry)
             log.warning("send failed: user %s, rows %s, code %s", user_id, ids, answer.code)
@@ -542,7 +548,8 @@ def _void(conn: psycopg.Connection, user_id: uuid.UUID, rows: list) -> None:
 
 
 def _hold(conn: psycopg.Connection, user_id: uuid.UUID, rows: list, until: datetime | None, at: datetime) -> None:
+    """Held for the calendar. `error_code` means that the last try failed, and this is no try."""
     conn.execute(
-        "UPDATE outbox SET next_try_at = %s WHERE user_id = %s AND id = ANY(%s)",
+        "UPDATE outbox SET next_try_at = %s, error_code = NULL WHERE user_id = %s AND id = ANY(%s)",
         [until or at + NO_INSTANT_DELAY, user_id, [row.id for row in rows]],
     )

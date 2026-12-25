@@ -3,11 +3,13 @@
 import logging
 from datetime import timedelta
 
+import pytest
+
 from brain import delivery, items, states
 from brain.channel import Blocked, Misconfigured, Rejected, Sent, Transient, Wait
 from brain.clock import FixedClock
 from conftest import connect
-from test_delivery_due import EVENING, FRIDAY, MADE, MON, admin, at, conn, create, no_holidays, queue, user  # noqa: F401
+from test_delivery_due import EVENING, FRIDAY, MADE, MON, TUE, admin, at, conn, create, no_holidays, queue, user  # noqa: F401
 from test_delivery_send import RETRY, channel, lines_of, messages_stored, send  # noqa: F401
 
 SECONDS_30 = timedelta(seconds=30)
@@ -38,7 +40,7 @@ def test_e7_a_wait_then_a_server_error_then_one_message(conn, user, queue, chann
     channel.answers = [Wait(30), Transient("502")]
 
     assert send(queue, channel).retry_at == EVENING + SECONDS_30
-    assert state_of(queue, row) == ("pending", 0, EVENING + SECONDS_30, None)
+    assert state_of(queue, row) == ("pending", 0, EVENING + SECONDS_30, "429")
     assert send(queue, channel, EVENING + SECONDS_30 / 2).answer is None
 
     later = EVENING + SECONDS_30
@@ -236,3 +238,28 @@ def test_the_logs_hold_no_title(conn, admin, user, queue, channel, caplog):
     assert len(channel.calls) == 5
     assert str(user) in caplog.text
     assert "Secreto" not in caplog.text
+
+
+@pytest.mark.parametrize("held_at", [at(23), at(10, day=TUE)], ids=["sleep", "work"])
+def test_a_failed_row_held_for_the_calendar_loses_its_code_and_keeps_its_tries(held_at, conn, user, queue, channel):
+    row = queue.row(create(conn, user))
+    channel.answers = [Transient("502")]
+    send(queue, channel)
+
+    assert send(queue, channel, held_at).answer is None
+
+    status, tries, next_try_at, error_code = state_of(queue, row)
+    assert (status, tries, error_code) == ("pending", 1, None)
+    assert next_try_at > held_at
+
+
+def test_a_wait_marks_the_sent_rows_only_and_a_later_send_clears_it(conn, user, queue, channel):
+    rows = [queue.row(create(conn, user), at(18, minute)) for minute in range(9)]
+    channel.answers = [Wait(30)]
+
+    send(queue, channel)
+
+    assert [state_of(queue, row)[3] for row in rows] == ["429"] * 8 + [None]
+    later = EVENING + SECONDS_30
+    send(queue, channel, later)
+    assert [state_of(queue, row)[3] for row in rows] == [None] * 9
