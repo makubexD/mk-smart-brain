@@ -612,3 +612,222 @@ def test_an_entry_marks_the_reminder_for_editing(chat, conn, admin, user, queue)
     chat.write("20", to=question)
 
     assert "editMessageText" in [method for method, _ in chat.fake.calls]
+
+
+def offered(chat):
+    """The one offer said: its text and `{label: callback_data}`."""
+    [params] = [params for method, params in chat.fake.calls if method == "sendMessage"]
+    keyboard = params.get("reply_markup", {}).get("inline_keyboard", [])
+    return params["text"], {button["text"]: button["callback_data"] for row in keyboard for button in row}
+
+
+def redrawn(chat):
+    """The same, of the message the tap edited."""
+    [params] = [params for method, params in chat.fake.calls if method == "editMessageText"]
+    keyboard = params["reply_markup"]["inline_keyboard"]
+    return params["text"], {button["text"]: button["callback_data"] for row in keyboard for button in row}
+
+
+def toasts(chat):
+    return [params.get("text") for method, params in chat.fake.calls if method == "answerCallbackQuery"]
+
+
+def amounts_of(admin, item_id):
+    """What was written from a chat, the raise of a debt too."""
+    query = "SELECT entry_type, amount FROM ledger_entry WHERE item_id = %s AND request_key LIKE 'tg:%%' ORDER BY 1, 2"
+    return admin.execute(query, [item_id]).fetchall()
+
+
+def above(chat, admin, user, item_id, entry_type="repayment", amount="120"):
+    chat.write(amount, to=asked_entry(chat, admin, user, item_id, entry_type))
+    return offered(chat)
+
+
+SKIP = "No anotar"
+
+
+def rest(left):
+    return f"Anotar solo {left} soles"
+
+
+def raising(amount):
+    return f"Subir la deuda y anotar {amount} soles"
+
+
+def test_a_payment_above_a_debt_offers_the_rest_or_a_raise(chat, conn, admin, user):
+    item_id = money_item(conn, user, "owe", 100)
+
+    text, buttons = above(chat, admin, user, item_id)
+
+    assert text == "Solo queda 100 soles. ¿Qué hago?"
+    assert list(buttons) == [rest(100), raising(120), SKIP]
+    assert written(admin, item_id) == []
+
+
+def test_recording_only_the_rest_settles_the_debt(chat, conn, admin, user):
+    item_id = money_item(conn, user, "owe", 100)
+    _, buttons = above(chat, admin, user, item_id)
+
+    chat.tap(buttons[rest(100)])
+
+    assert (state_of(admin, item_id), amounts_of(admin, item_id)) == ("done", [("repayment", 100)])
+    assert list(redrawn(chat)[1])[0] == UNDO
+
+
+def test_raising_the_debt_records_the_whole_payment_and_undo_keeps_the_raise(chat, conn, admin, user):
+    item_id = money_item(conn, user, "owe", 100)
+    _, buttons = above(chat, admin, user, item_id)
+
+    chat.tap(buttons[raising(120)])
+
+    both = [("adjustment_up", 20), ("repayment", 120)]
+    assert (state_of(admin, item_id), amounts_of(admin, item_id)) == ("done", both)
+    chat.tap(redrawn(chat)[1][UNDO])
+    query = "SELECT outstanding FROM item_balance WHERE item_id = %s"
+    assert (state_of(admin, item_id), admin.execute(query, [item_id]).fetchone()[0]) == ("open", 120)
+
+
+@pytest.mark.parametrize(
+    "direction, entry_type",
+    [("held", "repayment"), ("advance", "repayment"), ("owe", "write_off"), ("owe", "adjustment_down")],
+)
+def test_what_is_no_payment_of_a_debt_offers_only_the_rest(chat, conn, admin, user, direction, entry_type):
+    item_id = money_item(conn, user, direction, 100)
+    _, buttons = above(chat, admin, user, item_id, entry_type)
+
+    assert list(buttons) == [rest(100), SKIP]
+    chat.tap(buttons[rest(100)])
+
+    assert amounts_of(admin, item_id) == [(entry_type, 100)]
+
+
+def paid_off(conn, user_id, direction="owe"):
+    """Nothing left, the item still open: the raise that a payment used is reversed."""
+    item_id = money_item(conn, user_id, direction, 100)
+    if direction == "owe":
+        raised = ledger.record(conn, user_id, item_id, NOW, "adjustment_up", 20, "raise:1")
+        ledger.record(conn, user_id, item_id, NOW, "repayment", 100, "paid:1")
+        ledger.reverse(conn, user_id, raised.entry_id, NOW, "reversed:1")
+    else:
+        ledger.record(conn, user_id, item_id, NOW, "repayment", 100, "paid:1")
+    return item_id
+
+
+@pytest.mark.parametrize("direction, labels", [("owe", [raising(30), SKIP]), ("held", [SKIP])])
+def test_with_nothing_left_the_rest_is_not_offered(chat, conn, admin, user, direction, labels):
+    item_id = paid_off(conn, user, direction)
+
+    _, buttons = above(chat, admin, user, item_id, amount="30")
+
+    assert list(buttons) == labels
+
+
+def test_an_amount_missing_since_the_offer_says_it_is_unknown(chat, conn, admin, user):
+    item_id = money_item(conn, user, "owe", 100)
+    _, buttons = above(chat, admin, user, item_id)
+    [first] = ledger.history(conn, user, item_id)
+    ledger.reverse(conn, user, first.id, NOW, "reversed:1")
+
+    chat.tap(buttons[raising(120)])
+
+    assert redrawn(chat) == ("No sé cuánto es. Anota primero el monto", {})
+    assert amounts_of(admin, item_id) == []
+
+
+def test_the_answer_above_the_balance_sent_twice_offers_it_twice(chat, conn, admin, user):
+    item_id = money_item(conn, user, "owe", 100)
+    first = above(chat, admin, user, item_id)
+
+    chat.again()
+
+    assert (offered(chat), written(admin, item_id)) == (first, [])
+
+
+@pytest.mark.parametrize("label", [rest(100), raising(120)], ids=["rest", "raise"])
+def test_a_double_tap_on_an_offer_writes_once(chat, conn, admin, user, label):
+    item_id = money_item(conn, user, "owe", 100)
+    _, buttons = above(chat, admin, user, item_id)
+    chat.tap(buttons[label])
+    once = amounts_of(admin, item_id)
+
+    chat.tap(buttons[label])
+
+    assert (amounts_of(admin, item_id), toasts(chat)) == (once, ["Ya estaba hecho"])
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [(raising(120), rest(100)), (rest(100), raising(120))],
+    ids=["rest after raise", "raise after rest"],
+)
+def test_the_other_button_after_one_says_the_balance_changed(chat, conn, admin, user, first, second):
+    item_id = money_item(conn, user, "owe", 100)
+    _, buttons = above(chat, admin, user, item_id)
+    chat.tap(buttons[first])
+    once = amounts_of(admin, item_id)
+
+    chat.tap(buttons[second])
+
+    assert (amounts_of(admin, item_id), toasts(chat)) == (once, ["El saldo cambió"])
+
+
+def test_another_offer_at_the_same_balance_says_it_changed(chat, conn, admin, user):
+    item_id = money_item(conn, user, "owe", 100)
+    _, first = above(chat, admin, user, item_id, amount="120")
+    _, second = above(chat, admin, user, item_id, amount="150")
+    chat.tap(first[raising(120)])
+    once = amounts_of(admin, item_id)
+
+    chat.tap(second[raising(150)])
+
+    assert (amounts_of(admin, item_id), toasts(chat)) == (once, ["El saldo cambió"])
+
+
+def test_a_stale_offer_is_made_again_with_what_is_left(chat, conn, admin, user):
+    item_id = money_item(conn, user, "owe", 100)
+    _, buttons = above(chat, admin, user, item_id)
+    ledger.record(conn, user, item_id, NOW, "repayment", 30, "paid:1")
+
+    chat.tap(buttons[rest(100)])
+
+    text, again = redrawn(chat)
+    assert (text, list(again)) == ("Solo queda 70 soles. ¿Qué hago?", [rest(70), raising(120), SKIP])
+    assert (toasts(chat), amounts_of(admin, item_id)) == (["El saldo cambió"], [])
+
+
+def test_a_stale_offer_that_now_fits_asks_the_amount_again(chat, conn, admin, user):
+    item_id = money_item(conn, user, "owe", 100)
+    _, buttons = above(chat, admin, user, item_id)
+    ledger.record(conn, user, item_id, NOW, "adjustment_up", 50, "raise:1")
+
+    chat.tap(buttons[raising(120)])
+
+    assert (toasts(chat), texts_of(chat)) == (["El saldo cambió"], ["¿Cuánto? Pagué · «Foco»"])
+    assert amounts_of(admin, item_id) == []
+
+
+def test_an_offer_on_an_item_dropped_since_is_gone(chat, conn, admin, user):
+    item_id = money_item(conn, user, "held", 100)
+    _, buttons = above(chat, admin, user, item_id)
+    ledger.drop(conn, user, item_id, "drop:1", NOW, balance="keep")
+
+    chat.tap(buttons[rest(100)])
+
+    assert (toasts(chat), amounts_of(admin, item_id)) == ([GONE], [])
+
+
+def test_more_above_the_balance_in_another_currency_is_asked_again(chat, conn, admin, user):
+    item_id = money_item(conn, user, "owe", 100)
+
+    chat.write("200 dólares", to=asked_entry(chat, admin, user, item_id, "repayment"))
+
+    assert texts_of(chat) == ["No entendí. ¿Cuánto? Pagué · «Foco»"]
+
+
+@pytest.mark.parametrize("cents, action", [("5000", callbacks.PAY_REST), ("9999999999999999999", callbacks.PAY_RAISE)])
+def test_an_invented_amount_that_does_not_fit_writes_nothing(chat, conn, admin, user, cents, action):
+    item_id = money_item(conn, user, "owe", 100)
+
+    tap(chat, item_id, action, "r", cents, 1)
+
+    assert (toasts(chat), amounts_of(admin, item_id)) == ([GONE], [])

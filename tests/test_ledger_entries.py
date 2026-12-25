@@ -7,6 +7,7 @@ import psycopg
 import pytest
 
 from brain import accounts, items, ledger, views
+from brain.db.session import as_user
 from brain.errors import AboveBalance, HeldOpen, NotFound
 from conftest import USER_A, USER_B, connect
 from seed import row_id
@@ -238,3 +239,97 @@ def test_an_entry_type_is_a_word(conn, admin, entry_type):
         ledger.record(conn, USER_A, SEEDED, AT, entry_type, 1, "k1")
 
     assert len(everything(admin, SEEDED)[0]) == 1
+
+
+def pay_above(conn, item_id, amount, key="above", user_id=USER_A):
+    with as_user(conn, user_id):
+        return ledger.pay_above_in(conn, user_id, item_id, AT, Decimal(amount), key)
+
+
+def keyed(conn, key):
+    with as_user(conn, USER_A):
+        return ledger.keyed_entry_in(conn, USER_A, key)
+
+
+def test_paying_above_raises_the_debt_by_the_difference(conn, admin):
+    item_id = money(conn)
+    record(conn, item_id, amount=100)
+
+    pay_above(conn, item_id, 120)
+
+    assert (keyed(conn, "above:up"), keyed(conn, "above")) == (("adjustment_up", 20), ("repayment", 120))
+    assert (left(admin, item_id)[0], state(conn, item_id)) == (0, "done")
+
+
+def test_the_same_request_above_the_balance_writes_once(conn, admin):
+    item_id = money(conn)
+    record(conn, item_id, amount=100)
+    first = pay_above(conn, item_id, 120)
+
+    again = pay_above(conn, item_id, 120)
+
+    assert (again.new, again.entry_id) == (False, first.entry_id)
+    assert len(everything(admin, item_id)[0]) == 3
+
+
+def test_raising_from_nothing_left_records_both(conn, admin):
+    item_id = money(conn)
+    record(conn, item_id, amount=100)
+    raised = record(conn, item_id, "adjustment_up", 20)
+    record(conn, item_id, "repayment", 100)
+    ledger.reverse(conn, USER_A, raised.entry_id, LATER, "reversed:1")
+
+    pay_above(conn, item_id, 30)
+
+    assert (keyed(conn, "above:up"), keyed(conn, "above")) == (("adjustment_up", 30), ("repayment", 30))
+
+
+def test_the_raise_is_undone_when_the_payment_fails(conn, admin, monkeypatch):
+    item_id = money(conn)
+    record(conn, item_id, amount=100)
+    before = everything(admin, item_id)
+    real = ledger.record_in
+
+    def failing(*args, **kwargs):
+        if args[4] == "repayment":
+            raise ValueError("invented failure")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "record_in", failing)
+
+    with pytest.raises(ValueError, match="invented"):
+        pay_above(conn, item_id, 120)
+
+    assert everything(admin, item_id) == before
+
+
+@pytest.mark.parametrize(
+    "direction, amount", [("held", 120), ("advance", 120), ("owe", 100), ("owe", 80)],
+    ids=["held", "advance", "equal", "below"],
+)
+def test_only_a_debt_paid_above_its_balance_is_raised(conn, admin, direction, amount):
+    item_id = money(conn, direction)
+    record(conn, item_id, amount=100)
+    before = everything(admin, item_id)
+
+    with pytest.raises(ValueError):
+        pay_above(conn, item_id, amount)
+
+    assert everything(admin, item_id) == before
+
+
+def test_a_debt_with_no_live_principal_is_not_raised(conn, admin):
+    item_id = money(conn)
+    first = record(conn, item_id, amount=100)
+    ledger.reverse(conn, USER_A, first.entry_id, LATER, "reversed:1")
+
+    with pytest.raises(ValueError):
+        pay_above(conn, item_id, 20)
+
+
+def test_another_users_item_is_not_paid_above(conn):
+    item_id = money(conn)
+    record(conn, item_id, amount=100)
+
+    with pytest.raises(NotFound):
+        pay_above(conn, item_id, 120, user_id=USER_B)

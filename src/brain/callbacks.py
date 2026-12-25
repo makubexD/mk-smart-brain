@@ -89,6 +89,9 @@ DIRECTION_MENU = "yd"
 SET_DIRECTION = "yt"  # direction
 REMOVE_MONEY = "yx"
 ASK_ENTRY = "ya"  # entry type, its amount is asked in words
+# What an offer for an amount above the balance records. Both carry the amount typed, so it can be offered again.
+PAY_REST = "yr"  # entry type letter, cents, revision
+PAY_RAISE = "yu"  # entry type letter, cents, revision
 
 # The lists of a screen.
 TODAY_LIST = "t"

@@ -3,6 +3,7 @@
 import uuid
 from collections.abc import Callable
 from datetime import datetime
+from decimal import Decimal
 
 import psycopg
 
@@ -27,6 +28,17 @@ def _currency(text: str) -> str:
     return {code: code for code in words.load()["currencies"]}[text]
 
 
+def _above_type(letter: str) -> str:
+    return view_money_text.ABOVE_TYPES[letter]
+
+
+def _cents(text: str) -> Decimal:
+    # An amount is below 10^14, so its cents are 16 digits at most.
+    if len(text) > 16:
+        raise ValueError("too many digits")
+    return Decimal(callbacks.to_int(text)) / 100
+
+
 # What each value of a money action is read with.
 VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.MONEY_MENU: (),
@@ -37,7 +49,11 @@ VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.SET_DIRECTION: (_direction,),
     callbacks.REMOVE_MONEY: (),
     callbacks.ASK_ENTRY: (_entry_type,),
+    callbacks.PAY_REST: (_above_type, _cents, callbacks.to_int),
+    callbacks.PAY_RAISE: (_above_type, _cents, callbacks.to_int),
 }
+# The buttons of an offer. They look for what they wrote before they ask for an open item: a raise closes it.
+PAYS = frozenset({callbacks.PAY_REST, callbacks.PAY_RAISE})
 # The actions that only change the buttons under the view.
 MENUS = frozenset({callbacks.MONEY_MENU, callbacks.CURRENCY_MENU, callbacks.DIRECTION_MENU})
 
@@ -96,6 +112,8 @@ def apply_in(
         return item_taps.Result(layout.say("gone"))
     if action == callbacks.ASK_ENTRY:
         return _ask_entry(conn, user_id, item_id, values[0])
+    if action in PAYS:
+        return _pay_above(conn, user_id, item_id, at, action, *values)
     try:
         # A change of currency reverses the principal before the database can refuse: it is all or nothing.
         with conn.transaction():
@@ -117,6 +135,59 @@ def apply_in(
         return item_taps.Result(notices=(_held_open(conn, user_id, held.item_id, place),))
     except ValueError:
         return item_taps.Result(view_money_text.say("refused"))
+    return item_taps.Result()
+
+
+def offer_above_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, entry_type: str, amount: Decimal
+) -> tuple[str, layout.Keyboard]:
+    """What is offered for an `amount` above the balance. With the amount of the debt missing, nothing is."""
+    if entry_type not in ledger.entry_types_in(conn, user_id, item_id):
+        return view_money_text.say("unknown"), []
+    record = ledger.balance_in(conn, user_id, item_id)
+    revision = ledger.revision_in(conn, user_id, item_id)
+    return view_money_text.above(
+        item_id, entry_type, amount, record.outstanding, record.currency, record.direction, revision
+    )
+
+
+def _pay_above(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    action: str,
+    entry_type: str,
+    amount: Decimal,
+    revision: int,
+) -> item_taps.Result:
+    """A button of an offer. `amount` is the one typed: «only the rest» records what is left, which is what the
+    button showed while the revision is the same.
+    """
+    key = f"tg:above:{item_id}:{revision}"
+    raising = action == callbacks.PAY_RAISE
+    changed = view_money_text.say("changed")
+    if paid := ledger.keyed_entry_in(conn, user_id, key):
+        paid_type, paid_amount = paid
+        raised = ledger.keyed_entry_in(conn, user_id, f"{key}:up") is not None
+        same = paid_type == entry_type and raised == raising and (not raising or paid_amount == amount)
+        return item_taps.Result(layout.say("already") if same else changed)
+    if item_taps._state(conn, user_id, item_id) != "open":
+        return item_taps.Result(layout.say("gone"))
+    left = ledger.balance_in(conn, user_id, item_id).outstanding
+    if ledger.revision_in(conn, user_id, item_id) != revision:
+        # An amount that fits now is no longer a case of the offer: it is asked again.
+        if amount <= left and entry_type in ledger.entry_types_in(conn, user_id, item_id):
+            asked = _ask_entry(conn, user_id, item_id, entry_type)
+            return item_taps.Result(changed, keyboard=[], asks=asked.asks)
+        offer = offer_above_in(conn, user_id, item_id, entry_type, amount)
+        return item_taps.Result(changed, screen=offer)
+    if amount <= left or (raising and entry_type != "repayment") or (not raising and not left):
+        return item_taps.Result(layout.say("gone"))
+    if raising:
+        ledger.pay_above_in(conn, user_id, item_id, at, amount, key)
+    else:
+        ledger.record_in(conn, user_id, item_id, at, entry_type, left, key)
     return item_taps.Result()
 
 

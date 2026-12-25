@@ -8,18 +8,19 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import psycopg
 
 from brain import (
     callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
     lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, states, view_edit_text,
-    view_money, view_taps,
+    view_money, view_money_text, view_taps,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
 from brain.db.session import as_user
-from brain.errors import HeldOpen, NotFound, SeveralPeople
+from brain.errors import AboveBalance, HeldOpen, NotFound, SeveralPeople
 from brain.outgoing import Outgoing, say
 
 
@@ -419,9 +420,35 @@ def _money_apply(answer: _Answer) -> Outgoing | str:
     if found is None:
         raise ValueError("no amount in the answer")
     value, currency = found
-    ledger.record_in(conn, user_id, item_id, answer.at, prompt.subject, value, f"tg:entry:{prompt.id}", currency)
+    try:
+        ledger.record_in(conn, user_id, item_id, answer.at, prompt.subject, value, _entry_key(prompt), currency)
+    except AboveBalance:
+        return _offer_above(answer, value)
     # Last, as `outbox` rows are locked last.
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
+    return _view(answer)
+
+
+def _entry_key(prompt: prompts.Prompt) -> str:
+    return f"tg:entry:{prompt.id}"
+
+
+def _offer_above(answer: _Answer, amount: Decimal) -> Outgoing:
+    offer = view_money.offer_above_in(
+        answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt.subject, amount
+    )
+    return Outgoing((say(answer.chat_id, *offer),))
+
+
+def _money_said(answer: _Answer) -> Outgoing:
+    """The view, or the offer again when the answer was above the balance and so wrote nothing."""
+    conn, user_id, item_id, prompt = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt
+    if prompt.subject in view_money_text.ABOVE_TYPES.values():
+        if not ledger.keyed_entry_in(conn, user_id, _entry_key(prompt)):
+            amount, _ = read_answers.amount(answer.text)
+            record = ledger.balance_in(conn, user_id, item_id)
+            if item_taps._state(conn, user_id, item_id) == "open" and amount > record.outstanding:
+                return _offer_above(answer, amount)
     return _view(answer)
 
 
@@ -569,5 +596,5 @@ _KINDS = {
     "trip": (_trip_apply, _part_said),
     "pay_day": (_pay_day_apply, _part_said),
     "amount": (_amount_apply, _amount_said),
-    "money": (_money_apply, _view),
+    "money": (_money_apply, _money_said),
 }

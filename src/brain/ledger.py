@@ -207,6 +207,34 @@ def record_in(conn, user_id, item_id, at, entry_type, amount, request_key, curre
     return recorded
 
 
+def pay_above_in(conn, user_id, item_id, at, amount, request_key):
+    """A payment above the balance of a debt: it is raised by the difference, then paid, both or neither. The raise
+    has the key `<request_key>:up`. A repeated request writes nothing.
+    """
+    _check_amount(amount)
+    require_user(conn, user_id)
+    with conn.transaction():
+        states.lock_item(conn, user_id, item_id)
+        if paid := _entry_by_key(conn, user_id, request_key):
+            return Recorded(paid[0], False, None, False)
+        direction, _, outstanding = _balance(conn, user_id, item_id)
+        if direction not in ("owe", "owed") or amount <= outstanding:
+            raise ValueError("only a payment above the balance of a debt raises it")
+        # With no live principal the amount is unknown, not zero.
+        if "repayment" not in entry_types_in(conn, user_id, item_id):
+            raise ValueError("the amount of the debt is missing")
+        raise_key = f"{request_key}:up"
+        record_in(conn, user_id, item_id, at, "adjustment_up", amount - outstanding, raise_key)
+        return record_in(conn, user_id, item_id, at, "repayment", amount, request_key)
+
+
+def keyed_entry_in(conn: psycopg.Connection, user_id: uuid.UUID, request_key: str) -> tuple[str, Decimal] | None:
+    """(type, amount) of the user's entry with this request key, or None."""
+    require_user(conn, user_id)
+    query = "SELECT entry_type, amount FROM ledger_entry WHERE user_id = %s AND request_key = %s"
+    return conn.execute(query, [user_id, request_key]).fetchone()
+
+
 def reverse(conn, user_id, entry_id, at, request_key):
     with as_user(conn, user_id):
         return reverse_in(conn, user_id, entry_id, at, request_key)

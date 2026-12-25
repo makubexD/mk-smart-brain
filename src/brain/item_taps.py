@@ -82,6 +82,8 @@ class Result:
     asks: tuple[prompts.Question, ...] = ()  # questions to send
     # Ready-made messages with their own buttons; unlike `follow_ups`, never a question about money left.
     notices: tuple[tuple[str, layout.Keyboard], ...] = field(default=(), repr=False)
+    # What the tapped message becomes, in place of the view.
+    screen: tuple[str, layout.Keyboard] | None = field(default=None, repr=False)
 
 
 def tap(

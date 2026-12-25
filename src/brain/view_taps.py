@@ -142,7 +142,7 @@ def tap(
 
     def act() -> item_taps.Result:
         nonlocal undo, title
-        if action not in _UNDOS and item_taps._state(conn, user_id, item_id) != "open":
+        if action not in _UNDOS | view_money.PAYS and item_taps._state(conn, user_id, item_id) != "open":
             return item_taps.Result(layout.say("gone"))
         before = _completions(tapped)
         result = _apply(tapped, _place(message))
@@ -163,6 +163,8 @@ def tap(
     if result.toast in (layout.say("gone"), layout.say("already")):
         return Outgoing(toast=result.toast, redraw=result.redraw is not None)
     out = Outgoing(toast=result.toast, redraw=result.redraw is not None, asks=result.asks)
+    if result.screen:
+        return replace(out, calls=(_edit(message, *result.screen),))
     # A question is answered in words: the view stays, with the buttons its question brings.
     if result.asks:
         if result.keyboard is None:
