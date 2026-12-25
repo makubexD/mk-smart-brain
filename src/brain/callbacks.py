@@ -41,6 +41,8 @@ UNDO_NOTE = "un"  # item handled-row hash, the hash being the CRC-32 of the adde
 LIST = "ls"  # list filter-kind filter-id page
 VIEW = "v"  # item list filter-kind filter-id page
 FILTERS = "lf"  # filter-kind page
+# Every button of an item's view and its menus: an action a reminder has too is named by its code.
+VIEW_ACT = "va"  # item action [value] [value]
 
 # The lists of a screen.
 TODAY_LIST = "t"

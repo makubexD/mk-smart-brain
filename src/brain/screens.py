@@ -7,7 +7,8 @@ from datetime import date, datetime
 import psycopg
 
 from brain import (
-    availability, calendar_store, callbacks, follow_up, layout, ledger, lists, screen_text, settings, views,
+    availability, calendar_store, callbacks, follow_up, layout, ledger, line_facts, lists, screen_text, settings,
+    views,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
@@ -26,6 +27,8 @@ settings.registry.declare(
 
 # The codes of the screens' buttons.
 CODES = (callbacks.LIST, callbacks.VIEW, callbacks.FILTERS)
+# Where «Volver» of a view goes when the tapped message does not say.
+_FIRST_PLACE = (callbacks.PENDING_LIST, "", "", "1")
 _COMMANDS = {"hoy": callbacks.TODAY_LIST, "pendientes": callbacks.PENDING_LIST, "hechos": callbacks.DONE_LIST}
 
 
@@ -64,7 +67,7 @@ def tap(
     gone = Outgoing(toast=layout.say("gone"))
     try:
         if code == callbacks.VIEW:
-            text, keyboard = _item(conn, user_id, at, *_view_parts(parts))
+            text, keyboard = item_view(conn, user_id, at, *_view_parts(parts))
         elif code == callbacks.FILTERS:
             text, keyboard = _filters(conn, user_id, *_filter_parts(parts))
         else:
@@ -140,6 +143,20 @@ def _settings(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
             for setting in settings.registry.settings()
         ]
     return screen_text.settings_screen(zone.key, values)
+
+
+def place_in(keyboard: layout.Keyboard) -> list[str]:
+    """The list, filter and page a view came from, read from the «Volver» of its buttons or of a menu's."""
+    for button in (button for row in keyboard for button in row):
+        code, parts = callbacks.unpack(button.get("callback_data", ""))
+        if code in (callbacks.LIST, callbacks.VIEW):
+            place = parts if code == callbacks.LIST else parts[1:]
+            try:
+                _list_parts(place)
+            except ValueError:
+                continue
+            return place
+    return list(_FIRST_PLACE)
 
 
 def _list_parts(parts: list[str]) -> tuple[str, tuple[str, uuid.UUID] | None, int]:
@@ -221,16 +238,25 @@ def _list(
     return screen_text.list_screen(kind, rows, page, zone=zone, today=today, filtered=shown_filter)
 
 
-def _item(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, place: list[str]
+def item_view(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    place: list[str],
+    undo: uuid.UUID | None = None,
 ) -> tuple[str, layout.Keyboard]:
+    """An item's view. `undo` is a completion that left it open."""
     with as_user(conn, user_id):
         view = views.get_in(conn, user_id, item_id)
         zone = calendar_store.zone_of(conn, user_id)
         # `balance_in` refuses an item without a money record.
         balance = ledger.balance_in(conn, user_id, item_id) if ledger.has_money_in(conn, user_id, item_id) else None
         pace, repeat = follow_up.rhythm_in(conn, user_id, item_id)
-        reminder = follow_up.next_reminder_in(conn, user_id, item_id) if view.item.state == "open" else None
+        reminder, done_count = None, 0
+        if view.item.state == "open":
+            reminder = follow_up.next_reminder_in(conn, user_id, item_id)
+            done_count = line_facts.done_count(conn, user_id, item_id)
     return screen_text.item_screen(
         view,
         balance=balance,
@@ -241,4 +267,6 @@ def _item(
         zone=zone,
         this_year=at.astimezone(zone).year,
         place=place,
+        done_count=done_count,
+        undo=undo,
     )

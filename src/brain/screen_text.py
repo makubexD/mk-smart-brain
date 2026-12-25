@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, tzinfo
 from decimal import Decimal
 
-from brain import callbacks, layout, occurrences, replies, schedule
+from brain import callbacks, layout, occurrences, replies, schedule, view_edit_text
 from brain.callbacks import pack
 from brain.items import At, Day
 from brain.layout import Button, Keyboard, day_text, fits
@@ -170,10 +170,13 @@ def item_screen(
     zone: tzinfo,
     this_year: int,
     place: Sequence[str],
+    done_count: int = 0,
+    undo: uuid.UUID | None = None,
 ) -> tuple[str, Keyboard]:
     """An item's view. A part with nothing to show has no line.
 
-    `reminder` is the next one of an open item; `place` is the list, filter and page to go back to.
+    `reminder` is the next one of an open item; `place` is the list, filter and page to go back to; `done_count` and
+    `undo` are of its buttons, as `view_edit_text.actions` takes them.
     """
     item = view.item
     details = _date_lines(item, overdue, zone, this_year)
@@ -209,9 +212,11 @@ def item_screen(
     # Only very many people get here: their lines are not cut one by one.
     while not fits(text):
         text = _clip(text, len(text) * 9 // 10)
-    keyboard = [[_button(say("back"), callbacks.LIST, *place)]]
-    if undo := _undo_button(view):
-        keyboard.insert(0, [undo])
+    if item.state == "done":
+        # The latest done not undone yet.
+        undo = next((done.id for done in reversed(view.completions) if done.undone_at is None), None)
+    keyboard = view_edit_text.actions(item.id, item.state, done_count, undo)
+    keyboard.append([_button(say("back"), callbacks.LIST, *place)])
     return text, keyboard
 
 
@@ -358,18 +363,6 @@ def _range_words(first: date, last: date, this_year: int) -> str:
 def _money_order(entry: tuple[tuple[str, str], Decimal]) -> tuple[int, str]:
     direction, currency = entry[0]
     return DIRECTIONS.index(direction), currency
-
-
-def _undo_button(view: View) -> Button | None:
-    """«Deshacer» of a closed item: the latest done not undone yet, or the drop."""
-    item = view.item
-    if item.state == "dropped":
-        return _button(layout.say("undo"), callbacks.UNDO_DROP, item.id)
-    if item.state == "done":
-        standing = [completion for completion in view.completions if completion.undone_at is None]
-        if standing:
-            return _button(layout.say("undo"), callbacks.UNDO_DONE, item.id, standing[-1].id)
-    return None
 
 
 def _date_lines(item: Item, overdue: bool, zone: tzinfo, this_year: int) -> list[str]:
