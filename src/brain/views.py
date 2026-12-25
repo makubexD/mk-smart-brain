@@ -7,9 +7,13 @@ import re
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
+import psycopg
+
 from brain import lists
+from brain.calendar_store import zone_of
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import NotFound
@@ -152,19 +156,19 @@ def listing(conn, user_id, at, **filters):
 
 
 def listing_in(
-    conn,
-    user_id,
-    at,
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
     *,
-    state="open",
-    category_id=None,
-    project_id=None,
-    person_id=None,
-    between=None,
-    without_held=False,
-    limit=None,
-    offset=0,
-):
+    state: str = "open",
+    category_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
+    person_id: uuid.UUID | None = None,
+    between: tuple[date, date] | None = None,
+    without_held: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Item]:
     """Open items by date, undated last; closed ones by when they closed, newest first.
 
     `closed` is done and dropped together. `between` is a pair of days and keeps the items with a date touching it.
@@ -187,22 +191,22 @@ def listing_in(
     return _listed(conn, user_id, at, join, where, order, params | {"limit": limit, "offset": offset})
 
 
-def count(conn, user_id, **filters):
+def count(conn: psycopg.Connection, user_id: uuid.UUID, **filters: Any) -> int:
     with as_user(conn, user_id):
         return count_in(conn, user_id, **filters)
 
 
 def count_in(
-    conn,
-    user_id,
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
     *,
-    state="open",
-    category_id=None,
-    project_id=None,
-    person_id=None,
-    between=None,
-    without_held=False,
-):
+    state: str = "open",
+    category_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
+    person_id: uuid.UUID | None = None,
+    between: tuple[date, date] | None = None,
+    without_held: bool = False,
+) -> int:
     """How many items `listing_in` finds with the same filters."""
     where, params = _filtered(
         conn,
@@ -217,12 +221,20 @@ def count_in(
     return _count(conn, where, params)
 
 
-def today(conn, user_id, at, **options):
+def today(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, **options: Any) -> list[Item]:
     with as_user(conn, user_id):
         return today_in(conn, user_id, at, **options)
 
 
-def today_in(conn, user_id, at, *, without_held=False, limit=None, offset=0):
+def today_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    *,
+    without_held: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Item]:
     """The open items of the user's day at `at`: overdue first, then by date, undated last."""
     where, params = _of_today(conn, user_id, at, without_held)
     overdue = f"EXISTS (SELECT FROM item_date AS d WHERE d.user_id = i.user_id AND d.item_id = i.id AND {_PASSED})"
@@ -230,22 +242,28 @@ def today_in(conn, user_id, at, *, without_held=False, limit=None, offset=0):
     return _listed(conn, user_id, at, _DATE_KEY, where, order, params | {"limit": limit, "offset": offset})
 
 
-def count_today(conn, user_id, at, **options):
+def count_today(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, **options: Any) -> int:
     with as_user(conn, user_id):
         return count_today_in(conn, user_id, at, **options)
 
 
-def count_today_in(conn, user_id, at, *, without_held=False):
+def count_today_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, *, without_held: bool = False) -> int:
     """How many items `today_in` finds."""
     where, params = _of_today(conn, user_id, at, without_held)
     return _count(conn, where, params)
 
 
-def _zone(conn, user_id):
-    return conn.execute("SELECT timezone FROM app_user WHERE id = %s", [user_id]).fetchone()[0]
-
-
-def _filtered(conn, user_id, *, state, category_id, project_id, person_id, between, without_held):
+def _filtered(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    *,
+    state: str,
+    category_id: uuid.UUID | None,
+    project_id: uuid.UUID | None,
+    person_id: uuid.UUID | None,
+    between: tuple[date, date] | None,
+    without_held: bool,
+) -> tuple[list[str], dict[str, Any]]:
     """The conditions on `item AS i` that the filters ask for, and their parameters."""
     if state not in _STATES:
         raise ValueError("unknown state")
@@ -255,7 +273,7 @@ def _filtered(conn, user_id, *, state, category_id, project_id, person_id, betwe
 
     where = ["i.user_id = %(user)s", "i.state = ANY(%(states)s)"]
     states = ["done", "dropped"] if state == "closed" else [state]
-    params = {"user": user_id, "states": states, "zone": _zone(conn, user_id)}
+    params = {"user": user_id, "states": states, "zone": zone_of(conn, user_id).key}
     if category_id:
         where.append("i.category_id = %(category)s")
         params["category"] = category_id
@@ -279,7 +297,9 @@ def _filtered(conn, user_id, *, state, category_id, project_id, person_id, betwe
     return where, params
 
 
-def _of_today(conn, user_id, at, without_held):
+def _of_today(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, without_held: bool
+) -> tuple[list[str], dict[str, Any]]:
     require_aware(at)
     where, params = _filtered(
         conn,
@@ -298,11 +318,19 @@ def _of_today(conn, user_id, at, without_held):
     return [*where, f"({' OR '.join(_OF_TODAY)})"], params
 
 
-def _count(conn, where, params):
+def _count(conn: psycopg.Connection, where: list[str], params: dict[str, Any]) -> int:
     return conn.execute(f"SELECT count(*) FROM item AS i WHERE {' AND '.join(where)}", params).fetchone()[0]
 
 
-def _listed(conn, user_id, at, join, where, order, params):
+def _listed(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    join: str,
+    where: list[str],
+    order: str,
+    params: dict[str, Any],
+) -> list[Item]:
     tail = f"{join} WHERE {' AND '.join(where)} ORDER BY {order} LIMIT %(limit)s OFFSET %(offset)s"
     return [replace(item, overdue=is_overdue(item, params["zone"], at)) for item in _items(conn, user_id, tail, params)]
 

@@ -13,6 +13,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+import psycopg
+
 from brain import follow_up_store, occurrences, outbox_store, settings, states
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
@@ -414,12 +416,12 @@ def totals_in(conn, user_id, person_id=None, project_id=None):
     return Totals(sums, missing)
 
 
-def open_balances(conn, user_id):
+def open_balances(conn: psycopg.Connection, user_id: uuid.UUID) -> list[OpenBalance]:
     with as_user(conn, user_id):
         return open_balances_in(conn, user_id)
 
 
-def open_balances_in(conn, user_id):
+def open_balances_in(conn: psycopg.Connection, user_id: uuid.UUID) -> list[OpenBalance]:
     """The open money items with what each one holds, repeating ones left out, the oldest first."""
     require_user(conn, user_id)
     return [OpenBalance(*row) for row in _open_money(conn, user_id, repeating=False)]
