@@ -17,7 +17,8 @@ Phase 8d was too big for one plan (more than 20 steps), so it is split. Each lat
 
 Renaming and archiving categories, projects and people stays out of the bot: no command of `spec-telegram.md` shows
 those lists. A note on a completion, the «also called» words of an item, and a pace or repeat outside the choices below
-(«cada 2 o 3 días», typed when the item is written) stay out too. **Change this here if you want any of them.**
+(«cada 2 o 3 días», typed when the item is written) stay out too, and so does
+measuring the cost of a view's unlinked mentions. **Change this here if you want any of them.**
 
 Already done: a tick on an old morning check does nothing once the date moved
 (`test_a_tick_after_the_date_moved_writes_nothing`).
@@ -258,13 +259,13 @@ A paged list of `lists.entries_in`, the current one marked «✓», with «Quita
 first (`counterparty`, `with`, `for`, `from`), then the person; a marked one's button says remove. A money item's
 `counterparty` has no «Quitar», only replacement: remove the old one, then add the new one, in one transaction (the
 database refuses a second one, not a removal). A stale remove tap on it → `bot.gone`. Removing the last `with` person
-ends the turns. Cases: replace it; a stale remove.
+ends the turns.
 
 «Nuevo…» asks `new_name`, then the item takes the entry. A name that exists, archived ones included, is taken (and
 restored), not added twice; several people of that name are offered to pick. `capture` already does this for a new
 person: move it where both use it, do not copy it.
 
-Cases: set, change and remove each kind; two roles for one person; the counterparty of a money item replaced; the last
+Cases: set, change and remove each kind; a stale remove of a money item's counterparty; two roles for one person; the counterparty of a money item replaced; the last
 `with` person removed with turns on; archived left out of the list; a new name; an existing name in other capitals; an
 archived name; two people with the name; an entry removed since the list was shown → `bot.gone`; more entries than a
 page; a double tap on add and on remove.
@@ -329,7 +330,7 @@ Files: `src/brain/follow_up.py`, `src/brain/screens.py`, `src/brain/screen_text.
 `tests/test_follow_up_operations.py`, `tests/test_operations.py`.
 
 The view gains a line each, only when set away from the default: urgent, private, when it reminds, pauses on a trip,
-what ignoring does, turns, waits for. `follow_up.rhythm_in` also returns `on_ignore`, turn days and the awaited item.
+what ignoring does, turns, waits for. `follow_up.rhythm_in` also returns `on_ignore` and the awaited item, added to the shape step 4 gave it.
 
 Cases: each line on and off; a long awaited title is cut; the view of an item with everything still fits.
 
