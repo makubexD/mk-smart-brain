@@ -46,12 +46,14 @@ def read(directory: Path, process: str) -> dict[str, Any]:
         values = json.loads(_file(directory, process).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except OSError as error:
-        log.warning("state file not read: %s", type(error).__name__)
+    except (OSError, ValueError) as error:
+        # The type only: the message holds the path or the content.
+        log.warning("state file of %s not read: %s", process, type(error).__name__)
         return {}
-    except ValueError:
+    if not isinstance(values, dict):
+        log.warning("state file of %s not read: not an object", process)
         return {}
-    return values if isinstance(values, dict) else {}
+    return values
 
 
 def instant(text: object) -> datetime | None:

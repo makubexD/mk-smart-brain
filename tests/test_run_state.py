@@ -68,10 +68,14 @@ def test_what_is_not_an_instant_reads_as_none(text):
     assert run_state.instant(text) is None
 
 
-@pytest.mark.parametrize("content", [b"{not json", b"[1]", b"\xff\xfe"])
-def test_a_corrupt_file_reads_as_empty_and_the_next_cycle_overwrites_it(state, clock, content):
+@pytest.mark.parametrize(
+    "content, reason", [(b"{Secreto", "JSONDecodeError"), (b"[1]", "not an object"), (b"\xff\xfe", "UnicodeDecodeError")]
+)
+def test_a_corrupt_file_reads_as_empty_and_the_next_cycle_overwrites_it(state, clock, caplog, content, reason):
     (state / "bot.json").write_bytes(content)
     assert run_state.read(state, "bot") == {}
+    assert f"state file of bot not read: {reason}" in caplog.text
+    assert "Secreto" not in caplog.text
     run_state.Recorder(state, "bot", clock).cycle()
     assert json.loads((state / "bot.json").read_text()) == {"last_cycle": NOW.isoformat()}
 
