@@ -220,7 +220,7 @@ def _menu_keyboard(
         case callbacks.MOMENT_MENU:
             return view_edit_text.moment_menu(item_id, place)
         case action if action in view_money.MENUS:
-            return view_money.menu_in(conn, user_id, item_id, action, place)
+            return view_money.menu_in(conn, user_id, item_id, action, values, place)
         case callbacks.TRIP_MENU:
             return view_edit_text.trip_menu(item_id, place)
         case callbacks.PEOPLE_MENU:

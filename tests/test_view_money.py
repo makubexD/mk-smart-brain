@@ -14,6 +14,7 @@ MONEY, CURRENCY, DIRECTION, REMOVE = "Dinero", "Moneda", "Dirección", "Quitar d
 OWE, OWED, HELD, ADVANCE = "Lo debo", "Me deben", "Lo guardo", "Adelanté"
 SOLES, DOLLARS = "Soles", "Dólares"
 REFUSED = "Ese cambio no se puede hacer"
+TOTAL, USUAL, CHANGE, DROP = "Total acordado", "Monto habitual", "Cambiar", "Quitar"
 NEW = [[OWE, OWED, HELD, ADVANCE], [BACK]]
 # The entry buttons of each direction, those of a balance first.
 ENTRIES = {
@@ -25,6 +26,9 @@ ENTRIES = {
 # With no amount yet, only the principal is offered.
 FIRST = {direction: [rows[0][:1]] for direction, rows in ENTRIES.items()}
 NOTHING_LIVE = [[CURRENCY, DIRECTION], [REMOVE], [BACK]]
+# An advance also has its total, a repeating item its usual amount, first among the changes.
+ADVANCE_NOTHING_LIVE = [[TOTAL, CURRENCY, DIRECTION], [REMOVE], [BACK]]
+BILL = [[USUAL, CURRENCY, DIRECTION], [REMOVE], [BACK]]
 
 
 def record(admin, item_id):
@@ -63,7 +67,7 @@ def test_each_direction_makes_a_record_in_the_default_currency(open_view, conn, 
 
     assert (record(admin, view.item_id), out.toast, out.redraw) == ((direction, "PEN", None), None, True)
     view.press(MONEY)
-    assert view.labels == [*FIRST[direction], *NOTHING_LIVE]
+    assert view.labels == [*FIRST[direction], *(ADVANCE_NOTHING_LIVE if direction == "advance" else NOTHING_LIVE)]
 
 
 @pytest.mark.parametrize("direction", ENTRIES)
@@ -72,7 +76,8 @@ def test_each_direction_has_its_entries(open_view, conn, admin, user, direction)
 
     view.press(MONEY)
 
-    assert view.labels == [*ENTRIES[direction], [CURRENCY], [BACK]]
+    changes = [TOTAL, CURRENCY] if direction == "advance" else [CURRENCY]
+    assert view.labels == [*ENTRIES[direction], changes, [BACK]]
 
 
 def test_a_repeating_item_has_no_entry_buttons(open_view, conn, admin, user):
@@ -82,7 +87,7 @@ def test_a_repeating_item_has_no_entry_buttons(open_view, conn, admin, user):
 
     view.press(MONEY)
 
-    assert view.labels == NOTHING_LIVE
+    assert view.labels == BILL
 
 
 def test_a_reversed_principal_with_a_live_raise_offers_only_the_principal(open_view, conn, admin, user):
@@ -318,3 +323,59 @@ def test_back_returns_to_the_same_list_and_page(open_view, conn, admin, user):
     view.press(BACK)
 
     assert view.data(BACK) == callbacks.pack(callbacks.LIST, *place)
+
+
+def usual_of(admin, item_id):
+    return admin.execute("SELECT usual_amount FROM money WHERE item_id = %s", [item_id]).fetchone()[0]
+
+
+def bill(conn, user_id):
+    item_id = recorded(conn, user_id, "owe")
+    follow_up.set_repeat(conn, user_id, item_id, NOW, 1, "month")
+    return item_id
+
+
+@pytest.mark.parametrize("field", ["total", "usual"])
+def test_an_unset_field_asks_at_once(open_view, conn, admin, user, field):
+    item_id = recorded(conn, user, "advance") if field == "total" else bill(conn, user)
+    view = open_view(item_id)
+    view.press(MONEY)
+
+    out = view.press(TOTAL if field == "total" else USUAL)
+
+    label = TOTAL if field == "total" else USUAL
+    [asked] = out.asks
+    assert (asked.text, asked.subject) == (f"¿Cuánto? {label} · «Foco»", callbacks.FIELDS[field == "usual"])
+
+
+@pytest.mark.parametrize("field", ["total", "usual"])
+def test_a_set_field_is_changed_or_removed(open_view, conn, admin, user, field):
+    if field == "total":
+        item_id = recorded(conn, user, "advance", Decimal(900))
+        label = TOTAL
+    else:
+        item_id = bill(conn, user)
+        ledger.set_usual_amount(conn, user, item_id, NOW, Decimal(50))
+        label = USUAL
+    view = open_view(item_id)
+    view.press(MONEY)
+    view.press(label)
+    assert view.labels == [[CHANGE, DROP], [BACK]]
+    [asked] = view.press(CHANGE).asks
+    assert asked.text == f"¿Cuánto? {label} · «Foco»"
+
+    out = view.press(DROP)
+
+    assert (out.toast, out.redraw) == (None, True)
+    assert (record(admin, item_id)[2], usual_of(admin, item_id)) == (None, None)
+
+
+@pytest.mark.parametrize("action", [callbacks.ASK_FIELD, callbacks.REMOVE_FIELD, callbacks.FIELD_MENU])
+def test_a_field_the_item_no_longer_takes_is_gone(open_view, conn, admin, user, action):
+    owed = recorded(conn, user, "owe")
+    for field in callbacks.FIELDS:
+        view = open_view(owed)
+
+        out = view.send(callbacks.pack(callbacks.VIEW_ACT, owed, action, field))
+
+        assert (out.toast, out.asks, record(admin, owed)) == (GONE, (), ("owe", "PEN", None))

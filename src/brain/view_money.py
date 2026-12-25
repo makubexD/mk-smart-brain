@@ -32,6 +32,10 @@ def _above_type(letter: str) -> str:
     return view_money_text.ABOVE_TYPES[letter]
 
 
+def _field(text: str) -> str:
+    return {field: field for field in callbacks.FIELDS}[text]
+
+
 def _cents(text: str) -> Decimal:
     # An amount is below 10^14, so its cents are 16 digits at most.
     if len(text) > 16:
@@ -49,13 +53,18 @@ VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.SET_DIRECTION: (_direction,),
     callbacks.REMOVE_MONEY: (),
     callbacks.ASK_ENTRY: (_entry_type,),
+    callbacks.FIELD_MENU: (_field,),
+    callbacks.ASK_FIELD: (_field,),
+    callbacks.REMOVE_FIELD: (_field,),
     callbacks.PAY_REST: (_above_type, _cents, callbacks.to_int),
     callbacks.PAY_RAISE: (_above_type, _cents, callbacks.to_int),
 }
 # The buttons of an offer. They look for what they wrote before they ask for an open item: a raise closes it.
 PAYS = frozenset({callbacks.PAY_REST, callbacks.PAY_RAISE})
 # The actions that only change the buttons under the view.
-MENUS = frozenset({callbacks.MONEY_MENU, callbacks.CURRENCY_MENU, callbacks.DIRECTION_MENU})
+MENUS = frozenset(
+    {callbacks.MONEY_MENU, callbacks.CURRENCY_MENU, callbacks.DIRECTION_MENU, callbacks.FIELD_MENU}
+)
 
 
 def offered_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
@@ -66,8 +75,47 @@ def offered_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID)
     return repeat is None or repeat.repeat_from != "done"
 
 
+def fields_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> dict[str, bool]:
+    """The amounts the item's record takes beside its entries, and whether each is set."""
+    if not ledger.has_money_in(conn, user_id, item_id):
+        return {}
+    record = ledger.balance_in(conn, user_id, item_id)
+    total, usual = callbacks.FIELDS
+    fields = {}
+    if record.direction == "advance":
+        fields[total] = record.agreed_total is not None
+    if follow_up_store.repeat_of(conn, user_id, item_id):
+        fields[usual] = record.usual_amount is not None
+    return fields
+
+
+def set_field_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    field: str,
+    amount: Decimal | None,
+    currency: str | None = None,
+) -> None:
+    """None removes it. ValueError for an amount in a currency that is not the record's."""
+    record = ledger.balance_in(conn, user_id, item_id)
+    if currency not in (None, record.currency):
+        raise ValueError("an amount in another currency")
+    if field == callbacks.FIELDS[0]:
+        # With no currency the record keeps its own.
+        ledger.set_money_in(conn, user_id, item_id, at, record.direction, agreed_total=amount)
+    else:
+        ledger.set_usual_amount_in(conn, user_id, item_id, at, amount)
+
+
 def menu_in(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, action: str, place: list[str]
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    action: str,
+    values: list,
+    place: list[str],
 ) -> layout.Keyboard:
     """NotFound for a menu the item no longer has."""
     directions = _REPEATING if follow_up_store.repeat_of(conn, user_id, item_id) else ledger.DIRECTIONS
@@ -78,6 +126,12 @@ def menu_in(
         return view_money_text.new_record_menu(item_id, directions, place)
     if not has_record:
         raise NotFound
+    fields = fields_in(conn, user_id, item_id)
+    if action == callbacks.FIELD_MENU:
+        [field] = values
+        if fields.get(field):
+            return view_money_text.field_menu(item_id, field, place)
+        raise NotFound
     can = ledger.changeable_in(conn, user_id, item_id)
     if action == callbacks.MONEY_MENU:
         way = ledger.balance_in(conn, user_id, item_id).direction
@@ -86,7 +140,8 @@ def menu_in(
             for entry_type in ledger.entry_types_in(conn, user_id, item_id)
         ]
         return view_money_text.record_menu(
-            item_id, place, entries, currency=can.currency, direction=can.direction, removable=can.removable
+            item_id, place, entries, currency=can.currency, direction=can.direction, removable=can.removable,
+            fields=list(fields.items()),
         )
     if action == callbacks.CURRENCY_MENU and can.currency:
         # The plural, as the name of the currency.
@@ -112,6 +167,13 @@ def apply_in(
         return item_taps.Result(layout.say("gone"))
     if action == callbacks.ASK_ENTRY:
         return _ask_entry(conn, user_id, item_id, values[0])
+    if action in (callbacks.ASK_FIELD, callbacks.REMOVE_FIELD):
+        if values[0] not in fields_in(conn, user_id, item_id):
+            return item_taps.Result(layout.say("gone"))
+        if action == callbacks.ASK_FIELD:
+            return item_taps.Result(asks=(_question(conn, user_id, item_id, values[0]),))
+        set_field_in(conn, user_id, item_id, at, values[0], None)
+        return item_taps.Result()
     if action in PAYS:
         return _pay_above(conn, user_id, item_id, at, action, *values)
     try:
@@ -191,9 +253,12 @@ def _pay_above(
     return item_taps.Result()
 
 
-def question_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, entry_type: str) -> str:
-    """The text that asks the amount of an entry. The item has a money record."""
-    what = view_money_text.entry_name(entry_type, ledger.balance_in(conn, user_id, item_id).direction)
+def question_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, subject: str) -> str:
+    """The text that asks an amount: of an entry type or of a field. The item has a money record."""
+    if subject in callbacks.FIELDS:
+        what = view_money_text.say(view_money_text.FIELD_NAMES[subject])
+    else:
+        what = view_money_text.entry_name(subject, ledger.balance_in(conn, user_id, item_id).direction)
     title = item_taps.item_title(conn, user_id, item_id)
     return prompts.say("ask.money_amount", what=what, title=title)
 
@@ -203,8 +268,14 @@ def _ask_entry(
 ) -> item_taps.Result:
     if entry_type not in ledger.entry_types_in(conn, user_id, item_id):
         return item_taps.Result(layout.say("gone"))
-    asked = question_in(conn, user_id, item_id, entry_type)
-    return item_taps.Result(asks=(prompts.Question("money", asked, item_id=item_id, subject=entry_type),))
+    return item_taps.Result(asks=(_question(conn, user_id, item_id, entry_type),))
+
+
+def _question(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, subject: str
+) -> prompts.Question:
+    asked = question_in(conn, user_id, item_id, subject)
+    return prompts.Question("money", asked, item_id=item_id, subject=subject)
 
 
 def _held_open(

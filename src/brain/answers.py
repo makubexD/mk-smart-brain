@@ -407,21 +407,30 @@ def _amount_apply(answer: _Answer) -> Outgoing | str:
 
 
 def _money_apply(answer: _Answer) -> Outgoing | str:
-    """An entry typed from the view, on today."""
+    """An amount typed from the view: of an entry, on today, or of a field of the record."""
     conn, user_id, item_id, prompt = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt
     states.lock_item(conn, user_id, item_id)
     query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
     if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
         return "gone"
-    # The record may have changed since the question: a type it no longer takes would be asked again forever.
-    if prompt.subject not in ledger.entry_types_in(conn, user_id, item_id):
+    is_field = prompt.subject in callbacks.FIELDS
+    # The record may have changed since the question: what it no longer takes would be asked again forever.
+    if is_field:
+        takes = view_money.fields_in(conn, user_id, item_id)
+    else:
+        takes = ledger.entry_types_in(conn, user_id, item_id)
+    if prompt.subject not in takes:
         return "gone"
     found = read_answers.amount(answer.text)
     if found is None:
         raise ValueError("no amount in the answer")
     value, currency = found
     try:
-        ledger.record_in(conn, user_id, item_id, answer.at, prompt.subject, value, _entry_key(prompt), currency)
+        if is_field:
+            view_money.set_field_in(conn, user_id, item_id, answer.at, prompt.subject, value, currency)
+        else:
+            key = _entry_key(prompt)
+            ledger.record_in(conn, user_id, item_id, answer.at, prompt.subject, value, key, currency)
     except AboveBalance:
         return _offer_above(answer, value)
     # Last, as `outbox` rows are locked last.

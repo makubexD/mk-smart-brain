@@ -831,3 +831,69 @@ def test_an_invented_amount_that_does_not_fit_writes_nothing(chat, conn, admin, 
     tap(chat, item_id, action, "r", cents, 1)
 
     assert (toasts(chat), amounts_of(admin, item_id)) == ([GONE], [])
+
+
+TOTAL, USUAL = callbacks.FIELDS
+ASKED_AS = {TOTAL: "Total acordado", USUAL: "Monto habitual"}
+
+
+def field_item(conn, user_id, field):
+    item_id = money_item(conn, user_id, "advance" if field == TOTAL else "owe", 0)
+    if field == USUAL:
+        follow_up.set_repeat(conn, user_id, item_id, NOW, 1, "month")
+    return item_id
+
+
+def field_of(admin, item_id, field):
+    column = {TOTAL: "agreed_total", USUAL: "usual_amount"}[field]
+    return admin.execute(f"SELECT {column} FROM money WHERE item_id = %s", [item_id]).fetchone()[0]
+
+
+def asked_field(chat, admin, user, item_id, field):
+    tap(chat, item_id, callbacks.ASK_FIELD, field)
+    return prompts_of(admin, user)[-1][0]
+
+
+@pytest.mark.parametrize("field", [TOTAL, USUAL])
+def test_a_field_is_set_and_changed_by_its_answer(chat, conn, admin, user, field):
+    item_id = field_item(conn, user, field)
+    for value in (900, 800):
+        question = asked_field(chat, admin, user, item_id, field)
+        assert texts_of(chat) == [f"¿Cuánto? {ASKED_AS[field]} · «Foco»"]
+
+        chat.write(f"{value} soles", to=question)
+
+        assert field_of(admin, item_id, field) == value
+        [said] = texts_of(chat)
+        assert said.startswith("Foco\n")
+    chat.again()
+    assert field_of(admin, item_id, field) == 800
+
+
+@pytest.mark.parametrize("field", [TOTAL, USUAL])
+@pytest.mark.parametrize("answer", ["20 dólares", "mucho", "0"], ids=["other currency", "no number", "zero"])
+def test_an_answer_that_is_no_amount_for_a_field_is_asked_again(chat, conn, admin, user, field, answer):
+    item_id = field_item(conn, user, field)
+    question = asked_field(chat, admin, user, item_id, field)
+
+    chat.write(answer, to=question)
+
+    assert texts_of(chat) == [f"No entendí. ¿Cuánto? {ASKED_AS[field]} · «Foco»"]
+    assert field_of(admin, item_id, field) is None
+
+
+@pytest.mark.parametrize("field", [TOTAL, USUAL])
+@pytest.mark.parametrize("change", ["no longer takes it", "no record"])
+def test_a_field_the_item_lost_since_the_question_is_gone(chat, conn, admin, user, field, change):
+    item_id = field_item(conn, user, field)
+    question = asked_field(chat, admin, user, item_id, field)
+    if change == "no record":
+        ledger.remove_money(conn, user, item_id, NOW)
+    elif field == TOTAL:
+        ledger.set_money(conn, user, item_id, NOW, "owed")
+    else:
+        follow_up.set_repeat(conn, user, item_id, NOW, None, None)
+
+    chat.write("20", to=question)
+
+    assert texts_of(chat) == [GONE]

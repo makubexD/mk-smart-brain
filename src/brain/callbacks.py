@@ -91,6 +91,11 @@ DIRECTION_MENU = "yd"
 SET_DIRECTION = "yt"  # direction
 REMOVE_MONEY = "yx"
 ASK_ENTRY = "ya"  # entry type, its amount is asked in words
+# The amounts a record holds beside its entries: the total of an advance and what a bill usually costs.
+FIELDS = ("agreed_total", "usual_amount")
+FIELD_MENU = "yf"  # field, to change or remove one that is set
+ASK_FIELD = "yq"  # field, its amount is asked in words
+REMOVE_FIELD = "yo"  # field
 # What an offer for an amount above the balance records. Both carry the amount typed, so it can be offered again.
 PAY_REST = "yr"  # entry type letter, cents, revision
 PAY_RAISE = "yu"  # entry type letter, cents, revision

@@ -8,13 +8,16 @@ from brain import callbacks, layout, replies
 from brain.texts import texts
 
 for _name in (
-    "currency", "direction", "remove", "refused", "up", "down", "forgiven", "forgave",
+    "currency", "direction", "remove", "refused", "up", "down", "forgiven", "forgave", "total", "usual",
     "principal_owe", "principal_owed", "principal_held", "principal_advance",
     "repayment_owe", "repayment_owed", "repayment_held", "repayment_advance",
 ):  # fmt: skip
     texts.declare(f"money.{_name}")
 texts.declare("money.held_open", "name", "title")
+texts.declare("money.usual_line", "sum")
 
+# What the button and the question of each amount of the record are called.
+FIELD_NAMES = dict(zip(callbacks.FIELDS, ("total", "usual"), strict=True))
 # The entries that can ask for more than there is, as the buttons of the offer name them.
 ABOVE_TYPES = {"r": "repayment", "w": "write_off", "d": "adjustment_down"}
 _ABOVE_LETTERS = {entry_type: letter for letter, entry_type in ABOVE_TYPES.items()}
@@ -49,15 +52,19 @@ def record_menu(
     currency: bool,
     direction: bool,
     removable: bool,
+    fields: Sequence[tuple[str, bool]] = (),
 ) -> layout.Keyboard:
     """Only what the ledger would take is offered. `entries` are the type and what it is called; those of the balance
-    come first.
+    come first. `fields` are each amount of the record and whether it is set.
     """
     balance, other = [], []
     for entry_type, name in entries:
         row = balance if entry_type in ("principal", "repayment") else other
         row.append(_named(name, item_id, callbacks.ASK_ENTRY, entry_type))
     changes = []
+    for field, is_set in fields:
+        action = callbacks.FIELD_MENU if is_set else callbacks.ASK_FIELD
+        changes.append(_named(say(FIELD_NAMES[field]), item_id, action, field))
     if currency:
         changes.append(_named(say("currency"), item_id, callbacks.CURRENCY_MENU))
     if direction:
@@ -66,6 +73,15 @@ def record_menu(
     if removable:
         rows.append([_named(say("remove"), item_id, callbacks.REMOVE_MONEY)])
     return [*rows, [_back(item_id, place)]]
+
+
+def field_menu(item_id: uuid.UUID, field: str, place: Sequence[str]) -> layout.Keyboard:
+    """For an amount that is set."""
+    row = [
+        _named(texts.render("edit.change"), item_id, callbacks.ASK_FIELD, field),
+        _named(texts.render("edit.remove"), item_id, callbacks.REMOVE_FIELD, field),
+    ]
+    return [row, [_back(item_id, place)]]
 
 
 def currency_menu(

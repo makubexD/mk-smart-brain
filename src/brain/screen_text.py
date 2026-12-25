@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, tzinfo
 from decimal import Decimal
 
-from brain import callbacks, layout, occurrences, replies, schedule, view_edit_text
+from brain import callbacks, layout, occurrences, replies, schedule, view_edit_text, view_money_text
 from brain.callbacks import pack
 from brain.items import At, Day
 from brain.layout import Button, Keyboard, day_text, fits
@@ -438,7 +438,11 @@ def _money_lines(balance: Balance | None, state: str, *, bill: bool) -> list[str
     direction = replies.say(f"direction_{balance.direction}")
     # A repeating bill has no balance: each payment closes one month of it.
     if bill:
-        return [say("view_bill", direction=direction)]
+        lines = [say("view_bill", direction=direction)]
+        if balance.usual_amount is not None:
+            usual = replies.money_text(balance.usual_amount, balance.currency)
+            lines.append(view_money_text.say("usual_line", sum=usual))
+        return lines
     if state != "open" and not balance.outstanding:
         return []
     if balance.missing:
