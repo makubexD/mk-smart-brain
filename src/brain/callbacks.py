@@ -48,6 +48,12 @@ SNOOZE_MENU = "ms"
 EDIT_MENU = "me"
 ASK_NOTE = "an"
 REMOVE_NOTE = "nr"
+SET_URGENT = "eu"  # 1 or 0
+SET_PRIVATE = "ep"  # 1 or 0
+MOMENT_MENU = "mm"
+SET_MOMENT = "mo"  # moment
+TRIP_MENU = "tm"
+SET_TRIP = "tr"  # 1 to pause, 0 to go on
 
 # The lists of a screen.
 TODAY_LIST = "t"

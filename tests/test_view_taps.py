@@ -6,11 +6,11 @@ from decimal import Decimal
 
 import pytest
 
-from brain import bot, callbacks, follow_up, items, ledger, lists, settings, states
+from brain import availability, bot, callbacks, follow_up, items, ledger, lists, settings, states
 from brain.clock import FixedClock
 from brain.screens import PAGE_SIZE_KEY
 from seed import SEEDS
-from test_messages import LATER, NOW, admin, at, conn, create, no_holidays, queue, user  # noqa: F401  fixtures
+from test_messages import FRIDAY, LATER, NOW, admin, at, conn, create, no_holidays, queue, user  # noqa: F401  fixtures
 
 GONE, ALREADY = "Eso ya no aplica", "Ya estaba hecho"
 DONE, DROP, UNDO, BACK, NOT_CLOSE = "✓ Hecho", "Dejar", "Deshacer", "‹ Volver", "No cerrar"
@@ -440,6 +440,11 @@ def test_swap_turns_once(open_view, conn, admin, user):
     assert anchor == (NOW.date() + timedelta(days=7),) == follow(admin, item_id, "turn_anchor")
 
 
+EDIT_MENU = [
+    [TITLE, NOTE], ["Urgente: no", "Privado: no"], ["Cuándo: tiempo libre", "En viaje: ?"], [BACK],
+]  # fmt: skip
+
+
 def note_of(admin, item_id):
     return admin.execute("SELECT note FROM item WHERE id = %s", [item_id]).fetchone()[0]
 
@@ -448,13 +453,13 @@ def test_the_edit_menu_asks_the_title_and_the_note(open_view, conn, user):
     view = open_view(create(conn, user))
 
     view.press(EDIT)
-    assert view.labels == [[TITLE, NOTE], [BACK]]
+    assert view.labels == EDIT_MENU
 
     for label, kind in ((TITLE, "title"), (NOTE, "note")):
         out = view.press(label)
         [question] = out.asks
         assert (question.kind, question.subject, out.calls) == (kind, "view", ())
-    assert view.labels == [[TITLE, NOTE], [BACK]]
+    assert view.labels == EDIT_MENU
 
 
 def test_a_note_is_removed_once(open_view, conn, admin, user):
@@ -470,3 +475,101 @@ def test_a_note_is_removed_once(open_view, conn, admin, user):
     view.send(data)
     assert (note_of(admin, item_id), view.labels) == (None, [[DONE, SNOOZE, DROP], [EDIT], [BACK]])
     assert view.send(data).toast == GONE
+
+
+def column(admin, item_id, name):
+    return admin.execute(f"SELECT {name} FROM item WHERE id = %s", [item_id]).fetchone()[0]
+
+
+def availability_of(admin, item_id, name):
+    query = f"SELECT {name} FROM item_availability WHERE item_id = %s"
+    return admin.execute(query, [item_id]).fetchone()[0]
+
+
+@pytest.mark.parametrize(("label", "name"), [("Urgente", "urgent"), ("Privado", "is_private")])
+def test_a_switch_goes_both_ways_and_a_double_tap_has_one_effect(open_view, conn, admin, user, label, name):
+    view = open_view(create(conn, user))
+    view.press(EDIT)
+    data = view.data(f"{label}: no")
+
+    view.send(data)
+    view.send(data)
+
+    assert column(admin, view.item_id, name) is True
+    view.press(EDIT)
+    view.press(f"{label}: sí")
+    assert column(admin, view.item_id, name) is False
+
+
+def test_making_private_marks_the_reminder_for_editing(open_view, conn, admin, user, queue):
+    item_id = create(conn, user)
+    queue.send(queue.row(item_id))
+    view = open_view(item_id)
+    view.press(EDIT)
+
+    view.press("Privado: no")
+
+    query = "SELECT count(*) FROM outbox WHERE item_id = %s AND stale_at IS NOT NULL"
+    assert admin.execute(query, [item_id]).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize(
+    ("label", "moment"), [("tiempo libre", "free"), ("trabajo", "work"), ("oficina", "office"), ("cualquiera", "any")]
+)
+def test_each_moment_is_set(open_view, conn, admin, user, label, moment):
+    view = open_view(create(conn, user))
+    view.press(EDIT)
+    view.press("Cuándo: tiempo libre")
+
+    view.press(label)
+
+    assert availability_of(admin, view.item_id, "moment") == moment
+    view.press(EDIT)
+    assert f"Cuándo: {label}" in view.labels[2]
+
+
+def test_a_moment_changes_the_next_reminder(open_view, conn, admin, user):
+    view = open_view(create(conn, user))
+    query = "SELECT next_fire_at FROM follow_up WHERE item_id = %s"
+    before = admin.execute(query, [view.item_id]).fetchone()[0]
+    view.press(EDIT)
+    view.press("Cuándo: tiempo libre")
+
+    view.press("trabajo")
+
+    assert admin.execute(query, [view.item_id]).fetchone()[0] != before
+
+
+def test_on_a_trip_goes_from_unknown_to_each_value(open_view, conn, admin, user):
+    view = open_view(create(conn, user))
+    for before, choice, value in (("?", "se pausa", True), ("se pausa", "sigue", False)):
+        view.press(EDIT)
+        view.press(f"En viaje: {before}")
+
+        view.press(choice)
+
+        assert availability_of(admin, view.item_id, "needs_home") is value
+
+
+def test_the_same_trip_value_keeps_a_confirmed_pause(open_view, conn, admin, user):
+    item_id = items.create(conn, user, NOW, "Foco", dates={"due": items.Day(FRIDAY, FRIDAY)}).item_id
+    trip_id = availability.add_trip(conn, user, NOW, FRIDAY, FRIDAY).id
+    availability.set_needs_home(conn, user, NOW, item_id, True, trip_id, confirm=True)
+    view = open_view(item_id)
+    view.press(EDIT)
+    view.press("En viaje: se pausa")
+
+    view.press("se pausa")
+
+    assert availability_of(admin, item_id, "confirmed_trip_id") == trip_id
+
+
+def test_a_switch_on_a_closed_item_is_gone(open_view, conn, admin, user):
+    view = open_view(create(conn, user))
+    view.press(EDIT)
+    data = view.data("Urgente: no")
+    states.done(conn, user, view.item_id, "elsewhere", LATER)
+
+    out = view.send(data)
+
+    assert (out.toast, out.calls, column(admin, view.item_id, "urgent")) == (GONE, (), False)

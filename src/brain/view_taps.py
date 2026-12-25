@@ -11,13 +11,15 @@ from datetime import datetime
 import psycopg
 
 from brain import (
-    callbacks, follow_up, item_taps, items, layout, ledger, occurrences, prompts, screens, states,
+    availability, calendar_store, callbacks, follow_up, item_taps, items, layout, ledger, occurrences, prompts, screens, states,
     view_edit_text,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
 from brain.outgoing import Call, Outgoing, say
 
+_SWITCH = {"0": False, "1": True}.__getitem__
+_MOMENT = {moment: moment for moment in availability.MOMENTS}.__getitem__
 # What each value of an action is read with.
 _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.DONE: (callbacks.to_int,),
@@ -33,6 +35,12 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.ASK_TITLE: (),
     callbacks.ASK_NOTE: (),
     callbacks.REMOVE_NOTE: (),
+    callbacks.SET_URGENT: (_SWITCH,),
+    callbacks.SET_PRIVATE: (_SWITCH,),
+    callbacks.MOMENT_MENU: (),
+    callbacks.SET_MOMENT: (_MOMENT,),
+    callbacks.TRIP_MENU: (),
+    callbacks.SET_TRIP: (_SWITCH,),
     callbacks.SNOOZE: (item_taps._CHOICES.__getitem__, callbacks.to_int),
     callbacks.UNDO_SNOOZE: (callbacks.to_int,),
     callbacks.ASK_SNOOZE_DATE: (callbacks.to_int,),
@@ -42,7 +50,9 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     callbacks.SWAP_TURN: (item_taps._to_day,),
 }
 # The actions that only change the buttons under the view.
-_MENUS = frozenset({callbacks.SNOOZE_MENU, callbacks.EDIT_MENU})
+_MENUS = frozenset(
+    {callbacks.SNOOZE_MENU, callbacks.EDIT_MENU, callbacks.MOMENT_MENU, callbacks.TRIP_MENU}
+)
 # The actions of a closed item; every other one needs it open.
 _UNDOS = frozenset({callbacks.UNDO_DONE, callbacks.UNDO_DROP})
 _DONES = {callbacks.DONE: None, callbacks.DONE_PAID: "paid", callbacks.DONE_FORGIVEN: "forgive"}
@@ -117,15 +127,31 @@ def _menu(
             if item_taps._state(conn, user_id, item_id) != "open":
                 return gone
             text, _ = screens.item_view_in(conn, user_id, at, item_id, place)
-            if action == callbacks.EDIT_MENU:
-                keyboard = view_edit_text.edit_menu(item_id, place)
-            else:
-                offered = follow_up.snooze_choices_in(conn, user_id, at)
-                revision = item_taps._revision(conn, user_id, item_id)
-                keyboard = view_edit_text.snooze_menu(item_id, offered, revision, place)
+            keyboard = _menu_keyboard(conn, user_id, at, item_id, action, place)
     except NotFound:
         return gone
     return Outgoing(calls=(_edit(message, text, keyboard),))
+
+
+def _menu_keyboard(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, action: str, place: list[str]
+) -> layout.Keyboard:
+    match action:
+        case callbacks.EDIT_MENU:
+            query = "SELECT urgent, is_private FROM item WHERE user_id = %s AND id = %s"
+            urgent, private = conn.execute(query, [user_id, item_id]).fetchone()
+            rules = calendar_store.item_rules_in(conn, user_id, item_id)
+            return view_edit_text.edit_menu(
+                item_id, place, urgent=urgent, private=private, moment=rules.moment, needs_home=rules.needs_home
+            )
+        case callbacks.MOMENT_MENU:
+            return view_edit_text.moment_menu(item_id, place)
+        case callbacks.TRIP_MENU:
+            return view_edit_text.trip_menu(item_id, place)
+        case _:
+            offered = follow_up.snooze_choices_in(conn, user_id, at)
+            revision = item_taps._revision(conn, user_id, item_id)
+            return view_edit_text.snooze_menu(item_id, offered, revision, place)
 
 
 def _ask_text(tapped: _Tap, place: list[str]) -> item_taps.Result:
@@ -189,6 +215,20 @@ def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
             if not _note(tapped):
                 return item_taps.Result(layout.say("gone"))
             items.edit_in(conn, user_id, item_id, at, note=None)
+            return item_taps.Result()
+        case callbacks.SET_URGENT:
+            items.edit_in(conn, user_id, item_id, at, urgent=tapped.values[0])
+            return item_taps.Result()
+        case callbacks.SET_PRIVATE:
+            items.edit_in(conn, user_id, item_id, at, is_private=tapped.values[0])
+            return item_taps.Result()
+        case callbacks.SET_MOMENT:
+            availability.set_moment_in(conn, user_id, at, item_id, tapped.values[0])
+            return item_taps.Result()
+        case callbacks.SET_TRIP:
+            # A write with no trip would clear a confirmed pause.
+            if calendar_store.item_rules_in(conn, user_id, item_id).needs_home is not tapped.values[0]:
+                availability.set_needs_home_in(conn, user_id, at, item_id, tapped.values[0])
             return item_taps.Result()
         case callbacks.ASK_SNOOZE_DATE | callbacks.ASK_NEW_DATE:
             return _ask(tapped)

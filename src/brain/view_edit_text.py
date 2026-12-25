@@ -4,11 +4,16 @@ import uuid
 from collections.abc import Sequence
 from datetime import date
 
-from brain import callbacks, layout
+from brain import availability, callbacks, layout
 from brain.texts import texts
 
-for _name in ("snooze", "title", "note", "remove"):
+for _name in ("urgent", "private", "moment", "trip"):
+    texts.declare(f"edit.{_name}", "value")
+for _name in ("snooze", "title", "note", "remove", "trip_pauses", "trip_goes_on", "trip_unknown"):
     texts.declare(f"edit.{_name}")
+for _name in availability.MOMENTS:
+    texts.declare(f"edit.moment_{_name}")
+_TRIPS = {True: "trip_pauses", False: "trip_goes_on", None: "trip_unknown"}
 # The snoozes of the menu: the choice as `follow_up` names it, the button's text and its code.
 _SNOOZES = (
     ("hour", "hour", callbacks.SNOOZE_HOUR),
@@ -66,11 +71,42 @@ def snooze_menu(
     return [row, [_back(texts.render("screen.back"), item_id, place)]]
 
 
-def edit_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
-    row = [
+def edit_menu(
+    item_id: uuid.UUID,
+    place: Sequence[str],
+    *,
+    urgent: bool,
+    private: bool,
+    moment: str | None,
+    needs_home: bool | None,
+) -> layout.Keyboard:
+    """A switch carries the value it sets, so a double tap has one effect."""
+    texts_row = [
         _named(_say("title"), item_id, callbacks.ASK_TITLE),
         _named(_say("note"), item_id, callbacks.ASK_NOTE),
     ]
+    switches = [
+        _named(_say("urgent", value=_yes_no(urgent)), item_id, callbacks.SET_URGENT, int(not urgent)),
+        _named(_say("private", value=_yes_no(private)), item_id, callbacks.SET_PRIVATE, int(not private)),
+    ]
+    # No moment means `free`.
+    when = _say("moment", value=_say(f"moment_{moment or 'free'}"))
+    rules = [
+        _named(when, item_id, callbacks.MOMENT_MENU),
+        _named(_say("trip", value=_say(_TRIPS[needs_home])), item_id, callbacks.TRIP_MENU),
+    ]
+    return [texts_row, switches, rules, [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def moment_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
+    buttons = [
+        _named(_say(f"moment_{moment}"), item_id, callbacks.SET_MOMENT, moment) for moment in availability.MOMENTS
+    ]
+    return [buttons[:2], buttons[2:], [_back(texts.render("screen.back"), item_id, place)]]
+
+
+def trip_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
+    row = [_named(_say(_TRIPS[value]), item_id, callbacks.SET_TRIP, int(value)) for value in (True, False)]
     return [row, [_back(texts.render("screen.back"), item_id, place)]]
 
 
@@ -106,8 +142,12 @@ def money_question(item_id: uuid.UUID, offered: layout.Keyboard, place: Sequence
     return [[*row, _back(layout.say("not_close"), item_id, place)]]
 
 
-def _say(name: str) -> str:
-    return texts.render(f"edit.{name}")
+def _say(name: str, **values: object) -> str:
+    return texts.render(f"edit.{name}", **values)
+
+
+def _yes_no(value: bool) -> str:
+    return texts.render("screen.yes" if value else "screen.no")
 
 
 def _back(text: str, item_id: uuid.UUID, place: Sequence[str]) -> layout.Button:
