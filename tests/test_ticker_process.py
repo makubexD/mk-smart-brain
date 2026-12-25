@@ -63,6 +63,7 @@ def configuration(database: str, tmp_path: Path) -> Path:
     directory = tmp_path / "config"
     directory.mkdir(mode=0o700)
     write(directory, ticker_dsn(database))
+    (tmp_path / "state").mkdir()
     return directory
 
 
@@ -75,7 +76,11 @@ def write(directory: Path, dsn: str) -> None:
 def start(configuration: Path, *arguments: str) -> subprocess.Popen:
     return subprocess.Popen(
         [sys.executable, "-m", "brain", "ticker", *arguments],
-        env={**os.environ, "BRAIN_CONFIG_DIR": str(configuration)},
+        env={
+            **os.environ,
+            "BRAIN_CONFIG_DIR": str(configuration),
+            "BRAIN_STATE_DIR": str(configuration.parent / "state"),
+        },
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

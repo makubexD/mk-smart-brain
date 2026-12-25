@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 
 import psycopg
 
-from brain import channel, config, delivery
+from brain import channel, config, delivery, run_state
 from brain.clock import Clock
 from brain.db.session import check_dsn, connect_as
 
@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 _FILE = "sender.toml"
 _TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"
+_CANNOT_SEND = "cannot_send"
 _DEFAULT_SECONDS = {
     "poll_seconds": 10,
     "retry_first_seconds": 60,
@@ -56,7 +57,12 @@ def load_config() -> Config:
 
 
 def run(
-    settings: Config, chat: channel.Channel, clock: Clock, holidays: Mapping[date, str], once: bool = False
+    settings: Config,
+    chat: channel.Channel,
+    clock: Clock,
+    holidays: Mapping[date, str],
+    once: bool = False,
+    record: run_state.Recorder | None = None,
 ) -> int:
     """Pass every `settings.poll` until the process ends, connecting again after a database error.
 
@@ -71,9 +77,11 @@ def run(
                 connect_as(settings.ticker_dsn, "ticker", "ticker_dsn") as lister,
                 connect_as(settings.app_dsn, "app", "app_dsn") as worker,
             ):
-                sender = _Sender(worker, chat, clock, holidays, settings, held)
+                sender = _Sender(worker, chat, clock, holidays, settings, held, record)
                 while True:
                     sent = sender.pass_over(lister)
+                    if record:
+                        record.cycle()
                     if once:
                         return sent
                     timer.sleep(settings.poll.total_seconds())
@@ -93,6 +101,7 @@ class _Sender:
     holidays: Mapping[date, str]
     settings: Config
     held: dict[uuid.UUID, datetime]  # users the channel told to wait, and until when
+    record: run_state.Recorder | None
     sent: int = 0
 
     def pass_over(self, lister: psycopg.Connection) -> int:
@@ -144,6 +153,7 @@ class _Sender:
         while True:
             outcome = delivery.edit_next(self.conn, user_id, self.clock, self.chat)
             if outcome.answer:
+                self._note(outcome.answer)
                 timer.sleep(self.settings.send_gap.total_seconds())
             if _stops(outcome):
                 return outcome
@@ -153,9 +163,20 @@ class _Sender:
     def _spaced(self, outcome: delivery.Outcome) -> delivery.Outcome:
         """Count a message sent, and leave the gap after any call to the channel."""
         if outcome.answer:
+            self._note(outcome.answer)
             self.sent += isinstance(outcome.answer, channel.Sent)
             timer.sleep(self.settings.send_gap.total_seconds())
         return outcome
+
+    def _note(self, answer: channel.Answer) -> None:
+        """Record whether the token is refused. A failure that may pass says nothing about it."""
+        if not self.record:
+            return
+        match answer:
+            case channel.Misconfigured():
+                self.record.problem(_CANNOT_SEND)
+            case channel.Sent() | channel.Rejected() | channel.Blocked() | channel.Wait():
+                self.record.solved()
 
 
 def _stops(outcome: delivery.Outcome) -> bool:

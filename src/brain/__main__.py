@@ -8,7 +8,7 @@ import sys
 import httpx
 import psycopg
 
-from brain import admin, bot, holidays, sender, ticker
+from brain import admin, bot, holidays, run_state, sender, ticker
 from brain.bot_api import BotApi
 from brain.clock import Clock, SystemClock
 from brain.config import ConfigError, load
@@ -49,19 +49,21 @@ def _set_up_logging() -> None:
 def _run_ticker(once, clock):
     _set_up_logging()
     dsn = load(["ticker_dsn"], "ticker.toml")["ticker_dsn"]
-    return f"queued: {ticker.run(dsn, clock, holidays.load(), once)}"
+    record = run_state.Recorder(run_state.directory(), "ticker", clock)
+    return f"queued: {ticker.run(dsn, clock, holidays.load(), once, record)}"
 
 
 def _run_sender(once: bool, clock: Clock) -> str:
     _set_up_logging()
     settings = sender.load_config()
+    record = run_state.Recorder(run_state.directory(), "sender", clock)
     with httpx.Client() as client:
         chat = TelegramChannel(
             BotApi(settings.bot_token, client),
             lambda: connect_as(settings.app_dsn, "app", "app_dsn"),
             settings.send_timeout.total_seconds(),
         )
-        return f"sent: {sender.run(settings, chat, clock, holidays.load(), once)}"
+        return f"sent: {sender.run(settings, chat, clock, holidays.load(), once, record)}"
 
 
 def _run_bot(once: bool, clock: Clock) -> str:
