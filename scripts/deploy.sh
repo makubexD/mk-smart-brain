@@ -10,6 +10,8 @@ usage: bash scripts/deploy.sh <command>
   install                               first start: database, roles, migrations, processes
   update                                after `git pull`: build, back up, migrate, restart
   drill <copy> <key>                    a restore test, apart from the running app
+  recover <copy> <key>                  the real restore, on a new machine
+  rclone <arguments>                    rclone with the app's account file
   admin <command ...>                   create-owner, relink, disable, backup and the like
   status, logs, restart, stop [service]
 END
@@ -27,7 +29,8 @@ shift
 case $command in
     init | install | update | status | logs | restart | stop) ;;
     admin) [ $# -gt 0 ] || usage ;;
-    drill) [ $# -eq 2 ] || usage ;;
+    drill | recover) [ $# -eq 2 ] || usage ;;
+    rclone) [ $# -gt 0 ] || usage ;;
     *) usage ;;
 esac
 
@@ -47,7 +50,7 @@ in_repository() {
 # Before the `cd`: a relative path is from where you are.
 BRAIN_HOME=$(realpath -m -- "${BRAIN_HOME:-$HOME/brain}")
 ! in_repository "$BRAIN_HOME" || die "BRAIN_HOME is inside a git repository"
-if [ "$command" = drill ]; then
+if [ "$command" = drill ] || [ "$command" = recover ]; then
     [ -f "$1" ] || die "there is no file $1"
     [ -f "$2" ] || die "there is no file $2"
     # Absolute: Docker reads a bare name given to `-v` as a volume.
@@ -143,6 +146,31 @@ end_drill() {
     remove_drill || die "the drill could not be removed: run drill again, or remove project $BRAIN_PROJECT"
 }
 
+# For the owner to run: this script never deletes live data.
+removal_command() {
+    echo "docker compose -p ${BRAIN_PROJECT:-brain} --profile admin down -v --remove-orphans"
+}
+
+# A restore goes into an empty volume only.
+refuse_existing_data() {
+    local volumes volume=${BRAIN_PROJECT:-brain}_pgdata
+    volumes=$(docker volume ls -q) || die "could not list the volumes"
+    grep -qxF -- "$volume" <<<"$volumes" || return 0
+    [ -e "$BRAIN_HOME/recovering" ] || die "the volume $volume holds data that is not from a recovery"
+    die "the volume $volume holds a restore that failed. To remove it, then run recover again:
+  $(removal_command)"
+}
+
+recovery_failed() {
+    compose stop db >&2 || echo "error: the database could not be stopped: see status" >&2
+    echo "error: the restore did not finish. Remove what it made, then run recover again:" >&2
+    echo "  $(removal_command)" >&2
+}
+
+finish_with_install() {
+    echo "error: the data is restored, but the app did not start. Finish with: bash scripts/deploy.sh install" >&2
+}
+
 # On the way out of an update that did not finish.
 report_stopped() {
     # A failed start can leave some of them running, or restarting for ever.
@@ -207,6 +235,32 @@ case $command in
         compose up -d --wait db
         run_restore --drill
         echo "the drill passed"
+        ;;
+    recover)
+        [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed: recover is for a new machine"
+        refuse_existing_data
+        compose build
+        touch "$BRAIN_HOME/recovering"
+        trap recovery_failed EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM HUP
+        BRAIN_DB=postgres compose up -d --wait db
+        run_restore --recovery
+        rm "$BRAIN_HOME/recovering"
+        trap finish_with_install EXIT
+        set_up_and_start
+        touch "$BRAIN_HOME/installed"
+        trap - EXIT
+        echo "recovered. Delete the key file now: $key"
+        echo "The old machine must be off: two would use one bot token."
+        ;;
+    rclone)
+        flags=(--rm)
+        [ ! -t 0 ] || [ ! -t 1 ] || flags+=(-it)
+        [ "${BRAIN_OFFLINE:-}" != 1 ] || flags+=(--network none)
+        # Outside Compose, which would make the database volume, and `recover` needs there to be none.
+        docker run "${flags[@]}" --user "$BRAIN_UID:$BRAIN_GID" -v "$BRAIN_HOME/state:/state" \
+            -v "$BRAIN_HOME/download:/download" --entrypoint rclone "$image" --config /state/rclone.conf "$@"
         ;;
     admin)
         require_installed

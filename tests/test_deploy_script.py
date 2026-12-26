@@ -30,6 +30,8 @@ with open(log + ".env", "a") as file:
 failing = os.environ.get("FAKE_FAIL")
 if failing and failing in " ".join(arguments):
     sys.exit(1)
+if arguments[:2] == ["volume", "ls"]:
+    print(os.environ.get("FAKE_VOLUMES", ""))
 containers = json.loads(os.environ.get("FAKE_CONTAINERS", "{{}}"))
 if "-aq" in arguments:
     if containers.get(arguments[-1], {{}}) is not None:
@@ -456,3 +458,102 @@ def test_a_key_inside_a_repository_is_refused(machine: Machine, files: tuple, li
 
 def test_a_drill_needs_both_files(machine: Machine, files: tuple) -> None:
     refused(machine, machine.deploy("drill", str(files[0])), "usage:")
+
+
+LIVE = "compose -p brain -f compose.yaml "
+REMOVE_BY_HAND = "docker compose -p brain --profile admin down -v --remove-orphans"
+
+
+def recovering(machine: Machine) -> bool:
+    return (machine.home / "recovering").exists()
+
+
+def test_recover_restores_then_sets_up_and_starts(machine: Machine, files: tuple) -> None:
+    done = machine.deploy("recover", *map(str, files))
+
+    succeeds(done)
+    said = [command.removeprefix(LIVE) for command in machine.changes()]
+    restore = restores(*files, "brain", "--recovery").removeprefix(LIVE)
+    assert said == ["volume ls -q", "build", "up -d --wait db", restore, *SET_UP, START]
+    database = [setting[0] for call, setting in zip(machine.calls(), machine.settings(), strict=True) if "up" in call]
+    assert database == ["postgres", None]
+    assert installed(machine) and not recovering(machine)
+    assert "old machine must be off" in done.stdout
+    assert "create-owner" not in done.stdout
+
+
+@pytest.mark.parametrize("marked", [False, True], ids=["other data", "a failed restore"])
+def test_recover_needs_an_empty_volume(machine: Machine, files: tuple, marked: bool) -> None:
+    if marked:
+        (machine.home / "recovering").touch()
+
+    done = machine.deploy("recover", *map(str, files), FAKE_VOLUMES="other\nbrain_pgdata")
+
+    assert done.returncode != 0
+    assert machine.commands() == ["volume ls -q"]
+    assert (REMOVE_BY_HAND in done.stderr) is marked
+    assert recovering(machine) is marked and not installed(machine)
+
+
+def test_another_volumes_name_does_not_stop_a_recovery(machine: Machine, files: tuple) -> None:
+    succeeds(machine.deploy("recover", *map(str, files), FAKE_VOLUMES="brain-drill_pgdata\nbrain_pgdata2"))
+
+
+def test_recover_on_an_installed_app_is_refused(machine: Machine, files: tuple) -> None:
+    (machine.home / "installed").touch()
+
+    refused(machine, machine.deploy("recover", *map(str, files)), "already installed")
+
+
+def test_recover_stops_when_the_volumes_cannot_be_listed(machine: Machine, files: tuple) -> None:
+    done = machine.deploy("recover", *map(str, files), FAKE_FAIL="volume ls")
+
+    assert done.returncode != 0
+    assert machine.commands() == ["volume ls -q"]
+    assert not recovering(machine)
+
+
+@pytest.mark.parametrize("failing", ["up -d --wait", "--recovery"])
+def test_a_failed_restore_stays_marked_and_can_be_run_again(machine: Machine, files: tuple, failing: str) -> None:
+    done = machine.deploy("recover", *map(str, files), FAKE_FAIL=failing)
+
+    assert done.returncode != 0
+    assert recovering(machine) and not installed(machine)
+    assert START not in machine.changes()
+    assert machine.commands()[-1] == "stop db"
+    assert REMOVE_BY_HAND in done.stderr
+    assert not [command for command in machine.commands() if "down" in command]
+
+    succeeds(machine.deploy("recover", *map(str, files)))
+    assert installed(machine) and not recovering(machine)
+
+
+@pytest.mark.parametrize("failing", ["admin migrate", "force-recreate"])
+def test_a_failure_after_the_restore_is_finished_with_install(machine: Machine, files: tuple, failing: str) -> None:
+    done = machine.deploy("recover", *map(str, files), FAKE_FAIL=failing)
+
+    assert done.returncode != 0
+    assert not recovering(machine) and not installed(machine)
+    assert "Finish with: bash scripts/deploy.sh install" in done.stderr
+    assert not [command for command in machine.commands() if "down" in command]
+    succeeds(machine.deploy("install"))
+
+
+def rclone_call(machine: Machine, *flags: str) -> list[str]:
+    mounts = ["-v", f"{machine.home}/state:/state", "-v", f"{machine.home}/download:/download"]
+    start = ["run", "--rm", *flags, "--user", f"{os.getuid()}:{os.getgid()}"]
+    image = ["--entrypoint", "rclone", "brain-app:live", "--config", "/state/rclone.conf"]
+    return [*start, *mounts, *image]
+
+
+@pytest.mark.parametrize(("offline", "flags"), [("", ()), ("1", ("--network", "none"))], ids=["online", "offline"])
+def test_rclone_runs_outside_compose(machine: Machine, offline: str, flags: tuple) -> None:
+    machine.initialise()
+
+    succeeds(machine.deploy("rclone", "lsf", "drive:cerebro", BRAIN_OFFLINE=offline))
+
+    assert machine.calls() == [[*rclone_call(machine, *flags), "lsf", "drive:cerebro"]]
+
+
+def test_rclone_needs_init(machine: Machine) -> None:
+    refused(machine, machine.deploy("rclone", "lsf"), "run init first")
