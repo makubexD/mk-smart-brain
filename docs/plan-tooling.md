@@ -21,6 +21,7 @@ Branch: `feat/tooling`. Do it before phase 9c, so that 9c is written under the c
 | Choice | Value |
 |---|---|
 | `ruff` | yes: lint and format, the visa app's rules plus `S` (security) |
+| `spikes/` and Markdown | left out of `ruff`: finished experiments with recorded results, and documents |
 | Line length | 120, what the code already follows (the visa app uses 200) |
 | `N818` (exception names must end in `Error`) | ignored: `NotFound`, `AlreadyRunning` read well |
 | Tests | `F811`, `ARG` and `S` ignored there |
@@ -45,7 +46,9 @@ Branch: `feat/tooling`. Do it before phase 9c, so that 9c is written under the c
 
 Files: `pyproject.toml`, `uv.lock`, every `.py` file the formatter changes.
 
-- `uv add --dev ruff`. `[tool.ruff]`: `line-length = 120`, `target-version = "py314"`; `[tool.ruff.format]`:
+- `uv add --dev ruff`. `[tool.ruff]`: `line-length = 120`, `target-version = "py314"`,
+  `src = ["src", "tests"]` (else test helpers sort as third-party), `extend-exclude = ["spikes", "*.md"]`;
+  `[tool.ruff.format]`:
   `quote-style = "double"`.
 - `uv run ruff format`. This commit holds the formatting and the configuration only. The `# fmt: skip` markers stay.
 
@@ -66,8 +69,14 @@ Files: `pyproject.toml`, the files `ruff check` names.
 
 - `select`: `E`, `W`, `F`, `I`, `N`, `UP`, `B`, `C4`, `PIE`, `SIM`, `ARG`, `PTH`, `RET`; `ignore`: `ARG001`,
   `ARG002`, `RET504`, `N818`. `tests/**`: `F811`, `ARG`.
+- **Before any `--fix`:** `src/brain/replies.py` imports `messages` on a shared line marked `# noqa: F401`; the sort
+  splits it and `F401` then deletes `messages`, which declares `line_max_chars`. Move it to its own line first:
+  `from brain import messages  # noqa: F401  declares line_max_chars`. After the fix, check it is still there.
 - `ruff check --fix` (safe fixes only), then the rest by hand: long lines, nested `with`, `zip()` without `strict=`,
   calls in default arguments, unused imports.
+- `zip()`: `strict=True` only where the lengths are equal by construction, else `strict=False`.
+- `SIM115` on `NamedTemporaryFile` in `src/brain/run_state.py` gets `# noqa: SIM115`, closed by the `with` below; moving
+  the rename inside that block would rename an open file.
 - Then `uv run ruff format`, since sorted imports and hand fixes move lines. A `# fmt: skip` block that the import
   rule rewrites may lose its layout.
 
