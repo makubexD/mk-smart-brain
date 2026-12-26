@@ -36,6 +36,11 @@ def asked(record: run_state.Recorder) -> str | None:
     return record.get(_ASKED)
 
 
+def untold(record: run_state.Recorder) -> bool:
+    """Whether the asked copy has ended and its result is still to be sent."""
+    return asked(record) is not None and backup.finished(record.directory) == asked(record)
+
+
 def waiting(record: run_state.Recorder, now: datetime, wait: timedelta) -> bool:
     """Whether a result is expected soon. A clock that moved counts either way."""
     at = run_state.instant(record.get(_ASKED_AT))

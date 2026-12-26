@@ -66,7 +66,6 @@ def test_no_interval_is_five_seconds() -> None:
     "reply",
     [
         *UNEXPECTED,
-        fake_google.error(401, "invalid_client", "invented"),
         fake_google.device_code(device_code=None),
         fake_google.device_code(user_code=""),
         fake_google.device_code(verification_url=None),
@@ -78,6 +77,11 @@ def test_no_interval_is_five_seconds() -> None:
 def test_start_with_an_unexpected_answer(reply) -> None:
     with pytest.raises(Unreachable):
         start(reply)
+
+
+def test_start_with_a_client_google_does_not_accept() -> None:
+    with pytest.raises(google_signin.BadClient):
+        start(fake_google.error(401, "invalid_client", "invented"))
 
 
 def test_poll_sends_the_device_code() -> None:

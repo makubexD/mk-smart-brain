@@ -1,5 +1,6 @@
 """«Cambiar cuenta» from the tap to the written account (operations B17 and B18). Google is a fake."""
 
+import json
 import logging
 import subprocess
 from datetime import timedelta
@@ -10,7 +11,7 @@ import pytest
 from psycopg.conninfo import make_conninfo
 
 import fake_google
-from brain import account_link, backup, bot, callbacks, capture, pg_tools, run_state, signin_chat
+from brain import account_link, backup, backup_notices, bot, callbacks, capture, pg_tools, run_state, signin_chat
 from brain.account_link import Account
 from brain.clock import FixedClock
 from conftest import PASSWORDS
@@ -28,6 +29,7 @@ NO_DRIVE = "No se enlazó la cuenta: falta el permiso de Drive."
 OTHER_REMOTE = "No puedo cambiar la cuenta: revisa backup_remote en el servidor."
 NO_GOOGLE = "No puedo conectar con Google."
 NO_CLIENT = "Falta el cliente de Google en el servidor."
+BAD_CLIENT = "Google no acepta el cliente: revisa google_client_id en el servidor."
 CLIENT_ID, CLIENT_SECRET = "invented-id.apps.googleusercontent.com", "invented-client-secret"
 SECRETS = (
     CLIENT_SECRET,
@@ -236,6 +238,52 @@ def test_an_unforeseen_error_does_not_stop_the_bot(chat, fake) -> None:
     chat.poll(5, RuntimeError(fake_google.DEVICE_CODE))
 
     assert sent_texts(fake) == [UNLINKED] and not chat.loop.sign_in.waiting
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_the_result_of_an_earlier_copy_is_told_first(chat, fake, tmp_path, ok) -> None:
+    (tmp_path / "rclone.conf").write_text("[drive]\n")
+    backup_notices.ask(chat.loop.record, "earlier", EVENING)
+    chat.tap(fake_google.device_code())
+    with backup.lock(tmp_path):
+        chat.poll(5, *signed_in())
+    values = {"backup_request_done": "earlier", "backup_request_ok": ok, "backup_ok_size": 5}
+    values |= {} if ok else {"backup_failed_at": EVENING.isoformat()}
+    (tmp_path / "backup.json").write_text(json.dumps(values))
+    chat.poll(10)
+
+    said = "Copia hecha: 5 bytes." if ok else "⚠️ No pude hacer la copia."
+    assert sent_texts(fake) == [said, LINKED]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE app_user SET status = 'disabled' WHERE id = %s",
+        "UPDATE user_identity SET external_id = '42' WHERE user_id = %s",
+    ],
+    ids=["disable", "relink"],
+)
+def test_a_sign_in_is_dropped_when_the_owner_changes(chat, admin, tmp_path, change) -> None:
+    chat.tap(fake_google.device_code())
+    admin.execute(change, [chat.user])
+    chat.poll(5)
+    chat.poll(10)
+
+    assert len(chat.google.calls) == 1 and not chat.loop.sign_in.waiting
+    assert not (tmp_path / "rclone.conf").exists()
+
+
+def test_a_wrong_client_is_named(chat, caplog) -> None:
+    assert chat.tap(fake_google.error(401, "invalid_client", "Unauthorized")) == BAD_CLIENT
+    assert "refused the client" in caplog.text
+
+
+def test_a_clock_gone_back_does_not_stall_the_wait(chat) -> None:
+    chat.tap(fake_google.device_code())
+    chat.poll(-3600, fake_google.pending())
+
+    assert len(chat.google.calls) == 2
 
 
 def test_the_second_user_starts_nothing(chat, other) -> None:

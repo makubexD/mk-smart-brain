@@ -54,6 +54,7 @@ _KEYS = {
     "other_remote": (),
     "no_google": (),
     "no_client": (),
+    "bad_client": (),
 }
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"backup.{_name}", *_placeholders)

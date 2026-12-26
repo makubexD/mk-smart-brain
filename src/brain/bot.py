@@ -54,7 +54,7 @@ _LOST_AFTER_HOURS = 24
 _WAITING_POLL_SECONDS, _BACKUP_WAIT_MINUTES = 5, 30
 _BACKUP_REMOTE = "drive"
 # What `rclone` takes as a remote's name, without what would need quoting.
-_REMOTE_NAME = re.compile(r"[A-Za-z0-9_-]+")
+_REMOTE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")  # `rclone` reads a leading - as a flag
 _DEFAULT_NUMBERS = {
     "long_poll_seconds": 30,
     "update_tries": 3,
@@ -351,10 +351,10 @@ class Bot:
         if self.record:
             timeout = self._settings.send_timeout_seconds
             lost_updates.send_notice(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
-            # Before the backup's notices: «linked» comes before the result of the copy it asked for.
+            backup_notices.send(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
+            # After the notices: the result of an earlier copy goes before a new one is asked for.
             if self.sign_in:
                 self.sign_in.step(conn, self.api, self.clock.now(), self.holidays, timeout)
-            backup_notices.send(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
         return offset
 
     def _poll_seconds(self) -> float:

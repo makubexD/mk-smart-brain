@@ -6,15 +6,18 @@ owner can start it. Logs carry codes and error types only.
 
 import dataclasses
 import logging
+import uuid
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 
 import httpx
 import psycopg
 
-from brain import account_link, backup_notices, backup_text, google_signin, lost_updates, run_state
+from brain import account_link, accounts, backup_notices, backup_text, google_signin, lost_updates, run_state
 from brain.bot_api import BotApi
 from brain.clock import FixedClock
+from brain.db.session import as_user
+from brain.telegram_channel import chat_id_of
 
 log = logging.getLogger(__name__)
 
@@ -43,12 +46,13 @@ class SignIn:
         # The token and the address, kept until they are written.
         self._granted: tuple[google_signin.Token, str | None] | None = None
         self._outcome: str | None = None  # what the owner has not heard yet
+        self._owner: tuple[uuid.UUID, str | None] | None = None  # who started it, and from which account
 
     @property
     def waiting(self) -> bool:
         return self._pending is not None or self._granted is not None
 
-    def start(self, now: datetime) -> str:
+    def start(self, conn: psycopg.Connection, now: datetime) -> str:
         """Ask Google for a code, in place of any sign-in going on. Returns what the owner hears."""
         if not self._client_id or not self._client_secret:
             return backup_text.say("no_client")
@@ -57,10 +61,14 @@ class SignIn:
             return backup_text.say("other_remote")
         try:
             pending = google_signin.start(self._client, self._client_id, now, self._timeout)
+        except google_signin.BadClient:
+            log.warning("sign-in not started: google refused the client")
+            return backup_text.say("bad_client")
         except google_signin.Unreachable:
             log.warning("sign-in not started: google unreachable")
             return backup_text.say("no_google")
         self._end(None)
+        self._owner = _owner(conn)
         self._pending = pending
         self._next_at = now + timedelta(seconds=pending.interval)
         return backup_text.say("sign_in", url=pending.url, code=pending.user_code)
@@ -75,9 +83,15 @@ class SignIn:
     ) -> None:
         """Ask Google when it is time, write a granted account, and say how it ended. Nothing here stops the bot."""
         try:
+            # `relink` and `disable` take the sign-in back: it is not finished for who started it before them.
+            if self.waiting and _owner(conn) != self._owner:
+                log.warning("sign-in dropped: the owner changed")
+                self._end(backup_text.say("unlinked"))
             self._ask_google(now)
             self._write(now)
         except Exception as error:
+            if conn.closed:
+                raise
             # The type only: the message may hold a path or a value.
             log.error("sign-in failed, error=%s", type(error).__name__)
             self._end(backup_text.say("unlinked"))
@@ -95,7 +109,8 @@ class SignIn:
         if now >= pending.expires_at:
             self._end(backup_text.say("unlinked"))
             return
-        if now < self._next_at:
+        # A wait longer than the interval is a clock gone back.
+        if timedelta(0) < self._next_at - now <= timedelta(seconds=pending.interval):
             return
         self._next_at = now + timedelta(seconds=pending.interval)
         try:
@@ -115,7 +130,8 @@ class SignIn:
                 self._pending, self._granted = None, (answer, address)
 
     def _write(self, now: datetime) -> None:
-        if self._granted is None:
+        # A new request would replace the asked one before its result is sent.
+        if self._granted is None or backup_notices.untold(self._record):
             return
         token, address = self._granted
         try:
@@ -141,3 +157,11 @@ class SignIn:
     def _end(self, outcome: str | None) -> None:
         self._pending = self._granted = None
         self._outcome = outcome
+
+
+def _owner(conn: psycopg.Connection) -> tuple[uuid.UUID, str | None] | None:
+    owner = accounts.owner_id(conn)
+    if owner is None:
+        return None
+    with as_user(conn, owner):
+        return owner, chat_id_of(conn, owner)

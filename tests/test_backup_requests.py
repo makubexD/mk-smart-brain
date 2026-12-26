@@ -3,11 +3,12 @@
 import json
 import logging
 from dataclasses import replace
-from datetime import timedelta
+from datetime import time, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from brain import backup, jobs, pg_tools, run_state
+from brain import backup, backup_runs, jobs, pg_tools, run_state
 from test_backup_files import key, state  # noqa: F401  fixtures
 from test_backup_runs import BAD, HOUR, START, World, admin, world  # noqa: F401  fixtures
 from test_jobs import Stop, client, pinged, run_passes  # noqa: F401  fixtures
@@ -208,6 +209,21 @@ def test_a_state_file_that_cannot_be_written_does_not_repeat_the_dump(world: Wor
     run_passes(world.settings(), world.clock, world.client, monkeypatch, 3)
 
     assert len(calls) == 1
+
+
+def test_a_scheduled_run_in_between_does_not_repeat_the_request(world: World, monkeypatch):
+    calls = []
+    monkeypatch.setattr(backup, "_copy", lambda *arguments: calls.append(arguments) or 1)
+    monkeypatch.setattr(backup, "_remove_old", lambda *_: None)
+    runs = backup_runs.Runs(world.settings().backup, HOUR, HOUR, world.state, world.clock)
+    (world.state / "backup.json").mkdir()
+    ask(world)
+    daily = backup_runs.Schedule("daily", time(3), ZoneInfo("UTC"))
+
+    for schedule in (replace(daily, frequency="never"), daily, replace(daily, frequency="never")):
+        runs.check(schedule, START, wait=True)
+
+    assert len(calls) == 2
 
 
 def waits(world: World, monkeypatch, passes: int, between=None, settings: jobs.Config | None = None):

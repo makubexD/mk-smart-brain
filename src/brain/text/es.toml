@@ -341,6 +341,7 @@ no_drive = "No se enlazó la cuenta: falta el permiso de Drive."
 other_remote = "No puedo cambiar la cuenta: revisa backup_remote en el servidor."
 no_google = "No puedo conectar con Google."
 no_client = "Falta el cliente de Google en el servidor."
+bad_client = "Google no acepta el cliente: revisa google_client_id en el servidor."
 
 [week]
 sleep = "Sueño"

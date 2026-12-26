@@ -146,4 +146,5 @@ class Runs:
             log.error("backup failed, %s", error)
         except Exception as error:
             log.error("backup failed, error=%s", type(error).__name__)
-        self._ended = request
+        if request is not None:
+            self._ended = request

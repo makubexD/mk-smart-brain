@@ -49,7 +49,7 @@ def tap(
     if parts == [callbacks.BACKUP_NOW]:
         return Outgoing((say(message["chat"]["id"], _copy_now(record, at, wait)),))
     if parts == [callbacks.BACKUP_ACCOUNT] and sign_in:
-        return Outgoing((say(message["chat"]["id"], sign_in.start(at)),))
+        return Outgoing((say(message["chat"]["id"], sign_in.start(conn, at)),))
     with as_user(conn, user_id):
         screen = _screen_in(conn, user_id, at, record.directory, parts)
     if screen is None:
@@ -64,7 +64,8 @@ def _copy_now(record: run_state.Recorder, at: datetime, wait: timedelta) -> str:
         return backup_text.say("link_first")
     asked = backup_notices.asked(record)
     # A second tap joins the request that is still waiting.
-    if asked is None or backup.requested(state_dir) != asked or not backup_notices.waiting(record, at, wait):
+    pending = asked is not None and (backup.requested(state_dir) == asked or backup_notices.untold(record))
+    if not pending or not backup_notices.waiting(record, at, wait):
         try:
             backup_notices.ask(record, backup.request(state_dir, FixedClock(at)), at)
         except OSError as error:

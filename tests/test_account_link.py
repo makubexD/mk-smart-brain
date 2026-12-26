@@ -114,6 +114,7 @@ def test_a_line_break_is_refused(state: Path, bad: str) -> None:
         "[drive]\ntype = drive\n\n[secret]\ntype = crypt\nremote = drive:x\n",
         "# Encrypted rclone configuration File\n\nRCLONE_ENCRYPT_V0:\naW52ZW50ZWQ=\n",
         "\ufeff[other]\ntype = local\n",
+        "[drive]\ntype = drive\n[other] ; my disk\n",
     ],
 )
 def test_another_remote_is_left_alone(state: Path, text: str) -> None:
@@ -183,6 +184,34 @@ def test_a_stop_never_leaves_the_old_address_beside_the_new_account(
         assert shown in (Account(email=EMAIL), Account(by_hand=True))
 
 
+def test_a_file_left_by_a_killed_write_is_removed(state: Path) -> None:
+    (state / "account-new-killed.tmp").write_text("token")
+
+    write(state)
+
+    assert not list(state.glob("*.tmp"))
+
+
+def test_a_copy_asked_for_by_the_write_goes_with_the_new_account(
+    config: backup.Config, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    used = []
+
+    def copied(_config, state_dir, *_):
+        used.append(config_of(state_dir))
+        return 1
+
+    monkeypatch.setattr(backup, "_copy", copied)
+    monkeypatch.setattr(backup, "_remove_old", lambda *_: None)
+    link_old(state)
+    request_id = write(state)
+
+    backup.run(config, state, NOW, remote_of(config, state), request=backup.requested(state))
+
+    assert backup.finished(state) == request_id
+    assert "invented-refresh" in used[0] and "old-refresh" not in used[0]
+
+
 @pytest.mark.parametrize("step", ["unlink", "request", "config"])
 def test_a_failure_before_the_account_changes_keeps_the_old_one(
     state: Path, monkeypatch: pytest.MonkeyPatch, step: str
@@ -194,6 +223,8 @@ def test_a_failure_before_the_account_changes_keeps_the_old_one(
         write(state)
 
     assert config_of(state) == old
+    assert account_link.account(state) == Account(email=OLD_EMAIL)
+    assert backup.requested(state) is None
     assert not list(state.glob("*.tmp"))
 
 

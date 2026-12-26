@@ -16,6 +16,7 @@ from brain.google_signin import Token
 _STATE = "account"
 _EMAIL = "email"
 _PRIVATE_FILE = 0o600
+_TEMPORARY = "account-new-"
 
 log = logging.getLogger(__name__)
 
@@ -51,8 +52,9 @@ def other_remote(state_dir: Path, remote: str) -> bool:
     except OSError, UnicodeError:
         return True
     lines = [line.strip() for line in text.splitlines()]
-    sections = {line[1:-1] for line in lines if line.startswith("[") and line.endswith("]")}
-    return sections != {remote} if sections else any(lines)
+    # Any other line that opens a bracket is another remote, or one `rclone` cannot read.
+    brackets = {line for line in lines if line.startswith("[")}
+    return brackets != {f"[{remote}]"} if brackets else any(lines)
 
 
 def write(
@@ -88,15 +90,25 @@ def write(
             raise OtherRemote
         config_file = state_dir / backup.RCLONE_CONFIG
         account_file = run_state.path_of(state_dir, _STATE)
+        # A killed write leaves its file, with the token in it.
+        for left in state_dir.glob(f"{_TEMPORARY}*"):
+            left.unlink(missing_ok=True)
         written: list[Path] = []
         try:
             written.append(_beside(config_file, section))
             written.append(_beside(account_file, json.dumps({_EMAIL: email})))
             new_config, new_account = written
             # In this order no stop leaves the old address beside the new account.
+            before = {path: _content(path) for path in (account_file, backup.request_file(state_dir))}
             account_file.unlink(missing_ok=True)
-            request_id = backup.request(state_dir, clock)
-            new_config.replace(config_file)
+            try:
+                request_id = backup.request(state_dir, clock)
+                new_config.replace(config_file)
+            except OSError:
+                # The old account stays, so what was written for the new one is taken back.
+                for path, content in before.items():
+                    _restore(path, content)
+                raise
             try:
                 new_account.replace(account_file)
             except OSError as error:
@@ -109,6 +121,24 @@ def write(
                     path.unlink()
 
 
+def _content(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError, UnicodeError:
+        return None
+
+
+def _restore(path: Path, content: str | None) -> None:
+    """Put `path` back as it was, as far as it can be done."""
+    try:
+        if content is None:
+            path.unlink(missing_ok=True)
+        else:
+            _beside(path, content).replace(path)
+    except OSError as error:
+        log.warning("state file not restored: %s", type(error).__name__)
+
+
 def _check_one_line(*values: str) -> None:
     """A line break would add a key to the file."""
     if any(value.splitlines() != [value] for value in values):
@@ -117,7 +147,7 @@ def _check_one_line(*values: str) -> None:
 
 def _beside(target: Path, text: str) -> Path:
     """A private file beside `target`, on disk, ready to replace it."""
-    handle, name = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
+    handle, name = tempfile.mkstemp(dir=target.parent, prefix=_TEMPORARY, suffix=".tmp")
     path = Path(name)
     done = False
     try:

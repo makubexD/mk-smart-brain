@@ -95,12 +95,21 @@ def request(state_dir: Path, clock: Clock) -> str:
     return request_id
 
 
+def request_file(state_dir: Path) -> Path:
+    return run_state.path_of(state_dir, _REQUEST)
+
+
 def requested(state_dir: Path) -> str | None:
     """The id of the request that no run has ended yet, or None."""
     request_id = run_state.read(state_dir, _REQUEST).get(_REQUEST_ID)
     if not isinstance(request_id, str) or not request_id:
         return None
-    return None if run_state.read(state_dir, STATE).get(REQUEST_DONE) == request_id else request_id
+    return None if finished(state_dir) == request_id else request_id
+
+
+def finished(state_dir: Path) -> str | None:
+    """The id of the last request a run has ended, or None."""
+    return run_state.read(state_dir, STATE).get(REQUEST_DONE)
 
 
 def run(

@@ -67,6 +67,19 @@ def test_a_tap_asks_once_and_the_result_comes_once(owner, start, fake, clock, co
     assert asked_id(tmp_path) is None
 
 
+def test_a_tap_after_the_copy_ended_keeps_its_result(owner, start, fake, clock, conn, user, tmp_path):
+    loop = start()
+    copy_tap(loop, user, conn, clock)
+    first = asked_id(tmp_path)
+    finish(tmp_path, first)
+
+    copy_tap(loop, user, conn, clock)
+    poll(loop, clock, EVENING)
+
+    assert asked_id(tmp_path) is None and backup.requested(tmp_path) is None
+    assert sent_texts(fake) == [DONE]
+
+
 @pytest.mark.parametrize("trouble", ["file lost", "asked another", "too old"])
 def test_a_tap_makes_a_new_request_when_the_old_one_is_no_use(owner, start, conn, user, clock, tmp_path, trouble):
     loop = start()

@@ -2,7 +2,7 @@
 # The bot reads this file only, so its process never holds another role's password.
 # Optional, with their defaults: long_poll_seconds = 30, update_tries = 3 (a whole number), send_timeout_seconds = 10,
 # lost_after_hours = 24 (after this long without reaching Telegram, the owner is told that messages may be lost),
-# waiting_poll_seconds = 5 (the long poll while a copy you asked for is being made), backup_wait_minutes = 30 (after
+# waiting_poll_seconds = 5 (the long poll during a sign-in and while a copy you asked for is made), backup_wait_minutes = 30 (after
 # this long, the poll is the normal one again).
 # For «Cambiar cuenta», optional: google_client_id and google_client_secret (an OAuth client of the kind «TVs and Limited
 # Input devices»), and backup_remote = "drive" (the rclone remote it writes: letters, digits, _ and - only; the

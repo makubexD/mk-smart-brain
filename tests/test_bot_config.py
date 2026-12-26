@@ -63,7 +63,7 @@ def test_the_google_client_is_optional_and_not_shown(config_directory):
     assert "secret" not in repr(settings)
 
 
-@pytest.mark.parametrize("name", ["drive:", "a/b", "a b", "[x]", "a\n", "ñ"])
+@pytest.mark.parametrize("name", ["drive:", "a/b", "a b", "[x]", "a\n", "ñ", "-drive"])
 def test_a_remote_name_that_rclone_would_read_otherwise_stops_the_bot(config_directory, name):
     write_settings(config_directory, app_dsn="a", bot_token=TOKEN, backup_remote=name)
 

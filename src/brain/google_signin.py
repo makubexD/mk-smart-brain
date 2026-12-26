@@ -31,6 +31,10 @@ class Unreachable(Exception):
     """No answer to read: a transport error, a 5xx or an unexpected body."""
 
 
+class BadClient(Exception):
+    """Google does not accept the OAuth client."""
+
+
 @dataclass(frozen=True)
 class Pending:
     """A sign-in the user has not finished yet."""
@@ -71,6 +75,8 @@ def start(client: httpx.Client, client_id: str, now: datetime, timeout: float) -
     """Asks for a code the user types at `url`."""
     status, body = _post(client, DEVICE_CODE_URL, {"client_id": client_id, "scope": SCOPES}, timeout)
     if status != httpx.codes.OK:
+        if body.get("error") == "invalid_client":
+            raise BadClient
         raise Unreachable
     return Pending(
         _text(body, "device_code"),
