@@ -231,9 +231,7 @@ def _silence(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id
     silence_messages(conn, user_id, at, [row for (row,) in rows])
 
 
-def lock_rows(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_ids: Collection[uuid.UUID] | None
-) -> list[uuid.UUID]:
+def lock_rows(conn: psycopg.Connection, user_id: uuid.UUID, item_ids: Collection[uuid.UUID] | None) -> list[uuid.UUID]:
     """Lock, in one query and in item order, every row about to be written. Returns their item ids."""
     if item_ids is None:
         rows = conn.execute(
@@ -269,9 +267,7 @@ def _write(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_ids:
 
 def set_next_fire(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime | None) -> None:
     """The one column `ticker` may write. The caller holds the row's lock."""
-    conn.execute(
-        "UPDATE follow_up SET next_fire_at = %s WHERE user_id = %s AND item_id = %s", [at, user_id, item_id]
-    )
+    conn.execute("UPDATE follow_up SET next_fire_at = %s WHERE user_id = %s AND item_id = %s", [at, user_id, item_id])
 
 
 def rules_in(conn: psycopg.Connection, user_id: uuid.UUID) -> pacing.Settings:
@@ -350,9 +346,7 @@ def closed_of(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) 
     return frozenset(day for (day,) in rows)
 
 
-def yesterday_open_in(
-    conn: psycopg.Connection, user_id: uuid.UUID, day: date, zone: ZoneInfo
-) -> tuple[uuid.UUID, ...]:
+def yesterday_open_in(conn: psycopg.Connection, user_id: uuid.UUID, day: date, zone: ZoneInfo) -> tuple[uuid.UUID, ...]:
     """The open items reminded or asked about on `day`, with no completion dated that day.
 
     A message answered since by done or skip is left out: a repeating item stays open, on its next occurrence.

@@ -1,7 +1,6 @@
 """What `bot` says when backups fail and after a restore (B13)."""
 
 import json
-from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -9,7 +8,6 @@ import httpx
 import pytest
 
 from brain import run_state
-from brain.clock import FixedClock
 from test_bot_updates import fake, handlers, make, refusal, sender_id, sent_texts  # noqa: F401  fixtures
 from test_delivery_due import EVENING, MON, TUE, admin, at, conn, user  # noqa: F401  fixtures
 from test_lost_updates import clock, database, owner, poll, start  # noqa: F401  fixtures
@@ -37,7 +35,7 @@ def restored_from(directory: Path, made: datetime) -> Path:
 
 
 @pytest.mark.parametrize("busy", [ASLEEP, AT_WORK], ids=["asleep", "at work"])
-def test_it_waits_until_the_owner_may_be_reminded_and_goes_once(busy, owner, fake, start, clock, tmp_path):  # noqa: F811
+def test_it_waits_until_the_owner_may_be_reminded_and_goes_once(busy, owner, fake, start, clock, tmp_path):
     backup_state(tmp_path, failed=busy)
     loop = start()
 
@@ -50,7 +48,7 @@ def test_it_waits_until_the_owner_may_be_reminded_and_goes_once(busy, owner, fak
     assert sent_texts(fake) == [NONE_YET]
 
 
-def test_a_good_run_before_it_went_says_nothing(owner, fake, start, clock, tmp_path):  # noqa: F811
+def test_a_good_run_before_it_went_says_nothing(owner, fake, start, clock, tmp_path):
     backup_state(tmp_path, failed=ASLEEP)
     loop = start()
     poll(loop, clock, ASLEEP)
@@ -61,7 +59,7 @@ def test_a_good_run_before_it_went_says_nothing(owner, fake, start, clock, tmp_p
     assert sent_texts(fake) == []
 
 
-def test_a_new_failure_after_a_good_run_is_told_once_more(owner, fake, start, clock, tmp_path):  # noqa: F811
+def test_a_new_failure_after_a_good_run_is_told_once_more(owner, fake, start, clock, tmp_path):
     loop = start()
     backup_state(tmp_path, failed=EVENING - MINUTE)
     poll(loop, clock, EVENING)
@@ -85,7 +83,7 @@ def test_a_new_failure_after_a_good_run_is_told_once_more(owner, fake, start, cl
     ],
     ids=["today", "yesterday", "older", "last year"],
 )
-def test_when_the_last_good_one_was(ok, said, owner, fake, start, clock, tmp_path):  # noqa: F811
+def test_when_the_last_good_one_was(ok, said, owner, fake, start, clock, tmp_path):
     backup_state(tmp_path, failed=AFTER_WORK - MINUTE, ok=ok)
 
     poll(start(), clock, AFTER_WORK)
@@ -93,7 +91,7 @@ def test_when_the_last_good_one_was(ok, said, owner, fake, start, clock, tmp_pat
     assert sent_texts(fake) == [failing_since(said)]
 
 
-def test_a_restore_is_told_once_and_its_mark_removed(owner, fake, start, clock, tmp_path):  # noqa: F811
+def test_a_restore_is_told_once_and_its_mark_removed(owner, fake, start, clock, tmp_path):
     mark = restored_from(tmp_path, at(18, day=date(2026, 2, 24)))
     loop = start()
 
@@ -106,7 +104,7 @@ def test_a_restore_is_told_once_and_its_mark_removed(owner, fake, start, clock, 
     assert not mark.exists()
 
 
-def test_a_401_keeps_both(owner, fake, start, clock, tmp_path):  # noqa: F811
+def test_a_401_keeps_both(owner, fake, start, clock, tmp_path):
     mark = restored_from(tmp_path, at(18, day=MON))
     backup_state(tmp_path, failed=AFTER_WORK - MINUTE)
     loop = start()
@@ -124,7 +122,13 @@ def test_a_401_keeps_both(owner, fake, start, clock, tmp_path):  # noqa: F811
 @pytest.mark.parametrize("name", ["backup.json", "restored.json"])
 @pytest.mark.parametrize("content", ["{", "[1]", '{"backup_failed_at": "soon", "backup_at": 3}'])
 def test_a_damaged_file_says_nothing_and_the_poll_completes(
-    name, content, owner, fake, start, clock, tmp_path  # noqa: F811
+    name,
+    content,
+    owner,
+    fake,
+    start,
+    clock,
+    tmp_path,
 ):
     (tmp_path / name).write_text(content)
     loop = start()
@@ -136,7 +140,12 @@ def test_a_damaged_file_says_nothing_and_the_poll_completes(
 
 
 def test_a_mark_that_cannot_be_removed_is_told_once(
-    owner, fake, start, clock, tmp_path, monkeypatch  # noqa: F811
+    owner,
+    fake,
+    start,
+    clock,
+    tmp_path,
+    monkeypatch,
 ):
     mark = restored_from(tmp_path, at(18, day=MON))
     loop = start()

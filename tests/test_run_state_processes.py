@@ -1,6 +1,5 @@
 """What `ticker` and `sender` leave in their state files after a pass (spec-operations.md section 5)."""
 
-import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 

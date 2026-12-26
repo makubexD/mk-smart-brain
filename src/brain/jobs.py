@@ -119,9 +119,7 @@ def _check_address(key: str, address: str) -> None:
         raise config.ConfigError(f"{key} is not an https address with no query and no trailing slash in {_FILE}")
 
 
-def run(
-    settings: Config, clock: Clock, holidays: Mapping[date, str], client: httpx.Client, once: bool = False
-) -> None:
+def run(settings: Config, clock: Clock, holidays: Mapping[date, str], client: httpx.Client, once: bool = False) -> None:
     """Check and ping every `settings.health_every` until the process ends. With `once`, one pass."""
     directory = run_state.directory()
     check_dsn(settings.backup_dsn, "backup_dsn")

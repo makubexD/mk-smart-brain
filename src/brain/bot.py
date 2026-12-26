@@ -16,9 +16,26 @@ from typing import Protocol
 import psycopg
 
 from brain import (
-    accounts, answers, backup_notices, callbacks, capture, channel, config, delivery, item_taps, layout, lost_updates, prompts,
-    replies, run_state, screen_text, screens, settings_taps, swipes, view_taps,
+    accounts,
+    answers,
+    backup_notices,
+    callbacks,
+    capture,
+    channel,
+    config,
+    delivery,
+    item_taps,
+    layout,
+    lost_updates,
+    prompts,
+    replies,
+    run_state,
+    screen_text,
+    screens,
+    settings_taps,
+    swipes,
     trip_taps,
+    view_taps,
     week_taps,
 )  # fmt: skip
 from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable
@@ -29,7 +46,7 @@ from brain.outgoing import Call, Outgoing, say
 log = logging.getLogger(__name__)
 
 _FILE = "bot.toml"
-_TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"
+_TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"  # noqa: S105  the name of an environment variable
 _LOST_AFTER_HOURS = 24
 _DEFAULT_NUMBERS = {
     "long_poll_seconds": 30,
@@ -320,7 +337,7 @@ class Bot:
                 return True
             _unblock(conn, user_id)
             self._dispatch(conn, user_id, kind, body)
-        except (Refused, Unreachable):
+        except Refused, Unreachable:
             raise
         except Exception as error:
             # A lost connection is for `run` to open again, and is no fault of the update.

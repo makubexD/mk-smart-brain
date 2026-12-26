@@ -30,7 +30,7 @@ FIRST_REMINDER = at(TUE, 18)
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture
@@ -227,9 +227,7 @@ def test_an_edit_of_a_waiter_does_not_deadlock_with_done_on_the_awaited_item(
     assert stored(database, waiter, "pace_every") == 2
 
 
-def test_a_usual_amount_does_not_deadlock_with_an_edit_of_a_waiter(
-    conn: psycopg.Connection, database: str
-) -> None:
+def test_a_usual_amount_does_not_deadlock_with_an_edit_of_a_waiter(conn: psycopg.Connection, database: str) -> None:
     awaited, waiter = create(conn), create(conn)
     follow_up.set_repeat(conn, USER_A, awaited, NOW, 1, "month")
     ledger.set_money(conn, USER_A, awaited, NOW, "owe", "PEN")

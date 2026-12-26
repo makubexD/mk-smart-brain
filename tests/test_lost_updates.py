@@ -29,7 +29,7 @@ def database(fresh_database: str) -> str:
 
 
 @pytest.fixture
-def owner(admin, user, sender_id):  # noqa: F811
+def owner(admin, user, sender_id):
     admin.execute("UPDATE app_user SET is_owner = true WHERE id = %s", [user])
     return sender_id
 
@@ -40,7 +40,7 @@ def clock() -> FixedClock:
 
 
 @pytest.fixture
-def start(make, clock: FixedClock, tmp_path: Path) -> Callable:  # noqa: F811
+def start(make, clock: FixedClock, tmp_path: Path) -> Callable:
     """A bot as its process starts: what it remembers is what the state file holds."""
 
     def start():
@@ -64,7 +64,7 @@ def last_polled(start: Callable, clock: FixedClock, when: datetime):
     return loop
 
 
-def test_b8_after_a_long_gap_the_owner_is_told_once(owner, fake, start, clock):  # noqa: F811
+def test_b8_after_a_long_gap_the_owner_is_told_once(owner, fake, start, clock):
     loop = last_polled(start, clock, EVENING - OFF)
 
     poll(loop, clock, EVENING)
@@ -74,7 +74,7 @@ def test_b8_after_a_long_gap_the_owner_is_told_once(owner, fake, start, clock): 
     assert [params["chat_id"] for method, params in fake.calls if method == "sendMessage"] == [str(owner)]
 
 
-def test_a_short_gap_says_nothing(owner, fake, start, clock):  # noqa: F811
+def test_a_short_gap_says_nothing(owner, fake, start, clock):
     loop = last_polled(start, clock, EVENING - timedelta(hours=2))
 
     poll(loop, clock, EVENING)
@@ -82,13 +82,13 @@ def test_a_short_gap_says_nothing(owner, fake, start, clock):  # noqa: F811
     assert sent_texts(fake) == []
 
 
-def test_a_first_start_says_nothing(owner, fake, start, clock):  # noqa: F811
+def test_a_first_start_says_nothing(owner, fake, start, clock):
     poll(start(), clock, EVENING)
 
     assert sent_texts(fake) == []
 
 
-def test_a_sleeping_owner_is_told_after_waking(owner, fake, start, clock):  # noqa: F811
+def test_a_sleeping_owner_is_told_after_waking(owner, fake, start, clock):
     loop = last_polled(start, clock, ASLEEP - OFF)
 
     poll(loop, clock, ASLEEP)
@@ -98,7 +98,7 @@ def test_a_sleeping_owner_is_told_after_waking(owner, fake, start, clock):  # no
     assert sent_texts(fake) == [NOTICE]
 
 
-def test_a_restart_before_the_notice_keeps_it(owner, fake, start, clock):  # noqa: F811
+def test_a_restart_before_the_notice_keeps_it(owner, fake, start, clock):
     poll(last_polled(start, clock, ASLEEP - OFF), clock, ASLEEP)
 
     poll(start(), clock, AWAKE_AGAIN)
@@ -106,7 +106,7 @@ def test_a_restart_before_the_notice_keeps_it(owner, fake, start, clock):  # noq
     assert sent_texts(fake) == [NOTICE]
 
 
-def test_two_gaps_before_waking_make_one_notice(owner, fake, start, clock):  # noqa: F811
+def test_two_gaps_before_waking_make_one_notice(owner, fake, start, clock):
     # Both ends of the second gap are at night: Monday 23 and Wednesday 5.
     second = ASLEEP + OFF
     loop = last_polled(start, clock, ASLEEP - OFF)
@@ -123,7 +123,7 @@ def test_two_gaps_before_waking_make_one_notice(owner, fake, start, clock):  # n
     [httpx.ConnectError("invented"), refusal(401), refusal(403), refusal(404), refusal(429)],
     ids=["unreachable", "401", "403", "404", "429"],
 )
-def test_a_notice_that_did_not_go_is_sent_on_the_next_poll(failure, owner, fake, start, clock):  # noqa: F811
+def test_a_notice_that_did_not_go_is_sent_on_the_next_poll(failure, owner, fake, start, clock):
     loop = last_polled(start, clock, EVENING - OFF)
     fake.replies = [httpx.Response(200, json={"ok": True, "result": []}), failure]
 
@@ -134,7 +134,7 @@ def test_a_notice_that_did_not_go_is_sent_on_the_next_poll(failure, owner, fake,
     assert sent_texts(fake) == [NOTICE] * 2
 
 
-def test_a_limit_is_waited_out(owner, fake, start, clock):  # noqa: F811
+def test_a_limit_is_waited_out(owner, fake, start, clock):
     loop = last_polled(start, clock, EVENING - OFF)
     limit = refusal(429, parameters={"retry_after": 300})
     fake.replies = [httpx.Response(200, json={"ok": True, "result": []}), limit]
@@ -147,7 +147,7 @@ def test_a_limit_is_waited_out(owner, fake, start, clock):  # noqa: F811
     assert sent_texts(fake) == [NOTICE] * 2
 
 
-def test_with_no_linked_chat_it_waits(owner, fake, start, clock, admin):  # noqa: F811
+def test_with_no_linked_chat_it_waits(owner, fake, start, clock, admin):
     loop = last_polled(start, clock, EVENING - OFF)
     admin.execute("DELETE FROM user_identity")
 
@@ -157,7 +157,7 @@ def test_with_no_linked_chat_it_waits(owner, fake, start, clock, admin):  # noqa
     assert loop.record.get("lost_since") is not None
 
 
-def test_a_closed_connection_is_the_loops(owner, fake, clock, tmp_path, database):  # noqa: F811
+def test_a_closed_connection_is_the_loops(owner, fake, clock, tmp_path, database):
     record = run_state.Recorder(tmp_path, "bot", clock)
     record.update(lost_since=EVENING - OFF, lost_until=EVENING)
     closed = connect(database, "app")
@@ -169,7 +169,7 @@ def test_a_closed_connection_is_the_loops(owner, fake, clock, tmp_path, database
     assert record.get("lost_since") is not None
 
 
-def test_another_refusal_drops_it(owner, fake, start, clock, caplog):  # noqa: F811
+def test_another_refusal_drops_it(owner, fake, start, clock, caplog):
     loop = last_polled(start, clock, EVENING - OFF)
     fake.replies = [httpx.Response(200, json={"ok": True, "result": []}), refusal(400)]
 
@@ -180,7 +180,7 @@ def test_another_refusal_drops_it(owner, fake, start, clock, caplog):  # noqa: F
     assert "400" in caplog.text
 
 
-def test_an_error_in_the_notice_keeps_it_and_the_poll_goes_on(owner, fake, start, clock, monkeypatch, caplog):  # noqa: F811
+def test_an_error_in_the_notice_keeps_it_and_the_poll_goes_on(owner, fake, start, clock, monkeypatch, caplog):
     loop = last_polled(start, clock, EVENING - OFF)
 
     def broken(day, this_year):
@@ -196,7 +196,7 @@ def test_an_error_in_the_notice_keeps_it_and_the_poll_goes_on(owner, fake, start
     assert sent_texts(fake) == [NOTICE]
 
 
-def test_with_no_owner_it_waits(fake, start, clock, admin, user, sender_id):  # noqa: F811
+def test_with_no_owner_it_waits(fake, start, clock, admin, user, sender_id):
     loop = last_polled(start, clock, EVENING - OFF)
     poll(loop, clock, EVENING)
     assert sent_texts(fake) == []

@@ -1,0 +1,3 @@
+# Commits that only reformat: git blame skips them.
+# chore: add ruff and format the tree
+e6647dfca69e5caa86c8243c9898567b12a6aceb

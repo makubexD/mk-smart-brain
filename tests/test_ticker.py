@@ -29,7 +29,7 @@ TUE = date(2026, 3, 3)
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture
@@ -56,9 +56,7 @@ def ticking(database: str) -> Iterator[psycopg.Connection]:
         yield conn
 
 
-def create(
-    conn: psycopg.Connection, user_id: uuid.UUID = USER_A, on: items.Day | items.At | None = None
-) -> uuid.UUID:
+def create(conn: psycopg.Connection, user_id: uuid.UUID = USER_A, on: items.Day | items.At | None = None) -> uuid.UUID:
     dates = {"on": on or items.Day(TUE, TUE)}
     return items.create(conn, user_id, NOW, "secret title", dates=dates).item_id
 
@@ -104,9 +102,7 @@ def test_n18_a_due_row_gets_an_attempt_an_outbox_row_and_its_next_instant(
     assert next_fire_at(database, item_id) == at(4, 18)
 
 
-def test_n1_a_free_item_fires_at_18_once(
-    conn: psycopg.Connection, ticking: psycopg.Connection, database: str
-) -> None:
+def test_n1_a_free_item_fires_at_18_once(conn: psycopg.Connection, ticking: psycopg.Connection, database: str) -> None:
     create(conn)
 
     assert [tick(ticking, at(3, 17, 59)), tick(ticking, at(3, 18)), tick(ticking, at(3, 18, 30))] == [0, 1, 0]
@@ -150,9 +146,7 @@ def test_a_week_asleep_gives_one_message_that_counts_the_skipped(
     assert next_fire_at(database, item_id) > at(10, 19)
 
 
-def test_a_done_row_writes_nothing(
-    conn: psycopg.Connection, ticking: psycopg.Connection, database: str
-) -> None:
+def test_a_done_row_writes_nothing(conn: psycopg.Connection, ticking: psycopg.Connection, database: str) -> None:
     item_id = create(conn)
     states.done(conn, USER_A, item_id, "done", NOW)
     run(database, "UPDATE follow_up SET next_fire_at = %s", [at(3, 18)])

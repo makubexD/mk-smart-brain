@@ -133,7 +133,9 @@ def test_a_seed_function_runs_as_the_new_user(database, monkeypatch):
     assert seen == [([(user_id,)], user_id, FIXED.now())]
 
 
-@pytest.mark.parametrize("telegram_id, name", [("@zoila", NAME), ("", NAME), ("000555", NAME), ("1" * 20, NAME), (TELEGRAM, "  ")])
+@pytest.mark.parametrize(
+    "telegram_id, name", [("@zoila", NAME), ("", NAME), ("000555", NAME), ("1" * 20, NAME), (TELEGRAM, "  ")]
+)
 def test_a_bad_telegram_id_or_name_is_refused(database, telegram_id, name):
     assert main(["create-owner", "--telegram-id", telegram_id, "--name", name]) == 1
     assert users(database) == []

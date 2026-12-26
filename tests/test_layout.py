@@ -16,15 +16,23 @@ OTHER = uuid.UUID(int=2)
 OUTBOX = uuid.UUID(int=3)
 COMPLETION = uuid.UUID(int=4)
 FACTS = Facts(
-    count=2, revision=5, day=739000, repeats=False, bill=False,
-    turn_anchor=None, completion_id=COMPLETION, closing=None, ticked=False,
+    count=2,
+    revision=5,
+    day=739000,
+    repeats=False,
+    bill=False,
+    turn_anchor=None,
+    completion_id=COMPLETION,
+    closing=None,
+    ticked=False,
 )
 WHATSAPP = Link("whatsapp", "https://wa.me/51999999999?text=Hola")
 TELEGRAM = Link("telegram", "https://t.me/invented_name?text=Hola")
 
 
-def line(item_id=ITEM, title="Arreglar el foco", state="live", kind="reminder", late_since=None, count=1, owed=(),
-         links=()):
+def line(
+    item_id=ITEM, title="Arreglar el foco", state="live", kind="reminder", late_since=None, count=1, owed=(), links=()
+):
     return Line(item_id, OUTBOX, kind, title, state, late_since, count, owed, links)
 
 

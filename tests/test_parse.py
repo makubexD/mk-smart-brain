@@ -94,7 +94,12 @@ def shown(part):
             "salud",
             "ir al seguro con Ana",
         ),
-        ("comprar flores para Ana cada 15 días", ["repeat date 15 day", "ana for"], "compras", "comprar flores para Ana"),
+        (
+            "comprar flores para Ana cada 15 días",
+            ["repeat date 15 day", "ana for"],
+            "compras",
+            "comprar flores para Ana",
+        ),
         (
             "recordarle a Beto que revisemos los colores de la remodelación",
             ["beto for", "project flat"],
@@ -145,7 +150,9 @@ def test_a_message(message, parts, category, left):
 
     seen = [shown(part) for part in found.parts if part.kind != "category"]
     assert sorted(seen) == sorted(parts)
-    assert [part.value["category"] for part in found.parts if part.kind == "category"] == ([category] if category else [])
+    assert [part.value["category"] for part in found.parts if part.kind == "category"] == (
+        [category] if category else []
+    )
     assert found.title == left
 
 

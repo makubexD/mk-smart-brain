@@ -5,7 +5,7 @@ from datetime import datetime
 
 import psycopg
 
-from brain import accounts, backup_schedule, callbacks, calendar_store, layout, prompts, settings, settings_text, words
+from brain import accounts, backup_schedule, calendar_store, callbacks, layout, prompts, settings, settings_text, words
 from brain.db.session import as_user
 from brain.outgoing import Outgoing, edit
 from brain.screen_text import SETTING_KEYS
@@ -19,9 +19,7 @@ def listing(conn: psycopg.Connection, user_id: uuid.UUID) -> tuple[str, layout.K
         return _list_in(conn, user_id)
 
 
-def tap(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[str], message: dict
-) -> Outgoing:
+def tap(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[str], message: dict) -> Outgoing:
     """What the tapped message turns into."""
     match parts:
         case [callbacks.ASK_SETTING, key] if key in SETTING_KEYS and _setting(key).kind != "bool":

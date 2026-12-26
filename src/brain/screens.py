@@ -7,8 +7,22 @@ from datetime import date, datetime
 import psycopg
 
 from brain import (
-    calendar_store, callbacks, follow_up, item_taps, layout, ledger, line_facts, lists, occurrences,
-    screen_text, settings, settings_taps, view_edit_text, view_money, views, week_taps,
+    calendar_store,
+    callbacks,
+    follow_up,
+    item_taps,
+    layout,
+    ledger,
+    line_facts,
+    lists,
+    occurrences,
+    screen_text,
+    settings,
+    settings_taps,
+    view_edit_text,
+    view_money,
+    views,
+    week_taps,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound
@@ -20,9 +34,7 @@ _DEFAULT_PAGE_SIZE = 8
 _MAX_PAGE_SIZE = 20
 
 settings.registry.declare(
-    settings.Setting(
-        PAGE_SIZE_KEY, "int", _DEFAULT_PAGE_SIZE, "telegram", lambda size: 1 <= size <= _MAX_PAGE_SIZE
-    )
+    settings.Setting(PAGE_SIZE_KEY, "int", _DEFAULT_PAGE_SIZE, "telegram", lambda size: 1 <= size <= _MAX_PAGE_SIZE)
 )
 
 # The codes of the screens' buttons.
@@ -77,7 +89,7 @@ def tap(
             text, keyboard = _filters(conn, user_id, *_filter_parts(parts))
         else:
             text, keyboard = _list(conn, user_id, at, *_list_parts(parts))
-    except (ValueError, NotFound):
+    except ValueError, NotFound:
         return gone
     return Outgoing((edit(message, text, keyboard),))
 

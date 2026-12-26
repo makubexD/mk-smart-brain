@@ -12,8 +12,8 @@ from seed import SEEDS
 from test_answers import chat  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import LATER, NOW, admin, conn, create, queue, user  # noqa: F401  fixtures
-from test_view_taps import BACK, GONE, PLACE, UNDO, View, day_of, entries, money, open_view, state  # noqa: F401  fixtures
 from test_view_answers import held_name_asked, held_of, texts_of
+from test_view_taps import BACK, GONE, PLACE, UNDO, View, day_of, entries, money, open_view, state  # noqa: F401  fixtures
 
 MONEY, CURRENCY, DIRECTION, REMOVE = "Dinero", "Moneda", "Dirección", "Quitar dinero"
 OWE, OWED, HELD, ADVANCE = "Lo debo", "Me deben", "Lo guardo", "Adelanté"
@@ -61,9 +61,7 @@ def recorded(conn, user_id, direction, total=None, amount=None):
     return item_id
 
 
-@pytest.mark.parametrize(
-    "label, direction", [(OWE, "owe"), (OWED, "owed"), (HELD, "held"), (ADVANCE, "advance")]
-)
+@pytest.mark.parametrize("label, direction", [(OWE, "owe"), (OWED, "owed"), (HELD, "held"), (ADVANCE, "advance")])
 def test_each_direction_makes_a_record_in_the_default_currency(open_view, conn, admin, user, label, direction):
     view = open_view(create(conn, user))
     view.press(MONEY)
@@ -408,7 +406,7 @@ def shown(view):
 def history_of(open_view, item_id):
     view = open_view(item_id)
     # A closed item has «Historial» on the view itself.
-    if [MONEY] == [label for row in view.labels for label in row if label == MONEY]:
+    if [label for row in view.labels for label in row if label == MONEY] == [MONEY]:
         view.press(MONEY)
     view.press(HISTORY)
     return view

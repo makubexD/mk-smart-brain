@@ -68,9 +68,7 @@ def test_a_day_of_the_month_makes_the_pay_item_and_the_wait(chat, conn, admin, u
 
     chat.write("el 15", to=question)
 
-    query = (
-        "SELECT i.title FROM follow_up AS f JOIN item AS i ON i.id = f.waits_for_item_id WHERE f.user_id = %s"
-    )
+    query = "SELECT i.title FROM follow_up AS f JOIN item AS i ON i.id = f.waits_for_item_id WHERE f.user_id = %s"
     assert [title for (title,) in admin.execute(query, [user])] == ["Cobrar sueldo"]
     assert status(admin, part) == "confirmed"
 

@@ -16,10 +16,18 @@ from psycopg import Connection
 
 # `messages` declares the setting `line_max_chars`.
 from brain import (
-    callbacks, capture, capture_store, layout, ledger, messages, occurrences, settings, words,  # noqa: F401
+    callbacks,
+    capture,
+    capture_store,
+    layout,
+    ledger,
+    messages,  # noqa: F401  declares line_max_chars
+    occurrences,
+    settings,
+    words,
 )  # fmt: skip
-from brain.callbacks import pack
 from brain.calendar_store import zone_of
+from brain.callbacks import pack
 from brain.capture_store import Stored
 from brain.db.session import as_user, require_user
 from brain.errors import AboveBalance, BalanceChanged, NotFound, SeveralPeople
@@ -155,7 +163,7 @@ def tap(conn: Connection, user_id: uuid.UUID, at: datetime, code: str, parts: Se
             return Tapped(gone)
         with as_user(conn, user_id):
             part = capture_store.part_in(conn, user_id, callbacks.to_id(parts[0]))
-    except (KeyError, ValueError, NotFound):
+    except KeyError, ValueError, NotFound:
         return Tapped(gone)
     toast, keyboard, notice, offer, item_id = None, None, None, None, None
     try:
@@ -192,7 +200,7 @@ def tap(conn: Connection, user_id: uuid.UUID, at: datetime, code: str, parts: Se
     except BalanceChanged:
         toast, offer = _offer_above(conn, user_id, part, item_id)
         toast = toast or texts.render("money.changed")
-    except (KeyError, ValueError, NotFound):
+    except KeyError, ValueError, NotFound:
         toast = gone
     with as_user(conn, user_id):
         text, redrawn = of_source(conn, user_id, part.source_key)
@@ -328,7 +336,7 @@ def _name(ctx: _Context, table: str, entry_id: uuid.UUID | str) -> str:
     """The name of a category, a project or a person, or the title of an item."""
     # `table` is written in this module, never received.
     column = "title" if table == "item" else "name"
-    query = f"SELECT {column} FROM {table} WHERE user_id = %s AND id = %s"
+    query = f"SELECT {column} FROM {table} WHERE user_id = %s AND id = %s"  # noqa: S608  table and column written in this module
     name = ctx.conn.execute(query, [ctx.user_id, entry_id]).fetchone()[0]
     return _cut(ctx.conn, ctx.user_id, name)
 
@@ -460,10 +468,7 @@ def _line(ctx: _Context, part: Stored) -> str:
             line = say("money", direction=say(f"direction_{value['direction']}"))
         case "direction":
             record = _record(ctx, part.item_id)
-            if record:
-                line = say("money", direction=say(f"direction_{record[0]}"))
-            else:
-                line = say("direction_unknown")
+            line = say("money", direction=say(f"direction_{record[0]}")) if record else say("direction_unknown")
         case "amount":
             line = _amount_line(ctx, part)
         case "wait" | "pay_item":

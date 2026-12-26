@@ -28,9 +28,7 @@ def _turn(folded, spanish, today):
 
 def _moment(folded, moment, work_words):
     """The office or work moment the words imply; they stay in the title."""
-    match = re.search(
-        rf"(?<!\w){words.any_of(moment['call'])} {words.any_of(moment['business'])}(?!\w)", folded
-    )
+    match = re.search(rf"(?<!\w){words.any_of(moment['call'])} {words.any_of(moment['business'])}(?!\w)", folded)
     value = "office"
     if not match and work_words:
         match = re.search(rf"(?<!\w){words.any_of(work_words)}(?:es|s)?(?!\w)", folded)
@@ -100,9 +98,9 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
     # (pattern, reading) in order of precedence; a reading gives (kind, value, first day), or None.
     rules = [
         (rf"(?:{daily} )?{every} (?:(?P<count>{count}) )?{words.any_of(repeat['hours'])}", pace),
-        (day_of_month, lambda match: None),
+        (day_of_month, lambda _: None),
         # Two weekdays are more than one repeat holds.
-        (rf"{every_or_weekly} {any_weekday}(?:{joined})+", lambda match: None),
+        (rf"{every_or_weekly} {any_weekday}(?:{joined})+", lambda _: None),
         (rf"(?:{every}|{every_one}|{words.any_of(repeat['weekly'])}) {weekday}", every_weekday),
         (
             rf"(?P<at_least>{words.any_of(repeat['at_least'])} )?(?:{every}|{every_one}) "
@@ -110,13 +108,13 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
             rf"(?P<unit>{words.any_of(units)})",
             every_units,
         ),
-        (daily, lambda match: ("repeat", {"every": 1, "unit": "day", "repeat_from": "date", "up_to": None}, None)),
-        (words.any_of(repeat["escalate"]), lambda match: ("on_ignore", "escalate", None)),
-        (words.any_of(repeat["never"]), lambda match: ("on_ignore", "never", None)),
+        (daily, lambda _: ("repeat", {"every": 1, "unit": "day", "repeat_from": "date", "up_to": None}, None)),
+        (words.any_of(repeat["escalate"]), lambda _: ("on_ignore", "escalate", None)),
+        (words.any_of(repeat["never"]), lambda _: ("on_ignore", "never", None)),
         (f"{words.any_of(repeat['not_urgent'])} {words.any_of(repeat['urgent'])}", no_repeat),
-        (words.any_of(repeat["urgent"]), lambda match: ("urgent", True, None)),
-        (words.any_of(spanish["moment"]["free"]), lambda match: ("moment", "free", None)),
-        (words.any_of(spanish["wait"]["pay"]), lambda match: ("wait", "pay", None)),
+        (words.any_of(repeat["urgent"]), lambda _: ("urgent", True, None)),
+        (words.any_of(spanish["moment"]["free"]), lambda _: ("moment", "free", None)),
+        (words.any_of(spanish["wait"]["pay"]), lambda _: ("wait", "pay", None)),
     ]
 
     taken, found = [], {}

@@ -69,7 +69,8 @@ def test_what_is_not_an_instant_reads_as_none(text):
 
 
 @pytest.mark.parametrize(
-    "content, reason", [(b"{Secreto", "JSONDecodeError"), (b"[1]", "not an object"), (b"\xff\xfe", "UnicodeDecodeError")]
+    "content, reason",
+    [(b"{Secreto", "JSONDecodeError"), (b"[1]", "not an object"), (b"\xff\xfe", "UnicodeDecodeError")],
 )
 def test_a_corrupt_file_reads_as_empty_and_the_next_cycle_overwrites_it(state, clock, caplog, content, reason):
     (state / "bot.json").write_bytes(content)

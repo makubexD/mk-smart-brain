@@ -75,9 +75,9 @@ def telegram_ok(
 ) -> bool | None:
     """Whether messages get through; None when the database cannot say and no process reports a problem.
 
-    `seen` is kept by the caller between passes: each overdue row and the first pass that found it so. A pass that cannot
-    read the rows empties it, so `stuck` measures only how long delivery was seen to fail. A `psycopg.Error` is the
-    caller's.
+    `seen` is kept by the caller between passes: each overdue row and the first pass that found it so. A pass that
+    cannot read the rows empties it, so `stuck` measures only how long delivery was seen to fail. A `psycopg.Error` is
+    the caller's.
     """
     problems = [
         f"{process}={code}"

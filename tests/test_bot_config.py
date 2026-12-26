@@ -79,9 +79,7 @@ def test_tries_must_be_a_whole_number(config_directory):
         bot.load_config()
 
 
-def test_once_handles_what_there_is_confirms_it_and_exits(
-    config_directory, database, sender_id, monkeypatch, capsys
-):
+def test_once_handles_what_there_is_confirms_it_and_exits(config_directory, database, sender_id, monkeypatch, capsys):
     write_settings(config_directory, app_dsn=dsn(database, "app"), bot_token=TOKEN)
     fake = FakeBotApi()
     fake.updates = [message(7, sender_id), tap(8, sender_id)]

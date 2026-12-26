@@ -149,9 +149,7 @@ def test_an_item_that_cannot_be_seen_is_left_alone(seeded_database, admin, user_
     assert records(admin) == before
 
 
-@pytest.mark.parametrize(
-    "amount", ["NaN", "Infinity", "-Infinity", "0", "-1", "0.001", "100000000000000"], ids=str
-)
+@pytest.mark.parametrize("amount", ["NaN", "Infinity", "-Infinity", "0", "-1", "0.001", "100000000000000"], ids=str)
 def test_a_bad_agreed_total_is_refused(app, admin, amount):
     error = refused("LG013", set_money, app, OTHER, "advance", "PEN", Decimal(amount))
 
@@ -253,7 +251,9 @@ def test_a_change_to_the_currency_of_another_held_item_is_refused(app, held):
 def test_another_held_item_is_accepted(app, admin, held, case):
     if case == "the first is done":
         admin.execute("UPDATE item SET state = 'done', closed_at = %s WHERE id = %s", [AT, held])
-    set_money(app, direction="owe" if case == "owe" else "held", currency="USD" if case == "another currency" else "PEN")
+    set_money(
+        app, direction="owe" if case == "owe" else "held", currency="USD" if case == "another currency" else "PEN"
+    )
 
     if case != "no person":
         add_counterparty(app, person_id=new_person(admin) if case == "another person" else ANA)
@@ -270,17 +270,16 @@ def test_two_held_items_at_once_for_one_pair(seeded_database, app, admin):
     add_counterparty(app)
     add_counterparty(app, second_item)
     waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted"
-    with app_as(seeded_database, USER_A) as second:
-        with ThreadPoolExecutor() as pool:
-            with app.transaction():
-                set_money(app, direction="held")
-                other = pool.submit(set_money, second, second_item, "held")
-                deadline = time.monotonic() + 10
-                while not admin.execute(waiting).fetchone()[0]:
-                    assert time.monotonic() < deadline and not other.done(), "the second did not wait"
-                    time.sleep(0.01)
-            with pytest.raises(psycopg.Error) as error:
-                other.result(timeout=10)
+    with app_as(seeded_database, USER_A) as second, ThreadPoolExecutor() as pool:
+        with app.transaction():
+            set_money(app, direction="held")
+            other = pool.submit(set_money, second, second_item, "held")
+            deadline = time.monotonic() + 10
+            while not admin.execute(waiting).fetchone()[0]:
+                assert time.monotonic() < deadline and not other.done(), "the second did not wait"
+                time.sleep(0.01)
+        with pytest.raises(psycopg.Error) as error:
+            other.result(timeout=10)
     assert error.value.sqlstate == "LG004"
     assert record(admin, second_item) is None
 

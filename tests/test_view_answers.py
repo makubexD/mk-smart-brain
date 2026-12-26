@@ -9,7 +9,18 @@ from brain import callbacks, follow_up, items, ledger, lists, states
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
-    FRIDAY, LATER, LIMA, NOW, admin, at, conn, create, no_holidays, queue, repeating, user,
+    FRIDAY,
+    LATER,
+    LIMA,
+    NOW,
+    admin,
+    at,
+    conn,
+    create,
+    no_holidays,
+    queue,
+    repeating,
+    user,
 )  # fmt: skip
 from test_view_taps import BACK, DATE, DONE, DROP, EDIT, MONEY, PLACE, REMIND, SNOOZE, UNDO
 
@@ -1017,7 +1028,7 @@ def test_an_invented_pick_writes_nothing(chat, conn, admin, user, parts):
 
 
 @pytest.mark.parametrize("name", ["   ", "a" * 201], ids=["blank", "too long"])
-def test_a_name_that_cannot_be_kept_is_asked_again(chat, conn, admin, user, name):
+def test_a_held_name_that_cannot_be_kept_is_asked_again(chat, conn, admin, user, name):
     chat.write(name, to=held_name_asked(chat, admin, user))
 
     assert texts_of(chat) == [f"No entendí. {HELD_QUESTION}"]

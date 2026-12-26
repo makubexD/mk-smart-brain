@@ -432,7 +432,9 @@ def revision(conn, item_id):
         return ledger.revision_in(conn, USER_A, item_id)
 
 
-@pytest.mark.parametrize("operation, choice", [(ledger.done, "paid"), (ledger.done, "forgive"), (ledger.drop, "forgive")])
+@pytest.mark.parametrize(
+    "operation, choice", [(ledger.done, "paid"), (ledger.done, "forgive"), (ledger.drop, "forgive")]
+)
 def test_a_rest_of_a_balance_that_changed_is_refused(conn, admin, operation, choice):
     item_id = money(conn)
     seen = revision(conn, item_id)

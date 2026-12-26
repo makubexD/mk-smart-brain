@@ -29,7 +29,7 @@ MADE, EVENING = at(8), at(19)
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch):
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture
@@ -67,8 +67,14 @@ class Queue:
             "INSERT INTO follow_up_attempt (id, user_id, follow_up_id, scheduled_for, kind, fired_at)"
             " VALUES (%s, %s, %s, %s, %s, %s)",
             # One attempt for each instant of a follow-up.
-            [attempt, self.user_id, follow_up_id, scheduled_for + timedelta(microseconds=next(self._numbers)),
-             kind, scheduled_for],
+            [
+                attempt,
+                self.user_id,
+                follow_up_id,
+                scheduled_for + timedelta(microseconds=next(self._numbers)),
+                kind,
+                scheduled_for,
+            ],
         )
         self.admin.execute(
             "INSERT INTO outbox (id, user_id, attempt_id, item_id, kind, scheduled_for, next_try_at, tries)"

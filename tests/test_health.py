@@ -40,7 +40,7 @@ def backup(database: str) -> Iterator[psycopg.Connection]:
 
 
 @pytest.fixture
-def linked(admin, user):  # noqa: F811
+def linked(admin, user):
     SEEDS["user_identity"](admin, user)
     return user
 
@@ -67,7 +67,7 @@ def passes(backup) -> Passes:
     return Passes(backup)
 
 
-def row_of(queue, admin, linked, error_code=None, **columns):  # noqa: F811
+def row_of(queue, admin, linked, error_code=None, **columns):
     row = queue.row(create(queue.conn, linked), **columns)
     if error_code:
         admin.execute("UPDATE outbox SET error_code = %s WHERE id = %s", [error_code, row])
@@ -108,7 +108,7 @@ def test_b6_a_refused_token_fails_telegram_with_or_without_a_database(passes, pr
     assert passes(EVENING, conn=None) is None
 
 
-def test_b6_a_blocked_identity_fails_until_unblocked(passes, admin, queue, linked):  # noqa: F811
+def test_b6_a_blocked_identity_fails_until_unblocked(passes, admin, queue, linked):
     row_of(queue, admin, linked)
     admin.execute("UPDATE user_identity SET blocked_at = %s", [EVENING])
 
@@ -126,7 +126,7 @@ def test_b6_a_blocked_identity_fails_until_unblocked(passes, admin, queue, linke
      {"next_try_at": EVENING + timedelta(hours=1), "error_code": "429"}],
     ids=["due and not sent", "failing with its retry ahead", "told to wait again and again"],
 )  # fmt: skip
-def test_b6_a_row_stuck_for_more_than_the_limit_fails_until_sent(columns, passes, admin, queue, linked):  # noqa: F811
+def test_b6_a_row_stuck_for_more_than_the_limit_fails_until_sent(columns, passes, admin, queue, linked):
     row = row_of(queue, admin, linked, **columns)
 
     assert passes(EVENING) is True
@@ -138,7 +138,7 @@ def test_b6_a_row_stuck_for_more_than_the_limit_fails_until_sent(columns, passes
     assert passes.seen == {}
 
 
-def test_the_first_pass_counts_nothing_against_an_old_row(passes, admin, queue, linked):  # noqa: F811
+def test_the_first_pass_counts_nothing_against_an_old_row(passes, admin, queue, linked):
     row_of(queue, admin, linked, scheduled_for=at(10, day=SUN))
     row_of(queue, admin, linked, scheduled_for=at(10, day=SUN), error_code="502", next_try_at=at(20))
 
@@ -154,7 +154,7 @@ def test_the_first_pass_counts_nothing_against_an_old_row(passes, admin, queue, 
     ],
     ids=["held until waking", "failing while asleep", "held by work after a failure"],
 )
-def test_what_is_held_is_not_stuck(now, columns, passes, admin, queue, linked):  # noqa: F811
+def test_what_is_held_is_not_stuck(now, columns, passes, admin, queue, linked):
     row_of(queue, admin, linked, **columns)
 
     assert passes(now) is True
@@ -162,7 +162,7 @@ def test_what_is_held_is_not_stuck(now, columns, passes, admin, queue, linked): 
 
 
 @pytest.mark.parametrize("status", ["sent", "void", "failed"])
-def test_a_row_that_no_longer_waits_is_not_stuck(status, passes, admin, queue, linked):  # noqa: F811
+def test_a_row_that_no_longer_waits_is_not_stuck(status, passes, admin, queue, linked):
     row = row_of(queue, admin, linked)
     admin.execute("UPDATE outbox SET status = %s WHERE id = %s", [status, row])
 
@@ -175,7 +175,7 @@ def test_a_row_that_no_longer_waits_is_not_stuck(status, passes, admin, queue, l
     ["UPDATE app_user SET status = 'disabled'", "DELETE FROM user_identity"],
     ids=["disabled user", "no identity"],
 )
-def test_the_rows_of_a_user_who_cannot_be_sent_to_do_not_count(change, passes, admin, queue, linked):  # noqa: F811
+def test_the_rows_of_a_user_who_cannot_be_sent_to_do_not_count(change, passes, admin, queue, linked):
     row_of(queue, admin, linked)
     admin.execute(change)
 
@@ -183,7 +183,7 @@ def test_the_rows_of_a_user_who_cannot_be_sent_to_do_not_count(change, passes, a
     assert passes(EVENING + STUCK + MINUTE) is True
 
 
-def test_time_without_a_database_is_not_counted(passes, admin, queue, linked):  # noqa: F811
+def test_time_without_a_database_is_not_counted(passes, admin, queue, linked):
     row_of(queue, admin, linked)
     assert passes(EVENING) is True
 
@@ -192,7 +192,7 @@ def test_time_without_a_database_is_not_counted(passes, admin, queue, linked):  
     assert passes(EVENING + 41 * MINUTE) is True
 
 
-def test_a_lost_connection_empties_what_was_seen(passes, admin, queue, linked):  # noqa: F811
+def test_a_lost_connection_empties_what_was_seen(passes, admin, queue, linked):
     row_of(queue, admin, linked)
     passes(EVENING)
     passes.conn.close()
@@ -203,7 +203,7 @@ def test_a_lost_connection_empties_what_was_seen(passes, admin, queue, linked): 
     assert passes.seen == {}
 
 
-def test_another_error_empties_what_was_seen_and_gives_no_answer(passes, admin, queue, linked, monkeypatch, caplog):  # noqa: F811
+def test_another_error_empties_what_was_seen_and_gives_no_answer(passes, admin, queue, linked, monkeypatch, caplog):
     row_of(queue, admin, linked)
     passes(EVENING)
 
@@ -228,7 +228,7 @@ def test_a_failing_alive_says_the_database_is_down(caplog):
     assert "vivo fails, the database is down" in caplog.text
 
 
-def test_a_failing_telegram_says_why(passes, admin, queue, linked, caplog):  # noqa: F811
+def test_a_failing_telegram_says_why(passes, admin, queue, linked, caplog):
     row = row_of(queue, admin, linked)
     states = cycles(EVENING, sender={"problem": "cannot_send"})
     passes(EVENING, states=states)
@@ -236,7 +236,7 @@ def test_a_failing_telegram_says_why(passes, admin, queue, linked, caplog):  # n
     assert f"telegram fails, sender=cannot_send, stuck={row}" in caplog.text
 
 
-def test_a_blocked_identity_is_named_as_the_reason(passes, admin, linked, caplog):  # noqa: F811
+def test_a_blocked_identity_is_named_as_the_reason(passes, admin, linked, caplog):
     admin.execute("UPDATE user_identity SET blocked_at = %s WHERE user_id = %s", [EVENING, linked])
     assert passes(EVENING) is False
     assert "telegram fails, blocked" in caplog.text

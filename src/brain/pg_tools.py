@@ -15,9 +15,7 @@ from psycopg.pq import Conninfo
 from brain.config import ConfigError
 
 # The variable of each connection option that has one, as libpq itself lists them.
-_VARIABLES = {
-    option.keyword.decode(): option.envvar.decode() for option in Conninfo.get_defaults() if option.envvar
-}
+_VARIABLES = {option.keyword.decode(): option.envvar.decode() for option in Conninfo.get_defaults() if option.envvar}
 
 
 class ToolError(Exception):
@@ -46,7 +44,7 @@ def run(arguments: Sequence[str], env: Mapping[str, str], timeout: timedelta) ->
     tool = Path(arguments[0]).name
     # `from None`: the original exception holds the arguments.
     try:
-        done = subprocess.run(
+        done = subprocess.run(  # noqa: S603  a list, no shell; listed remote names must match our pattern
             arguments,
             env=env,
             timeout=timeout.total_seconds(),

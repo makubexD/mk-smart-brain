@@ -82,9 +82,7 @@ def render(
 
 def options(line: Line, facts: Facts, offered: Collection[str] = tuple(_SNOOZES)) -> Keyboard:
     """The «Más» keyboard of a line. `offered` are the snoozes that can be chosen now."""
-    snoozes = [
-        _snooze(name, line, facts, code) for name, code in _SNOOZES.items() if name in offered
-    ]
+    snoozes = [_snooze(name, line, facts, code) for name, code in _SNOOZES.items() if name in offered]
     snoozes.append(_button(say("other_date"), callbacks.ASK_SNOOZE_DATE, line.item_id, facts.revision))
     others = [
         _button(say("edit"), callbacks.ASK_TITLE, line.item_id),

@@ -55,7 +55,14 @@ def test_a_time_is_stored_as_hours_and_minutes(registry, app):
 
 @pytest.mark.parametrize(
     "key, value",
-    [("t.flag", 1), ("t.count", True), ("t.count", "3"), ("t.word", 3), ("t.hour", "07:00"), ("t.hour", time(7, 0, 30))],
+    [
+        ("t.flag", 1),
+        ("t.count", True),
+        ("t.count", "3"),
+        ("t.word", 3),
+        ("t.hour", "07:00"),
+        ("t.hour", time(7, 0, 30)),
+    ],
 )
 def test_a_wrong_type_is_refused(registry, app, key, value):
     with pytest.raises(ValueError, match=key):
@@ -102,7 +109,9 @@ def test_a_wrong_declaration_raises(registry, setting):
 
 def test_a_subscriber_hears_set_and_reset_inside_the_transaction(registry, app):
     heard = []
-    registry.on_change("t.count", lambda conn, user_id, at: heard.append((registry.value(conn, user_id, "t.count"), at)))
+    registry.on_change(
+        "t.count", lambda conn, user_id, at: heard.append((registry.value(conn, user_id, "t.count"), at))
+    )
 
     registry.set_value(app, USER_A, "t.count", 9, AT)
     registry.reset(app, USER_A, "t.count", AT)
@@ -188,9 +197,8 @@ def test_a_change_without_the_users_transaction_raises(registry, app, current):
         lambda: registry.set_value_in(app, USER_A, "t.count", 11, AT),
         lambda: registry.reset_in(app, USER_A, "t.count", AT),
     ):
-        with pytest.raises(RuntimeError, match="as_user"):
-            with as_user(app, current) if current else nullcontext():
-                change()
+        with pytest.raises(RuntimeError, match="as_user"), as_user(app, current) if current else nullcontext():
+            change()
 
     assert registry.get(app, USER_A, "t.count") == 9
     assert registry.get(app, USER_B, "t.count") == 3

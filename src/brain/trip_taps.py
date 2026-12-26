@@ -7,7 +7,16 @@ from functools import partial
 import psycopg
 
 from brain import (
-    availability, callbacks, calendar_store, layout, prompts, read_answers, screen_text, settings, states, trip_text,
+    availability,
+    calendar_store,
+    callbacks,
+    layout,
+    prompts,
+    read_answers,
+    screen_text,
+    settings,
+    states,
+    trip_text,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NeedsConfirmation, NotFound
@@ -19,9 +28,7 @@ _PAGE_DIGITS = 4
 _CHOICES = {"1": True, "0": False}
 
 
-def tap(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[str], message: dict
-) -> Outgoing:
+def tap(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[str], message: dict) -> Outgoing:
     """What the tapped message turns into."""
     gone = Outgoing(toast=layout.say("gone"))
     with as_user(conn, user_id):
@@ -108,9 +115,7 @@ def review_of_days_in(
     return None if trip is None else _review_screen(conn, user_id, at, trip, 1)
 
 
-def _typed_days(
-    conn: psycopg.Connection, user_id: uuid.UUID, text: str, said_at: datetime
-) -> tuple[date, date] | None:
+def _typed_days(conn: psycopg.Connection, user_id: uuid.UUID, text: str, said_at: datetime) -> tuple[date, date] | None:
     return read_answers.days(text, said_at, calendar_store.zone_of(conn, user_id))
 
 

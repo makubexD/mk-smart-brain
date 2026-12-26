@@ -20,9 +20,7 @@ _EARLIEST_LUNCH_HOUR = 7
 _LONGEST_ACROSS_NEW_YEAR = timedelta(days=183)
 
 
-def day(
-    text: str, now: datetime, zone: ZoneInfo, asleep: Callable[[datetime], bool]
-) -> date | None:
+def day(text: str, now: datetime, zone: ZoneInfo, asleep: Callable[[datetime], bool]) -> date | None:
     """The one day the text names, with no clock time."""
     _, only = _only_date(_core(text), now, zone, asleep)
     return only.first if only and only.first == only.last else None
@@ -105,7 +103,7 @@ def days(text: str, now: datetime, zone: ZoneInfo) -> tuple[date, date] | None:
             return this_month
         # Over this month: read as the same words with «del».
         said = f"del {said.removeprefix('del ')}"
-    role, only = _only_date(said, now, zone, lambda instant: False)
+    role, only = _only_date(said, now, zone, lambda _: False)
     # «hasta el 5» and «desde el 5» name one end of a range, not a day.
     return (only.first, only.last) if only and role == "on" else None
 

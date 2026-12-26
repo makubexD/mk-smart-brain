@@ -39,7 +39,8 @@ def repeats(app, repeat_from="date"):
 
 def dated(app, role="due", day=DUE, at=None):
     app.execute(
-        "INSERT INTO item_date (id, user_id, item_id, role, first_day, last_day, at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        "INSERT INTO item_date (id, user_id, item_id, role, first_day, last_day, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
         [uuid.uuid4(), USER_A, OTHER, role, day, day, at],
     )
 
@@ -241,6 +242,9 @@ def test_an_occurrence_that_python_cannot_read_is_refused(fresh_database: str) -
         item_id = admin.execute("SELECT id FROM item").fetchone()[0]
 
     query = "SELECT complete_item(%s, %s, 'k', date '2026-01-01', now(), date 'infinity')"
-    with connect(fresh_database, "app") as conn, pytest.raises(psycopg.errors.InvalidParameterValue):
-        with as_user(conn, USER_A):
-            conn.execute(query, [item_id, uuid.uuid4()])
+    with (
+        connect(fresh_database, "app") as conn,
+        pytest.raises(psycopg.errors.InvalidParameterValue),
+        as_user(conn, USER_A),
+    ):
+        conn.execute(query, [item_id, uuid.uuid4()])

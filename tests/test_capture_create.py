@@ -97,8 +97,7 @@ ROWS = {
         {
             "title": "ir al seguro con Ana",
             "dates": {"on": "01-01..01-07"},
-            "people": [("Ana",
-            "with")],
+            "people": [("Ana", "with")],
             "category": "salud",
         },
     ),

@@ -63,9 +63,7 @@ def question(key: str) -> str:
 
 def zone_screen(zone: str, cities: Sequence[str]) -> tuple[str, Keyboard]:
     """A button for each city, which carries its place in `cities`. The zone is no `Setting`: it has no reset."""
-    buttons = [
-        button(city, callbacks.SETTINGS, callbacks.SET_ZONE, place, city) for place, city in enumerate(cities)
-    ]
+    buttons = [button(city, callbacks.SETTINGS, callbacks.SET_ZONE, place, city) for place, city in enumerate(cities)]
     keyboard = [buttons[start : start + _CITIES_PER_ROW] for start in range(0, len(buttons), _CITIES_PER_ROW)]
     keyboard.append([button(say("other"), callbacks.SETTINGS, callbacks.ASK_ZONE)])
     keyboard.append(_back())

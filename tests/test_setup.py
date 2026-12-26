@@ -49,9 +49,9 @@ def test_the_two_commands_set_up_a_database(database, capsys, caplog):
         with psycopg.connect(make_conninfo(database, user=role, password=password)) as conn:
             assert conn.execute("SELECT current_user").fetchone()[0] == role
     with psycopg.connect(database) as conn:
-        owner = conn.execute(
-            "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public'"
-        ).fetchone()[0]
+        owner = conn.execute("SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public'").fetchone()[
+            0
+        ]
         assert owner == "owner"
         applied = conn.execute("SELECT count(*) FROM schema_migration").fetchone()[0]
         assert applied == len(list(MIGRATIONS.glob("*.sql")))

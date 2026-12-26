@@ -13,7 +13,16 @@ from conftest import USER_B, connect
 from fake_bot_api import FakeBotApi
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
-    LATER, NOW, Queue, admin, conn, create, no_holidays, queue, repeating, user,
+    LATER,
+    NOW,
+    Queue,
+    admin,
+    conn,
+    create,
+    no_holidays,
+    queue,
+    repeating,
+    user,
 )  # fmt: skip
 
 GONE, ALREADY = "Eso ya no aplica", "Ya estaba hecho"
@@ -212,9 +221,7 @@ def press(database, sender_id):
         api = BotApi("123:invented-token", client)
         chat = TelegramChannel(api, lambda: connect(database, "app"), 10)
         config = bot.Config(long_poll_seconds=30, update_tries=3, send_timeout_seconds=10)
-        listener = bot.Bot(
-            api, lambda: connect(database, "app"), clock, chat, {}, config, bot.ChatHandlers(clock, {})
-        )
+        listener = bot.Bot(api, lambda: connect(database, "app"), clock, chat, {}, config, bot.ChatHandlers(clock, {}))
 
         def press(data, update_id=1):
             message = {"message_id": 7, "chat": {"id": sender_id, "type": "private"}}

@@ -331,9 +331,7 @@ def _deposit(reading: Reading, known: Known) -> _Deposit | None:
     if not (money and amount and money.value["direction"] == "held"):
         return None
     keepers = [
-        part.value["people"]
-        for part in reading.parts
-        if part.kind == "person" and part.value["role"] == "counterparty"
+        part.value["people"] for part in reading.parts if part.kind == "person" and part.value["role"] == "counterparty"
     ]
     if len(keepers) != 1 or len(keepers[0]) != 1:
         return None
@@ -353,9 +351,7 @@ def _says_only_the_deposit(reading: Reading, known: Known, keeper_id: str) -> bo
         return False
     names = [name for person_id, listed in known.people if str(person_id) == keeper_id for name in listed]
     allowed = words.load()["money"]["deposit_words"] + names
-    return set(re.findall(r"\w+", words.fold(reading.title))) <= set(
-        re.findall(r"\w+", words.fold(" ".join(allowed)))
-    )
+    return set(re.findall(r"\w+", words.fold(reading.title))) <= set(re.findall(r"\w+", words.fold(" ".join(allowed))))
 
 
 def _create(
@@ -600,9 +596,7 @@ def _confirm_amount(conn: Connection, user_id: uuid.UUID, at: datetime, part: St
     _record(conn, user_id, at, part, part.item_id, "principal")
 
 
-def _confirm_direction(
-    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, direction: str | None
-) -> None:
+def _confirm_direction(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, direction: str | None) -> None:
     states.lock_item(conn, user_id, part.item_id)
     # The ledger takes a record on a dropped item, and the amount could then never be recorded.
     if _row(conn, user_id, part.item_id, "item", "state") == ("dropped",):
@@ -664,9 +658,7 @@ def _confirm_payment_new(
     _settle_person_offers(conn, user_id, part.source_key, value["name"], person_id)
 
 
-def _settle_person_offers(
-    conn: Connection, user_id: uuid.UUID, key: str, name: str, person_id: uuid.UUID
-) -> None:
+def _settle_person_offers(conn: Connection, user_id: uuid.UUID, key: str, name: str, person_id: uuid.UUID) -> None:
     """The message may also offer to add or to pick the person just linked: that is done now."""
     for each in capture_store.parts_in(conn, user_id, key):
         if each.status != OFFERED:
@@ -811,9 +803,7 @@ def _confirm_timezone(conn: Connection, user_id: uuid.UUID, at: datetime, part: 
     accounts.set_timezone_in(conn, user_id, part.value["zone"], at)
 
 
-def _confirm_trip(
-    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | date | None
-) -> None:
+def _confirm_trip(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | date | None) -> None:
     """`choice` is the day of the return."""
     if choice is None:
         raise ValueError("pick the day of the return")
@@ -868,7 +858,7 @@ def _require(unchanged: bool) -> None:
 def _row(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, table: str, columns: str) -> tuple | None:
     """The row one of the item's tables has for it. `table` and `columns` are written here, never received."""
     key = "id" if table == "item" else "item_id"
-    query = f"SELECT {columns} FROM {table} WHERE user_id = %s AND {key} = %s"
+    query = f"SELECT {columns} FROM {table} WHERE user_id = %s AND {key} = %s"  # noqa: S608  table and columns written in this module
     return conn.execute(query, [user_id, item_id]).fetchone()
 
 
@@ -921,8 +911,8 @@ def _undo(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, part
 
 # The kinds that are a column of the item: the column, its value in the part, and what it goes back to.
 _ITEM_FIELDS = {
-    "urgent": ("urgent", lambda value: True, False),
-    "lock": ("is_private", lambda value: True, False),
+    "urgent": ("urgent", lambda _: True, False),
+    "lock": ("is_private", lambda _: True, False),
     "category": ("category_id", lambda value: uuid.UUID(value["category"]), None),
     "project": ("project_id", lambda value: uuid.UUID(value["project"]), None),
 }

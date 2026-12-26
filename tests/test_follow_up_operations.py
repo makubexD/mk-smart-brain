@@ -28,7 +28,7 @@ NOW, LATER = at(MON, 10), at(MON, 11)
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture
@@ -118,9 +118,7 @@ def test_n11_the_other_persons_week_is_silent_and_swapping_twice_moves_once(
     assert stored(database, item_id, "turn_anchor, last_response_at") == (NEXT_MON, LATER)
 
 
-def test_a_wait_is_set_and_cleared_and_leaves_the_awaited_item_alone(
-    conn: psycopg.Connection, database: str
-) -> None:
+def test_a_wait_is_set_and_cleared_and_leaves_the_awaited_item_alone(conn: psycopg.Connection, database: str) -> None:
     waiter, awaited = create(conn), create(conn)
     with psycopg.connect(database) as admin:
         before = admin.execute("SELECT updated_at FROM item WHERE id = %s", [awaited]).fetchone()
@@ -141,9 +139,7 @@ def test_a_wait_is_set_and_cleared_and_leaves_the_awaited_item_alone(
 
 
 @pytest.mark.parametrize("length", [1, 2, 3])
-def test_a_wait_that_comes_back_to_the_item_is_refused(
-    conn: psycopg.Connection, database: str, length: int
-) -> None:
+def test_a_wait_that_comes_back_to_the_item_is_refused(conn: psycopg.Connection, database: str, length: int) -> None:
     chain = [create(conn) for _ in range(length)]
     for waiter, awaited in zip(chain, chain[1:], strict=False):
         follow_up.set_wait(conn, USER_A, waiter, NOW, awaited)

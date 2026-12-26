@@ -10,7 +10,18 @@ from brain.layout import Facts
 from brain.line_facts import tick_key
 from seed import SEEDS
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
-    FRIDAY, LATER, MON, NOW, Queue, admin, at, conn, create, no_holidays, queue, user,
+    FRIDAY,
+    LATER,
+    MON,
+    NOW,
+    Queue,
+    admin,
+    at,
+    conn,
+    create,
+    no_holidays,
+    queue,
+    user,
 )  # fmt: skip
 
 TUE = MON + timedelta(days=1)

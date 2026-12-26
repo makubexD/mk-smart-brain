@@ -229,9 +229,7 @@ def test_the_logs_hold_no_title(conn, admin, user, queue, channel, caplog):
         now += timedelta(minutes=2)
 
     admin.execute("UPDATE user_identity SET blocked_at = NULL WHERE user_id = %s", [user])
-    queue.admin.execute(
-        "UPDATE outbox SET next_try_at = NULL WHERE user_id = %s AND status = 'pending'", [user]
-    )
+    queue.admin.execute("UPDATE outbox SET next_try_at = NULL WHERE user_id = %s AND status = 'pending'", [user])
     channel.answers = [Rejected("400")]
     send(queue, channel, now)
 

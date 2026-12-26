@@ -194,7 +194,7 @@ class World:
 
 
 @pytest.fixture
-def world(database, settings, slept):  # noqa: F811
+def world(database, settings, slept):
     fake = FakeBotApi()
     with fake.client() as client:
         made = World(database, settings, fake, client)
@@ -333,7 +333,9 @@ def test_g8_every_button_fits_in_64_bytes(world):
     long_codes = {callbacks.UNDO_DONE, callbacks.TICK, callbacks.UNDO_TICK}
     assert long_codes <= {callbacks.unpack(each)[0] for each in data}
     money_from_a_tick = [
-        each for each in data if callbacks.unpack(each)[0] == callbacks.DONE_PAID and len(callbacks.unpack(each)[1]) == 4
+        each
+        for each in data
+        if callbacks.unpack(each)[0] == callbacks.DONE_PAID and len(callbacks.unpack(each)[1]) == 4
     ]
     assert money_from_a_tick
     assert max(len(each.encode()) for each in data) <= 64
@@ -541,8 +543,9 @@ def test_undoing_a_payment_from_its_notice_shows_it(world):
 def test_the_drop_question_loses_its_buttons_once_answered(world):
     world.write(f"comprar {SECRET} mañana")
     message_id, reminder = world.remind()
-    drop_of_a_question = callbacks.pack(callbacks.DROP, callbacks.to_id(callbacks.unpack(
-        button(keyboard_of(reminder), "✓"))[1][0]))
+    drop_of_a_question = callbacks.pack(
+        callbacks.DROP, callbacks.to_id(callbacks.unpack(button(keyboard_of(reminder), "✓"))[1][0])
+    )
 
     _, calls = world.tap(drop_of_a_question, message_id + 1000)
 

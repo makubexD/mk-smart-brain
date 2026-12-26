@@ -142,16 +142,15 @@ def test_a_date_is_set_replaced_and_removed(conn, admin):
 
 def test_two_replacements_at_once_leave_one_date(seeded_database, conn, admin):
     later = items.Day(date(2026, 4, 1), date(2026, 4, 1))
-    with app_connection(seeded_database) as second:
-        with ThreadPoolExecutor() as pool:
-            with as_user(conn, USER_A):
-                items.set_date_in(conn, USER_A, ITEM, LATER, "due", DAY)
-                other = pool.submit(items.set_date, second, USER_A, ITEM, LATER, "due", later)
-                deadline = time.monotonic() + 10
-                while not admin.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()[0]:
-                    assert time.monotonic() < deadline and not other.done(), "the second did not wait"
-                    time.sleep(0.01)
-            other.result(timeout=10)
+    with app_connection(seeded_database) as second, ThreadPoolExecutor() as pool:
+        with as_user(conn, USER_A):
+            items.set_date_in(conn, USER_A, ITEM, LATER, "due", DAY)
+            other = pool.submit(items.set_date, second, USER_A, ITEM, LATER, "due", later)
+            deadline = time.monotonic() + 10
+            while not admin.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()[0]:
+                assert time.monotonic() < deadline and not other.done(), "the second did not wait"
+                time.sleep(0.01)
+        other.result(timeout=10)
 
     assert dates(admin) == [("due", later.first)]
 
@@ -159,9 +158,8 @@ def test_two_replacements_at_once_leave_one_date(seeded_database, conn, admin):
 def test_a_caught_bad_date_changes_nothing(conn, admin):
     before = everything(admin)
 
-    with as_user(conn, USER_A):
-        with pytest.raises(ValueError):
-            items.set_date_in(conn, USER_A, ITEM, LATER, "due", BACKWARDS)
+    with as_user(conn, USER_A), pytest.raises(ValueError):
+        items.set_date_in(conn, USER_A, ITEM, LATER, "due", BACKWARDS)
 
     assert everything(admin) == before
 
@@ -181,9 +179,8 @@ def test_a_person_is_added_once_and_removed(conn, admin):
 def test_a_caught_unknown_person_leaves_the_item_as_it_was(conn, admin):
     before = everything(admin)
 
-    with as_user(conn, USER_A):
-        with pytest.raises(NotFound):
-            items.add_person_in(conn, USER_A, ITEM, LATER, row_id(USER_B, "person"), "for")
+    with as_user(conn, USER_A), pytest.raises(NotFound):
+        items.add_person_in(conn, USER_A, ITEM, LATER, row_id(USER_B, "person"), "for")
 
     assert everything(admin) == before
 

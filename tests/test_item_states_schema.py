@@ -61,9 +61,7 @@ def completions(admin):
 
 
 def everything(admin):
-    return [
-        admin.execute(f"SELECT * FROM {table} ORDER BY user_id, id").fetchall() for table in ("item", "completion")
-    ]
+    return [admin.execute(f"SELECT * FROM {table} ORDER BY user_id, id").fetchall() for table in ("item", "completion")]
 
 
 @pytest.mark.parametrize("user_id", [USER_B, None], ids=["another user", "no user"])
@@ -108,16 +106,15 @@ def test_the_same_key_twice_is_one_completion(app, admin):
 
 def test_the_same_key_from_two_connections_at_once_is_one_completion(seeded_database, app, admin):
     waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted"
-    with app_as(seeded_database, USER_A) as second:
-        with ThreadPoolExecutor() as pool:
-            with app.transaction():
-                first = complete(app)
-                other = pool.submit(complete, second)
-                deadline = time.monotonic() + 10
-                while not admin.execute(waiting).fetchone()[0]:
-                    assert time.monotonic() < deadline and not other.done(), "the second did not wait"
-                    time.sleep(0.01)
-            assert other.result(timeout=10) == first
+    with app_as(seeded_database, USER_A) as second, ThreadPoolExecutor() as pool:
+        with app.transaction():
+            first = complete(app)
+            other = pool.submit(complete, second)
+            deadline = time.monotonic() + 10
+            while not admin.execute(waiting).fetchone()[0]:
+                assert time.monotonic() < deadline and not other.done(), "the second did not wait"
+                time.sleep(0.01)
+        assert other.result(timeout=10) == first
 
     assert completions(admin) == [(ITEM, first, None)]
 

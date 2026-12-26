@@ -50,9 +50,7 @@ def listed(conn, at=AT, **filters):
 
 def test_an_item_is_viewed_with_everything_on_it(conn):
     dates = {"due": day(2, 1), "on": items.At(AT)}
-    item_id = add(
-        conn, "Pagar", category_id=CATEGORY, project_id=PROJECT, dates=dates, people=[(PERSON, "for")]
-    )
+    item_id = add(conn, "Pagar", category_id=CATEGORY, project_id=PROJECT, dates=dates, people=[(PERSON, "for")])
     done = states.done(conn, USER_A, item_id, "k1", AT)
     states.undo_done(conn, USER_A, item_id, done.completion_id, AT)
 
@@ -332,17 +330,17 @@ def test_today_by_the_next_reminder(conn, admin, instant, found):
 @pytest.mark.parametrize(
     "row, found",
     [
-        (dict(scheduled_for=AT + timedelta(hours=9)), True),
-        (dict(scheduled_for=THIS_MORNING, held_to=TOMORROW), False),
-        (dict(scheduled_for=LAST_NIGHT, held_to=AT + timedelta(hours=1)), True),
-        (dict(scheduled_for=TOMORROW), False),
-        (dict(scheduled_for=THIS_MORNING, status="void"), False),
-        (dict(scheduled_for=THIS_MORNING, status="failed"), False),
-        (dict(scheduled_for=THIS_MORNING, status="sent", delivered_at=THIS_MORNING), True),
-        (dict(scheduled_for=THIS_MORNING, status="merged", delivered_at=THIS_MORNING, kind="ask"), True),
-        (dict(scheduled_for=THIS_MORNING, status="sent", delivered_at=THIS_MORNING, kind="turn"), True),
-        (dict(scheduled_for=LAST_NIGHT, status="sent", delivered_at=THIS_MORNING), True),
-        (dict(scheduled_for=LAST_NIGHT, status="sent", delivered_at=LAST_NIGHT), False),
+        ({"scheduled_for": AT + timedelta(hours=9)}, True),
+        ({"scheduled_for": THIS_MORNING, "held_to": TOMORROW}, False),
+        ({"scheduled_for": LAST_NIGHT, "held_to": AT + timedelta(hours=1)}, True),
+        ({"scheduled_for": TOMORROW}, False),
+        ({"scheduled_for": THIS_MORNING, "status": "void"}, False),
+        ({"scheduled_for": THIS_MORNING, "status": "failed"}, False),
+        ({"scheduled_for": THIS_MORNING, "status": "sent", "delivered_at": THIS_MORNING}, True),
+        ({"scheduled_for": THIS_MORNING, "status": "merged", "delivered_at": THIS_MORNING, "kind": "ask"}, True),
+        ({"scheduled_for": THIS_MORNING, "status": "sent", "delivered_at": THIS_MORNING, "kind": "turn"}, True),
+        ({"scheduled_for": LAST_NIGHT, "status": "sent", "delivered_at": THIS_MORNING}, True),
+        ({"scheduled_for": LAST_NIGHT, "status": "sent", "delivered_at": LAST_NIGHT}, False),
     ],
     ids=["tonight", "held to tomorrow", "held to today", "for tomorrow", "void", "failed", "delivered", "merged ask",
          "turn", "scheduled last night", "delivered yesterday"],

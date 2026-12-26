@@ -108,7 +108,7 @@ def _single(day):
 
 def _no_day(match: re.Match[str]) -> None:
     """For words that name no day at all, so nothing was refused."""
-    return None
+    return
 
 
 def _rules(spanish, today):
@@ -154,7 +154,7 @@ def _rules(spanish, today):
         (
             f"{words.any_of(date_words['range_from'])} {any_weekday} "
             f"{words.any_of(date_words['range_to'])} {any_weekday}",
-            lambda match: None,
+            lambda _: None,
         ),
         (
             f"(?P<relative>{words.any_of(relative)})",
@@ -172,18 +172,20 @@ def _rules(spanish, today):
         ),
     ]
     for part in spanish["ranges"].values():
-        rules.append((
-            f"{lead}{words.any_of(part['words'])} {month}{year}",
-            lambda match, part=part: _part_of_month(
-                part["first"], part["last"], months[match["month"]], match["year"], today
-            ),
-        ))
+        rules.append(
+            (
+                f"{lead}{words.any_of(part['words'])} {month}{year}",
+                lambda match, part=part: _part_of_month(
+                    part["first"], part["last"], months[match["month"]], match["year"], today
+                ),
+            )
+        )
     rules += [
         (
             lead + words.any_of(date_words["month_end"]),
-            lambda match: _single(date(today.year, today.month, monthrange(today.year, today.month)[1])),
+            lambda _: _single(date(today.year, today.month, monthrange(today.year, today.month)[1])),
         ),
-        (lead + words.any_of(date_words["year_end"]), lambda match: _single(date(today.year, 12, 31))),
+        (lead + words.any_of(date_words["year_end"]), lambda _: _single(date(today.year, 12, 31))),
         (
             rf"(?:{article} )?(?:{words.any_of(weekdays)} )?(?P<day>{_NAMED_DAY_NUMBER})[°º]? de {month}{year}",
             lambda match: _single(_named_date(int(match["day"]), months[match["month"]], match["year"], today)),
@@ -200,7 +202,7 @@ def _rules(spanish, today):
             rf"(?:{article} (?:{any_weekday} )?{_DAY_OF_MONTH}(?:/\d{{1,2}}|-{_MONTH_NUMBER})(?:[/-]\d{{2,4}})?"
             rf"|\d{{1,2}}/(?:0[1-9]|1[0-2])(?:/\d{{2,4}})?"
             rf"|{_DAY_OF_MONTH}[/-]{_MONTH_NUMBER}[/-](?:\d{{4}}|\d{{2}}))(?![/-]?\d)",
-            lambda match: None,
+            lambda _: None,
         ),
         (f"{article} {weekday}", next_weekday),
         (
@@ -281,9 +283,7 @@ def _times(folded, spanish, role_before):
 
     hour = rf"(?:las? )?\d{{1,2}}(?::\d\d)?(?: ?{words.any_of(periods)})?"
     span_from, span_to = words.any_of(clock["span_from"]), words.any_of(clock["span_to"])
-    spans = [
-        match.span() for match in re.finditer(rf"(?<!\w){span_from} {hour} {span_to} {hour}(?!\w)", folded)
-    ]
+    spans = [match.span() for match in re.finditer(rf"(?<!\w){span_from} {hour} {span_to} {hour}(?!\w)", folded)]
 
     found = []
     for match in re.finditer(said, folded):
@@ -391,9 +391,7 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refus
             on_days.append(day)
 
     anchored = {match.start() for match, _, _ in offsets}
-    offsets += [
-        (match, match.end(), None) for match in re.finditer(offset, folded) if match.start() not in anchored
-    ]
+    offsets += [(match, match.end(), None) for match in re.finditer(offset, folded) if match.start() not in anchored]
     offsets.sort(key=lambda each: each[0].start())
 
     # The day a first offset is written before is the event; else the earliest day with no role words.

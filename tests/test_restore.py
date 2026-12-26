@@ -100,7 +100,7 @@ class World:
 
 
 @pytest.fixture
-def world(seeded_database, server, key, tmp_path, monkeypatch) -> World:  # noqa: F811
+def world(seeded_database, server, key, tmp_path, monkeypatch) -> World:
     directories = {name: tmp_path / name for name in ("state", "temporary", "config")}
     for directory in directories.values():
         directory.mkdir(mode=0o700)
@@ -269,9 +269,7 @@ def test_a_key_inside_a_repository_is_refused(world: World, capsys: pytest.Captu
 
 
 @pytest.mark.parametrize("role", ["SUPERUSER NOLOGIN", "LOGIN"], ids=["superuser", "login"])
-def test_a_server_with_another_role_is_refused_first(
-    role: str, world: World, capsys: pytest.CaptureFixture
-) -> None:
+def test_a_server_with_another_role_is_refused_first(role: str, world: World, capsys: pytest.CaptureFixture) -> None:
     copy = world.backup()
     with psycopg.connect(world.server, autocommit=True) as conn:
         conn.execute(f"CREATE ROLE intruder {role}")

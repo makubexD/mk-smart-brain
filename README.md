@@ -62,10 +62,10 @@ unset TOKEN
 Each runs until stopped, in its own terminal with `BRAIN_CONFIG_DIR` and `BRAIN_STATE_DIR` set:
 
 ```sh
-uv run python -m brain ticker   # queues the reminders that are due
-uv run python -m brain sender   # sends them
-uv run python -m brain bot      # answers what you write and tap
-uv run python -m brain jobs     # backs up, and pings healthchecks.io
+uv run --no-dev python -m brain ticker   # queues the reminders that are due
+uv run --no-dev python -m brain sender   # sends them
+uv run --no-dev python -m brain bot      # answers what you write and tap
+uv run --no-dev python -m brain jobs     # backs up, and pings healthchecks.io
 ```
 
 Stopping `jobs` during a backup can leave the unencrypted dump in `work/` in the state directory until it starts again.
@@ -134,6 +134,32 @@ afterwards:
 
 ```sh
 bash scripts/pg.sh uv run pytest -q
+```
+
+Formatting, lint and unused code, as CI checks them (no Docker needed):
+
+```sh
+bash scripts/check.sh
+```
+
+Test coverage, to look at; there is no minimum:
+
+```sh
+bash scripts/pg.sh uv run pytest -q --cov=brain --cov-report=term-missing
+```
+
+Known vulnerabilities in the locked dependencies, as the weekly `audit` workflow checks them:
+
+```sh
+file="$(mktemp)"
+uv export --locked --no-hashes --all-groups --no-emit-project -q -o "$file"
+uv run --locked pip-audit --disable-pip --no-deps -r "$file"
+```
+
+So that `git blame` skips the commits that only reformat, run once in a clone:
+
+```sh
+git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
 ## Documents

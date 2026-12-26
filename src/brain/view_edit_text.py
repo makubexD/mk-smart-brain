@@ -86,14 +86,10 @@ def actions(
     return rows
 
 
-def snooze_menu(
-    item_id: uuid.UUID, offered: Sequence[str], revision: int, place: Sequence[str]
-) -> layout.Keyboard:
+def snooze_menu(item_id: uuid.UUID, offered: Sequence[str], revision: int, place: Sequence[str]) -> layout.Keyboard:
     """`offered` are the choices `follow_up` gives now; `revision` is the snooze's, so that an old menu is refused."""
     row = [
-        _button(name, item_id, callbacks.SNOOZE, code, revision)
-        for choice, name, code in _SNOOZES
-        if choice in offered
+        _button(name, item_id, callbacks.SNOOZE, code, revision) for choice, name, code in _SNOOZES if choice in offered
     ]
     row.append(_button("other_date", item_id, callbacks.ASK_SNOOZE_DATE, revision))
     return [row, [_back(texts.render("screen.back"), item_id, place)]]
@@ -173,9 +169,7 @@ def picker(
 
 def which_menu(item_id: uuid.UUID, field: str, people: Sequence[Entry], place: Sequence[str]) -> layout.Keyboard:
     """The people a typed name may mean."""
-    rows = [
-        [_named(layout.short(each.name), item_id, callbacks.SET_NAMED, CODES[field], each.id)] for each in people
-    ]
+    rows = [[_named(layout.short(each.name), item_id, callbacks.SET_NAMED, CODES[field], each.id)] for each in people]
     return [*rows, [_back(texts.render("screen.back"), item_id, place)]]
 
 
@@ -298,9 +292,7 @@ def note_menu(item_id: uuid.UUID, place: Sequence[str]) -> layout.Keyboard:
     return [[remove], [_back(texts.render("screen.back"), item_id, place)]]
 
 
-def keep_or_drop(
-    item_id: uuid.UUID, revision: int, day: int, place: Sequence[str]
-) -> layout.Keyboard:
+def keep_or_drop(item_id: uuid.UUID, revision: int, day: int, place: Sequence[str]) -> layout.Keyboard:
     """The question of an item snoozed many times, with the undo of the last one. `day` is the occurrence's ordinal,
     or 0: a new date asked from here is refused once the item moved on.
     """

@@ -25,7 +25,8 @@ _KEYS = {
     "ask.new_date": ("title",), "answer.moved": ("day", "old"), "answer.moved_new": ("day",),
     "ask.trip": (), "ask.pay_day": (), "ask.amount": ("title",), "ask.money_amount": ("what", "title"),
     "ask.note": ("title",), "ask.date": ("title",), "ask.new_name": (), "ask.held_name": (),
-    "answer.noted": ("title", "line"), "answer.note_removed": (), "answer.note_full": (), "answer.which": (), "answer.not_snoozed": ("titles",),
+    "answer.noted": ("title", "line"), "answer.note_removed": (), "answer.note_full": (), "answer.which": (),
+    "answer.not_snoozed": ("titles",),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(_name, *_placeholders)
@@ -127,6 +128,6 @@ def claim_in(
 
 def _one(conn: psycopg.Connection, user_id: uuid.UUID, column: str, value: str | uuid.UUID) -> Prompt | None:
     """`column` is one of this module's own names, never a caller's."""
-    query = f"SELECT {_COLUMNS} FROM bot_prompt WHERE user_id = %s AND {column} = %s FOR UPDATE"
+    query = f"SELECT {_COLUMNS} FROM bot_prompt WHERE user_id = %s AND {column} = %s FOR UPDATE"  # noqa: S608  column names written in this module
     with conn.cursor(row_factory=class_row(Prompt)) as cursor:
         return cursor.execute(query, [user_id, value]).fetchone()

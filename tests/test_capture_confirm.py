@@ -231,9 +231,7 @@ def test_two_connections_write_one_payment(app: Connection, fresh_database: str)
     assert [entry[0] for entry in entries(app) if entry[1] == "repayment"] == [first]
 
 
-def test_removing_money_while_confirming_leaves_no_entry_without_a_record(
-    app: Connection, fresh_database: str
-) -> None:
+def test_removing_money_while_confirming_leaves_no_entry_without_a_record(app: Connection, fresh_database: str) -> None:
     result = send(app, "pagarle 900 dólares a Ana")
 
     [outcome] = at_once(

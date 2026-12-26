@@ -45,7 +45,12 @@ def test_a_complete_file_loads(directory, caplog):
 
 @pytest.mark.parametrize(
     "content",
-    [f'owner_dsn = "{SECRET}"\n', f'owner_dsn = "{SECRET}"\napp_dsn = ""\n', f'owner_dsn = "{SECRET}"\napp_dsn = "  "\n', f'owner_dsn = "{SECRET}"\napp_dsn = 5\n'],
+    [
+        f'owner_dsn = "{SECRET}"\n',
+        f'owner_dsn = "{SECRET}"\napp_dsn = ""\n',
+        f'owner_dsn = "{SECRET}"\napp_dsn = "  "\n',
+        f'owner_dsn = "{SECRET}"\napp_dsn = 5\n',
+    ],
     ids=["missing", "empty", "blank", "not a text"],
 )
 def test_a_missing_or_empty_key_is_named(directory, caplog, content):

@@ -307,10 +307,11 @@ def _lock_line(
     params = [user_id, list(outbox_ids)]
     with conn.cursor(row_factory=namedtuple_row) as cursor:
         rows = cursor.execute(
-            f"SELECT * FROM outbox WHERE {wanted} ORDER BY id FOR UPDATE SKIP LOCKED", params
+            f"SELECT * FROM outbox WHERE {wanted} ORDER BY id FOR UPDATE SKIP LOCKED",  # noqa: S608  the condition is written here
+            params,
         ).fetchall()
     # A row locked elsewhere leaves the whole line for the next pass.
-    if len(rows) != len(conn.execute(f"SELECT id FROM outbox WHERE {wanted}", params).fetchall()) or not rows:
+    if len(rows) != len(conn.execute(f"SELECT id FROM outbox WHERE {wanted}", params).fetchall()) or not rows:  # noqa: S608  the condition is written here
         return []
     if rows[0].item_id:
         return _sendable(conn, user_id, rows[0].item_id, rows, at, calendar)
@@ -326,9 +327,7 @@ def _hold_all(conn: psycopg.Connection, user_id: uuid.UUID, until: datetime) -> 
     )
 
 
-def _back_off(
-    conn: psycopg.Connection, user_id: uuid.UUID, rows: list, code: str, now: datetime, retry: Retry
-) -> None:
+def _back_off(conn: psycopg.Connection, user_id: uuid.UUID, rows: list, code: str, now: datetime, retry: Retry) -> None:
     """Count the failure and hold the rows. One delay for the whole message, so that it goes together again."""
     until = now + retry.delay(max(row.tries for row in rows))
     conn.execute(
@@ -412,9 +411,7 @@ def _record_sent(
     )
 
 
-def next_group(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, calendar: schedule.Calendar
-) -> list[list]:
+def next_group(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, calendar: schedule.Calendar) -> list[list]:
     with as_user(conn, user_id):
         return next_group_in(conn, user_id, at, calendar)
 
@@ -462,10 +459,11 @@ def _lock_due(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> tup
     params = [user_id, items, checks]
     with conn.cursor(row_factory=namedtuple_row) as cursor:
         locked = cursor.execute(
-            f"SELECT * FROM outbox WHERE {wanted} ORDER BY id FOR UPDATE SKIP LOCKED", params
+            f"SELECT * FROM outbox WHERE {wanted} ORDER BY id FOR UPDATE SKIP LOCKED",  # noqa: S608  the condition is written here
+            params,
         ).fetchall()
     ids = {row.id for row in locked}
-    pending = conn.execute(f"SELECT id, item_id FROM outbox WHERE {wanted}", params)
+    pending = conn.execute(f"SELECT id, item_id FROM outbox WHERE {wanted}", params)  # noqa: S608  the condition is written here
     busy = {item_id for row_id, item_id in pending if row_id not in ids}
     by_item = {}
     for row in locked:

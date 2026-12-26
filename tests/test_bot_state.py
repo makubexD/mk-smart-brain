@@ -34,7 +34,7 @@ def record(tmp_path: Path, clock: FixedClock) -> run_state.Recorder:
 
 
 @pytest.fixture
-def loop(make, record):  # noqa: F811
+def loop(make, record):
     loop = make()
     loop.record = record
     return loop
@@ -50,7 +50,7 @@ def test_a_poll_records_its_cycle(loop, record, tmp_path):
     assert run_state.instant(run_state.read(tmp_path, "bot")["last_cycle"]) == EVENING
 
 
-def test_an_unreachable_poll_leaves_the_earlier_cycle(fake, loop, record, clock):  # noqa: F811
+def test_an_unreachable_poll_leaves_the_earlier_cycle(fake, loop, record, clock):
     loop.poll_once(0)
     clock.set(LATER)
     fake.replies = [httpx.ConnectError("invented")]
@@ -62,7 +62,7 @@ def test_an_unreachable_poll_leaves_the_earlier_cycle(fake, loop, record, clock)
 
 
 @pytest.mark.parametrize("code", [401, 404])
-def test_a_refused_token_is_recorded_until_a_good_poll(fake, loop, record, clock, monkeypatch, code):  # noqa: F811
+def test_a_refused_token_is_recorded_until_a_good_poll(fake, loop, record, clock, monkeypatch, code):
     loop.poll_once(0)
     clock.set(LATER)
     # The menu, then the poll.
@@ -75,7 +75,7 @@ def test_a_refused_token_is_recorded_until_a_good_poll(fake, loop, record, clock
     assert state(record) == (LATER, None)
 
 
-def test_a_token_refused_at_the_menu_is_recorded(fake, loop, record, monkeypatch):  # noqa: F811
+def test_a_token_refused_at_the_menu_is_recorded(fake, loop, record, monkeypatch):
     fake.replies = [refusal(401), httpx.ConnectError("invented")]
 
     run_until_stopped(loop, monkeypatch, 1)
@@ -83,7 +83,7 @@ def test_a_token_refused_at_the_menu_is_recorded(fake, loop, record, monkeypatch
     assert state(record) == (None, "bad_token")
 
 
-def test_another_refusal_is_no_problem_with_the_token(fake, loop, record, monkeypatch):  # noqa: F811
+def test_another_refusal_is_no_problem_with_the_token(fake, loop, record, monkeypatch):
     fake.replies = [MENU_SET, refusal(409)]
 
     run_until_stopped(loop, monkeypatch, 1)

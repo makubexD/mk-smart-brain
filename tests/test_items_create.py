@@ -105,16 +105,15 @@ def test_the_same_source_message_is_one_item(conn, admin):
 def test_the_same_source_message_at_once_is_one_item(seeded_database, conn, admin):
     fields = {"source_key": "telegram:7:0", "dates": {"due": items.Day(DAY, DAY)}, "people": [(PERSON, "for")]}
     before = counts(admin)
-    with app_connection(seeded_database) as second:
-        with ThreadPoolExecutor() as pool:
-            with as_user(conn, USER_A):
-                first = items.create_in(conn, USER_A, AT, "Pagar", **fields)
-                other = pool.submit(items.create, second, USER_A, AT, "Pagar", **fields)
-                deadline = time.monotonic() + 10
-                while not admin.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()[0]:
-                    assert time.monotonic() < deadline and not other.done(), "the second did not wait"
-                    time.sleep(0.01)
-            assert other.result(timeout=10) == items.Created(first.item_id, False)
+    with app_connection(seeded_database) as second, ThreadPoolExecutor() as pool:
+        with as_user(conn, USER_A):
+            first = items.create_in(conn, USER_A, AT, "Pagar", **fields)
+            other = pool.submit(items.create, second, USER_A, AT, "Pagar", **fields)
+            deadline = time.monotonic() + 10
+            while not admin.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()[0]:
+                assert time.monotonic() < deadline and not other.done(), "the second did not wait"
+                time.sleep(0.01)
+        assert other.result(timeout=10) == items.Created(first.item_id, False)
 
     assert first.new is True
     assert counts(admin) == [count + 1 for count in before]

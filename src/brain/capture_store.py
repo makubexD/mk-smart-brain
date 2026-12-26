@@ -38,8 +38,7 @@ def add_in(conn, user_id, at, source_key, item_id, parts, first_ordinal=0):
     """
     added = []
     query = (
-        f"INSERT INTO capture_part (user_id, created_at, {_COLUMNS})"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        f"INSERT INTO capture_part (user_id, created_at, {_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"  # noqa: S608  the column list is a constant
     )
     for ordinal, (part, status) in enumerate(parts, first_ordinal):
         stored = Stored(uuid.uuid4(), source_key, item_id, ordinal, part.kind, part.value, part.spans, status)
@@ -51,14 +50,14 @@ def add_in(conn, user_id, at, source_key, item_id, parts, first_ordinal=0):
 
 def parts_in(conn, user_id, source_key, lock=False):
     """The parts of one message in order, locked for the transaction when asked."""
-    query = f"SELECT {_COLUMNS} FROM capture_part WHERE user_id = %s AND source_key = %s ORDER BY ordinal"
+    query = f"SELECT {_COLUMNS} FROM capture_part WHERE user_id = %s AND source_key = %s ORDER BY ordinal"  # noqa: S608  the column list is a constant
     if lock:
         query += " FOR UPDATE"
     return [_stored(row) for row in conn.execute(query, [user_id, source_key])]
 
 
 def part_in(conn, user_id, part_id):
-    query = f"SELECT {_COLUMNS} FROM capture_part WHERE user_id = %s AND id = %s"
+    query = f"SELECT {_COLUMNS} FROM capture_part WHERE user_id = %s AND id = %s"  # noqa: S608  the column list is a constant
     row = conn.execute(query, [user_id, part_id]).fetchone()
     if not row:
         raise NotFound("no such part")

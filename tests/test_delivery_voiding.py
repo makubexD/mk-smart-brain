@@ -29,7 +29,7 @@ NOW, THEN, LATER = at(10), at(11), at(12)
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch):
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture
@@ -474,7 +474,9 @@ def kinds(admin, row):
 
 def send(conn, user, now):
     channel = FakeChannel()
-    delivery.send_next(conn, user, FixedClock(now), channel, {}, delivery.Retry(timedelta(minutes=1), timedelta(minutes=30)))
+    delivery.send_next(
+        conn, user, FixedClock(now), channel, {}, delivery.Retry(timedelta(minutes=1), timedelta(minutes=30))
+    )
     return channel
 
 

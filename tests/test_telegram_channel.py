@@ -14,7 +14,14 @@ from conftest import connect
 from fake_bot_api import FakeBotApi
 from seed import SEEDS
 from test_delivery_due import (  # noqa: F401  `admin` and the like are fixtures
-    EVENING, Queue, admin, conn, create, no_holidays, queue, user,
+    EVENING,
+    Queue,
+    admin,
+    conn,
+    create,
+    no_holidays,
+    queue,
+    user,
 )  # fmt: skip
 from test_delivery_send import RETRY
 

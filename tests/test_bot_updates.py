@@ -300,11 +300,15 @@ def test_a_refused_get_updates_backs_off(fake, make, monkeypatch, caplog):
 def test_a_429_waits_and_is_not_counted(fake, make, handlers, sender_id, monkeypatch):
     fake.updates = [message(1, sender_id)]
     limited = refusal(429, parameters={"retry_after": 7})
-    fake.replies = [MENU_SET] + [updates(message(1, sender_id)), limited] * 3 + [
-        updates(message(1, sender_id)),
-        httpx.Response(200, json={"ok": True, "result": {"message_id": 1}}),
-        refusal(409),
-    ]
+    fake.replies = (
+        [MENU_SET]
+        + [updates(message(1, sender_id)), limited] * 3
+        + [
+            updates(message(1, sender_id)),
+            httpx.Response(200, json={"ok": True, "result": {"message_id": 1}}),
+            refusal(409),
+        ]
+    )
 
     pauses = run_until_stopped(make(), monkeypatch, 4)
 

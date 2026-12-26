@@ -2,7 +2,6 @@
 
 import json
 import logging
-import subprocess
 import threading
 import uuid
 from contextlib import contextmanager
@@ -80,7 +79,7 @@ class World:
 
 
 @pytest.fixture
-def world(fresh_database, state, tmp_path, key, admin, client, pinged, monkeypatch) -> World:  # noqa: F811
+def world(fresh_database, state, tmp_path, key, admin, client, pinged, monkeypatch) -> World:
     monkeypatch.setenv("BRAIN_STATE_DIR", str(state))
     (state / "rclone.conf").touch(mode=0o600)
     return World(fresh_database, state, tmp_path / "remote", key, admin, client, pinged, FixedClock(START))

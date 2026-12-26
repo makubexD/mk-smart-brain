@@ -21,7 +21,6 @@ from psycopg.conninfo import make_conninfo
 
 from brain import availability, follow_up_store, items, ticker
 from brain.clock import SystemClock
-from brain.db.session import as_user
 from conftest import PASSWORDS, USER_A, USER_B, connect
 from seed import SEEDS
 
@@ -32,7 +31,7 @@ PROCESS_SECONDS = 120
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture
@@ -174,9 +173,7 @@ def test_n15_two_tickers_fire_each_row_once(
     assert_each_fired_once(database, 100)
 
 
-def test_n15_a_kill_before_the_commit(
-    database: str, configuration: Path, started: list[subprocess.Popen]
-) -> None:
+def test_n15_a_kill_before_the_commit(database: str, configuration: Path, started: list[subprocess.Popen]) -> None:
     seed_due(database, 50)
     with psycopg.connect(database) as holder:
         # The ticker still reads the table.
@@ -193,9 +190,7 @@ def test_n15_a_kill_before_the_commit(
     assert_each_fired_once(database, 100)
 
 
-def test_n15_a_kill_after_the_first_commit(
-    database: str, configuration: Path, started: list[subprocess.Popen]
-) -> None:
+def test_n15_a_kill_after_the_first_commit(database: str, configuration: Path, started: list[subprocess.Popen]) -> None:
     seed_due(database, 50)
     with psycopg.connect(database) as holder:
         # The second user's attempts wait for their key to the user.
