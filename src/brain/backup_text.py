@@ -46,6 +46,14 @@ _KEYS = {
     "done": ("size",),
     "done_unsized": (),
     "copy_failed": (),
+    "sign_in": ("url", "code"),
+    "linked": (),
+    "linked_email": ("email",),
+    "unlinked": (),
+    "no_drive": (),
+    "other_remote": (),
+    "no_google": (),
+    "no_client": (),
 }
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"backup.{_name}", *_placeholders)

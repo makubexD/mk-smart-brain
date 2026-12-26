@@ -5,6 +5,7 @@ error types only.
 """
 
 import logging
+import re
 import time
 import uuid
 from collections import deque
@@ -34,6 +35,7 @@ from brain import (
     screen_text,
     screens,
     settings_taps,
+    signin_chat,
     swipes,
     trip_taps,
     view_taps,
@@ -50,6 +52,9 @@ _FILE = "bot.toml"
 _TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"  # noqa: S105  the name of an environment variable
 _LOST_AFTER_HOURS = 24
 _WAITING_POLL_SECONDS, _BACKUP_WAIT_MINUTES = 5, 30
+_BACKUP_REMOTE = "drive"
+# What `rclone` takes as a remote's name, without what would need quoting.
+_REMOTE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 _DEFAULT_NUMBERS = {
     "long_poll_seconds": 30,
     "update_tries": 3,
@@ -78,6 +83,10 @@ class Config:
     lost_after_hours: float = _LOST_AFTER_HOURS
     waiting_poll_seconds: float = _WAITING_POLL_SECONDS
     backup_wait_minutes: float = _BACKUP_WAIT_MINUTES
+    # The OAuth client of «Cambiar cuenta»; empty when not configured.
+    google_client_id: str = field(default="", repr=False)
+    google_client_secret: str = field(default="", repr=False)
+    backup_remote: str = _BACKUP_REMOTE
 
     @property
     def backup_wait(self) -> timedelta:
@@ -89,7 +98,12 @@ def load_config() -> Config:
     numbers = config.load_numbers(_DEFAULT_NUMBERS, _FILE)
     if not isinstance(numbers["update_tries"], int):
         raise config.ConfigError(f"update_tries is not a whole number in {_FILE}")
-    return Config(**numbers, app_dsn=app_dsn, bot_token=config.load_secret("bot_token", _TOKEN_VARIABLE, _FILE))
+    texts = config.load_optional(["google_client_id", "google_client_secret", "backup_remote"], _FILE)
+    texts["backup_remote"] = texts["backup_remote"] or _BACKUP_REMOTE
+    if not _REMOTE_NAME.fullmatch(texts["backup_remote"]):
+        raise config.ConfigError(f"backup_remote may hold letters, digits, _ and - only in {_FILE}")
+    token = config.load_secret("bot_token", _TOKEN_VARIABLE, _FILE)
+    return Config(**numbers, **texts, app_dsn=app_dsn, bot_token=token)
 
 
 class _SavedNotShown(Exception):
@@ -111,11 +125,13 @@ class ChatHandlers:
         holidays: Mapping[date, str],
         record: run_state.Recorder | None = None,
         backup_wait: timedelta = timedelta(minutes=_BACKUP_WAIT_MINUTES),
+        sign_in: signin_chat.SignIn | None = None,
     ) -> None:
         self._clock = clock
         self._holidays = holidays
         self._record = record
         self._backup_wait = backup_wait
+        self._sign_in = sign_in
 
     def message(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict) -> Outgoing:
         chat_id = message["chat"]["id"]
@@ -148,7 +164,8 @@ class ChatHandlers:
         if code == callbacks.BACKUP and self._record:
             now = self._clock.now()
             message = callback["message"]
-            return backup_taps.tap(conn, user_id, now, self._record, parts, message, self._backup_wait)
+            wait, sign_in = self._backup_wait, self._sign_in
+            return backup_taps.tap(conn, user_id, now, self._record, parts, message, wait, sign_in)
         if code == callbacks.WEEK:
             return week_taps.tap(conn, user_id, self._clock.now(), self._holidays, parts, callback["message"])
         if code == callbacks.TRIP:
@@ -230,12 +247,14 @@ class Bot:
         settings: Config,
         handlers: Handlers,
         record: run_state.Recorder | None = None,
+        sign_in: signin_chat.SignIn | None = None,
     ) -> None:
         self.api = api
         self.clock = clock
         self.chat = chat
         self.holidays = holidays
         self.record = record
+        self.sign_in = sign_in
         self._connect = connect
         self._settings = settings
         self._handlers = handlers
@@ -332,11 +351,16 @@ class Bot:
         if self.record:
             timeout = self._settings.send_timeout_seconds
             lost_updates.send_notice(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
+            # Before the backup's notices: «linked» comes before the result of the copy it asked for.
+            if self.sign_in:
+                self.sign_in.step(conn, self.api, self.clock.now(), self.holidays, timeout)
             backup_notices.send(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
         return offset
 
     def _poll_seconds(self) -> float:
-        """Short while the result of a requested copy is expected, so that it is told soon."""
+        """Short while a sign-in or the result of a requested copy is expected, so that it is told soon."""
+        if self.sign_in and self.sign_in.waiting:
+            return self._settings.waiting_poll_seconds
         if self.record and backup_notices.waiting(self.record, self.clock.now(), self._settings.backup_wait):
             return self._settings.waiting_poll_seconds
         return self._settings.long_poll_seconds

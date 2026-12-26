@@ -21,6 +21,7 @@ from brain import (
     layout,
     run_state,
     settings,
+    signin_chat,
 )  # fmt: skip
 from brain.clock import FixedClock
 from brain.db.session import as_user
@@ -40,12 +41,15 @@ def tap(
     parts: list[str],
     message: dict,
     wait: timedelta,
+    sign_in: signin_chat.SignIn | None = None,
 ) -> Outgoing:
     """What the tapped message turns into. `record` is the bot's own: `bot.json` has one writer in memory."""
     if user_id != accounts.owner_id(conn):
         return Outgoing(toast=layout.say("gone"))
     if parts == [callbacks.BACKUP_NOW]:
         return Outgoing((say(message["chat"]["id"], _copy_now(record, at, wait)),))
+    if parts == [callbacks.BACKUP_ACCOUNT] and sign_in:
+        return Outgoing((say(message["chat"]["id"], sign_in.start(at)),))
     with as_user(conn, user_id):
         screen = _screen_in(conn, user_id, at, record.directory, parts)
     if screen is None:
