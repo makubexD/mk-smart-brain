@@ -11,7 +11,18 @@ import pytest
 from psycopg.conninfo import make_conninfo
 
 import fake_google
-from brain import account_link, backup, backup_notices, bot, callbacks, capture, pg_tools, run_state, signin_chat
+from brain import (
+    account_link,
+    backup,
+    backup_notices,
+    bot,
+    callbacks,
+    capture,
+    google_signin,
+    pg_tools,
+    run_state,
+    signin_chat,
+)  # fmt: skip
 from brain.account_link import Account
 from brain.clock import FixedClock
 from conftest import PASSWORDS
@@ -272,6 +283,18 @@ def test_a_sign_in_is_dropped_when_the_owner_changes(chat, admin, tmp_path, chan
 
     assert len(chat.google.calls) == 1 and not chat.loop.sign_in.waiting
     assert not (tmp_path / "rclone.conf").exists()
+
+
+def test_an_owner_change_while_google_answers_writes_nothing(chat, admin, tmp_path, monkeypatch) -> None:
+    def address(*_):
+        admin.execute("UPDATE user_identity SET external_id = '43' WHERE user_id = %s", [chat.user])
+        return fake_google.EMAIL
+
+    monkeypatch.setattr(google_signin, "email", address)
+    chat.tap(fake_google.device_code())
+    chat.poll(5, fake_google.token())
+
+    assert not (tmp_path / "rclone.conf").exists() and not chat.loop.sign_in.waiting
 
 
 def test_a_wrong_client_is_named(chat, caplog) -> None:

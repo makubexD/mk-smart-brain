@@ -59,6 +59,8 @@ class SignIn:
         if account_link.other_remote(self._record.directory, self._remote):
             log.warning("sign-in not started: rclone.conf is not only the remote of backup_remote")
             return backup_text.say("other_remote")
+        # Read before Google is asked: a change during the call takes this sign-in back too.
+        owner = _owner(conn)
         try:
             pending = google_signin.start(self._client, self._client_id, now, self._timeout)
         except google_signin.BadClient:
@@ -68,7 +70,7 @@ class SignIn:
             log.warning("sign-in not started: google unreachable")
             return backup_text.say("no_google")
         self._end(None)
-        self._owner = _owner(conn)
+        self._owner = owner
         self._pending = pending
         self._next_at = now + timedelta(seconds=pending.interval)
         return backup_text.say("sign_in", url=pending.url, code=pending.user_code)
@@ -83,11 +85,10 @@ class SignIn:
     ) -> None:
         """Ask Google when it is time, write a granted account, and say how it ended. Nothing here stops the bot."""
         try:
-            # `relink` and `disable` take the sign-in back: it is not finished for who started it before them.
-            if self.waiting and _owner(conn) != self._owner:
-                log.warning("sign-in dropped: the owner changed")
-                self._end(backup_text.say("unlinked"))
+            self._drop_if_owner_changed(conn)
             self._ask_google(now)
+            # Asked again: Google was called in between.
+            self._drop_if_owner_changed(conn)
             self._write(now)
         except Exception as error:
             if conn.closed:
@@ -101,6 +102,12 @@ class SignIn:
         ):
             self._outcome = None
             self._record.update(**{_NOT_BEFORE: None})
+
+    def _drop_if_owner_changed(self, conn: psycopg.Connection) -> None:
+        """`relink` and `disable` take the sign-in back: it is not finished for who started it before them."""
+        if self.waiting and _owner(conn) != self._owner:
+            log.warning("sign-in dropped: the owner changed")
+            self._end(backup_text.say("unlinked"))
 
     def _ask_google(self, now: datetime) -> None:
         pending = self._pending

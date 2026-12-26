@@ -63,9 +63,11 @@ def _copy_now(record: run_state.Recorder, at: datetime, wait: timedelta) -> str:
     if not backup.linked(state_dir):
         return backup_text.say("link_first")
     asked = backup_notices.asked(record)
-    # A second tap joins the request that is still waiting.
-    pending = asked is not None and (backup.requested(state_dir) == asked or backup_notices.untold(record))
-    if not pending or not backup_notices.waiting(record, at, wait):
+    # A second tap joins a copy whose result is still to be sent, or a request that has not waited too long.
+    joins = backup_notices.untold(record) or (
+        asked is not None and backup.requested(state_dir) == asked and backup_notices.waiting(record, at, wait)
+    )
+    if not joins:
         try:
             backup_notices.ask(record, backup.request(state_dir, FixedClock(at)), at)
         except OSError as error:
