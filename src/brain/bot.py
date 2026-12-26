@@ -46,7 +46,7 @@ from brain.outgoing import Call, Outgoing, say
 log = logging.getLogger(__name__)
 
 _FILE = "bot.toml"
-_TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"
+_TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"  # noqa: S105  the name of an environment variable
 _LOST_AFTER_HOURS = 24
 _DEFAULT_NUMBERS = {
     "long_poll_seconds": 30,

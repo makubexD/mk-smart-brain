@@ -858,7 +858,7 @@ def _require(unchanged: bool) -> None:
 def _row(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, table: str, columns: str) -> tuple | None:
     """The row one of the item's tables has for it. `table` and `columns` are written here, never received."""
     key = "id" if table == "item" else "item_id"
-    query = f"SELECT {columns} FROM {table} WHERE user_id = %s AND {key} = %s"
+    query = f"SELECT {columns} FROM {table} WHERE user_id = %s AND {key} = %s"  # noqa: S608  table and columns written in this module
     return conn.execute(query, [user_id, item_id]).fetchone()
 
 

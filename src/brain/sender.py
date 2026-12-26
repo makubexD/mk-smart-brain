@@ -19,7 +19,7 @@ from brain.db.session import check_dsn, connect_as
 log = logging.getLogger(__name__)
 
 _FILE = "sender.toml"
-_TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"
+_TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"  # noqa: S105  the name of an environment variable
 _DEFAULT_SECONDS = {
     "poll_seconds": 10,
     "retry_first_seconds": 60,

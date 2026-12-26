@@ -31,8 +31,8 @@ extend-exclude = ["spikes", "*.md"]
 quote-style = "double"
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "N", "UP", "B", "C4", "PIE", "SIM", "ARG", "PTH", "RET"]
+select = ["E", "W", "F", "I", "N", "UP", "B", "C4", "PIE", "SIM", "ARG", "PTH", "RET", "S"]
 ignore = ["ARG001", "ARG002", "RET504", "N818"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["F811", "ARG"]
+"tests/**" = ["F811", "ARG", "S"]

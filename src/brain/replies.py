@@ -336,7 +336,7 @@ def _name(ctx: _Context, table: str, entry_id: uuid.UUID | str) -> str:
     """The name of a category, a project or a person, or the title of an item."""
     # `table` is written in this module, never received.
     column = "title" if table == "item" else "name"
-    query = f"SELECT {column} FROM {table} WHERE user_id = %s AND id = %s"
+    query = f"SELECT {column} FROM {table} WHERE user_id = %s AND id = %s"  # noqa: S608  table and column written in this module
     name = ctx.conn.execute(query, [ctx.user_id, entry_id]).fetchone()[0]
     return _cut(ctx.conn, ctx.user_id, name)
 

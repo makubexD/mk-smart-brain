@@ -25,13 +25,13 @@ _COLUMNS = (
     "id", "title", "note", "state", "closed_at", "category_id", "project_id", "is_private", "urgent", "proof",
     "also_called", "source_text", "created_at", "updated_at",
 )  # fmt: skip
-_SELECT = "SELECT " + ", ".join(f"i.{column}" for column in _COLUMNS) + " FROM item AS i"
+_SELECT = "SELECT " + ", ".join(f"i.{column}" for column in _COLUMNS) + " FROM item AS i"  # noqa: S608  SQL fragments written in this module
 # The first and last day of a date `d`; a clock time counts as its day in the user's zone.
 _FIRST = "coalesce(d.first_day, (d.at AT TIME ZONE %(zone)s)::date)"
 _LAST = "coalesce(d.last_day, (d.at AT TIME ZONE %(zone)s)::date)"
 # The item's date is its `due`, else `on`, else `start`: its first day is `k.day`.
 _DATE_KEY = (
-    f" LEFT JOIN LATERAL (SELECT {_FIRST} AS day FROM item_date AS d"
+    f" LEFT JOIN LATERAL (SELECT {_FIRST} AS day FROM item_date AS d"  # noqa: S608  SQL fragments written in this module
     " WHERE d.user_id = i.user_id AND d.item_id = i.id"
     " ORDER BY array_position(ARRAY['due', 'on', 'start'], d.role) LIMIT 1) AS k ON true"
 )
@@ -328,7 +328,7 @@ def _of_today(
 
 
 def _count(conn: psycopg.Connection, where: list[str], params: dict[str, Any]) -> int:
-    return conn.execute(f"SELECT count(*) FROM item AS i WHERE {' AND '.join(where)}", params).fetchone()[0]
+    return conn.execute(f"SELECT count(*) FROM item AS i WHERE {' AND '.join(where)}", params).fetchone()[0]  # noqa: S608  SQL fragments written in this module
 
 
 def _listed(

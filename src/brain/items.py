@@ -134,7 +134,7 @@ def edit_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at
         query = "SELECT is_private FROM item WHERE user_id = %s AND id = %s"
         locking = fields.get("is_private", False) and not conn.execute(query, [user_id, item_id]).fetchone()[0]
         changes = ", ".join(f"{column} = %s" for column in fields)
-        query = f"UPDATE item SET {changes} WHERE user_id = %s AND id = %s"
+        query = f"UPDATE item SET {changes} WHERE user_id = %s AND id = %s"  # noqa: S608  column names checked against _CONTENT
         conn.execute(query, [*fields.values(), user_id, item_id])
     if locking:
         # A button already sent may carry the title in its link.

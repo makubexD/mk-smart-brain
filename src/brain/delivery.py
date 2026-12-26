@@ -307,10 +307,11 @@ def _lock_line(
     params = [user_id, list(outbox_ids)]
     with conn.cursor(row_factory=namedtuple_row) as cursor:
         rows = cursor.execute(
-            f"SELECT * FROM outbox WHERE {wanted} ORDER BY id FOR UPDATE SKIP LOCKED", params
+            f"SELECT * FROM outbox WHERE {wanted} ORDER BY id FOR UPDATE SKIP LOCKED",  # noqa: S608  the condition is written here
+            params,
         ).fetchall()
     # A row locked elsewhere leaves the whole line for the next pass.
-    if len(rows) != len(conn.execute(f"SELECT id FROM outbox WHERE {wanted}", params).fetchall()) or not rows:
+    if len(rows) != len(conn.execute(f"SELECT id FROM outbox WHERE {wanted}", params).fetchall()) or not rows:  # noqa: S608  the condition is written here
         return []
     if rows[0].item_id:
         return _sendable(conn, user_id, rows[0].item_id, rows, at, calendar)
@@ -458,10 +459,11 @@ def _lock_due(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> tup
     params = [user_id, items, checks]
     with conn.cursor(row_factory=namedtuple_row) as cursor:
         locked = cursor.execute(
-            f"SELECT * FROM outbox WHERE {wanted} ORDER BY id FOR UPDATE SKIP LOCKED", params
+            f"SELECT * FROM outbox WHERE {wanted} ORDER BY id FOR UPDATE SKIP LOCKED",  # noqa: S608  the condition is written here
+            params,
         ).fetchall()
     ids = {row.id for row in locked}
-    pending = conn.execute(f"SELECT id, item_id FROM outbox WHERE {wanted}", params)
+    pending = conn.execute(f"SELECT id, item_id FROM outbox WHERE {wanted}", params)  # noqa: S608  the condition is written here
     busy = {item_id for row_id, item_id in pending if row_id not in ids}
     by_item = {}
     for row in locked:

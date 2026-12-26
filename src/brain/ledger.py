@@ -603,7 +603,7 @@ def _open_money(conn, user_id, person_id=None, project_id=None, repeating=True):
             " AND f.repeat_every IS NOT NULL)"
         )
     query = (
-        "SELECT b.item_id, b.direction, b.currency, b.outstanding, b.missing"
+        "SELECT b.item_id, b.direction, b.currency, b.outstanding, b.missing"  # noqa: S608  the conditions are written here
         " FROM item_balance AS b JOIN item AS i ON i.user_id = b.user_id AND i.id = b.item_id"
         f" WHERE {' AND '.join(where)} ORDER BY i.created_at, i.id"
     )
