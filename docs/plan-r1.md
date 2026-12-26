@@ -46,7 +46,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 8f Telegram settings (done 2026-12-25) | `plan-r1-telegram-settings.md` | `spec-telegram.md`, `spec-availability.md` | `/ajustes`, the week, trips; the 17 examples |
 | 9a Operations: knowing it stopped (done 2026-12-25) | `plan-r1-operations.md` | `spec-operations.md` | operations B7, B8; B6 `vivo` and `telegram` |
 | 9b Operations: backups and restore (done 2026-12-25) | `plan-r1-operations-backups.md` | `spec-operations.md` | operations B1-B3, B5, B13-B16; B6 `copia` |
-| 9c Operations: the backup screen | `plan-r1-operations-account.md` | `spec-operations.md` | operations B17, B18 |
+| 9c Operations: the backup screen (done 2026-12-26) | `plan-r1-operations-account.md` | `spec-operations.md` | operations B17, B18 |
 | 9d Operations: deployment | `plan-r1-operations-deploy.md` | `spec-operations.md` | section 2, and the notes below left for phase 9 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
 
@@ -147,6 +147,8 @@ integration needs.
 - Phase 9d, from the 9a review: `jobs` holds back a failing `vivo` for `stale_minutes` after it starts, but not
   `telegram`, so a problem left in a state file by the previous run can mail a false «down» on restart. Owner to decide.
   State files are 0600: the Compose services run as one user.
+- Owner to check after 9c, on a real phone with your own Google client: the sign-in, the first copy, and a token
+  refreshed a day later.
 - Phase 9d, from the 9b review: `backup_retry_minutes` (30) is counted from the start of a try, and one tool may run for
   `backup_timeout_seconds` (30 minutes), so a stalled upload is retried with no pause. Owner to decide.
 - Owner to decide, from the 9b audit: sign each copy so that a forged one is refused before it is loaded.
