@@ -12,7 +12,7 @@ import psycopg
 from brain import admin, backup, bot, holidays, jobs, pg_tools, restore, run_state, sender, signin_chat, ticker
 from brain.bot_api import BotApi
 from brain.clock import Clock, SystemClock
-from brain.config import ConfigError, load
+from brain.config import ConfigError
 from brain.db.migrate import MigrationError
 from brain.db.roles import RoleError
 from brain.db.session import check_dsn, connect_as
@@ -58,7 +58,7 @@ def _set_up_logging() -> None:
 
 def _run_ticker(once, clock):
     _set_up_logging()
-    dsn = load(["ticker_dsn"], "ticker.toml")["ticker_dsn"]
+    dsn = ticker.load_dsn()
     record = run_state.Recorder(run_state.directory(), "ticker", clock)
     return f"queued: {ticker.run(dsn, clock, holidays.load(), once, record)}"
 
