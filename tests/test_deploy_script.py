@@ -18,13 +18,32 @@ CONFIGURATION = (
     "config/sender/sender.toml",
     "config/jobs/jobs.toml",
 )
-# Records its arguments, and fails when they hold what the test says.
+# Records its arguments, fails when they hold what the test says, and answers for one container a service.
 FAKE_DOCKER = f"""#!{sys.executable}
 import json, os, sys
-with open(os.environ["FAKE_LOG"], "a") as log:
-    log.write(json.dumps(sys.argv[1:]) + "\\n")
+arguments = sys.argv[1:]
+log = os.environ["FAKE_LOG"]
+with open(log, "a") as file:
+    file.write(json.dumps(arguments) + "\\n")
 failing = os.environ.get("FAKE_FAIL")
-sys.exit(1 if failing and failing in " ".join(sys.argv[1:]) else 0)
+if failing and failing in " ".join(arguments):
+    sys.exit(1)
+containers = json.loads(os.environ.get("FAKE_CONTAINERS", "{{}}"))
+if "-aq" in arguments:
+    if containers.get(arguments[-1], {{}}) is not None:
+        print("id-" + arguments[-1])
+elif arguments[0] == "inspect":
+    said = {{"running": "true", "restarts": 0, "started": "2020-01-01T00:00:00Z"}}
+    container = containers.get(arguments[-1].removeprefix("id-"), {{}})
+    said.update(container)
+    with open(log) as file:
+        if "--force-recreate" in file.read():
+            said.update(container.get("after_up", {{}}))
+    fields = {{"State.Running": "running", "RestartCount": "restarts", "State.StartedAt": "started"}}
+    line = arguments[2]
+    for field, key in fields.items():
+        line = line.replace("{{{{." + field + "}}}}", str(said[key]))
+    print(line)
 """
 
 
@@ -51,6 +70,7 @@ class Machine:
                 "HOME": str(self.directory),
                 "BRAIN_HOME": str(self.home),
                 "FAKE_LOG": str(self.directory / "docker.log"),
+                "BRAIN_SETTLE_SECONDS": "0",
                 **environment,
             },
             capture_output=True,
@@ -65,6 +85,10 @@ class Machine:
         """Each call, without what every `compose` call starts with."""
         said = [" ".join(call) for call in self.calls()]
         return [command.removeprefix("compose -p brain -f compose.yaml ") for command in said]
+
+    def changes(self) -> list[str]:
+        """The commands, without the questions about containers."""
+        return [command for command in self.commands() if not command.startswith(("ps -aq", "inspect", "logs"))]
 
     def initialise(self) -> None:
         for name in CONFIGURATION:
@@ -206,3 +230,141 @@ def test_root_is_refused(machine: Machine) -> None:
     fake(machine.directory / "bin", "id", "#!/bin/sh\necho 0\n")
 
     refused(machine, machine.deploy("init"), "root")
+
+
+START = "up -d --force-recreate --no-deps bot ticker sender jobs"
+STOP = "stop bot ticker sender jobs"
+SET_UP = ["run --rm admin setup-database", "run --rm admin migrate"]
+UPDATE = ["build", "up -d --wait db", "run --rm jobs backup", STOP, *SET_UP, START]
+
+
+def installed(machine: Machine) -> bool:
+    return (machine.home / "installed").exists()
+
+
+def test_install_sets_up_starts_and_says_what_is_next(machine: Machine) -> None:
+    machine.initialise()
+
+    done = machine.deploy("install")
+
+    succeeds(done)
+    assert machine.changes() == ["build", "up -d --wait db", *SET_UP, START]
+    assert installed(machine)
+    assert "admin create-owner" in done.stdout
+
+
+def test_every_service_is_checked_after_the_start(machine: Machine) -> None:
+    machine.initialise()
+
+    succeeds(machine.deploy("install"))
+
+    commands = machine.commands()
+    checked = [command.removeprefix("ps -aq ") for command in commands if command.startswith("ps -aq ")]
+    assert checked == ["db", "bot", "ticker", "sender", "jobs", "db"]
+    assert commands.index("ps -aq db") < commands.index(START) < commands.index("ps -aq bot")
+
+
+def test_update_backs_up_stops_migrates_and_starts(machine: Machine) -> None:
+    machine.install()
+
+    done = machine.deploy("update")
+
+    succeeds(done)
+    assert machine.changes() == UPDATE
+    assert "stopped" not in done.stderr
+
+
+@pytest.mark.parametrize("failing", ["build", "jobs backup"])
+def test_an_update_that_cannot_build_or_back_up_stops_nothing(machine: Machine, failing: str) -> None:
+    machine.install()
+
+    done = machine.deploy("update", FAKE_FAIL=failing)
+
+    assert done.returncode != 0
+    last = next(step for step in UPDATE if failing in step)
+    assert machine.changes() == UPDATE[: UPDATE.index(last) + 1]
+    assert "stopped" not in done.stderr
+
+
+@pytest.mark.parametrize("failing", ["setup-database", "admin migrate"])
+def test_an_update_that_cannot_migrate_says_the_app_is_stopped(machine: Machine, failing: str) -> None:
+    machine.install()
+
+    done = machine.deploy("update", FAKE_FAIL=failing)
+
+    assert done.returncode != 0
+    assert START not in machine.changes()
+    assert "the app is stopped" in done.stderr
+    assert "no new migration" in done.stderr
+    succeeds(machine.deploy("update"))
+
+
+def test_an_update_whose_start_fails_leaves_nothing_running(machine: Machine) -> None:
+    machine.install()
+
+    done = machine.deploy("update", FAKE_CONTAINERS=json.dumps({"sender": {"restarts": 2}}))
+
+    assert done.returncode != 0
+    assert machine.changes()[-2:] == [START, STOP]
+    assert "the app is stopped" in done.stderr
+
+
+def test_an_app_that_could_not_be_stopped_is_not_called_stopped(machine: Machine) -> None:
+    machine.install()
+
+    done = machine.deploy("update", FAKE_FAIL=STOP)
+
+    assert done.returncode != 0
+    assert "the app is stopped" not in done.stderr
+
+
+def test_a_second_install_is_refused(machine: Machine) -> None:
+    machine.install()
+
+    refused(machine, machine.deploy("install"), "already installed")
+
+
+def test_install_while_recovering_is_refused(machine: Machine) -> None:
+    machine.initialise()
+    (machine.home / "recovering").touch()
+
+    refused(machine, machine.deploy("install"), "recovery")
+
+
+def test_update_needs_the_app_installed(machine: Machine) -> None:
+    machine.initialise()
+
+    refused(machine, machine.deploy("update"), "not installed")
+
+
+@pytest.mark.parametrize(
+    ("environment", "named"),
+    [
+        ({"FAKE_FAIL": "admin migrate"}, ""),
+        ({"FAKE_CONTAINERS": json.dumps({"bot": {"restarts": 1}})}, "bot"),
+        ({"FAKE_CONTAINERS": json.dumps({"jobs": {"running": "false"}})}, "jobs"),
+        ({"FAKE_CONTAINERS": json.dumps({"ticker": None})}, "ticker"),
+        ({"FAKE_CONTAINERS": json.dumps({"db": {"running": "false"}})}, "db"),
+        ({"FAKE_CONTAINERS": json.dumps({"db": {"after_up": {"restarts": 1}}})}, "db"),
+        ({"FAKE_CONTAINERS": json.dumps({"db": {"after_up": {"started": "2021-01-01T00:00:00Z"}}})}, "db"),
+    ],
+    ids=["migrate", "restarted", "not running", "no container", "db down", "db restarted", "db started again"],
+)
+def test_a_failed_install_can_be_run_again(machine: Machine, environment: dict, named: str) -> None:
+    machine.initialise()
+
+    done = machine.deploy("install", **environment)
+
+    assert done.returncode != 0
+    assert not installed(machine)
+    if named:
+        assert f"{named} did not stay up" in done.stderr
+        assert f"logs --tail=20 {named}" in machine.commands()
+    succeeds(machine.deploy("install"))
+    assert installed(machine)
+
+
+def test_a_database_restarted_long_ago_passes(machine: Machine) -> None:
+    machine.initialise()
+
+    succeeds(machine.deploy("install", FAKE_CONTAINERS=json.dumps({"db": {"restarts": 3}})))
