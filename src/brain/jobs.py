@@ -44,6 +44,7 @@ _DEFAULT_NUMBERS = {
     "backup_grace_hours": 24,
     "backup_retry_minutes": 30,
     "backup_timeout_seconds": 1800,
+    "request_check_seconds": 5,
 }
 _MIN_HEALTH_EVERY_MINUTES = 1
 # What healthchecks.io answers to a ping it took. A wrong address gets a 200 with another body.
@@ -66,6 +67,7 @@ class Config:
     backup: backup.Config
     backup_grace: timedelta
     backup_retry: timedelta
+    request_check: timedelta
 
 
 # A remote of `rclone.conf` and a folder in it. No `:local:` and no path.
@@ -104,6 +106,7 @@ def load_config() -> Config:
         ),
         timedelta(hours=numbers["backup_grace_hours"]),
         timedelta(minutes=numbers["backup_retry_minutes"]),
+        timedelta(seconds=numbers["request_check_seconds"]),
     )
 
 
@@ -139,7 +142,18 @@ def run(settings: Config, clock: Clock, holidays: Mapping[date, str], client: ht
             raise
         except Exception as error:
             log.error("the pass failed, error=%s", type(error).__name__)
-        timer.sleep(settings.health_every.total_seconds())
+        _wait(watch)
+
+
+def _wait(watch: _Watch) -> None:
+    """Until the next pass is due, or a copy is asked for."""
+    left = watch.settings.health_every
+    while left > timedelta():
+        step = min(left, watch.settings.request_check)
+        timer.sleep(step.total_seconds())
+        left -= step
+        if watch.asked_anew():
+            return
 
 
 @dataclass
@@ -153,6 +167,7 @@ class _Watch:
     once: bool
     seen: dict[uuid.UUID, datetime] = field(default_factory=dict)  # the overdue rows, kept between passes
     last_pass: datetime | None = None
+    hurried: str | None = None  # the last request a pass was made early for
     runs: backup_runs.Runs = field(init=False)
 
     def __post_init__(self) -> None:
@@ -178,6 +193,14 @@ class _Watch:
         # Last, since with `once` it waits for the backup.
         if schedule is not None:
             self._ping(_COPY, self.settings.ping_copia, self.runs.check(schedule, now, wait=self.once))
+
+    def asked_anew(self) -> bool:
+        """Whether a request is waiting that no pass was made early for. Once each, so that `jobs` never spins."""
+        request = backup.requested(self.directory)
+        if request is None or request == self.hurried:
+            return False
+        self.hurried = request
+        return True
 
     def _forget_after_a_pause(self, now: datetime) -> None:
         """A suspended machine or a moved clock: nothing watched the rows in between."""

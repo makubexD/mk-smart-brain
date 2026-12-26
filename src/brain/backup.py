@@ -6,6 +6,7 @@
 import fcntl
 import hashlib
 import logging
+import uuid
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -13,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from brain import backup_files, backup_remote, backup_schedule, pg_tools, run_state
-from brain.clock import FixedClock
+from brain.clock import Clock, FixedClock
 from brain.config import check_private
 
 log = logging.getLogger(__name__)
@@ -23,6 +24,9 @@ RCLONE_CONFIG = "rclone.conf"
 _LOCK = "backup.lock"
 STATE = "backup"  # of `backup.json`
 TRIED_AT, OK_AT, OK_SIZE, FAILED_AT = "backup_tried_at", "backup_ok_at", "backup_ok_size", "backup_failed_at"
+# `backup_request.json`: what `bot` asks of `jobs`. `backup.json` says which request was tried and how it ended.
+_REQUEST, _REQUEST_ID, _REQUESTED_AT = "backup_request", "id", "at"
+REQUEST_TRIED, REQUEST_DONE, REQUEST_OK = "backup_request_tried", "backup_request_done", "backup_request_ok"
 _PART = ".part"
 
 
@@ -84,16 +88,33 @@ def remote_of(config: Config, state_dir: Path) -> backup_remote.Remote:
     return backup_remote.Remote(config.folder, state_dir / RCLONE_CONFIG, config.timeout)
 
 
+def request(state_dir: Path, clock: Clock) -> str:
+    """Ask for a copy now, and return the id of the request. Raises `OSError` when it cannot be written."""
+    request_id = uuid.uuid4().hex
+    run_state.write(state_dir, _REQUEST, {_REQUEST_ID: request_id, _REQUESTED_AT: clock.now()})
+    return request_id
+
+
+def requested(state_dir: Path) -> str | None:
+    """The id of the request that no run has ended yet, or None."""
+    request_id = run_state.read(state_dir, _REQUEST).get(_REQUEST_ID)
+    if not isinstance(request_id, str) or not request_id:
+        return None
+    return None if run_state.read(state_dir, STATE).get(REQUEST_DONE) == request_id else request_id
+
+
 def run(
     config: Config,
     state_dir: Path,
     now: datetime,
     remote: backup_remote.Remote,
     still_due: Callable[[], bool] | None = None,
+    request: str | None = None,
 ) -> int | None:
     """Make, copy and verify a backup, then remove the old ones. Returns its size in bytes.
 
     With `still_due`, asked once the lock is held, returns None and does nothing when it says no.
+    `request` is the id this run answers: its end is written with the instant of the success or the failure.
     """
     if not linked(state_dir):
         raise NotLinked
@@ -104,15 +125,19 @@ def run(
             return None
         # Loaded inside the lock, so it is the file's only writer.
         record = run_state.Recorder(state_dir, STATE, FixedClock(now))
-        record.update(**{TRIED_AT: now})
+        record.update(**{TRIED_AT: now}, **({} if request is None else {REQUEST_TRIED: request}))
+
+        def ended(ok: bool) -> dict[str, object]:
+            return {} if request is None else {REQUEST_DONE: request, REQUEST_OK: ok}
+
         done = False
         try:
             size = _copy(config, state_dir, backup_schedule.name_for(now), remote)
             done = True
         finally:
             if not done:
-                record.update(**{FAILED_AT: record.get(FAILED_AT) or now.isoformat()})
-        record.update(**{OK_AT: now, OK_SIZE: size, FAILED_AT: None})
+                record.update(**{FAILED_AT: record.get(FAILED_AT) or now.isoformat()}, **ended(False))
+        record.update(**{OK_AT: now, OK_SIZE: size, FAILED_AT: None}, **ended(True))
         _remove_old(config, state_dir, now, remote)
         return size
 

@@ -93,6 +93,8 @@ def settings_for(backup_dsn: str, vivo: str = VIVO, telegram: str = TELEGRAM) ->
         backup=backup.Config(backup_dsn, "nowhere", "age1nope", 7, 90, timedelta(seconds=10)),
         backup_grace=timedelta(hours=24),
         backup_retry=30 * MINUTE,
+        # One slice for the whole wait, so that each sleep is a pass.
+        request_check=MINUTE,
     )
 
 
