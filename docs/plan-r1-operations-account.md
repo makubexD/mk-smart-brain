@@ -41,7 +41,8 @@ Frecuencia: diaria, 03:00
 ```
 
 - Other «Última» lines: «Última: todavía ninguna», and a second line «⚠️ El último intento falló.» while it failed.
-- Other «Cuenta» lines: «Cuenta: sin cuenta», and «Cuenta: enlazada a mano» for an `rclone.conf` you made yourself.
+- Other «Cuenta» lines: «Cuenta: sin cuenta», «Cuenta: enlazada a mano» for an `rclone.conf` you made yourself, and
+  «Cuenta: enlazada» when Google did not give the address.
 - With «Nunca»: «Frecuencia: nunca».
 
 ```
@@ -61,7 +62,10 @@ Frecuencia: diaria, 03:00
 | The copy ends | «Copia hecha: 2,4 MB.» or «⚠️ No pude hacer la copia.» |
 | «Copiar ahora» with no account | «Primero enlaza una cuenta con «Cambiar cuenta».» |
 | «Cambiar cuenta» | «Abre {url} y escribe: {code}» |
-| Signed in | «Cuenta enlazada: {email}. Pido una copia.» |
+| Signed in | «Cuenta enlazada: {email}. Pido una copia.», or «Cuenta enlazada. Pido una copia.» without the address |
+| Signed in without the Drive permission | «No se enlazó la cuenta: falta el permiso de Drive.» |
+| Your hand-made `rclone.conf` uses another remote name | «No puedo cambiar la cuenta: revisa `backup_remote` en el servidor.» |
+| The request cannot be written | «⚠️ No pude hacer la copia.» |
 | Refused at Google, or the code ran out | «No se enlazó la cuenta. Toca «Cambiar cuenta» para probar otra vez.» |
 | Google cannot be reached, or no client is configured | «No puedo conectar con Google.» / «Falta el cliente de Google en el servidor.» |
 
@@ -75,12 +79,14 @@ What the spec leaves open. **Owner: change any of them here before `/next`.**
 | Who makes a copy asked from the chat | `jobs`: the bot writes `backup_request.json` (an id), since only `jobs` can read the whole database |
 | How soon `jobs` sees the request | within `request_check_seconds` (5) |
 | How soon you hear the result or the sign-in | the bot polls every `waiting_poll_seconds` (5) while it waits for one |
+| A copy that takes very long | after `backup_wait_minutes` (30) the bot polls normally; the result still arrives |
+| «Copiar ahora» tapped again before the result | one copy, one result |
 | If `jobs` is not running | no answer arrives; `vivo` and `copia` are what tell you |
 | A requested copy that fails | told at once, even in work hours (you asked), and not told again; the schedule's retries go on |
 | Changing frequency or hour | a copy may start at once, when the new hour already passed today with no copy since |
 | The Google sign-in | run by `bot`; the pending code is kept in memory only, so after a restart you tap again |
 | Where the email is kept | `account.json` in `BRAIN_STATE_DIR`, 0600. This changes the spec's «state files carry ids and codes only» |
-| The `rclone` remote the bot writes | `backup_remote` in `bot.toml`, default `drive`; `backup_folder` in `jobs.toml` must start with it |
+| The `rclone` remote the bot writes | `backup_remote` in `bot.toml`, default `drive`; `backup_folder` in `jobs.toml` must start with it. An `rclone.conf` with only other remotes is left alone |
 | Scopes asked of Google | `openid email` and `drive.file` |
 | An account change while a copy runs | written when that copy ends |
 | The local copies after an account change | they stay; the old remote copies stay too |
@@ -95,11 +101,11 @@ Pure: every value is read already.
 - `callbacks.BACKUP = "bk"` with actions `BACKUP_SHOW`, `BACKUP_FREQUENCIES`, `BACKUP_SET_FREQUENCY` (value),
   `BACKUP_HOURS`, `BACKUP_SET_HOUR` (0 to 23), `BACKUP_NOW`, `BACKUP_ACCOUNT`.
 - `screen(ok_at, size, failed, account, frequency, at, now, zone) -> tuple[str, Keyboard]`, where `account` is None
-  (not linked), `""` (linked by hand) or the email; `frequencies()`, `hours()`, `confirm_never()`; `size_text(bytes)`.
+  (not linked), or an `Account` saying linked by hand, or signed in with the address or without one; `frequencies()`, `hours()`, `confirm_never()`; `size_text(bytes)`.
 - «Nunca» carries `never` and shows the confirmation; its «Sí» carries `never` and `1`.
 - «Última» says «hoy 03:00», «ayer 03:00» or «mar 22 dic 03:00» in `zone`.
 
-Cases: today, yesterday, older, last year, never made, failed with and without an earlier copy; the three account lines;
+Cases: today, yesterday, older, last year, never made, failed with and without an earlier copy; the four account lines;
 each frequency's word; `size_text` at 0, 999 bytes, 1 KB, 1,5 MB, 2,4 MB and 3 GB; every button is at most 64 bytes;
 the 24 hours, 4 a row.
 
@@ -107,15 +113,20 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_backup_text.py tests/test_
 
 ## Step 2: the screen in the chat, for the owner only `[inline: worker unavailable]`
 
-Files: `src/brain/backup_taps.py` (new), `src/brain/settings_taps.py`, `src/brain/bot.py`, `src/brain/__main__.py`,
-`tests/test_backup_screen.py` (new).
+Files: `src/brain/backup_taps.py` (new), `src/brain/account_link.py` (new), `src/brain/settings_taps.py`,
+`src/brain/bot.py`, `src/brain/__main__.py`, `tests/test_backup_screen.py` (new).
 
-- `backup_taps.tap(conn, user_id, at, state_dir, parts, message) -> Outgoing`. The first thing it does is compare
+- `account_link.account(state_dir) -> Account | None`: None when not linked; no `account.json` is «by hand»; else its
+  `email`, which may be null.
+- `backup_taps.tap(conn, user_id, at, record, parts, message) -> Outgoing`, where `record` is the bot's own
+  `run_state.Recorder`: `bot.json` has one writer in memory, and a second one would be overwritten at the next cycle. The first thing it does is compare
   `user_id` with `accounts.owner_id(conn)`; anyone else gets the «gone» toast and nothing is read or written.
 - It reads `backup.json`, `account.json`, `backup.linked` and the two settings; frequency and hour are stored with
   `settings.registry.set_value_in`, then the screen is shown again. A damaged state file reads as «todavía ninguna».
 - `/ajustes` gets one more row, «Copia de seguridad», only for the owner.
-- `ChatHandlers` takes the state directory and sends `callbacks.BACKUP` taps to `backup_taps`.
+- `ChatHandlers` takes that recorder as an argument defaulting to None (the tap is then «gone»), and sends
+  `callbacks.BACKUP` taps to `backup_taps`. `__main__` makes the recorder once, for `Bot` and `ChatHandlers`.
+- «Copiar ahora» and «Cambiar cuenta» answer «gone» until steps 4 and 7.
 
 Cases (B17): the owner sees the row and the screen; the second seeded user sees no row, and each of the seven actions
 answers «gone» and writes nothing; each frequency is stored; «Nunca» stores nothing until «Sí»; hour 0 and 23 are
@@ -128,41 +139,50 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_backup_screen.py tests/tes
 Files: `src/brain/backup.py`, `src/brain/backup_runs.py`, `src/brain/jobs.py`, `jobs.example.toml`,
 `tests/test_backup_requests.py` (new), `tests/test_config.py`.
 
-- `backup.request(state_dir, clock) -> str` writes a new id in `backup_request.json`; `backup.requested(state_dir)` is
-  that id while `backup.json`'s `backup_request_done` is another, else None.
-- `backup.run` takes `request: str | None`. When the run it starts ends, well or badly, it writes
-  `backup_request_done = request` and `backup_request_ok`, under the same lock. A run killed halfway writes neither, so
-  the request is served again.
+- `backup.request(state_dir, clock) -> str` writes a new id in `backup_request.json` and raises `OSError` when it
+  cannot (a `run_state.write` that raises, which `Recorder` also uses; add `src/brain/run_state.py` to the files).
+  `backup.requested(state_dir)` is that id while `backup.json`'s `backup_request_done` is another, else None.
+- `backup.run` takes `request: str | None`. It writes `backup_request_tried = request` with `backup_tried_at`, and
+  `backup_request_done = request` and `backup_request_ok` in the same `record.update` as `backup_ok_at` (before old
+  copies are removed) or `backup_failed_at`, so no reader sees one without the other.
+- A request that was tried and is not done (a killed run) waits `backup_retry_minutes` from `backup_tried_at`.
+  `Runs` also remembers in memory the id whose run has ended, so a `backup.json` that cannot be written does not repeat
+  the dump.
 - `Runs` starts a run when one is due **or** requested, frequency «Nunca» included; `still_due` asks both again inside
   the lock. A requested success clears `backup_due_since` as any success does.
-- `jobs` waits in slices of `request_check_seconds` (5, in `jobs.toml`) and makes its next pass early when a request is
-  waiting and the account is linked and no run is going on.
+- `jobs` waits in slices of `request_check_seconds` (5, in `jobs.toml`) and makes its next pass early for a waiting
+  request, at most once per id; after that only ordinary passes look at it.
 
 Cases: a request runs outside its slot, inside the retry wait and with «Nunca», once; two requests before a pass make
-one copy; a request during a run makes one more after it; a failed one is marked done, not ok, and is not repeated; a
+one copy; a request with a new id during a run makes one more after it; a failed one is marked done, not ok, and is not repeated; a
 killed one is repeated; not linked: nothing runs and `jobs` does not spin; `AlreadyRunning` keeps the request; a clock
 gone back changes nothing; a damaged request file is ignored; the wait ends early on a request and lasts
-`health_every_minutes` without one.
+`health_every_minutes` without one. Counting passes and pings: with the database down, with no active owner, while the
+command holds the lock, with `backup.json` unwritable and after a killed run, one request gives one early pass.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_backup_requests.py tests/test_backup_runs.py tests/test_backup.py tests/test_jobs.py tests/test_config.py`.
 
 ## Step 4: «Copiar ahora» and its result `[inline: worker unavailable]`
 
-Files: `src/brain/backup_taps.py`, `src/brain/backup_notices.py`, `src/brain/bot.py`, `src/brain/text/es.toml`,
-`bot.example.toml`, `tests/test_backup_now.py` (new).
+Files: `src/brain/backup_taps.py`, `src/brain/backup_notices.py`, `src/brain/text/es.toml`,
+`src/brain/bot.py`, `bot.example.toml`, `tests/test_backup_now.py` (new), `tests/test_bot_config.py`.
 
-- The tap calls `backup.request`, keeps the id in `bot.json` (`backup_asked`) and says «Pido la copia…»; with no account
-  it says to link one and requests nothing.
+- The tap calls `backup.request`, keeps the id and the instant in `bot.json` (`backup_asked`, `backup_asked_at`) through
+  the bot's recorder and says «Pido la copia…». While the asked id is not done, a tap reuses it. With no account it
+  says to link one and requests nothing; an `OSError` says «No pude hacer la copia».
 - After a poll, once `backup_request_done` is the asked id: send the result, with no waiting for an allowed hour, and
   clear `backup_asked`. On a failure also set `told_backup_failure` to `backup_failed_at`, before the failing-backup
-  notice is looked at. A send that fails is kept or dropped as `lost_updates.tell_owner` does.
-- The long poll is `waiting_poll_seconds` (5, in `bot.toml`) while `backup_asked` is set, else `long_poll_seconds`.
+  notice is looked at. `bot` reads `backup.json` once per poll and hands that snapshot to
+  both. A send that fails is kept or dropped as `lost_updates.tell_owner` does.
+- The long poll is `waiting_poll_seconds` (5, in `bot.toml`) while `backup_asked` is set and younger than
+  `backup_wait_minutes` (30, in `bot.toml`), else `long_poll_seconds`.
 
-Cases: a tap twice asks twice and one result arrives for the last; success with its size; failure told once, in work
+Cases: a tap twice makes one request and one result; `backup_asked` survives the next `cycle()`; an unwritable request
+says it failed; the file changing between the result and the failing-backup check sends one message; success with its size; failure told once, in work
 hours too, and no second message after; a restart keeps `backup_asked`; another request's end sends nothing; a 401 keeps
-it for later; the poll is short only while waiting.
+it for later; the poll is short only while waiting, and not after 30 minutes.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_backup_now.py tests/test_backup_notices.py tests/test_bot_config.py tests/test_bot_updates.py`.
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_backup_now.py tests/test_texts.py tests/test_backup_notices.py tests/test_bot_config.py tests/test_bot_updates.py`.
 
 ## Step 5: the Google device flow `[inline: worker unavailable]`
 
@@ -170,68 +190,80 @@ Files: `src/brain/google_signin.py` (new), `tests/fake_google.py` (new), `tests/
 
 No files and no chat: an `httpx.Client` in, values out.
 
+- `start` and `poll` also take `now` and `timeout` (`send_timeout_seconds`). The response fields are `device_code`,
+  `user_code`, `verification_url` (not `verification_uri`), `expires_in` and `interval`; the fake is built from Google's
+  documented examples.
 - `start(client, client_id) -> Pending(device_code, user_code, url, interval, expires_at)`: `POST
   https://oauth2.googleapis.com/device/code`, scope `openid email https://www.googleapis.com/auth/drive.file`.
 - `poll(client, client_id, client_secret, pending) -> Waiting | Slower | Token(access, refresh, token_type,
   expires_at) | Refused(code)`: `POST https://oauth2.googleapis.com/token`, `grant_type`
   `urn:ietf:params:oauth:grant-type:device_code`. `authorization_pending` (428) waits, `slow_down` (403) adds 5 seconds
-  to the interval, `access_denied`, `invalid_client`, `invalid_grant` and any other error refuse.
+  to the interval, `access_denied`, `invalid_client`, `invalid_grant` and any other error refuse. A token whose `scope`
+  lacks `drive.file` is `Refused("scope")`: the consent page lets Drive be left unticked.
 - `email(client, access_token) -> str | None`: `GET https://openidconnect.googleapis.com/v1/userinfo`.
-- A transport error or a body that is not what was expected raises `Unreachable`; nothing of it is logged or in `repr`.
+- In `start` and `poll`, a transport error or a body that is not what was expected raises `Unreachable`; `email` returns
+  None for every failure, so a granted token is never lost. Nothing of a body is logged or in `repr`.
 
 Cases: each answer above; a 500 and a 200 with no refresh token; an `interval` missing (5); the userinfo call failing
-gives None; no secret in any `repr`, message or log line.
+gives None; a token without the Drive scope; no secret in any `repr`, message or log line.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_google_signin.py`.
 
 ## Step 6: writing the account `[inline: worker unavailable]`
 
-Files: `src/brain/account_link.py` (new), `tests/test_account_link.py` (new).
+Files: `src/brain/account_link.py`, `tests/test_account_link.py` (new).
 
-- `write(state_dir, remote, client_id, client_secret, token, email) -> bool`: under `backup.lock`, False with nothing
-  written when it is held. Writes `rclone.conf` (`type = drive`, `scope = drive.file`, the client, `token` as JSON with
+- `write(state_dir, remote, client_id, client_secret, token, email, clock) -> str | None`: under `backup.lock`, None
+  with nothing written when it is held, else the id of the copy it requested. In this order: delete `account.json`,
+  `backup.request`, replace `rclone.conf`, write the new `account.json`; `jobs` cannot start before the lock is free.
+- `other_remote(state_dir, remote) -> bool`: an `rclone.conf` with sections, none of them `remote`. `write` then raises
+  `OtherRemote` and touches nothing.
+- Writes `rclone.conf` (`type = drive`, `scope = drive.file`, the client, `token` as JSON with
   `access_token`, `token_type`, `refresh_token`, `expiry` in RFC 3339) and `account.json`, each 0600 and replaced
   atomically. Only the one section is written.
-- `account(state_dir) -> str | None`: None when not linked, the email, or `""` when there is none.
 - A value holding a line break is refused, so nothing can add a key to the file.
 
 Cases (B18): `rclone config dump --config <file>` reads the remote back with the token unchanged (no network); both
 files closed to group and others, under a wide umask too; a held lock writes nothing; a half-written file never
 replaces the old one; a second write replaces the account. With `rclone.conf` made by hand as an `alias` remote to
-directory A and then B behind one `backup_folder`: after the change the next copy arrives in B, A's copies stay, and the
-decrypted dump holds no token.
+directory A and then B behind one `backup_folder`: after the change the next copy arrives in B and A's copies stay.
+With an invented token, client secret and email in the state directory, the decrypted dump holds none of them. A stop
+after each of the four writes never leaves the old email beside the new account; another remote's file is unchanged.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_account_link.py`.
 
 ## Step 7: «Cambiar cuenta» `[inline: worker unavailable]`
 
 Files: `src/brain/signin_chat.py` (new), `src/brain/backup_taps.py`, `src/brain/bot.py`, `src/brain/__main__.py`,
-`bot.example.toml`, `tests/test_signin_chat.py` (new), `tests/test_bot_config.py`.
+`src/brain/text/es.toml`, `bot.example.toml`, `tests/test_signin_chat.py` (new), `tests/test_bot_config.py`.
 
 - `bot.toml` gains `google_client_id`, `google_client_secret` (both optional texts, `repr=False`) and `backup_remote`
   (default `drive`; letters, digits, `_` and `-` only, else `bot` stops and names it).
 - `signin_chat.SignIn` holds at most one pending sign-in in memory. The tap (owner only, step 2's check) starts one,
-  replacing any other, and says «Abre {url} y escribe: {code}».
+  replacing any other, and says «Abre {url} y escribe: {code}». With
+  `other_remote` it starts none, logs a named reason and says to check `backup_remote`.
 - After each poll of Telegram, when the interval has passed, it asks Google once. A token: read the email, `write`; if
-  the lock is held, keep the token in memory and try again at the next poll. Once written: `backup.request`, set
-  `backup_asked`, say «Cuenta enlazada…». Refused or past `expires_at`: say it was not linked.
+  the lock is held, keep the token in memory and try again at the next poll. Once written: set `backup_asked` to the id
+  `write` gave and say «Cuenta enlazada…». Refused or past `expires_at`: say it was not linked, or that the Drive
+  permission is missing.
 - The bot polls Telegram every `waiting_poll_seconds` while a sign-in is pending. No error here stops the bot.
 
 Cases (B17, B18): the whole path against the fake Google ends with the file, the request and one message; refused and
 expired say so once; `slow_down` waits longer; no client configured; Google unreachable at the start says so, and during
 the wait is tried again until the code expires; a held lock delays the write and asks Google no more; a second tap drops
-the first code; the second user's tap starts nothing; no code, token or email in any log line or in `bot.json`.
+the first code; no address; no Drive scope leaves the old `rclone.conf` untouched; another remote name starts nothing; the second user's tap starts nothing; no code, token or email in any log line or in `bot.json`.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_signin_chat.py tests/test_backup_screen.py tests/test_bot_config.py tests/test_bot_updates.py`.
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_signin_chat.py tests/test_texts.py tests/test_backup_screen.py tests/test_bot_config.py tests/test_bot_updates.py`.
 
 ## Step 8: the specs, the README and the roadmap `[inline: worker unavailable]`
 
 Files: `docs/spec-operations.md`, `docs/plan-r1.md`, `README.md`.
 
 Write into the spec what this phase decided (the decisions table; `request_check_seconds`, `waiting_poll_seconds` and
-`backup_remote` in section 7; the email in `account.json`). The README says how to make the Google OAuth client («TVs
+`backup_remote` and `backup_wait_minutes` in section 7; the email in `account.json`). The README says how to make the Google OAuth client («TVs
 and Limited Input devices», published «In production», the Drive API on), where its two values go, and that
-`backup_folder` starts with `backup_remote`. Mark 9c done in the roadmap, with what you still have to check on a real
+`backup_folder` starts with `backup_remote` (set it first if you linked by hand), and that linking by hand again
+means deleting `account.json`. Mark 9c done in the roadmap, with what you still have to check on a real
 phone with your own Google client: the sign-in, the first copy, and a token refreshed a day later. No code.
 
 Test: none; read the diff.
