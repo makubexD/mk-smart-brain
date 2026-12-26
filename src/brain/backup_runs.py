@@ -62,6 +62,8 @@ class Runs:
         self._running: Future | None = None
         # The request whose run has ended: `backup.json` may not be writable.
         self._ended: str | None = None
+        # When the last failed run ended: a long one must not use up its own pause. A restart forgets it.
+        self._failed_end: datetime | None = None
 
     def check(self, schedule: Schedule, now: datetime, wait: bool) -> bool:
         """Start a run that is due. Returns what `copia` says, after the run with `wait`."""
@@ -105,7 +107,8 @@ class Runs:
         values = run_state.read(self._directory, backup.STATE)
         ok_at = run_state.instant(values.get(backup.OK_AT))
         tried_at = run_state.instant(values.get(backup.TRIED_AT))
-        return backup_schedule.is_due(slot, ok_at, tried_at, now, self._retry)
+        paused_from = max((at for at in (tried_at, self._failed_end) if at is not None), default=None)
+        return backup_schedule.is_due(slot, ok_at, paused_from, now, self._retry)
 
     def _requested(self, now: datetime) -> str | None:
         """The request to run now, whatever the schedule says."""
@@ -134,8 +137,10 @@ class Runs:
             # Asked again inside the lock: the command may have just finished one.
             return self._is_due(schedule, now) or (request is not None and self._requested(now) == request)
 
+        done = False
         try:
             backup.run(self._config, self._directory, now, remote, still_due, request)
+            done = True
         except backup.AlreadyRunning:
             log.info("another backup is running")
             return
@@ -146,5 +151,7 @@ class Runs:
             log.error("backup failed, %s", error)
         except Exception as error:
             log.error("backup failed, error=%s", type(error).__name__)
+        if not done:
+            self._failed_end = self._clock.now()
         if request is not None:
             self._ended = request
