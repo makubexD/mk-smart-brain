@@ -194,7 +194,7 @@ class World:
 
 
 @pytest.fixture
-def world(database, settings, slept):  # noqa: F811
+def world(database, settings, slept):
     fake = FakeBotApi()
     with fake.client() as client:
         made = World(database, settings, fake, client)

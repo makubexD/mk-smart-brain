@@ -44,7 +44,7 @@ def run(arguments: Sequence[str], env: Mapping[str, str], timeout: timedelta) ->
     tool = Path(arguments[0]).name
     # `from None`: the original exception holds the arguments.
     try:
-        done = subprocess.run(  # noqa: S603  arguments built by the code, no shell
+        done = subprocess.run(  # noqa: S603  a list, no shell; values only from the code and the operator
             arguments,
             env=env,
             timeout=timeout.total_seconds(),

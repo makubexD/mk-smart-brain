@@ -30,7 +30,7 @@ START = at(2026, 12, 22, 12)
 
 
 @pytest.fixture
-def home(world, database):  # noqa: F811
+def home(world, database):
     """The world at the start, with the people, the project and the pay item of `test_capture_acceptance`."""
     world.clock.set(START)
     with connect(database, "app") as conn:
@@ -83,7 +83,7 @@ def tick(home, title, message_id, keyboard):
     home.tap(found["callback_data"], message_id, keyboard)
 
 
-def money_of(home, database, item_id):  # noqa: F811
+def money_of(home, database, item_id):
     with connect(database, "app") as conn, as_user(conn, home.user):
         record = ledger.balance_in(conn, home.user, item_id)
     return record.outstanding, record.currency
@@ -119,7 +119,7 @@ def test_a_dated_message_reminds_at_its_first_instant(home, message, expected):
     assert when == expected
 
 
-def test_p3_money_owed_reminds_from_its_start_day(home, database):  # noqa: F811
+def test_p3_money_owed_reminds_from_its_start_day(home, database):
     keyboard = typed(home, "pagarle 900 dólares a Ana antes del 7 de enero, recuérdame desde el 5")
     home.tap(button(keyboard, "Confirmar monto"), 1)
     item_id, title = captured(home)
@@ -161,7 +161,7 @@ def test_p5_the_trip_is_saved_and_reminded_from_its_notice(home):
     assert when == at(2026, 12, 26, 9)
 
 
-def test_p6_money_held_never_reminds_and_is_shown(home, database):  # noqa: F811
+def test_p6_money_held_never_reminds_and_is_shown(home, database):
     keyboard = typed(home, "tengo 2 mil soles de mamá guardados")
     home.tap(button(keyboard, "Confirmar monto"), 1)
     item_id, title = captured(home)
@@ -195,7 +195,7 @@ def test_p9_reminds_in_a_week_and_shows_the_project(home):
     assert "remodelación" in view(home, title)
 
 
-def test_p10_money_advanced_is_recorded_and_never_reminds(home, database):  # noqa: F811
+def test_p10_money_advanced_is_recorded_and_never_reminds(home, database):
     keyboard = typed(home, "adelanté 4 mil soles a Beto de la remodelación")
     home.tap(button(keyboard, "Confirmar monto"), 1)
     item_id, title = captured(home)

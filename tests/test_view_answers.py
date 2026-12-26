@@ -1028,7 +1028,7 @@ def test_an_invented_pick_writes_nothing(chat, conn, admin, user, parts):
 
 
 @pytest.mark.parametrize("name", ["   ", "a" * 201], ids=["blank", "too long"])
-def test_a_name_that_cannot_be_kept_is_asked_again(chat, conn, admin, user, name):
+def test_a_held_name_that_cannot_be_kept_is_asked_again(chat, conn, admin, user, name):
     chat.write(name, to=held_name_asked(chat, admin, user))
 
     assert texts_of(chat) == [f"No entendí. {HELD_QUESTION}"]

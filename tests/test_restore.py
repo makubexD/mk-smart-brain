@@ -100,7 +100,7 @@ class World:
 
 
 @pytest.fixture
-def world(seeded_database, server, key, tmp_path, monkeypatch) -> World:  # noqa: F811
+def world(seeded_database, server, key, tmp_path, monkeypatch) -> World:
     directories = {name: tmp_path / name for name in ("state", "temporary", "config")}
     for directory in directories.values():
         directory.mkdir(mode=0o700)

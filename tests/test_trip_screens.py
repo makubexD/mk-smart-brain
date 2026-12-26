@@ -18,12 +18,12 @@ HINT = "Toca uno para cambiarlo."
 ASK = "¿Qué fechas? (p. ej. «del 10 al 15 de marzo»)"
 
 
-def trips(conn, user_id):  # noqa: F811
+def trips(conn, user_id):
     return [(t.first_day, t.last_day, t.name) for t in availability.week(conn, user_id, LATER, {}).trips]
 
 
 @pytest.fixture
-def listed(send, tap):  # noqa: F811
+def listed(send, tap):
     def listed():
         return edited(tap(data_of(send("/horario")[1], TRIP)))
 
@@ -31,7 +31,7 @@ def listed(send, tap):  # noqa: F811
 
 
 @pytest.fixture
-def opened(listed, tap):  # noqa: F811
+def opened(listed, tap):
     """The screen of the first trip."""
 
     def opened():
@@ -41,7 +41,7 @@ def opened(listed, tap):  # noqa: F811
 
 
 @pytest.fixture
-def reply(chat, admin, user):  # noqa: F811
+def reply(chat, admin, user):
     """Tap, take the question, and answer it with `text`."""
 
     def reply(data, text):
@@ -60,7 +60,7 @@ def test_no_trip_yet(listed) -> None:
     assert labels(keyboard) == [[NEW], [BACK]]
 
 
-def test_the_coming_trips_are_numbered_and_open(listed, opened, conn, user) -> None:  # noqa: F811
+def test_the_coming_trips_are_numbered_and_open(listed, opened, conn, user) -> None:
     availability.add_trip(conn, user, NOW, day(3, 10), day(3, 15), "Cusco")
     availability.add_trip(conn, user, NOW, day(4, 2), day(4, 2))
 
@@ -73,7 +73,7 @@ def test_the_coming_trips_are_numbered_and_open(listed, opened, conn, user) -> N
     assert labels(keyboard) == [[REVIEW, CHANGE], [REMOVE], [BACK]]
 
 
-def test_a_new_trip_once(listed, reply, chat, conn, user) -> None:  # noqa: F811
+def test_a_new_trip_once(listed, reply, chat, conn, user) -> None:
     [said] = reply(data_of(listed()[1], NEW), "del 10 al 15 de marzo")
     chat.again()
 
@@ -82,14 +82,14 @@ def test_a_new_trip_once(listed, reply, chat, conn, user) -> None:  # noqa: F811
 
 
 @pytest.mark.parametrize("text", ["del 1 al 3 de marzo de 2025", "a Cusco"], ids=["over", "no date"])
-def test_dates_that_are_refused_are_asked_again(listed, reply, admin, conn, user, text) -> None:  # noqa: F811
+def test_dates_that_are_refused_are_asked_again(listed, reply, admin, conn, user, text) -> None:
     [said] = reply(data_of(listed()[1], NEW), text)
 
     assert said.endswith(ASK) and not prompts_of(admin, user)[-1][1]
     assert trips(conn, user) == []
 
 
-def test_changed_dates_keep_the_name(opened, reply, chat, admin, conn, user) -> None:  # noqa: F811
+def test_changed_dates_keep_the_name(opened, reply, chat, admin, conn, user) -> None:
     availability.add_trip(conn, user, NOW, day(3, 10), day(3, 15), "Cusco")
     reply(data_of(opened()[1], CHANGE), "quizás")
 
@@ -101,7 +101,7 @@ def test_changed_dates_keep_the_name(opened, reply, chat, admin, conn, user) -> 
     assert trips(conn, user) == [(day(3, 20), day(3, 22), "Cusco")]
 
 
-def test_a_trip_is_not_moved_to_the_days_of_another(opened, reply, admin, conn, user) -> None:  # noqa: F811
+def test_a_trip_is_not_moved_to_the_days_of_another(opened, reply, admin, conn, user) -> None:
     availability.add_trip(conn, user, NOW, day(3, 10), day(3, 15))
     availability.add_trip(conn, user, NOW, day(3, 20), day(3, 22))
 
@@ -111,7 +111,7 @@ def test_a_trip_is_not_moved_to_the_days_of_another(opened, reply, admin, conn, 
     assert trips(conn, user) == [(day(3, 10), day(3, 15), None), (day(3, 20), day(3, 22), None)]
 
 
-def test_a_removed_trip(opened, tap, chat, admin, conn, user) -> None:  # noqa: F811
+def test_a_removed_trip(opened, tap, chat, admin, conn, user) -> None:
     availability.add_trip(conn, user, NOW, day(3, 10), day(3, 15))
     _, keyboard = opened()
     chat.tap(data_of(keyboard, CHANGE))
@@ -133,13 +133,13 @@ def test_a_removed_trip(opened, tap, chat, admin, conn, user) -> None:  # noqa: 
     [(callbacks.SHOW_TRIP, "x"), (callbacks.CHANGE_TRIP,), (callbacks.REMOVE_TRIP, "x"), ("?",)],
     ids=["no id", "no part", "bad id", "unknown action"],
 )
-def test_a_trip_tap_that_names_nothing(tap, parts) -> None:  # noqa: F811
+def test_a_trip_tap_that_names_nothing(tap, parts) -> None:
     out = tap(callbacks.pack(callbacks.TRIP, *parts))
 
     assert (out.toast, out.calls, out.asks) == (GONE, (), ())
 
 
-def test_an_item_that_needs_home_is_paused_during_the_trip(listed, reply, conn, user) -> None:  # noqa: F811
+def test_an_item_that_needs_home_is_paused_during_the_trip(listed, reply, conn, user) -> None:
     item_id = create(conn, user)
     availability.set_needs_home(conn, user, NOW, item_id, True)
     during = datetime.combine(day(3, 11), time(19), LIMA)
@@ -153,7 +153,7 @@ def test_an_item_that_needs_home_is_paused_during_the_trip(listed, reply, conn, 
         assert not follow_up_store.calendar_in(conn, user, LATER).is_allowed(rules, during, urgent=False)
 
 
-def add(conn, user_id, title, needs_home=None, due=None):  # noqa: F811
+def add(conn, user_id, title, needs_home=None, due=None):
     dates = {"due": items.Day(due, due)} if due else None
     item_id = items.create(conn, user_id, NOW, title, dates=dates).item_id
     if needs_home is not None:
@@ -161,18 +161,18 @@ def add(conn, user_id, title, needs_home=None, due=None):  # noqa: F811
     return item_id
 
 
-def stored(admin, item_id):  # noqa: F811
+def stored(admin, item_id):
     query = "SELECT needs_home, confirmed_due FROM item_availability WHERE item_id = %s"
     return admin.execute(query, [item_id]).fetchall()
 
 
 @pytest.fixture
-def trip(conn, user):  # noqa: F811
+def trip(conn, user):
     return availability.add_trip(conn, user, NOW, day(3, 10), day(3, 15)).id
 
 
 @pytest.fixture
-def reviewed(opened, tap):  # noqa: F811
+def reviewed(opened, tap):
     """The review of the first trip."""
 
     def reviewed():
@@ -181,7 +181,7 @@ def reviewed(opened, tap):  # noqa: F811
     return reviewed
 
 
-def test_the_three_lists(trip, reviewed, conn, user) -> None:  # noqa: F811
+def test_the_three_lists(trip, reviewed, conn, user) -> None:
     add(conn, user, "Arreglar el foco", needs_home=True)
     add(conn, user, "Pagar la luz", due=day(3, 12))
     add(conn, user, "Escribir a mamá")
@@ -198,7 +198,7 @@ def test_the_three_lists(trip, reviewed, conn, user) -> None:  # noqa: F811
     assert labels(keyboard) == [["1", "2", "3"], [BACK]]
 
 
-def test_an_empty_list_has_no_heading(trip, reviewed, conn, user) -> None:  # noqa: F811
+def test_an_empty_list_has_no_heading(trip, reviewed, conn, user) -> None:
     add(conn, user, "Escribir a mamá")
 
     assert reviewed()[0] == f"Viaje: 10 al 15 mar\n\nSigue\n1. Escribir a mamá\n\n{HINT}"
@@ -211,7 +211,7 @@ def test_no_open_item(trip, reviewed) -> None:
     assert labels(keyboard) == [[BACK]]
 
 
-def test_a_tap_pauses_and_releases_an_undated_item(trip, reviewed, tap, admin, conn, user) -> None:  # noqa: F811
+def test_a_tap_pauses_and_releases_an_undated_item(trip, reviewed, tap, admin, conn, user) -> None:
     item_id = add(conn, user, "Arreglar el foco")
     pause = data_of(reviewed()[1], "1")
 
@@ -224,7 +224,7 @@ def test_a_tap_pauses_and_releases_an_undated_item(trip, reviewed, tap, admin, c
     assert "Sigue\n1. Arreglar el foco" in text and stored(admin, item_id) == [(False, None)]
 
 
-def test_an_item_with_a_due_asks_first(trip, reviewed, tap, admin, conn, user) -> None:  # noqa: F811
+def test_an_item_with_a_due_asks_first(trip, reviewed, tap, admin, conn, user) -> None:
     item_id = add(conn, user, "Pagar la luz", due=day(3, 12))
 
     text, keyboard = edited(tap(data_of(reviewed()[1], "1")))
@@ -239,7 +239,7 @@ def test_an_item_with_a_due_asks_first(trip, reviewed, tap, admin, conn, user) -
     assert "Pausa\n1. Pagar la luz" in text and stored(admin, item_id) == [(True, day(3, 12))]
 
 
-def test_a_due_that_changed_is_asked_again(trip, reviewed, tap, admin, conn, user) -> None:  # noqa: F811
+def test_a_due_that_changed_is_asked_again(trip, reviewed, tap, admin, conn, user) -> None:
     item_id = add(conn, user, "Pagar la luz", due=day(3, 12))
     _, keyboard = edited(tap(data_of(reviewed()[1], "1")))
     items.set_date(conn, user, item_id, NOW, "due", items.Day(day(3, 13), day(3, 13)))
@@ -252,7 +252,7 @@ def test_a_due_that_changed_is_asked_again(trip, reviewed, tap, admin, conn, use
     assert stored(admin, item_id) == [(True, day(3, 13))]
 
 
-def test_a_tap_stays_on_its_page(trip, reviewed, tap, conn, user) -> None:  # noqa: F811
+def test_a_tap_stays_on_its_page(trip, reviewed, tap, conn, user) -> None:
     for number in range(10):
         add(conn, user, f"Cosa {number}")
     text, keyboard = reviewed()
@@ -265,7 +265,7 @@ def test_a_tap_stays_on_its_page(trip, reviewed, tap, conn, user) -> None:  # no
     assert text.startswith("Viaje: 10 al 15 mar (2 de 2)")
 
 
-def test_a_closed_item_and_an_ended_trip(trip, reviewed, tap, admin, conn, user) -> None:  # noqa: F811
+def test_a_closed_item_and_an_ended_trip(trip, reviewed, tap, admin, conn, user) -> None:
     item_id = add(conn, user, "Arreglar el foco")
     _, keyboard = reviewed()
     states.drop(conn, user, item_id, NOW)
@@ -278,7 +278,7 @@ def test_a_closed_item_and_an_ended_trip(trip, reviewed, tap, admin, conn, user)
     assert (out.toast, out.calls) == (GONE, ())
 
 
-def test_long_titles_are_cut_and_every_row_stays(trip, reviewed, conn, user) -> None:  # noqa: F811
+def test_long_titles_are_cut_and_every_row_stays(trip, reviewed, conn, user) -> None:
     for number in range(8):
         add(conn, user, "x" * 1000 + str(number))
 
@@ -292,7 +292,7 @@ def test_long_titles_are_cut_and_every_row_stays(trip, reviewed, conn, user) -> 
     [("v", "0"), ("v", "10000"), ("h", "2", "1"), ("y", "x", "1")],
     ids=["page zero", "page too long", "no such value", "no day"],
 )
-def test_a_review_tap_that_names_nothing(trip, tap, conn, admin, user, parts) -> None:  # noqa: F811
+def test_a_review_tap_that_names_nothing(trip, tap, conn, admin, user, parts) -> None:
     item_id = add(conn, user, "Arreglar el foco")
     action, *rest = parts
     values = [trip, *rest] if action == "v" else [trip, item_id, *rest, "1"]

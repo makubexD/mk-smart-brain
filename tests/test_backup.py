@@ -18,12 +18,12 @@ FOREIGN = "notes.part"
 
 
 @pytest.fixture
-def config(dsn: str, key: Key, tmp_path: Path) -> backup.Config:  # noqa: F811
+def config(dsn: str, key: Key, tmp_path: Path) -> backup.Config:
     return backup.Config(dsn, str(tmp_path / "remote"), key.public, 7, 90, TIMEOUT)
 
 
 @pytest.fixture
-def linked(state: Path) -> Path:  # noqa: F811
+def linked(state: Path) -> Path:
     (state / "rclone.conf").touch(mode=0o600)
     return state
 
@@ -132,7 +132,7 @@ def test_a_failing_removal_does_not_fail_the_run(config: backup.Config, linked: 
     assert recorded(linked) == (NOW.isoformat(), NOW.isoformat(), None)
 
 
-def test_not_linked_writes_nothing(config: backup.Config, state: Path) -> None:  # noqa: F811
+def test_not_linked_writes_nothing(config: backup.Config, state: Path) -> None:
     with pytest.raises(backup.NotLinked):
         run(config, state)
 

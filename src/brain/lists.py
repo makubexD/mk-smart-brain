@@ -104,7 +104,7 @@ def add_in(conn, user_id, kind, name, words=()):
     name, words = clean_label(name), clean_words(words)
     require_user(conn, user_id)
     entry_id = uuid.uuid4()
-    query = f"INSERT INTO {kind} (id, user_id, name, also_called) VALUES (%s, %s, %s, %s)"  # noqa: S608  kind and columns checked against _COLUMNS
+    query = f"INSERT INTO {kind} (id, user_id, name, also_called) VALUES (%s, %s, %s, %s)"  # noqa: S608  kind checked against _COLUMNS
     _write_name(conn, user_id, kind, name, query, [entry_id, user_id, name, words])
     return entry_id
 
@@ -129,7 +129,7 @@ def rename_in(conn, user_id, kind, entry_id, name):
     _COLUMNS[kind]
     name = clean_label(name)
     require_user(conn, user_id)
-    query = f"UPDATE {kind} SET name = %s WHERE user_id = %s AND id = %s"  # noqa: S608  kind and columns checked against _COLUMNS
+    query = f"UPDATE {kind} SET name = %s WHERE user_id = %s AND id = %s"  # noqa: S608  kind checked against _COLUMNS
     _found(_write_name(conn, user_id, kind, name, query, [name, user_id, entry_id]))
 
 
@@ -142,7 +142,7 @@ def set_words_in(conn, user_id, kind, entry_id, words):
     _COLUMNS[kind]
     words = clean_words(words)
     require_user(conn, user_id)
-    query = f"UPDATE {kind} SET also_called = %s WHERE user_id = %s AND id = %s"  # noqa: S608  kind and columns checked against _COLUMNS
+    query = f"UPDATE {kind} SET also_called = %s WHERE user_id = %s AND id = %s"  # noqa: S608  kind checked against _COLUMNS
     _found(conn.execute(query, [words, user_id, entry_id]))
 
 
@@ -239,7 +239,7 @@ def archive_in(conn, user_id, kind, entry_id, at):
     _check_archivable(kind)
     require_aware(at)
     require_user(conn, user_id)
-    query = f"UPDATE {kind} SET archived_at = coalesce(archived_at, %s) WHERE user_id = %s AND id = %s"  # noqa: S608  kind and columns checked against _COLUMNS
+    query = f"UPDATE {kind} SET archived_at = coalesce(archived_at, %s) WHERE user_id = %s AND id = %s"  # noqa: S608  kind checked against _ARCHIVABLE
     _found(conn.execute(query, [at, user_id, entry_id]))
 
 
@@ -251,7 +251,7 @@ def restore(conn, user_id, kind, entry_id):
 def restore_in(conn, user_id, kind, entry_id):
     _check_archivable(kind)
     require_user(conn, user_id)
-    query = f"UPDATE {kind} SET archived_at = NULL WHERE user_id = %s AND id = %s"  # noqa: S608  kind and columns checked against _COLUMNS
+    query = f"UPDATE {kind} SET archived_at = NULL WHERE user_id = %s AND id = %s"  # noqa: S608  kind checked against _ARCHIVABLE
     _found(conn.execute(query, [user_id, entry_id]))
 
 
