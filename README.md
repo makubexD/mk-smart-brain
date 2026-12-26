@@ -136,6 +136,12 @@ afterwards:
 bash scripts/pg.sh uv run pytest -q
 ```
 
+So that `git blame` skips the commits that only reformat, run once in a clone:
+
+```sh
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
 ## Documents
 
 - `docs/spec-roadmap.md`: the modules and the release order.
