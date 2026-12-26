@@ -78,6 +78,11 @@ def screen(
     return "\n".join(lines), keyboard
 
 
+def entry_button() -> dict[str, str]:
+    """The way in, under `/ajustes`."""
+    return _button(say("title"), callbacks.BACKUP_SHOW)
+
+
 def frequencies() -> tuple[str, Keyboard]:
     choices = [
         _button(say(name).capitalize(), callbacks.BACKUP_SET_FREQUENCY, name) for name in backup_schedule.FREQUENCIES

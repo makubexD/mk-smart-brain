@@ -19,6 +19,7 @@ from brain import (
     accounts,
     answers,
     backup_notices,
+    backup_taps,
     callbacks,
     capture,
     channel,
@@ -95,9 +96,10 @@ class Handlers(Protocol):
 class ChatHandlers:
     """What a message and a tap get back."""
 
-    def __init__(self, clock: Clock, holidays: Mapping[date, str]) -> None:
+    def __init__(self, clock: Clock, holidays: Mapping[date, str], record: run_state.Recorder | None = None) -> None:
         self._clock = clock
         self._holidays = holidays
+        self._record = record
 
     def message(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict) -> Outgoing:
         chat_id = message["chat"]["id"]
@@ -127,6 +129,9 @@ class ChatHandlers:
             return screens.tap(conn, user_id, self._clock.now(), code, parts, callback["message"])
         if code == callbacks.SETTINGS:
             return settings_taps.tap(conn, user_id, self._clock.now(), parts, callback["message"])
+        if code == callbacks.BACKUP and self._record:
+            now = self._clock.now()
+            return backup_taps.tap(conn, user_id, now, self._record, parts, callback["message"])
         if code == callbacks.WEEK:
             return week_taps.tap(conn, user_id, self._clock.now(), self._holidays, parts, callback["message"])
         if code == callbacks.TRIP:

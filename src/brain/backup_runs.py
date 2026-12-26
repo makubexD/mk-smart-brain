@@ -42,8 +42,8 @@ def owner_schedule(conn: psycopg.Connection) -> Schedule | None:
     owner_id: uuid.UUID = row[0]
     with as_user(conn, owner_id):
         return Schedule(
-            settings.registry.value(conn, owner_id, "backup_frequency"),
-            settings.registry.value(conn, owner_id, "backup_time"),
+            settings.registry.value(conn, owner_id, backup_schedule.FREQUENCY_KEY),
+            settings.registry.value(conn, owner_id, backup_schedule.TIME_KEY),
             calendar_store.zone_of(conn, owner_id),
         )
 
