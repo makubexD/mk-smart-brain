@@ -172,12 +172,14 @@ def _rules(spanish, today):
         ),
     ]
     for part in spanish["ranges"].values():
-        rules.append((
-            f"{lead}{words.any_of(part['words'])} {month}{year}",
-            lambda match, part=part: _part_of_month(
-                part["first"], part["last"], months[match["month"]], match["year"], today
-            ),
-        ))
+        rules.append(
+            (
+                f"{lead}{words.any_of(part['words'])} {month}{year}",
+                lambda match, part=part: _part_of_month(
+                    part["first"], part["last"], months[match["month"]], match["year"], today
+                ),
+            )
+        )
     rules += [
         (
             lead + words.any_of(date_words["month_end"]),
@@ -281,9 +283,7 @@ def _times(folded, spanish, role_before):
 
     hour = rf"(?:las? )?\d{{1,2}}(?::\d\d)?(?: ?{words.any_of(periods)})?"
     span_from, span_to = words.any_of(clock["span_from"]), words.any_of(clock["span_to"])
-    spans = [
-        match.span() for match in re.finditer(rf"(?<!\w){span_from} {hour} {span_to} {hour}(?!\w)", folded)
-    ]
+    spans = [match.span() for match in re.finditer(rf"(?<!\w){span_from} {hour} {span_to} {hour}(?!\w)", folded)]
 
     found = []
     for match in re.finditer(said, folded):
@@ -391,9 +391,7 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refus
             on_days.append(day)
 
     anchored = {match.start() for match, _, _ in offsets}
-    offsets += [
-        (match, match.end(), None) for match in re.finditer(offset, folded) if match.start() not in anchored
-    ]
+    offsets += [(match, match.end(), None) for match in re.finditer(offset, folded) if match.start() not in anchored]
     offsets.sort(key=lambda each: each[0].start())
 
     # The day a first offset is written before is the event; else the earliest day with no role words.

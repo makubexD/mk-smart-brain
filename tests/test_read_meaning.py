@@ -160,7 +160,12 @@ def test_a_capitalised_date_word_is_no_second_name(message):
 
 @pytest.mark.parametrize(
     "message",
-    ["comprar pan, no es urgente", "comprar pan, no urgente", "comprar pan, nada urgente", "comprar pan sin ser urgente"],
+    [
+        "comprar pan, no es urgente",
+        "comprar pan, no urgente",
+        "comprar pan, nada urgente",
+        "comprar pan sin ser urgente",
+    ],
 )
 def test_not_urgent(message):
     assert values(message, "urgent") == []

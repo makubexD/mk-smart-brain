@@ -15,9 +15,7 @@ from psycopg.pq import Conninfo
 from brain.config import ConfigError
 
 # The variable of each connection option that has one, as libpq itself lists them.
-_VARIABLES = {
-    option.keyword.decode(): option.envvar.decode() for option in Conninfo.get_defaults() if option.envvar
-}
+_VARIABLES = {option.keyword.decode(): option.envvar.decode() for option in Conninfo.get_defaults() if option.envvar}
 
 
 class ToolError(Exception):

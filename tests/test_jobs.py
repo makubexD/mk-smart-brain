@@ -267,7 +267,9 @@ def test_what_was_seen_is_forgotten_after_a_pause(gap, kept, database, state, cl
     # `health_every` passes by itself: the pause is what is added to it, up to `gap` minutes in all.
     pause = (gap - 1) * MINUTE
 
-    run_passes(settings_for(dsn(database, "backup"), vivo=""), clock, client, monkeypatch, 2, lambda _: clock.advance(pause))
+    run_passes(
+        settings_for(dsn(database, "backup"), vivo=""), clock, client, monkeypatch, 2, lambda _: clock.advance(pause)
+    )
 
     assert bool(seen[1]) is kept
 

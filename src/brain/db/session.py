@@ -20,7 +20,7 @@ def check_dsn(dsn: str, key: str) -> None:
     """Raise unless the configured value `key` can be read as a DSN."""
     try:
         conninfo_to_dict(dsn)
-    except (psycopg.Error, UnicodeError):
+    except psycopg.Error, UnicodeError:
         raise ConfigError(f"{key} is not a valid DSN") from None
 
 

@@ -20,9 +20,7 @@ _DEFAULT_PAGE_SIZE = 8
 _MAX_PAGE_SIZE = 20
 
 settings.registry.declare(
-    settings.Setting(
-        PAGE_SIZE_KEY, "int", _DEFAULT_PAGE_SIZE, "telegram", lambda size: 1 <= size <= _MAX_PAGE_SIZE
-    )
+    settings.Setting(PAGE_SIZE_KEY, "int", _DEFAULT_PAGE_SIZE, "telegram", lambda size: 1 <= size <= _MAX_PAGE_SIZE)
 )
 
 # The codes of the screens' buttons.
@@ -77,7 +75,7 @@ def tap(
             text, keyboard = _filters(conn, user_id, *_filter_parts(parts))
         else:
             text, keyboard = _list(conn, user_id, at, *_list_parts(parts))
-    except (ValueError, NotFound):
+    except ValueError, NotFound:
         return gone
     return Outgoing((edit(message, text, keyboard),))
 

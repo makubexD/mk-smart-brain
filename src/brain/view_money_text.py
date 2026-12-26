@@ -136,9 +136,7 @@ def field_menu(item_id: uuid.UUID, field: str, place: Sequence[str]) -> layout.K
     return [row, [_back(item_id, place)]]
 
 
-def currency_menu(
-    item_id: uuid.UUID, currencies: Sequence[tuple[str, str]], place: Sequence[str]
-) -> layout.Keyboard:
+def currency_menu(item_id: uuid.UUID, currencies: Sequence[tuple[str, str]], place: Sequence[str]) -> layout.Keyboard:
     """`currencies` are the code and what it is called."""
     row = [_named(name, item_id, callbacks.SET_CURRENCY, code) for code, name in currencies]
     return [row, [_back(item_id, place)]]

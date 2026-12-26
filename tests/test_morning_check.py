@@ -122,9 +122,7 @@ def test_n17_nothing_open_from_yesterday_gets_none(
     assert follow_up.yesterday_open(conn, USER_A, WAKE) == ()
 
 
-def test_nothing_delivered_gets_no_check(
-    conn: psycopg.Connection, ticking: psycopg.Connection, database: str
-) -> None:
+def test_nothing_delivered_gets_no_check(conn: psycopg.Connection, ticking: psycopg.Connection, database: str) -> None:
     create(conn)
     assert tick(ticking, DELIVERED) == 1
     stop_reminding(database)
@@ -163,9 +161,7 @@ def test_an_ask_counts_and_a_turn_message_does_not(
     assert follow_up.yesterday_open(conn, USER_A, WAKE) == (asked,)
 
 
-def test_only_turn_messages_get_no_check(
-    conn: psycopg.Connection, ticking: psycopg.Connection, database: str
-) -> None:
+def test_only_turn_messages_get_no_check(conn: psycopg.Connection, ticking: psycopg.Connection, database: str) -> None:
     create(conn)
     remind(ticking, database)
     stop_reminding(database)
@@ -174,9 +170,7 @@ def test_only_turn_messages_get_no_check(
     assert tick(ticking, WAKE) == 0
 
 
-def test_the_setting_off_gets_no_check(
-    conn: psycopg.Connection, ticking: psycopg.Connection, database: str
-) -> None:
+def test_the_setting_off_gets_no_check(conn: psycopg.Connection, ticking: psycopg.Connection, database: str) -> None:
     create(conn)
     remind(ticking, database)
     settings.registry.set_value(conn, USER_A, "morning_check", False, at(3, 19))
@@ -212,9 +206,7 @@ def test_the_check_goes_only_inside_the_window(
     assert tick(ticking, instant) == queued
 
 
-def test_an_undo_at_noon_sends_none(
-    conn: psycopg.Connection, ticking: psycopg.Connection, database: str
-) -> None:
+def test_an_undo_at_noon_sends_none(conn: psycopg.Connection, ticking: psycopg.Connection, database: str) -> None:
     item_id = create(conn)
     remind(ticking, database)
     done = states.done(conn, USER_A, item_id, "k1", at(3, 20))
@@ -254,9 +246,7 @@ def test_each_user_gets_only_their_own_check(
     assert [user_id for user_id, *_ in checks(database)] == [USER_B]
 
 
-def test_a_disabled_user_gets_no_check(
-    conn: psycopg.Connection, ticking: psycopg.Connection, database: str
-) -> None:
+def test_a_disabled_user_gets_no_check(conn: psycopg.Connection, ticking: psycopg.Connection, database: str) -> None:
     create(conn)
     remind(ticking, database)
     stop_reminding(database)
@@ -306,7 +296,9 @@ def test_an_earlier_date_ticked_after_the_reminder(
     conn: psycopg.Connection, ticking: psycopg.Connection, database: str, every: str, listed: bool
 ) -> None:
     """Monday's date is ticked after Tuesday's message: it is Tuesday's own date only for a daily item."""
-    item_id = items.create(conn, USER_A, NOW, "secret title", dates={"on": items.Day(at(2, 0).date(), at(2, 0).date())}).item_id
+    item_id = items.create(
+        conn, USER_A, NOW, "secret title", dates={"on": items.Day(at(2, 0).date(), at(2, 0).date())}
+    ).item_id
     follow_up.set_repeat(conn, USER_A, item_id, NOW, 1, every)
     remind(ticking, database)
     run(database, "UPDATE outbox SET scheduled_for = %s", [DELIVERED])

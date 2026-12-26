@@ -174,9 +174,7 @@ def test_n15_two_tickers_fire_each_row_once(
     assert_each_fired_once(database, 100)
 
 
-def test_n15_a_kill_before_the_commit(
-    database: str, configuration: Path, started: list[subprocess.Popen]
-) -> None:
+def test_n15_a_kill_before_the_commit(database: str, configuration: Path, started: list[subprocess.Popen]) -> None:
     seed_due(database, 50)
     with psycopg.connect(database) as holder:
         # The ticker still reads the table.
@@ -193,9 +191,7 @@ def test_n15_a_kill_before_the_commit(
     assert_each_fired_once(database, 100)
 
 
-def test_n15_a_kill_after_the_first_commit(
-    database: str, configuration: Path, started: list[subprocess.Popen]
-) -> None:
+def test_n15_a_kill_after_the_first_commit(database: str, configuration: Path, started: list[subprocess.Popen]) -> None:
     seed_due(database, 50)
     with psycopg.connect(database) as holder:
         # The second user's attempts wait for their key to the user.

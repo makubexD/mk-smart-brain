@@ -144,9 +144,7 @@ def set_repeat_in(
         _save_repeat(conn, user_id, item_id, Repeat(every, unit, up_to, repeat_from, anchor))
 
 
-def skip_once(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, seen_day: date
-) -> bool:
+def skip_once(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, seen_day: date) -> bool:
     """Leave this occurrence out. Nothing if the date changed since `seen_day` was shown. Whether it changed."""
     with as_user(conn, user_id):
         return skip_once_in(conn, user_id, item_id, at, seen_day)
@@ -233,7 +231,9 @@ def snooze_in(
     return Snoozed(previous, count, revision + 1, _asks(conn, user_id, on_ignore, count + 1))
 
 
-def standing_snooze_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> Snoozed | None:
+def standing_snooze_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime
+) -> Snoozed | None:
     """The snooze that holds an open item back at `at`, for a repeated request. It holds nothing to undo to."""
     require_aware(at)
     require_user(conn, user_id)

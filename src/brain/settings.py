@@ -73,9 +73,7 @@ class Registry:
         setting = self._settings[key]
         require_user(conn, user_id)
         # The filter matters: `ticker` bypasses row security.
-        row = conn.execute(
-            "SELECT value FROM user_setting WHERE user_id = %s AND key = %s", [user_id, key]
-        ).fetchone()
+        row = conn.execute("SELECT value FROM user_setting WHERE user_id = %s AND key = %s", [user_id, key]).fetchone()
         if row is None:
             return setting.default
         try:

@@ -55,9 +55,7 @@ def create(conn: psycopg.Connection, **dates: date) -> uuid.UUID:
 
 def stored(database: str, item_id: uuid.UUID) -> tuple:
     """(paused_until, snooze_count, snooze_revision, last_response_at)"""
-    query = (
-        "SELECT paused_until, snooze_count, snooze_revision, last_response_at FROM follow_up WHERE item_id = %s"
-    )
+    query = "SELECT paused_until, snooze_count, snooze_revision, last_response_at FROM follow_up WHERE item_id = %s"
     with psycopg.connect(database) as admin:
         return admin.execute(query, [item_id]).fetchone()
 
@@ -100,9 +98,7 @@ def test_later_is_the_next_free_time_of_today(conn: psycopg.Connection, database
     assert next_reminder(conn, item_id) == at(MON, 18)
 
 
-def test_later_is_hidden_and_refused_when_no_free_time_starts_today(
-    conn: psycopg.Connection, database: str
-) -> None:
+def test_later_is_hidden_and_refused_when_no_free_time_starts_today(conn: psycopg.Connection, database: str) -> None:
     item_id = create(conn, on=MON)
 
     assert follow_up.snooze_choices(conn, USER_A, NOW) == ("hour", "later", "tomorrow", "date")
@@ -186,9 +182,7 @@ def test_an_edit_between_the_button_and_the_tap_still_snoozes(conn: psycopg.Conn
     assert follow_up.snooze(conn, USER_A, item_id, EVENING, "hour", revision)
 
 
-def test_a_closed_item_is_not_snoozed_and_another_users_is_not_found(
-    conn: psycopg.Connection, database: str
-) -> None:
+def test_a_closed_item_is_not_snoozed_and_another_users_is_not_found(conn: psycopg.Connection, database: str) -> None:
     item_id = create(conn, on=MON)
     with pytest.raises(NotFound):
         follow_up.snooze(conn, USER_B, item_id, NOW, "hour", 0)

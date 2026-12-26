@@ -246,8 +246,15 @@ def item_screen(
         # The latest done not undone yet.
         undo = next((done.id for done in reversed(view.completions) if done.undone_at is None), None)
     keyboard = view_edit_text.actions(
-        item.id, item.state, done_count, undo, undo_snooze=undo_snooze, skip_day=skip_day, turn_anchor=turn_anchor,
-        money=money, held=direction == "held",
+        item.id,
+        item.state,
+        done_count,
+        undo,
+        undo_snooze=undo_snooze,
+        skip_day=skip_day,
+        turn_anchor=turn_anchor,
+        money=money,
+        held=direction == "held",
     )
     # An open item has its history in the menu of «Dinero».
     if item.state != "open" and balance is not None:

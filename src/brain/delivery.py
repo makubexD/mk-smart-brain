@@ -326,9 +326,7 @@ def _hold_all(conn: psycopg.Connection, user_id: uuid.UUID, until: datetime) -> 
     )
 
 
-def _back_off(
-    conn: psycopg.Connection, user_id: uuid.UUID, rows: list, code: str, now: datetime, retry: Retry
-) -> None:
+def _back_off(conn: psycopg.Connection, user_id: uuid.UUID, rows: list, code: str, now: datetime, retry: Retry) -> None:
     """Count the failure and hold the rows. One delay for the whole message, so that it goes together again."""
     until = now + retry.delay(max(row.tries for row in rows))
     conn.execute(
@@ -412,9 +410,7 @@ def _record_sent(
     )
 
 
-def next_group(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, calendar: schedule.Calendar
-) -> list[list]:
+def next_group(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, calendar: schedule.Calendar) -> list[list]:
     with as_user(conn, user_id):
         return next_group_in(conn, user_id, at, calendar)
 

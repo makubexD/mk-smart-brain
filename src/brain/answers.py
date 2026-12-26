@@ -145,7 +145,7 @@ def ask_part(conn: psycopg.Connection, user_id: uuid.UUID, parts: Sequence[str])
         (packed,) = parts
         with as_user(conn, user_id):
             part = capture_store.part_in(conn, user_id, callbacks.to_id(packed))
-    except (ValueError, NotFound):
+    except ValueError, NotFound:
         return gone
     if part.status != capture.OFFERED or part.kind not in _PART_KINDS:
         return gone
@@ -340,9 +340,7 @@ def _hours_said(answer: _Answer) -> Outgoing:
 
 
 def _days_apply(answer: _Answer) -> Outgoing:
-    week_taps.days_answer_in(
-        answer.conn, answer.user_id, answer.at, answer.prompt.subject, answer.text, answer.said_at
-    )
+    week_taps.days_answer_in(answer.conn, answer.user_id, answer.at, answer.prompt.subject, answer.text, answer.said_at)
     return _days_said(answer)
 
 
@@ -352,9 +350,7 @@ def _days_said(answer: _Answer) -> Outgoing:
 
 
 def _trip_days_apply(answer: _Answer) -> Outgoing:
-    trip_taps.answer_in(
-        answer.conn, answer.user_id, answer.at, answer.prompt.trip_id, answer.text, answer.said_at
-    )
+    trip_taps.answer_in(answer.conn, answer.user_id, answer.at, answer.prompt.trip_id, answer.text, answer.said_at)
     return _trip_days_said(answer)
 
 
@@ -615,9 +611,7 @@ def _entry_key(prompt: prompts.Prompt) -> str:
 
 
 def _offer_above(answer: _Answer, amount: Decimal) -> Outgoing:
-    offer = view_money.offer_above_in(
-        answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt.subject, amount
-    )
+    offer = view_money.offer_above_in(answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt.subject, amount)
     return Outgoing((say(answer.chat_id, *offer),))
 
 
@@ -681,9 +675,7 @@ def _paid_completion(answer: _Answer) -> uuid.UUID | None:
 
 
 def _lines(answer: _Answer) -> tuple[Line, ...]:
-    return messages.of_sent(
-        answer.conn, answer.user_id, answer.prompt.sent_message_id, answer.at
-    ).lines
+    return messages.of_sent(answer.conn, answer.user_id, answer.prompt.sent_message_id, answer.at).lines
 
 
 def _snooze_all_apply(answer: _Answer) -> Outgoing:

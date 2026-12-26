@@ -59,14 +59,12 @@ def run(copy: Path, identity: Path, recovery: bool) -> str:
 def _server(dsn: str, database: str) -> psycopg.Connection:
     try:
         return connect(make_conninfo(dsn, dbname=database))
-    except (psycopg.Error, UnicodeError):
+    except psycopg.Error, UnicodeError:
         # libpq's message may quote the DSN.
         raise admin.AdminError("could not connect with superuser_dsn") from None
 
 
-def _load(
-    server: psycopg.Connection, copy: Path, identity: Path, database: str, dsn: str, timeout: timedelta
-) -> None:
+def _load(server: psycopg.Connection, copy: Path, identity: Path, database: str, dsn: str, timeout: timedelta) -> None:
     """Decrypt and `pg_restore`. The plain file is gone when this returns or raises."""
     env = pg_tools.environment(dsn)
     with tempfile.TemporaryDirectory() as directory:

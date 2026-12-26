@@ -195,7 +195,11 @@ UNPAIRED = " does not pair a NOT NULL user_id with user_id"
         ),
         (check_backup_grants, TABLE, "backup cannot read it"),
         (check_backup_grants, TABLE + "; GRANT SELECT, INSERT ON loose TO backup", "backup can write it"),
-        (check_definer_functions, FUNCTION + "; REVOKE EXECUTE ON FUNCTION loose() FROM PUBLIC", "no fixed search_path"),
+        (
+            check_definer_functions,
+            FUNCTION + "; REVOKE EXECUTE ON FUNCTION loose() FROM PUBLIC",
+            "no fixed search_path",
+        ),
         (check_definer_functions, FUNCTION + " SET search_path = pg_catalog", "PUBLIC can execute it"),
     ],
 )

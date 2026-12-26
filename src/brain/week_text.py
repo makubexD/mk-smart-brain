@@ -18,9 +18,31 @@ _DAYS_PER_ROW = 4
 # A time in a button: a part cannot hold «:».
 CLOCK_PART = "%H%M"
 
-_KEYS = ("sleep", "work", "lunch", "which", "all", "workweek", "weekend", "pick", "remove_days", "day_off", "trip",
-         "set_hours", "ask_hours", "save", "cancel", "no_awake",
-         "days_title", "no_days", "other_days", "work_day", "work_mark", "ask_off", "ask_work")
+_KEYS = (
+    "sleep",
+    "work",
+    "lunch",
+    "which",
+    "all",
+    "workweek",
+    "weekend",
+    "pick",
+    "remove_days",
+    "day_off",
+    "trip",
+    "set_hours",
+    "ask_hours",
+    "save",
+    "cancel",
+    "no_awake",
+    "days_title",
+    "no_days",
+    "other_days",
+    "work_day",
+    "work_mark",
+    "ask_off",
+    "ask_work",
+)
 for _name in _KEYS:
     texts.declare(f"week.{_name}")
 texts.declare("week.remove", "number")

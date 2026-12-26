@@ -65,9 +65,7 @@ PAYS = frozenset({callbacks.PAY_REST, callbacks.PAY_RAISE})
 # What a closed item takes too: whether it does is for each to say.
 ON_CLOSED = PAYS | {callbacks.REVERSE}
 # The actions that only change the buttons under the view.
-MENUS = frozenset(
-    {callbacks.MONEY_MENU, callbacks.CURRENCY_MENU, callbacks.DIRECTION_MENU, callbacks.FIELD_MENU}
-)
+MENUS = frozenset({callbacks.MONEY_MENU, callbacks.CURRENCY_MENU, callbacks.DIRECTION_MENU, callbacks.FIELD_MENU})
 
 
 def offered_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
@@ -119,9 +117,7 @@ def held_item_in(
 
     The same `request_key` gives the same item. None when the item it made no longer keeps their money.
     """
-    [name] = [
-        entry.name for entry in lists.entries_in(conn, user_id, "person", archived=True) if entry.id == person_id
-    ]
+    [name] = [entry.name for entry in lists.entries_in(conn, user_id, "person", archived=True) if entry.id == person_id]
     try:
         # The ledger's pair check says who already holds it: the item made for that is rolled back.
         with conn.transaction():
@@ -179,7 +175,12 @@ def menu_in(
             for entry_type in ledger.entry_types_in(conn, user_id, item_id)
         ]
         return view_money_text.record_menu(
-            item_id, place, entries, currency=can.currency, direction=can.direction, removable=can.removable,
+            item_id,
+            place,
+            entries,
+            currency=can.currency,
+            direction=can.direction,
+            removable=can.removable,
             fields=list(fields.items()),
         )
     if action == callbacks.CURRENCY_MENU and can.currency:
@@ -357,17 +358,13 @@ def question_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID
     return prompts.say("ask.money_amount", what=what, title=title)
 
 
-def _ask_entry(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, entry_type: str
-) -> item_taps.Result:
+def _ask_entry(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, entry_type: str) -> item_taps.Result:
     if entry_type not in ledger.entry_types_in(conn, user_id, item_id):
         return item_taps.Result(layout.say("gone"))
     return item_taps.Result(asks=(_question(conn, user_id, item_id, entry_type),))
 
 
-def _question(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, subject: str
-) -> prompts.Question:
+def _question(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, subject: str) -> prompts.Question:
     asked = question_in(conn, user_id, item_id, subject)
     seen = asked_as_in(conn, user_id, item_id)
     return prompts.Question("money", asked, item_id=item_id, seen=seen, subject=subject)

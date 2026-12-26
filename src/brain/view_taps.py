@@ -100,12 +100,27 @@ _VALUES: dict[str, tuple[Callable[[str], object], ...]] = {
     **view_money.VALUES,
 }
 # The actions that only change the buttons under the view.
-_MENUS = frozenset({
-    callbacks.SNOOZE_MENU, callbacks.EDIT_MENU, callbacks.MOMENT_MENU, callbacks.TRIP_MENU, callbacks.PEOPLE_MENU,
-    callbacks.PICK_MENU, callbacks.DATE_MENU, callbacks.DATE_ROLE, callbacks.REMIND_MENU, callbacks.PACE_MENU,
-    callbacks.REPEAT_MENU, callbacks.REPEAT_FROM_MENU, callbacks.IGNORE_MENU, callbacks.TURNS_MENU,
-    callbacks.WAIT_MENU, callbacks.LINK_MENU, *view_money.MENUS,
-})
+_MENUS = frozenset(
+    {
+        callbacks.SNOOZE_MENU,
+        callbacks.EDIT_MENU,
+        callbacks.MOMENT_MENU,
+        callbacks.TRIP_MENU,
+        callbacks.PEOPLE_MENU,
+        callbacks.PICK_MENU,
+        callbacks.DATE_MENU,
+        callbacks.DATE_ROLE,
+        callbacks.REMIND_MENU,
+        callbacks.PACE_MENU,
+        callbacks.REPEAT_MENU,
+        callbacks.REPEAT_FROM_MENU,
+        callbacks.IGNORE_MENU,
+        callbacks.TURNS_MENU,
+        callbacks.WAIT_MENU,
+        callbacks.LINK_MENU,
+        *view_money.MENUS,
+    }
+)
 # The actions whose value is a second item they change or wait for.
 _ON_OTHER = frozenset({callbacks.SET_WAIT, callbacks.LINK, callbacks.UNLINK})
 # The actions of a closed item; every other one needs it open.
@@ -124,16 +139,14 @@ class _Tap:
     values: list
 
 
-def tap(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[str], message: dict
-) -> Outgoing:
+def tap(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[str], message: dict) -> Outgoing:
     """A tap that is stale or refused writes nothing and only says so."""
     gone = Outgoing(toast=layout.say("gone"))
     try:
         packed, action, *texts = parts
         item_id = callbacks.to_id(packed)
         values = [read(text) for read, text in zip(_VALUES[action], texts, strict=True)]
-    except (KeyError, ValueError, OverflowError):
+    except KeyError, ValueError, OverflowError:
         return gone
     if action in _MENUS:
         return _menu(conn, user_id, at, item_id, action, values, message)

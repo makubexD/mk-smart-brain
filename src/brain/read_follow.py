@@ -28,9 +28,7 @@ def _turn(folded, spanish, today):
 
 def _moment(folded, moment, work_words):
     """The office or work moment the words imply; they stay in the title."""
-    match = re.search(
-        rf"(?<!\w){words.any_of(moment['call'])} {words.any_of(moment['business'])}(?!\w)", folded
-    )
+    match = re.search(rf"(?<!\w){words.any_of(moment['call'])} {words.any_of(moment['business'])}(?!\w)", folded)
     value = "office"
     if not match and work_words:
         match = re.search(rf"(?<!\w){words.any_of(work_words)}(?:es|s)?(?!\w)", folded)

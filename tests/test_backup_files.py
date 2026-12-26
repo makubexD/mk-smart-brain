@@ -52,9 +52,7 @@ def fake_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, script
     directory = tmp_path / "bin"
     directory.mkdir(exist_ok=True)
     path = directory / tool
-    path.write_text(
-        '#!/bin/sh\nfor a in "$@"; do [ "$p" = -f ] || [ "$p" = -o ] && out="$a"; p="$a"; done\n' + script
-    )
+    path.write_text('#!/bin/sh\nfor a in "$@"; do [ "$p" = -f ] || [ "$p" = -o ] && out="$a"; p="$a"; done\n' + script)
     path.chmod(0o700)
     monkeypatch.setenv("PATH", str(directory), prepend=":")
 

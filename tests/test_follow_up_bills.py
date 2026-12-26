@@ -86,9 +86,7 @@ def owed(conn: psycopg.Connection, item_id: uuid.UUID, on: date = TODAY) -> list
     return follow_up.owed(conn, USER_A, item_id, at(on))
 
 
-def test_m16_two_payments_close_two_months_and_leave_the_bill_open(
-    conn: psycopg.Connection, database: str
-) -> None:
+def test_m16_two_payments_close_two_months_and_leave_the_bill_open(conn: psycopg.Connection, database: str) -> None:
     item_id = bill(conn)
 
     pay(conn, item_id, "one")

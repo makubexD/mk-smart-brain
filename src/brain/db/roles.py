@@ -48,7 +48,9 @@ def _check_memberships(conn):
         " WHERE member.rolname = ANY(%s) ORDER BY 1, 2",
         [list(_ATTRIBUTES)],
     ).fetchall()
-    extra = [f"{member} is a member of {granted}" for member, granted in rows if (member, granted) != ("owner", "resolver")]
+    extra = [
+        f"{member} is a member of {granted}" for member, granted in rows if (member, granted) != ("owner", "resolver")
+    ]
     if extra:
         raise RoleError("unexpected role membership, revoke it: " + ", ".join(extra))
 

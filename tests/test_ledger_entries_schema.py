@@ -387,7 +387,9 @@ def test_a_bad_amount_is_refused(app, admin, amount):
     assert entries(admin) == 0
 
 
-@pytest.mark.parametrize("name", ["entry_id", "completion_id", "entry_type", "currency", "occurred_on", "request_key", "at"])
+@pytest.mark.parametrize(
+    "name", ["entry_id", "completion_id", "entry_type", "currency", "occurred_on", "request_key", "at"]
+)
 def test_a_null_value_of_an_entry_prints_no_row(app, admin, name):
     money(app)
 

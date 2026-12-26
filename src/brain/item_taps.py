@@ -112,7 +112,7 @@ def tap(
         if code in _REST and len(parts) > len(readers):
             readers += (callbacks.to_id,)
         values = [read(part) for read, part in zip(readers, parts, strict=True)]
-    except (KeyError, ValueError, OverflowError):
+    except KeyError, ValueError, OverflowError:
         return gone
     match code:
         case callbacks.SHOW_SNOOZE_ALL:
@@ -285,7 +285,7 @@ def on_item(
             # Its «Volver» goes to `/guardado`, where the item that holds the money is listed.
             said = held_open_in(conn, user_id, held.item_id, [callbacks.HELD_LIST, "", "", "1"])
             result = Result(notices=(said,), refused=True)
-        except (ValueError, NotFound):
+        except ValueError, NotFound:
             result = Result(layout.say("gone"))
         if result.keyboard is not None:
             return result
@@ -350,17 +350,13 @@ def item_title(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID)
     return title if len(title) <= limit else title[: limit - 1] + "…"
 
 
-def _sent_message(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message_id: str
-) -> Message | None:
+def _sent_message(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message_id: str) -> Message | None:
     """The tapped message as it should read now, if it is one the sender sent."""
     sent_id = sent_id_of(conn, user_id, message_id)
     return messages.of_sent(conn, user_id, sent_id, at) if sent_id else None
 
 
-def _more(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, message_id: str
-) -> Result:
+def _more(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, message_id: str) -> Result:
     message = _sent_message(conn, user_id, at, message_id)
     line = next((line for line in message.lines if line.item_id == item_id), None) if message else None
     if not line:
@@ -526,9 +522,7 @@ def check_day(conn: psycopg.Connection, user_id: uuid.UUID, outbox_id: uuid.UUID
     return row[0] if row else None
 
 
-def done_by_words(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, key: str
-) -> Result:
+def done_by_words(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, key: str) -> Result:
     """The «✓» of an open item said in words, under its lock: `key` stands where the button has the count.
     An empty result is a done that was written.
     """

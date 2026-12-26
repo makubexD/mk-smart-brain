@@ -143,9 +143,7 @@ def test_b7_two_dones_leave_the_item_open(conn: psycopg.Connection, database: st
     assert run(database, "SELECT state FROM item WHERE id = %s", [item_id]) == [("open",)]
 
 
-def test_n13_and_b17_undo_brings_the_date_and_the_reminder_back_once(
-    conn: psycopg.Connection, database: str
-) -> None:
+def test_n13_and_b17_undo_brings_the_date_and_the_reminder_back_once(conn: psycopg.Connection, database: str) -> None:
     item_id = repeating(conn, 1, "week", on=day(3))
     before = stored(database, item_id, "next_fire_at")
 
@@ -158,9 +156,7 @@ def test_n13_and_b17_undo_brings_the_date_and_the_reminder_back_once(
     assert stored(database, item_id, "next_fire_at") == before
 
 
-def test_n21_a_daily_repeat_missed_one_day_closes_the_day_it_is_done(
-    conn: psycopg.Connection, database: str
-) -> None:
+def test_n21_a_daily_repeat_missed_one_day_closes_the_day_it_is_done(conn: psycopg.Connection, database: str) -> None:
     item_id = repeating(conn, 1, "day", on=day(2))
 
     done(conn, item_id, day(3))
@@ -343,9 +339,7 @@ def test_an_item_that_does_not_repeat_is_not_skipped(conn: psycopg.Connection) -
     assert follow_up.skip_once(conn, USER_A, item_id, NOW, day(3)) is False
 
 
-def test_an_overdue_repeat_takes_another_day_and_one_skip_of_this_week(
-    conn: psycopg.Connection, database: str
-) -> None:
+def test_an_overdue_repeat_takes_another_day_and_one_skip_of_this_week(conn: psycopg.Connection, database: str) -> None:
     moved = repeating(conn, 1, "week", on=MON)
     skipped = repeating(conn, 1, "week", on=MON)
     later = at(day(10))

@@ -377,6 +377,7 @@ def _mentions(conn, user_id, item, linked):
         " WHERE i.user_id = %(user)s AND i.state = 'open' AND i.id <> %(item)s ORDER BY i.created_at, i.id",
         {"item": item.id},
     )
+
     def named_in(other):
         return any(pattern.search(lists.normalise(text)) for text in (other.title, other.note or ""))
 

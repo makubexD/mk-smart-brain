@@ -124,7 +124,13 @@ def test_a_401_keeps_both(owner, fake, start, clock, tmp_path):  # noqa: F811
 @pytest.mark.parametrize("name", ["backup.json", "restored.json"])
 @pytest.mark.parametrize("content", ["{", "[1]", '{"backup_failed_at": "soon", "backup_at": 3}'])
 def test_a_damaged_file_says_nothing_and_the_poll_completes(
-    name, content, owner, fake, start, clock, tmp_path  # noqa: F811
+    name,
+    content,
+    owner,
+    fake,
+    start,
+    clock,
+    tmp_path,  # noqa: F811
 ):
     (tmp_path / name).write_text(content)
     loop = start()
@@ -136,7 +142,12 @@ def test_a_damaged_file_says_nothing_and_the_poll_completes(
 
 
 def test_a_mark_that_cannot_be_removed_is_told_once(
-    owner, fake, start, clock, tmp_path, monkeypatch  # noqa: F811
+    owner,
+    fake,
+    start,
+    clock,
+    tmp_path,
+    monkeypatch,  # noqa: F811
 ):
     mark = restored_from(tmp_path, at(18, day=MON))
     loop = start()

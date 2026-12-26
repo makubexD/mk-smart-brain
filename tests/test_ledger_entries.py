@@ -203,7 +203,8 @@ def test_a_wrong_currency_is_fixed_in_one_step(conn, admin):
 
 
 @pytest.mark.parametrize(
-    "case", ["a second live entry", "the direction too", "another principal instead"],
+    "case",
+    ["a second live entry", "the direction too", "another principal instead"],
 )
 def test_the_one_step_fix_is_refused(conn, admin, case):
     item_id = money(conn)
@@ -304,7 +305,8 @@ def test_the_raise_is_undone_when_the_payment_fails(conn, admin, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "direction, amount", [("held", 120), ("advance", 120), ("owe", 100), ("owe", 80)],
+    "direction, amount",
+    [("held", 120), ("advance", 120), ("owe", 100), ("owe", 80)],
     ids=["held", "advance", "equal", "below"],
 )
 def test_only_a_debt_paid_above_its_balance_is_raised(conn, admin, direction, amount):

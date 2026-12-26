@@ -61,9 +61,7 @@ def completions(admin):
 
 
 def everything(admin):
-    return [
-        admin.execute(f"SELECT * FROM {table} ORDER BY user_id, id").fetchall() for table in ("item", "completion")
-    ]
+    return [admin.execute(f"SELECT * FROM {table} ORDER BY user_id, id").fetchall() for table in ("item", "completion")]
 
 
 @pytest.mark.parametrize("user_id", [USER_B, None], ids=["another user", "no user"])

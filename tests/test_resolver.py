@@ -164,7 +164,8 @@ def test_an_exception_after_both_changes_undoes_them(conn, admin):
 
 @pytest.mark.parametrize("current", [None, USER_B], ids=["no transaction", "another user"])
 @pytest.mark.parametrize(
-    "setter, value", [(partial(accounts.set_timezone_in, at=AT), "Europe/Madrid"), (accounts.set_display_name_in, "Ana")]
+    "setter, value",
+    [(partial(accounts.set_timezone_in, at=AT), "Europe/Madrid"), (accounts.set_display_name_in, "Ana")],
 )
 def test_a_profile_change_without_the_users_transaction_raises(conn, admin, current, setter, value):
     with pytest.raises(RuntimeError, match="as_user"):

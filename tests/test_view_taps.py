@@ -94,7 +94,10 @@ def test_done_and_undo_draw_the_view_again(open_view, conn, admin, user):
 
     view.press(UNDO)
 
-    assert (state(admin, view.item_id), view.labels) == ("open", [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND, MONEY], [BACK]])
+    assert (state(admin, view.item_id), view.labels) == (
+        "open",
+        [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND, MONEY], [BACK]],
+    )
 
 
 def test_a_double_tap_has_one_effect(open_view, conn, admin, user):
@@ -149,7 +152,10 @@ def test_drop_and_undo_draw_the_view_again(open_view, conn, admin, user):
 
     assert (state(admin, view.item_id), view.labels) == ("dropped", [[UNDO], [BACK]])
     view.press(UNDO)
-    assert (state(admin, view.item_id), view.labels) == ("open", [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND, MONEY], [BACK]])
+    assert (state(admin, view.item_id), view.labels) == (
+        "open",
+        [[DONE, SNOOZE, DROP], [EDIT, DATE, REMIND, MONEY], [BACK]],
+    )
 
 
 def test_dropping_an_awaited_item_says_so(open_view, conn, user):
@@ -211,7 +217,9 @@ def test_each_money_choice_closes_the_item(open_view, conn, admin, user, action,
     assert view.labels == [[UNDO], ["Historial"], [BACK]]
 
 
-@pytest.mark.parametrize(("action", "choice"), [(DONE, "Pagado"), (DONE, "Me lo perdonaron"), (DROP, "Me lo perdonaron")])
+@pytest.mark.parametrize(
+    ("action", "choice"), [(DONE, "Pagado"), (DONE, "Me lo perdonaron"), (DROP, "Me lo perdonaron")]
+)
 def test_a_money_choice_after_the_balance_changed_is_asked_again(open_view, conn, admin, user, action, choice):
     view = open_view(money(conn, user, "owe"))
     view.press(action)
@@ -681,9 +689,7 @@ def test_a_stale_remove_leaves_the_category_that_replaced_it(open_view, conn, ad
     assert (out.toast, assigned(admin, view.item_id, "category")) == (GONE, "Auto")
 
 
-@pytest.mark.parametrize(
-    ("role", "code"), [(OTHER_SIDE, "counterparty"), (WITH, "with"), (FOR, "for"), ("de", "from")]
-)
+@pytest.mark.parametrize(("role", "code"), [(OTHER_SIDE, "counterparty"), (WITH, "with"), (FOR, "for"), ("de", "from")])
 def test_a_person_is_added_and_removed_in_each_role(open_view, conn, admin, user, role, code):
     add(conn, user, "person", "Ana")
     view = open_view(create(conn, user))

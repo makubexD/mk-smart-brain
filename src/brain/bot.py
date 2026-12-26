@@ -320,7 +320,7 @@ class Bot:
                 return True
             _unblock(conn, user_id)
             self._dispatch(conn, user_id, kind, body)
-        except (Refused, Unreachable):
+        except Refused, Unreachable:
             raise
         except Exception as error:
             # A lost connection is for `run` to open again, and is no fault of the update.

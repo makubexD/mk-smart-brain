@@ -67,7 +67,11 @@ def test_a_bare_item(view, conn, user):
     title, reminder = text.split("\n")
     assert title == "Foco"
     assert reminder.startswith("⏰ ")
-    assert [[button["text"] for button in row] for row in keyboard] == [["✓ Hecho", "Posponer", "Dejar"], ["Editar", "Fecha", "Avisos", "Dinero"], ["‹ Volver"]]
+    assert [[button["text"] for button in row] for row in keyboard] == [
+        ["✓ Hecho", "Posponer", "Dejar"],
+        ["Editar", "Fecha", "Avisos", "Dinero"],
+        ["‹ Volver"],
+    ]
 
 
 def test_an_item_with_every_field(view, conn, user):

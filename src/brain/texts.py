@@ -52,7 +52,7 @@ def check(declared, path):
     for key in declared.keys() & written.keys():
         try:
             found = _placeholders(written[key])
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             problems.append(f"{key}: not a valid text")
             continue
         if found != declared[key]:

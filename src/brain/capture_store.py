@@ -38,8 +38,7 @@ def add_in(conn, user_id, at, source_key, item_id, parts, first_ordinal=0):
     """
     added = []
     query = (
-        f"INSERT INTO capture_part (user_id, created_at, {_COLUMNS})"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        f"INSERT INTO capture_part (user_id, created_at, {_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     )
     for ordinal, (part, status) in enumerate(parts, first_ordinal):
         stored = Stored(uuid.uuid4(), source_key, item_id, ordinal, part.kind, part.value, part.spans, status)

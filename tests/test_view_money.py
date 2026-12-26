@@ -61,9 +61,7 @@ def recorded(conn, user_id, direction, total=None, amount=None):
     return item_id
 
 
-@pytest.mark.parametrize(
-    "label, direction", [(OWE, "owe"), (OWED, "owed"), (HELD, "held"), (ADVANCE, "advance")]
-)
+@pytest.mark.parametrize("label, direction", [(OWE, "owe"), (OWED, "owed"), (HELD, "held"), (ADVANCE, "advance")])
 def test_each_direction_makes_a_record_in_the_default_currency(open_view, conn, admin, user, label, direction):
     view = open_view(create(conn, user))
     view.press(MONEY)

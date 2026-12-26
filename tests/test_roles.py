@@ -68,9 +68,7 @@ def test_resolver_has_only_the_grants_its_functions_need(database):
         "SELECT c.relname, a.privilege_type FROM pg_class AS c, aclexplode(c.relacl) AS a"
         " WHERE c.relnamespace = 'public'::regnamespace AND a.grantee = 'resolver'::regrole"
     )
-    columns = (
-        "SELECT count(*) FROM pg_attribute AS t, aclexplode(t.attacl) AS a WHERE a.grantee = 'resolver'::regrole"
-    )
+    columns = "SELECT count(*) FROM pg_attribute AS t, aclexplode(t.attacl) AS a WHERE a.grantee = 'resolver'::regrole"
     with psycopg.connect(database) as conn:
         assert set(conn.execute(query).fetchall()) == {
             ("app_user", "SELECT"),

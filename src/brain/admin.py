@@ -27,7 +27,7 @@ def _connect(key):
     dsn = load([key])[key]
     try:
         return connect(dsn)
-    except (psycopg.Error, UnicodeError):
+    except psycopg.Error, UnicodeError:
         # libpq's message may quote the DSN.
         raise AdminError(f"could not connect with {key}") from None
 
@@ -36,7 +36,7 @@ def _password(config, role):
     key = f"{role}_dsn"
     try:
         parts = conninfo_to_dict(config[key])
-    except (psycopg.Error, UnicodeError):
+    except psycopg.Error, UnicodeError:
         raise ConfigError(f"{key} is not a valid DSN") from None
     if parts.get("user") != role or not parts.get("password"):
         raise ConfigError(f"{key} must have the user {role} and a password")
@@ -46,7 +46,7 @@ def _password(config, role):
 def database_of(config, key):
     try:
         parts = conninfo_to_dict(config[key])
-    except (psycopg.Error, UnicodeError):
+    except psycopg.Error, UnicodeError:
         raise ConfigError(f"{key} is not a valid DSN") from None
     return parts.get("dbname") or parts.get("user")
 

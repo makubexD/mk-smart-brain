@@ -139,8 +139,19 @@ def test_a_done_repeat_has_no_series(call):
 
 
 @pytest.mark.parametrize(
-    "days, mine", [(-15, False), (-14, True), (-8, True), (-7, False), (-1, False), (0, True), (6, True), (7, False),
-                   (13, False), (14, True)]
+    "days, mine",
+    [
+        (-15, False),
+        (-14, True),
+        (-8, True),
+        (-7, False),
+        (-1, False),
+        (0, True),
+        (6, True),
+        (7, False),
+        (13, False),
+        (14, True),
+    ],
 )
 def test_weekly_turns_before_and_after_the_anchor(days, mine):
     assert is_users_turn(MONDAY + timedelta(days=days), 7, MONDAY) is mine

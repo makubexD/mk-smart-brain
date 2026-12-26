@@ -474,7 +474,9 @@ def kinds(admin, row):
 
 def send(conn, user, now):
     channel = FakeChannel()
-    delivery.send_next(conn, user, FixedClock(now), channel, {}, delivery.Retry(timedelta(minutes=1), timedelta(minutes=30)))
+    delivery.send_next(
+        conn, user, FixedClock(now), channel, {}, delivery.Retry(timedelta(minutes=1), timedelta(minutes=30))
+    )
     return channel
 
 

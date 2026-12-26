@@ -155,7 +155,7 @@ def tap(conn: Connection, user_id: uuid.UUID, at: datetime, code: str, parts: Se
             return Tapped(gone)
         with as_user(conn, user_id):
             part = capture_store.part_in(conn, user_id, callbacks.to_id(parts[0]))
-    except (KeyError, ValueError, NotFound):
+    except KeyError, ValueError, NotFound:
         return Tapped(gone)
     toast, keyboard, notice, offer, item_id = None, None, None, None, None
     try:
@@ -192,7 +192,7 @@ def tap(conn: Connection, user_id: uuid.UUID, at: datetime, code: str, parts: Se
     except BalanceChanged:
         toast, offer = _offer_above(conn, user_id, part, item_id)
         toast = toast or texts.render("money.changed")
-    except (KeyError, ValueError, NotFound):
+    except KeyError, ValueError, NotFound:
         toast = gone
     with as_user(conn, user_id):
         text, redrawn = of_source(conn, user_id, part.source_key)

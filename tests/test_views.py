@@ -50,9 +50,7 @@ def listed(conn, at=AT, **filters):
 
 def test_an_item_is_viewed_with_everything_on_it(conn):
     dates = {"due": day(2, 1), "on": items.At(AT)}
-    item_id = add(
-        conn, "Pagar", category_id=CATEGORY, project_id=PROJECT, dates=dates, people=[(PERSON, "for")]
-    )
+    item_id = add(conn, "Pagar", category_id=CATEGORY, project_id=PROJECT, dates=dates, people=[(PERSON, "for")])
     done = states.done(conn, USER_A, item_id, "k1", AT)
     states.undo_done(conn, USER_A, item_id, done.completion_id, AT)
 

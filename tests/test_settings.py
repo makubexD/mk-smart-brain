@@ -55,7 +55,14 @@ def test_a_time_is_stored_as_hours_and_minutes(registry, app):
 
 @pytest.mark.parametrize(
     "key, value",
-    [("t.flag", 1), ("t.count", True), ("t.count", "3"), ("t.word", 3), ("t.hour", "07:00"), ("t.hour", time(7, 0, 30))],
+    [
+        ("t.flag", 1),
+        ("t.count", True),
+        ("t.count", "3"),
+        ("t.word", 3),
+        ("t.hour", "07:00"),
+        ("t.hour", time(7, 0, 30)),
+    ],
 )
 def test_a_wrong_type_is_refused(registry, app, key, value):
     with pytest.raises(ValueError, match=key):
@@ -102,7 +109,9 @@ def test_a_wrong_declaration_raises(registry, setting):
 
 def test_a_subscriber_hears_set_and_reset_inside_the_transaction(registry, app):
     heard = []
-    registry.on_change("t.count", lambda conn, user_id, at: heard.append((registry.value(conn, user_id, "t.count"), at)))
+    registry.on_change(
+        "t.count", lambda conn, user_id, at: heard.append((registry.value(conn, user_id, "t.count"), at))
+    )
 
     registry.set_value(app, USER_A, "t.count", 9, AT)
     registry.reset(app, USER_A, "t.count", AT)

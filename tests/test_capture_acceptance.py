@@ -40,7 +40,7 @@ def told(conn: Connection, result: capture.Captured | capture.Proposed) -> list[
     called = names(conn)
     say = {
         "date": lambda v: f"{v['role']} {when(v)}",
-        "repeat": lambda v: f"{v['repeat_from']} {v['every']}{f'-{v['up_to']}' if v['up_to'] else ''} {v['unit']}",
+        "repeat": lambda v: f"{v['repeat_from']} {v['every']}{f'-{v["up_to"]}' if v['up_to'] else ''} {v['unit']}",
         "pace": lambda v: f"{v['every']} {v['unit']}",
         "on_ignore": lambda v: v["on_ignore"],
         "turn": lambda v: f"{v['days']} from {v['anchor'][5:]}",
@@ -108,7 +108,10 @@ ROWS = {
         "Rosa me debe 80 soles, a más tardar fin de mes",
         ["money owed PEN", "amount 80 PEN?", "person Rosa counterparty", "date due 12-31"],
     ),
-    "P13": ("revisar los objetivos del trabajo todos los días", ["repeat date 1 day", "moment work", "category trabajo"]),
+    "P13": (
+        "revisar los objetivos del trabajo todos los días",
+        ["repeat date 1 day", "moment work", "category trabajo"],
+    ),
     "P14": (
         "escribir a mamá al menos cada 2 o 3 días",
         ["repeat done 2-3 day", "person mamá for", "category familia"],
