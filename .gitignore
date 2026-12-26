@@ -10,3 +10,5 @@ jobs.toml
 *.age
 *backup-key*.txt
 .claude/settings.local.json
+.ruff_cache/
+.coverage

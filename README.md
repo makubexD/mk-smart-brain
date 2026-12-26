@@ -136,6 +136,25 @@ afterwards:
 bash scripts/pg.sh uv run pytest -q
 ```
 
+Formatting, lint and unused code, as CI checks them (no Docker needed):
+
+```sh
+bash scripts/check.sh
+```
+
+Test coverage, to look at; there is no minimum:
+
+```sh
+bash scripts/pg.sh uv run pytest -q --cov=brain --cov-report=term-missing
+```
+
+Known vulnerabilities in the locked dependencies, as the weekly `audit` workflow checks them:
+
+```sh
+uv export --no-hashes --all-groups --no-emit-project -q -o /tmp/brain-requirements.txt
+uv run pip-audit --disable-pip --no-deps -r /tmp/brain-requirements.txt
+```
+
 So that `git blame` skips the commits that only reformat, run once in a clone:
 
 ```sh
