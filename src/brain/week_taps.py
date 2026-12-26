@@ -8,7 +8,16 @@ from datetime import date, datetime, time, timedelta
 import psycopg
 
 from brain import (
-    availability, callbacks, calendar_store, layout, prompts, read_answers, schedule, screen_text, settings, week_text,
+    availability,
+    calendar_store,
+    callbacks,
+    layout,
+    prompts,
+    read_answers,
+    schedule,
+    screen_text,
+    settings,
+    week_text,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.outgoing import Outgoing, edit

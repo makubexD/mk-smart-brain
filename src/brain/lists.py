@@ -159,7 +159,7 @@ def entries_in(conn, user_id, kind, archived=False):
     if kind in _ARCHIVABLE and not archived:
         where += " AND archived_at IS NULL"
     query = f"SELECT {', '.join(columns)} FROM {kind} WHERE {where} ORDER BY lower(name), id"
-    return [Entry(**dict(zip(columns, row))) for row in conn.execute(query, [user_id])]
+    return [Entry(**dict(zip(columns, row, strict=True))) for row in conn.execute(query, [user_id])]
 
 
 def match(conn, user_id, kind, word, archived=False):

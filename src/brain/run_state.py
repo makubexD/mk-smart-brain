@@ -111,7 +111,9 @@ class Recorder:
 
     def _replace_file(self) -> None:
         # Beside the file, so that the replacement is atomic and a reader never sees half of it.
-        file = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self._path.parent, suffix=".tmp", delete=False)
+        file = tempfile.NamedTemporaryFile(  # noqa: SIM115  closed by the `with` below
+            "w", encoding="utf-8", dir=self._path.parent, suffix=".tmp", delete=False
+        )
         temporary = Path(file.name)
         try:
             with file:

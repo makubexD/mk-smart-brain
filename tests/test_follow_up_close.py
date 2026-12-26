@@ -30,7 +30,7 @@ FIRST_REMINDER = at(TUE, 18)
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture

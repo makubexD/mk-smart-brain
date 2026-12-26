@@ -911,8 +911,8 @@ def _undo(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, part
 
 # The kinds that are a column of the item: the column, its value in the part, and what it goes back to.
 _ITEM_FIELDS = {
-    "urgent": ("urgent", lambda value: True, False),
-    "lock": ("is_private", lambda value: True, False),
+    "urgent": ("urgent", lambda _: True, False),
+    "lock": ("is_private", lambda _: True, False),
     "category": ("category_id", lambda value: uuid.UUID(value["category"]), None),
     "project": ("project_id", lambda value: uuid.UUID(value["project"]), None),
 }

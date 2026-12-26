@@ -18,7 +18,7 @@ def links(
     role: str, title: str, phone: str | None, username: str | None, country_code: str, private: bool
 ) -> tuple[Link, ...]:
     """A link for each way to reach the person; with none, one that asks which contact. A private item has no text."""
-    values = {name: title for name in _PLACEHOLDERS[role]}
+    values = dict.fromkeys(_PLACEHOLDERS[role], title)
     text = "" if private else quote(texts.render(f"contact_links.{role}", **values), safe="")
     found = []
     number = _number(phone, country_code)

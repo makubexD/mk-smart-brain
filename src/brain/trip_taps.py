@@ -7,7 +7,16 @@ from functools import partial
 import psycopg
 
 from brain import (
-    availability, callbacks, calendar_store, layout, prompts, read_answers, screen_text, settings, states, trip_text,
+    availability,
+    calendar_store,
+    callbacks,
+    layout,
+    prompts,
+    read_answers,
+    screen_text,
+    settings,
+    states,
+    trip_text,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NeedsConfirmation, NotFound

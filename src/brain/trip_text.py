@@ -5,8 +5,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
-from brain import callbacks, layout, screen_text
-from brain import view_edit_text  # noqa: F401  declares «Quitar»
+from brain import (
+    callbacks,
+    layout,
+    screen_text,
+    view_edit_text,  # noqa: F401  declares «Quitar»
+)
 from brain.layout import Keyboard
 from brain.screen_text import button
 from brain.texts import texts

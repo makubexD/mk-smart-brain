@@ -16,9 +16,26 @@ from typing import Protocol
 import psycopg
 
 from brain import (
-    accounts, answers, backup_notices, callbacks, capture, channel, config, delivery, item_taps, layout, lost_updates, prompts,
-    replies, run_state, screen_text, screens, settings_taps, swipes, view_taps,
+    accounts,
+    answers,
+    backup_notices,
+    callbacks,
+    capture,
+    channel,
+    config,
+    delivery,
+    item_taps,
+    layout,
+    lost_updates,
+    prompts,
+    replies,
+    run_state,
+    screen_text,
+    screens,
+    settings_taps,
+    swipes,
     trip_taps,
+    view_taps,
     week_taps,
 )  # fmt: skip
 from brain.bot_api import BAD_TOKEN_CODES, DEFAULT_RETRY_AFTER_SECONDS, BotApi, Refused, Unreachable

@@ -138,6 +138,5 @@ def test_each_needs_the_transaction_of_that_user(app, user, call):
 
 
 def test_ticker_cannot_update_the_outbox(database, user):
-    with connect(database, "ticker") as conn:
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute("UPDATE outbox SET stale_at = %s WHERE user_id = %s", [AT, user])
+    with connect(database, "ticker") as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute("UPDATE outbox SET stale_at = %s WHERE user_id = %s", [AT, user])

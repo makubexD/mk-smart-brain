@@ -240,7 +240,8 @@ def test_the_choices_are_of_the_item_picked(send, tap, conn, admin, user):
     _, (_, second), _ = send("le debo 50 soles a Ana por la cena")
     tap(second, "Confirmar monto")
     admin.execute(
-        "UPDATE item SET title = 'la cena' WHERE id = (SELECT item_id FROM ledger_entry WHERE user_id = %s AND amount = 50)",
+        "UPDATE item SET title = 'la cena'"
+        " WHERE id = (SELECT item_id FROM ledger_entry WHERE user_id = %s AND amount = 50)",
         [user],
     )
     _, (_, keyboard), _ = send("le pagué 600 a Ana")

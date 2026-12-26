@@ -30,7 +30,7 @@ DELIVERED, WAKE, NOON = at(3, 18), at(4, 9), at(4, 12)
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture

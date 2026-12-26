@@ -10,7 +10,16 @@ from brain.bot_api import Unreachable
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
-    LATER, MON, NOW, admin, conn, create, no_holidays, queue, repeating, user,
+    LATER,
+    MON,
+    NOW,
+    admin,
+    conn,
+    create,
+    no_holidays,
+    queue,
+    repeating,
+    user,
 )  # fmt: skip
 from test_tap_snooze import follow
 

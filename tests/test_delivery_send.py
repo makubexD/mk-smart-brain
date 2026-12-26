@@ -11,7 +11,6 @@ from conftest import connect
 from fake_channel import FakeChannel
 from test_delivery_due import EVENING, MON, Queue, admin, at, conn, create, no_holidays, queue, user  # noqa: F401
 
-
 RETRY = delivery.Retry(timedelta(minutes=1), timedelta(minutes=30))
 
 

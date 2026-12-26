@@ -29,7 +29,7 @@ NOW, THEN, LATER = at(10), at(11), at(12)
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch):
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture

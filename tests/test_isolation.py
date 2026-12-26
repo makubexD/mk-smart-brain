@@ -52,7 +52,7 @@ def check_composite_keys(conn):
         if to_app_user:
             if (sources, targets) != (["user_id"], ["id"]):
                 problems.append(f"{key} is not user_id to id")
-        elif not (user_is_not_null and ("user_id", "user_id") in zip(sources, targets)):
+        elif not (user_is_not_null and ("user_id", "user_id") in zip(sources, targets, strict=True)):
             problems.append(f"{key} does not pair a NOT NULL user_id with user_id")
     return problems
 

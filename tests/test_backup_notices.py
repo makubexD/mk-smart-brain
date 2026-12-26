@@ -1,7 +1,6 @@
 """What `bot` says when backups fail and after a restore (B13)."""
 
 import json
-from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -9,7 +8,6 @@ import httpx
 import pytest
 
 from brain import run_state
-from brain.clock import FixedClock
 from test_bot_updates import fake, handlers, make, refusal, sender_id, sent_texts  # noqa: F401  fixtures
 from test_delivery_due import EVENING, MON, TUE, admin, at, conn, user  # noqa: F401  fixtures
 from test_lost_updates import clock, database, owner, poll, start  # noqa: F401  fixtures

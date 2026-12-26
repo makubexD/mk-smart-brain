@@ -14,7 +14,13 @@ from conftest import connect
 from fake_bot_api import FakeBotApi
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
-    LATER, admin, conn, create, no_holidays, queue, user,
+    LATER,
+    admin,
+    conn,
+    create,
+    no_holidays,
+    queue,
+    user,
 )  # fmt: skip
 
 ANSWERED, GONE = "Esa pregunta ya está respondida", "Eso ya no aplica"

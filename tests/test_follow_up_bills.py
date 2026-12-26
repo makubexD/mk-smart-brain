@@ -34,7 +34,7 @@ NOW = at(TODAY)
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture
@@ -53,11 +53,14 @@ def conn(database: str) -> Iterator[psycopg.Connection]:
         yield conn
 
 
+FIRST_DUE = day(15, 1)
+
+
 def create(conn: psycopg.Connection, on: date) -> uuid.UUID:
     return items.create(conn, USER_A, NOW, "x", dates={"on": items.Day(on, on)}).item_id
 
 
-def bill(conn: psycopg.Connection, on: date = day(15, 1)) -> uuid.UUID:
+def bill(conn: psycopg.Connection, on: date = FIRST_DUE) -> uuid.UUID:
     item_id = create(conn, on)
     ledger.set_money(conn, USER_A, item_id, NOW, "owe", "PEN")
     follow_up.set_repeat(conn, USER_A, item_id, NOW, 1, "month")

@@ -138,13 +138,17 @@ def test_ticker_reads_every_users_rows(seeded_database, table):
 @pytest.mark.parametrize("table", TABLES)
 @pytest.mark.parametrize("query", ["INSERT INTO {} DEFAULT VALUES", "UPDATE {} SET id = id", "DELETE FROM {}"])
 def test_ticker_writes_nothing(seeded_database, table, query):
-    with connect(seeded_database, "ticker") as ticker:
-        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
-            ticker.execute(query.format(table))
+    with (
+        connect(seeded_database, "ticker") as ticker,
+        pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"),
+    ):
+        ticker.execute(query.format(table))
 
 
 @pytest.mark.parametrize("column", ["title", "note", "created_at", "*"])
 def test_ticker_reads_no_item_text(seeded_database, column):
-    with connect(seeded_database, "ticker") as ticker:
-        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
-            ticker.execute(f"SELECT {column} FROM item")
+    with (
+        connect(seeded_database, "ticker") as ticker,
+        pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"),
+    ):
+        ticker.execute(f"SELECT {column} FROM item")

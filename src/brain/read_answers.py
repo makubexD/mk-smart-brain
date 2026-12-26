@@ -103,7 +103,7 @@ def days(text: str, now: datetime, zone: ZoneInfo) -> tuple[date, date] | None:
             return this_month
         # Over this month: read as the same words with «del».
         said = f"del {said.removeprefix('del ')}"
-    role, only = _only_date(said, now, zone, lambda instant: False)
+    role, only = _only_date(said, now, zone, lambda _: False)
     # «hasta el 5» and «desde el 5» name one end of a range, not a day.
     return (only.first, only.last) if only and role == "on" else None
 

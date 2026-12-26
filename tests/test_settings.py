@@ -197,9 +197,8 @@ def test_a_change_without_the_users_transaction_raises(registry, app, current):
         lambda: registry.set_value_in(app, USER_A, "t.count", 11, AT),
         lambda: registry.reset_in(app, USER_A, "t.count", AT),
     ):
-        with pytest.raises(RuntimeError, match="as_user"):
-            with as_user(app, current) if current else nullcontext():
-                change()
+        with pytest.raises(RuntimeError, match="as_user"), as_user(app, current) if current else nullcontext():
+            change()
 
     assert registry.get(app, USER_A, "t.count") == 9
     assert registry.get(app, USER_B, "t.count") == 3

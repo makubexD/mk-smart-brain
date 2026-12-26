@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 import pytest
 
 from brain.read_money import read

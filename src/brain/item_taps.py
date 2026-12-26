@@ -1,4 +1,4 @@
-"""The buttons of reminders and of the morning check. Each calls an operation of its module and holds no rule of its own."""
+"""The buttons of reminders and of the morning check. Each calls an operation of its module and holds no rule."""
 
 import uuid
 from collections.abc import Callable, Sequence
@@ -10,8 +10,21 @@ from zlib import crc32
 import psycopg
 
 from brain import (
-    callbacks, follow_up, follow_up_store, items, layout, ledger, line_facts, messages, outbox_store, prompts,
-    replies, settings, states, view_money_text, views,
+    callbacks,
+    follow_up,
+    follow_up_store,
+    items,
+    layout,
+    ledger,
+    line_facts,
+    messages,
+    outbox_store,
+    prompts,
+    replies,
+    settings,
+    states,
+    view_money_text,
+    views,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line, Message
@@ -173,9 +186,12 @@ def tap(
                 if sent_at and (refused := closed_since(conn, user_id, item_id, sent_at)):
                     return Result(layout.say(refused), keyboard=[])
                 # The bot's own notice keeps its buttons after a newer reminder. A reminder's are edited away.
-                if sent_at and not sent_id_of(conn, user_id, message_id):
-                    if moved_on_since(conn, user_id, item_id, sent_at):
-                        return Result(layout.say("gone"), keyboard=[])
+                if (
+                    sent_at
+                    and not sent_id_of(conn, user_id, message_id)
+                    and moved_on_since(conn, user_id, item_id, sent_at)
+                ):
+                    return Result(layout.say("gone"), keyboard=[])
                 asked = prompts.say("ask.new_date", title=item_title(conn, user_id, item_id))
                 question = prompts.Question("reschedule", asked, item_id=item_id, seen=values[1])
                 return Result(asks=(question,), keyboard=[])
@@ -679,7 +695,7 @@ def _snooze_all(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, choi
     done = []
     for item_id in [line.item_id for line in message.lines if line.state == "live"]:
 
-        def act() -> Result:
+        def act(item_id=item_id) -> Result:
             (revision,) = conn.execute(query, [user_id, item_id]).fetchone()
             return _snooze(conn, user_id, item_id, at, choice, revision)
 

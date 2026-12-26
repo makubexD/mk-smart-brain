@@ -9,7 +9,18 @@ from brain import callbacks, follow_up, items, ledger, lists, states
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
-    FRIDAY, LATER, LIMA, NOW, admin, at, conn, create, no_holidays, queue, repeating, user,
+    FRIDAY,
+    LATER,
+    LIMA,
+    NOW,
+    admin,
+    at,
+    conn,
+    create,
+    no_holidays,
+    queue,
+    repeating,
+    user,
 )  # fmt: skip
 from test_view_taps import BACK, DATE, DONE, DROP, EDIT, MONEY, PLACE, REMIND, SNOOZE, UNDO
 

@@ -359,7 +359,7 @@ def _items(conn, user_id, tail, params):
         )
         for item_id, person_id, role in conn.execute(query, [user_id, list(people)]):
             people[item_id].append((person_id, role))
-    return [Item(**dict(zip(_COLUMNS, row)), dates=dates[row[0]], people=people[row[0]]) for row in rows]
+    return [Item(**dict(zip(_COLUMNS, row, strict=True)), dates=dates[row[0]], people=people[row[0]]) for row in rows]
 
 
 def _mentions(conn, user_id, item, linked):

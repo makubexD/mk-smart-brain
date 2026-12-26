@@ -20,11 +20,14 @@ def at(day, hour, minute=0, second=0):
     return datetime.combine(day, time(hour, minute, second), LIMA)
 
 
+MONDAY_8, MONDAY_10, MONDAY_19 = at(MON, 8), at(MON, 10), at(MON, 19)
+
+
 def day(value):
     return Dated(value, value)
 
 
-def facts(created=at(MON, 8), **fields):
+def facts(created=MONDAY_8, **fields):
     return Facts(created_at=created, **fields)
 
 
@@ -32,12 +35,12 @@ def sent(instant, scheduled=None, kind="reminder"):
     return Attempt(scheduled or instant, instant, kind)
 
 
-def fire(item, now=at(MON, 10)):
+def fire(item, now=MONDAY_10):
     found = next_fire(item, CALENDAR, Settings(), now)
     return found and (found.at, found.kind)
 
 
-def when(item, now=at(MON, 10)):
+def when(item, now=MONDAY_10):
     found = fire(item, now)
     return found and found[0]
 
@@ -385,7 +388,7 @@ def test_an_hourly_pace_stays_replaced_on_a_day_that_had_an_early_message():
     assert when(item, march(4, 9) + timedelta(minutes=1)) == march(4, 20)
 
 
-def released(done=at(MON, 19), **fields):
+def released(done=MONDAY_19, **fields):
     """An undated item whose awaited one was done."""
     return facts(**{"waits_since": at(MON, 8), "awaited_done_at": done, **fields})
 

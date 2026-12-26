@@ -38,15 +38,13 @@ def test_the_user_is_cleared_after_an_exception(conn):
 
 
 def test_nested_use_is_refused(conn):
-    with as_user(conn, USER_A), pytest.raises(RuntimeError, match="transaction"):
-        with as_user(conn, USER_A):
-            pass
+    with as_user(conn, USER_A), pytest.raises(RuntimeError, match="transaction"), as_user(conn, USER_A):
+        pass
 
 
 def test_a_connection_in_a_transaction_is_refused(conn):
-    with conn.transaction(), pytest.raises(RuntimeError, match="transaction"):
-        with as_user(conn, USER_A):
-            pass
+    with conn.transaction(), pytest.raises(RuntimeError, match="transaction"), as_user(conn, USER_A):
+        pass
 
 
 def test_only_the_session_module_names_the_setting():

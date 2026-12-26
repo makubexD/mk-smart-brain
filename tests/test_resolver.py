@@ -75,16 +75,19 @@ def test_one_of_two_channels_is_removed_for_the_current_user_only(conn, admin):
 def test_two_concurrent_unlinks_leave_one_channel(seeded_database, admin):
     add_whatsapp(admin, USER_A)
     waiting = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
-    with app_connection(seeded_database) as first, app_connection(seeded_database) as second:
-        with ThreadPoolExecutor() as pool:
-            with as_user(first, USER_A):
-                assert first.execute("SELECT unlink_identity('telegram')").fetchone()[0]
-                other = pool.submit(accounts.unlink_identity, second, USER_A, "whatsapp")
-                deadline = time.monotonic() + 10
-                while not admin.execute(waiting).fetchone()[0]:
-                    assert time.monotonic() < deadline and not other.done(), "the second did not wait"
-                    time.sleep(0.01)
-            assert other.result(timeout=10) is False
+    with (
+        app_connection(seeded_database) as first,
+        app_connection(seeded_database) as second,
+        ThreadPoolExecutor() as pool,
+    ):
+        with as_user(first, USER_A):
+            assert first.execute("SELECT unlink_identity('telegram')").fetchone()[0]
+            other = pool.submit(accounts.unlink_identity, second, USER_A, "whatsapp")
+            deadline = time.monotonic() + 10
+            while not admin.execute(waiting).fetchone()[0]:
+                assert time.monotonic() < deadline and not other.done(), "the second did not wait"
+                time.sleep(0.01)
+        assert other.result(timeout=10) is False
 
     assert channels(admin, USER_A) == ["whatsapp"]
 
@@ -168,9 +171,8 @@ def test_an_exception_after_both_changes_undoes_them(conn, admin):
     [(partial(accounts.set_timezone_in, at=AT), "Europe/Madrid"), (accounts.set_display_name_in, "Ana")],
 )
 def test_a_profile_change_without_the_users_transaction_raises(conn, admin, current, setter, value):
-    with pytest.raises(RuntimeError, match="as_user"):
-        with as_user(conn, current) if current else nullcontext():
-            setter(conn, USER_A, value)
+    with pytest.raises(RuntimeError, match="as_user"), as_user(conn, current) if current else nullcontext():
+        setter(conn, USER_A, value)
 
     assert profile(admin, USER_A) == ("America/Lima", "Test")
     assert profile(admin, USER_B) == ("America/Lima", "Test")

@@ -134,9 +134,8 @@ INSIDE = {
 @pytest.mark.parametrize("current", [None, USER_B], ids=["no transaction", "another user"])
 @pytest.mark.parametrize("call", INSIDE.values(), ids=INSIDE)
 def test_an_operation_outside_its_users_transaction_raises(conn, call, current):
-    with pytest.raises(RuntimeError, match="as_user"):
-        with as_user(conn, current) if current else nullcontext():
-            call(conn)
+    with pytest.raises(RuntimeError, match="as_user"), as_user(conn, current) if current else nullcontext():
+        call(conn)
 
 
 @pytest.mark.parametrize(

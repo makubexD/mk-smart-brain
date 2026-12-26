@@ -10,7 +10,7 @@ from test_answers import chat, prompts_of, titles  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import LATER, LIMA, NOW, admin, conn, create, no_holidays, user  # noqa: F401  fixtures
 from test_screens import GONE, data_of, edited, handlers, send, tap  # noqa: F401  fixtures
-from test_week_settings import day, keyboard_of, labels
+from test_week_settings import day, labels
 
 TRIP, NEW, CHANGE, REMOVE, BACK = "Viaje", "Nuevo viaje…", "Cambiar fechas…", "Quitar", "‹ Volver"
 REVIEW, PAUSE, KEEP, NEXT = "Revisar", "Pausar", "No", "Siguiente ›"

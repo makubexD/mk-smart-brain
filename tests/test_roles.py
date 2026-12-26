@@ -41,9 +41,8 @@ def test_without_passwords_they_are_unchanged(database):
 
 @pytest.mark.parametrize("statement", ["CREATE TABLE t ()", "CREATE TEMPORARY TABLE t ()"])
 def test_app_cannot_create_tables(empty_database, statement):
-    with connect(empty_database, "app") as conn:
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute(statement)
+    with connect(empty_database, "app") as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute(statement)
 
 
 def test_the_only_membership_is_owner_in_resolver_without_inheriting(database):

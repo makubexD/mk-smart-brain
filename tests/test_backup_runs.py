@@ -2,7 +2,6 @@
 
 import json
 import logging
-import subprocess
 import threading
 import uuid
 from contextlib import contextmanager

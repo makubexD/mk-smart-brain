@@ -11,7 +11,15 @@ from brain.db.session import as_user
 from conftest import USER_B
 from test_line_facts import TODAY_NOON, TUE, check_row, daily
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
-    MON, NOW, admin, conn, create, no_holidays, queue, repeating, user,
+    MON,
+    NOW,
+    admin,
+    conn,
+    create,
+    no_holidays,
+    queue,
+    repeating,
+    user,
 )  # fmt: skip
 from test_tap_done import ALREADY, GONE, entries, money, state
 

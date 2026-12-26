@@ -172,7 +172,7 @@ def test_around_a_clock_change_the_answers_are_those_of_a_scan(change):
         free = scan_next_start(lambda moment: on.is_allowed(ItemRules(), moment, False), start)
         assert on.next_free(start) == free, start
         for item in items:
-            found = scan_first(lambda moment: on.is_allowed(item, moment, False), start)
+            found = scan_first(lambda moment, item=item: on.is_allowed(item, moment, False), start)
             assert on.next_allowed(item, start, False) == found, (start, item.moment)
 
 

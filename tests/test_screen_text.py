@@ -25,7 +25,10 @@ def item(number, title="Arreglar el foco", *, state="open", dates=None, locked=F
     )  # fmt: skip
 
 
-def show(rows, kind=callbacks.PENDING_LIST, page=screen_text.Page(1, 1, 0), filtered=None):
+ONE_PAGE = screen_text.Page(1, 1, 0)
+
+
+def show(rows, kind=callbacks.PENDING_LIST, page=ONE_PAGE, filtered=None):
     return screen_text.list_screen(kind, rows, page, zone=LIMA, today=TODAY, filtered=filtered)
 
 

@@ -21,7 +21,6 @@ from psycopg.conninfo import make_conninfo
 
 from brain import availability, follow_up_store, items, ticker
 from brain.clock import SystemClock
-from brain.db.session import as_user
 from conftest import PASSWORDS, USER_A, USER_B, connect
 from seed import SEEDS
 
@@ -32,7 +31,7 @@ PROCESS_SECONDS = 120
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture

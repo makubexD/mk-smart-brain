@@ -155,16 +155,15 @@ def test_a_payment_above_the_balance_is_refused(app, admin, debt):
 def at_once(seeded_database, app, admin, first_call, second_call):
     """`second_call` starts while the first transaction holds the item, and must wait for it."""
     waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted"
-    with app_as(seeded_database, USER_A) as second:
-        with ThreadPoolExecutor() as pool:
-            with app.transaction():
-                first = first_call(app)
-                other = pool.submit(second_call, second)
-                deadline = time.monotonic() + 10
-                while not admin.execute(waiting).fetchone()[0]:
-                    assert time.monotonic() < deadline and not other.done(), "the second did not wait"
-                    time.sleep(0.01)
-            return first, other
+    with app_as(seeded_database, USER_A) as second, ThreadPoolExecutor() as pool:
+        with app.transaction():
+            first = first_call(app)
+            other = pool.submit(second_call, second)
+            deadline = time.monotonic() + 10
+            while not admin.execute(waiting).fetchone()[0]:
+                assert time.monotonic() < deadline and not other.done(), "the second did not wait"
+                time.sleep(0.01)
+        return first, other
 
 
 def test_two_payments_at_once_cannot_overpay(seeded_database, app, admin):

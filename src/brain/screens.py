@@ -7,8 +7,22 @@ from datetime import date, datetime
 import psycopg
 
 from brain import (
-    calendar_store, callbacks, follow_up, item_taps, layout, ledger, line_facts, lists, occurrences,
-    screen_text, settings, settings_taps, view_edit_text, view_money, views, week_taps,
+    calendar_store,
+    callbacks,
+    follow_up,
+    item_taps,
+    layout,
+    ledger,
+    line_facts,
+    lists,
+    occurrences,
+    screen_text,
+    settings,
+    settings_taps,
+    view_edit_text,
+    view_money,
+    views,
+    week_taps,
 )  # fmt: skip
 from brain.db.session import as_user
 from brain.errors import NotFound

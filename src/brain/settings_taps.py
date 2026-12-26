@@ -5,7 +5,7 @@ from datetime import datetime
 
 import psycopg
 
-from brain import accounts, backup_schedule, callbacks, calendar_store, layout, prompts, settings, settings_text, words
+from brain import accounts, backup_schedule, calendar_store, callbacks, layout, prompts, settings, settings_text, words
 from brain.db.session import as_user
 from brain.outgoing import Outgoing, edit
 from brain.screen_text import SETTING_KEYS

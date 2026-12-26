@@ -14,9 +14,35 @@ from functools import partial
 import psycopg
 
 from brain import (
-    callbacks, capture, capture_store, follow_up, follow_up_store, item_taps, items, layout, ledger, line_facts,
-    lists, messages, occurrences, outbox_store, pacing, prompts, read_answers, replies, screens, settings_taps,
-    settings_text, states, trip_taps, view_edit_text, view_money, view_money_text, view_taps, week_taps, week_text,
+    callbacks,
+    capture,
+    capture_store,
+    follow_up,
+    follow_up_store,
+    item_taps,
+    items,
+    layout,
+    ledger,
+    line_facts,
+    lists,
+    messages,
+    occurrences,
+    outbox_store,
+    pacing,
+    prompts,
+    read_answers,
+    replies,
+    screens,
+    settings_taps,
+    settings_text,
+    states,
+    trip_taps,
+    view_edit_text,
+    view_money,
+    view_money_text,
+    view_taps,
+    week_taps,
+    week_text,
 )  # fmt: skip
 from brain.calendar_store import zone_of
 from brain.channel import Line
@@ -583,10 +609,8 @@ def _money_apply(answer: _Answer) -> Outgoing | str:
         return "gone"
     is_field = prompt.subject in callbacks.FIELDS
     # The record may have changed since the question: what it no longer takes would be asked again forever.
-    if is_field:
-        takes = view_money.fields_in(conn, user_id, item_id)
-    else:
-        takes = ledger.entry_types_in(conn, user_id, item_id)
+    takes_in = view_money.fields_in if is_field else ledger.entry_types_in
+    takes = takes_in(conn, user_id, item_id)
     if prompt.subject not in takes or prompt.seen != view_money.asked_as_in(conn, user_id, item_id):
         return "gone"
     found = read_answers.amount(answer.text)
@@ -618,12 +642,12 @@ def _offer_above(answer: _Answer, amount: Decimal) -> Outgoing:
 def _money_said(answer: _Answer) -> Outgoing:
     """The view, or the offer again when the answer was above the balance and so wrote nothing."""
     conn, user_id, item_id, prompt = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt
-    if prompt.subject in view_money_text.ABOVE_TYPES.values():
-        if not ledger.keyed_entry_in(conn, user_id, _entry_key(prompt)):
-            amount, _ = read_answers.amount(answer.text)
-            record = ledger.balance_in(conn, user_id, item_id)
-            if item_taps._state(conn, user_id, item_id) == "open" and amount > record.outstanding:
-                return _offer_above(answer, amount)
+    offered = prompt.subject in view_money_text.ABOVE_TYPES.values()
+    if offered and not ledger.keyed_entry_in(conn, user_id, _entry_key(prompt)):
+        amount, _ = read_answers.amount(answer.text)
+        record = ledger.balance_in(conn, user_id, item_id)
+        if item_taps._state(conn, user_id, item_id) == "open" and amount > record.outstanding:
+            return _offer_above(answer, amount)
     return _view(answer)
 
 

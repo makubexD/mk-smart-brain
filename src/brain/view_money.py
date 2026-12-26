@@ -9,8 +9,20 @@ from decimal import Decimal
 import psycopg
 
 from brain import (
-    calendar_store, callbacks, follow_up_store, item_taps, items, layout, ledger, lists, prompts, screen_text,
-    settings, view_money_text, views, words,
+    calendar_store,
+    callbacks,
+    follow_up_store,
+    item_taps,
+    items,
+    layout,
+    ledger,
+    lists,
+    prompts,
+    screen_text,
+    settings,
+    view_money_text,
+    views,
+    words,
 )  # fmt: skip
 from brain.errors import AboveBalance, HeldOpen, NotFound
 

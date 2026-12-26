@@ -108,7 +108,7 @@ def _single(day):
 
 def _no_day(match: re.Match[str]) -> None:
     """For words that name no day at all, so nothing was refused."""
-    return None
+    return
 
 
 def _rules(spanish, today):
@@ -154,7 +154,7 @@ def _rules(spanish, today):
         (
             f"{words.any_of(date_words['range_from'])} {any_weekday} "
             f"{words.any_of(date_words['range_to'])} {any_weekday}",
-            lambda match: None,
+            lambda _: None,
         ),
         (
             f"(?P<relative>{words.any_of(relative)})",
@@ -183,9 +183,9 @@ def _rules(spanish, today):
     rules += [
         (
             lead + words.any_of(date_words["month_end"]),
-            lambda match: _single(date(today.year, today.month, monthrange(today.year, today.month)[1])),
+            lambda _: _single(date(today.year, today.month, monthrange(today.year, today.month)[1])),
         ),
-        (lead + words.any_of(date_words["year_end"]), lambda match: _single(date(today.year, 12, 31))),
+        (lead + words.any_of(date_words["year_end"]), lambda _: _single(date(today.year, 12, 31))),
         (
             rf"(?:{article} )?(?:{words.any_of(weekdays)} )?(?P<day>{_NAMED_DAY_NUMBER})[°º]? de {month}{year}",
             lambda match: _single(_named_date(int(match["day"]), months[match["month"]], match["year"], today)),
@@ -202,7 +202,7 @@ def _rules(spanish, today):
             rf"(?:{article} (?:{any_weekday} )?{_DAY_OF_MONTH}(?:/\d{{1,2}}|-{_MONTH_NUMBER})(?:[/-]\d{{2,4}})?"
             rf"|\d{{1,2}}/(?:0[1-9]|1[0-2])(?:/\d{{2,4}})?"
             rf"|{_DAY_OF_MONTH}[/-]{_MONTH_NUMBER}[/-](?:\d{{4}}|\d{{2}}))(?![/-]?\d)",
-            lambda match: None,
+            lambda _: None,
         ),
         (f"{article} {weekday}", next_weekday),
         (

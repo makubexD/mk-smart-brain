@@ -16,10 +16,18 @@ from psycopg import Connection
 
 # `messages` declares the setting `line_max_chars`.
 from brain import (
-    callbacks, capture, capture_store, layout, ledger, messages, occurrences, settings, words,  # noqa: F401
+    callbacks,
+    capture,
+    capture_store,
+    layout,
+    ledger,
+    messages,  # noqa: F401  declares line_max_chars
+    occurrences,
+    settings,
+    words,
 )  # fmt: skip
-from brain.callbacks import pack
 from brain.calendar_store import zone_of
+from brain.callbacks import pack
 from brain.capture_store import Stored
 from brain.db.session import as_user, require_user
 from brain.errors import AboveBalance, BalanceChanged, NotFound, SeveralPeople
@@ -460,10 +468,7 @@ def _line(ctx: _Context, part: Stored) -> str:
             line = say("money", direction=say(f"direction_{value['direction']}"))
         case "direction":
             record = _record(ctx, part.item_id)
-            if record:
-                line = say("money", direction=say(f"direction_{record[0]}"))
-            else:
-                line = say("direction_unknown")
+            line = say("money", direction=say(f"direction_{record[0]}")) if record else say("direction_unknown")
         case "amount":
             line = _amount_line(ctx, part)
         case "wait" | "pay_item":

@@ -28,7 +28,7 @@ NOW, DUE, CHANGE, LATER = at(10), at(11), at(12), at(13)
 
 @pytest.fixture(autouse=True)
 def no_holidays(monkeypatch):
-    monkeypatch.setattr(follow_up_store, "_holidays", lambda: {})
+    monkeypatch.setattr(follow_up_store, "_holidays", dict)
 
 
 @pytest.fixture
@@ -160,7 +160,7 @@ def test_the_late_limit_is_a_setting(conn, user, queue):
 )
 def test_ask_wins_over_reminder_which_wins_over_turn(conn, user, queue, kinds, winner):
     item_id = create(conn, user)
-    rows = [queue.row(item_id, kind, at(10, minute)) for minute, kind in zip((55, 50), kinds)]
+    rows = [queue.row(item_id, kind, at(10, minute)) for minute, kind in zip((55, 50), kinds, strict=False)]
 
     line = queue.line(*rows)
 
