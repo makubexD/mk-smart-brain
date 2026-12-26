@@ -14,7 +14,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from brain import admin, backup_notices, backup_schedule, config, pg_tools, run_state
-from brain.db.checks import check_roles, check_row_security, relations
+from brain.db.checks import check_other_roles, check_roles, check_row_security, relations
 from brain.db.roles import RoleError, create_roles
 from brain.db.session import connect
 
@@ -35,11 +35,16 @@ def run(copy: Path, identity: Path, recovery: bool) -> str:
     made = backup_schedule.instant_of(copy.name)
     if made is None or not copy.is_file():
         raise admin.AdminError("the file is not there or is not named as a backup")
+    if config.is_in_repository(identity.resolve().parent):
+        raise admin.AdminError("the key file is inside a git repository")
     # Now, so that a bad one does not stop the command after the data is back.
     state_dir = run_state.directory() if recovery else None
     with _server(superuser_dsn, _SERVER_DATABASE) as server:
         if server.execute("SELECT 1 FROM pg_database WHERE datname = %s", [database]).fetchone():
             raise admin.AdminError("the database already exists: nothing was written")
+        others = check_other_roles(server)
+        if others:
+            raise admin.AdminError(f"{', '.join(others)}: nothing was written")
         _load(server, copy, identity, database, superuser_dsn, timeout)
         try:
             create_roles(server, passwords)
@@ -81,7 +86,7 @@ def _load(
 
 def _check(dsn: str, database: str) -> list[str]:
     with _server(dsn, database) as conn:
-        problems = check_roles(conn) + check_row_security(conn)
+        problems = check_roles(conn) + check_other_roles(conn) + check_row_security(conn)
         if problems:
             raise admin.AdminError(f"the check failed: {', '.join(problems)}; {_DROP_FIRST}")
         count = sql.SQL("SELECT count(*) FROM {}")

@@ -77,7 +77,7 @@ def instant_of(name: str) -> datetime | None:
         return None
 
 
-def to_remove(names: Iterable[str], now: datetime, keep_all_days: int, keep_daily_days: int) -> set[str]:
+def to_remove(names: Iterable[str], now: datetime, keep_all_days: float, keep_daily_days: float) -> set[str]:
     """The copies to delete. All younger than `keep_all_days` stay, then the newest of each UTC day up to
     `keep_daily_days`; the newest of all always stays. A name that is no copy is never returned.
     """

@@ -1,10 +1,11 @@
 """The process that reports whether the others work, by pinging healthchecks.io (spec-operations.md section 5).
 
-It reads their state files and the database, as `backup`, and writes neither. It also makes the scheduled backups
-(`backup_runs`). Logs carry check names, statuses and error types only: never a DSN or a ping address.
+It reads their state files and the database, as `backup`. It also makes the scheduled backups (`backup_runs`), writing
+`jobs.json` and `backup.json`. Logs carry check names, statuses and error types only: never a DSN or a ping address.
 """
 
 import logging
+import re
 import math
 import time as timer
 import uuid
@@ -67,8 +68,15 @@ class Config:
     backup_retry: timedelta
 
 
+# A remote of `rclone.conf` and a folder in it. No `:local:` and no path.
+_REMOTE_FOLDER = re.compile(r"[^:/]+:.+")
+
+
 def load_config() -> Config:
     required = config.load(["backup_dsn", "backup_folder", "backup_public_key"], _FILE)
+    if not _REMOTE_FOLDER.fullmatch(required["backup_folder"]):
+        # A bare path would be a copy on this same disk, counted as a good one.
+        raise config.ConfigError(f"backup_folder is not <rclone remote>:<folder> in {_FILE}")
     addresses = config.load_optional(["ping_vivo", "ping_telegram", "ping_copia"], _FILE)
     for key, address in addresses.items():
         _check_address(key, address)

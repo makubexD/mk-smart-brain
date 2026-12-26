@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 # What `restore --recovery` leaves in the state directory, and the key it holds.
 RESTORED, BACKUP_AT = "restored", "backup_at"
 _TOLD = "told_backup_failure"
+# While the mark of a restore cannot be removed, so that it is not told again.
+_TOLD_RESTORE = "told_restore"
 _FAILURE_NOT_BEFORE, _RESTORED_NOT_BEFORE = "backup_not_before", "restored_not_before"
 
 
@@ -39,10 +41,14 @@ def send(
 
         return lost_updates.tell_owner(record, conn, api, now, holidays, timeout, wait_key, what, text_for)
 
-    restored_from = run_state.instant(run_state.read(record.directory, RESTORED).get(BACKUP_AT))
-    if restored_from is not None and tell(_RESTORED_NOT_BEFORE, "restore", lambda zone: _restored(restored_from, now, zone)):
-        record.update(**{_RESTORED_NOT_BEFORE: None})
-        _forget_the_restore(record)
+    mark = run_state.read(record.directory, RESTORED).get(BACKUP_AT)
+    restored_from = run_state.instant(mark)
+    if restored_from is not None:
+        if mark == record.get(_TOLD_RESTORE):
+            _forget_the_restore(record)
+        elif tell(_RESTORED_NOT_BEFORE, "restore", lambda zone: _restored(restored_from, now, zone)):
+            record.update(**{_TOLD_RESTORE: mark, _RESTORED_NOT_BEFORE: None})
+            _forget_the_restore(record)
 
     state = run_state.read(record.directory, backup.STATE)
     failed = state.get(backup.FAILED_AT)
@@ -58,6 +64,9 @@ def _forget_the_restore(record: run_state.Recorder) -> None:
         run_state.path_of(record.directory, RESTORED).unlink(missing_ok=True)
     except OSError as error:
         log.error("restore mark not removed, error=%s", type(error).__name__)
+    else:
+        # A later restore from the same backup is told again.
+        record.update(**{_TOLD_RESTORE: None})
 
 
 def _restored(made: datetime, now: datetime, zone: ZoneInfo) -> str:

@@ -118,7 +118,17 @@ def _run_backup(clock: Clock) -> str:
     return f"backed up: {backup.run(settings.backup, directory, clock.now(), remote)} bytes"
 
 
+def _stop_as_interrupted() -> None:
+    """Make a hang-up or a stop unwind as Ctrl+C does, so that no unencrypted file stays."""
+    for number in (signal.SIGHUP, signal.SIGTERM):
+        # Under `nohup` the hang-up stays ignored.
+        if signal.getsignal(number) is not signal.SIG_IGN:
+            signal.signal(number, signal.default_int_handler)
+
+
 def _run(arguments, clock):
+    if arguments.command in ("backup", "restore"):
+        _stop_as_interrupted()
     match arguments.command:
         case "setup-database":
             return admin.setup_database()
@@ -164,6 +174,11 @@ def main(argv=None):
     ) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("error: interrupted", file=sys.stderr)
+        if arguments.command == "restore":
+            print("if the data had started going in, drop the database before trying again", file=sys.stderr)
+        return 130
     except psycopg.Error as error:
         # The server's message may quote values; the code is enough to look it up.
         print(f"error: database error {type(error).__name__} ({error.sqlstate})", file=sys.stderr)

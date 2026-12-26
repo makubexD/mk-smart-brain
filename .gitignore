@@ -8,4 +8,5 @@ bot.toml
 jobs.toml
 *.dump
 *.age
+*backup-key*.txt
 .claude/settings.local.json

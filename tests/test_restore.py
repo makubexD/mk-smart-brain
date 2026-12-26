@@ -2,8 +2,12 @@
 
 import json
 import logging
+import os
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,11 +19,11 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 import test_isolation
 from brain import __main__ as cli
-from brain import backup_files, backup_schedule, pg_tools
+from brain import backup_files, backup_schedule, pg_tools, restore
 from brain.db.checks import check_roles, relations
 from brain.db.roles import ROLES
 from conftest import PASSWORDS
-from test_backup_files import TIMEOUT, Key, key  # noqa: F401  fixtures
+from test_backup_files import TIMEOUT, Key, fake_tool, key  # noqa: F401  fixtures
 
 MADE = datetime(2026, 12, 22, 23, 0, tzinfo=UTC)
 PG_SH = Path(__file__).parent.parent / "scripts" / "pg.sh"
@@ -228,3 +232,85 @@ def test_it_must_say_what_it_is(options: list[str]) -> None:
     with pytest.raises(SystemExit) as stopped:
         cli.main(["restore", "brain.age", "--identity", "key.txt", *options])
     assert stopped.value.code == 2
+
+
+@pytest.mark.parametrize("stop", [signal.SIGHUP, signal.SIGTERM], ids=["hang-up", "stop"])
+def test_a_stopped_restore_leaves_no_plain_file(
+    stop: signal.Signals, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = world.backup()
+    # Writes the plain file, then stays, as a long decryption does.
+    fake_tool(tmp_path, monkeypatch, "age", 'echo plain > "$out"\nexec sleep 60\n')
+    command = [sys.executable, "-m", "brain", "restore", str(copy), "--identity", str(world.key.identity), "--drill"]
+    env = {**os.environ, "TMPDIR": str(world.temporary)}
+    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 30
+        while not list(world.temporary.glob("*/brain.dump")):
+            assert process.poll() is None and time.monotonic() < deadline
+            time.sleep(0.05)
+        process.send_signal(stop)
+        _out, said = process.communicate(timeout=30)
+    finally:
+        process.kill()
+
+    assert process.returncode == 130 and "interrupted" in said and "Traceback" not in said
+    assert not list(world.temporary.iterdir())
+
+
+def test_a_key_inside_a_repository_is_refused(world: World, capsys: pytest.CaptureFixture, tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    inside = checkout / "key.txt"
+    inside.write_text(world.key.identity.read_text())
+
+    assert "inside a git repository" in refused(world, capsys, world.backup(), "--drill", identity=inside)
+    assert not world.exists()
+
+
+@pytest.mark.parametrize("role", ["SUPERUSER NOLOGIN", "LOGIN"], ids=["superuser", "login"])
+def test_a_server_with_another_role_is_refused_first(
+    role: str, world: World, capsys: pytest.CaptureFixture
+) -> None:
+    copy = world.backup()
+    with psycopg.connect(world.server, autocommit=True) as conn:
+        conn.execute(f"CREATE ROLE intruder {role}")
+    try:
+        said = refused(world, capsys, copy, "--drill")
+    finally:
+        with psycopg.connect(world.server, autocommit=True) as conn:
+            conn.execute("DROP ROLE intruder")
+
+    assert "intruder" in said and "nothing was written" in said and not world.exists()
+
+
+def test_a_role_that_the_copy_adds_fails_the_check(
+    world: World, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the code of a forged copy could do while it is loaded."""
+    copy = world.backup()
+    real = pg_tools.run
+
+    def forged(arguments, env, timeout):
+        done = real(arguments, env, timeout)
+        if "--create" in arguments:
+            with psycopg.connect(world.server, autocommit=True) as conn:
+                conn.execute("CREATE ROLE intruder SUPERUSER")
+        return done
+
+    monkeypatch.setattr(pg_tools, "run", forged)
+    try:
+        said = refused(world, capsys, copy, "--recovery")
+    finally:
+        with psycopg.connect(world.server, autocommit=True) as conn:
+            conn.execute("DROP ROLE IF EXISTS intruder")
+
+    assert "intruder" in said and "drop the database" in said
+
+
+def test_a_wrong_role_of_the_app_fails_the_check(
+    world: World, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(restore, "check_roles", lambda conn: ["app: is a superuser"])
+
+    assert "app: is a superuser" in refused(world, capsys, world.backup(), "--recovery")

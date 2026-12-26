@@ -277,7 +277,7 @@ def test_the_command_checks_once(database, state, tmp_path, monkeypatch, pinged,
     configuration.mkdir(mode=0o700)
     path = configuration / "jobs.toml"
     backup_dsn = make_conninfo(dsn(database, "backup"))
-    required = f'backup_dsn = "{backup_dsn}"\nbackup_folder = "nowhere"\nbackup_public_key = "age1nope"\n'
+    required = f'backup_dsn = "{backup_dsn}"\nbackup_folder = "t:nowhere"\nbackup_public_key = "age1nope"\n'
     path.write_text(f'{required}ping_vivo = "{VIVO}"\n', encoding="utf-8")
     path.chmod(0o600)
     monkeypatch.setenv("BRAIN_CONFIG_DIR", str(configuration))

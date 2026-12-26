@@ -14,6 +14,7 @@ from pathlib import Path
 
 from brain import backup_files, backup_remote, backup_schedule, pg_tools, run_state
 from brain.clock import FixedClock
+from brain.config import check_private
 
 log = logging.getLogger(__name__)
 
@@ -117,6 +118,8 @@ def run(
 
 
 def _copy(config: Config, state_dir: Path, name: str, remote: backup_remote.Remote) -> int:
+    # It holds the account's token.
+    check_private(state_dir / RCLONE_CONFIG, RCLONE_CONFIG)
     local = backup_files.make(config.dsn, config.public_key, state_dir, name, config.timeout)
     arrived = False
     try:

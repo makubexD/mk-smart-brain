@@ -31,7 +31,8 @@ Make a private directory outside any repository (`chmod 700`) and copy these fil
 | `jobs.example.toml` | `jobs.toml` | `backup_dsn`, `backup_folder`, `backup_public_key`; `ping_vivo`, `ping_telegram` and `ping_copia` to be told when something stops |
 
 Make a second directory, also outside any repository (`chmod 700`), where `ticker`, `sender`, `bot` and `jobs` share how
-they are doing. It holds codes and instants only; none of them starts if others can write to it.
+they are doing. It holds codes and instants, and for backups the account's token, the encrypted copies and, during a run, the unencrypted
+dump: keep it private and do not sync it. None of them starts if others can write to it.
 
 ```sh
 export BRAIN_CONFIG_DIR=<that directory>
@@ -78,9 +79,11 @@ Then open the bot in Telegram, press Start and write, for example, «pagar la lu
 `jobs` dumps the database, encrypts it and copies it off the machine: daily at 03:00 in your time zone unless changed.
 Without the steps below no backup is made and the `copia` check fails.
 
-1. Make the key pair: `age-keygen -o brain-backup-key.txt`. Put the public key (`age1…`) in `backup_public_key`. Keep
-   the file in your password manager and on paper, then delete it from this machine: without it no backup can be read.
-2. Set `backup_folder` in `jobs.toml` to where the copies go, as `rclone` names it, for example `drive:cerebro`.
+1. Make the key pair, best on another device: `age-keygen` with no options prints it and writes no file. Put the public
+   key (`age1…`) in `backup_public_key`. Keep the private key (`AGE-SECRET-KEY-…`) in your password manager and on paper,
+   never on this machine or in the repository: without it no backup can be read.
+2. Set `backup_folder` in `jobs.toml` to where the copies go, as `<remote>:<folder>` with a remote of the `rclone.conf`
+   below, for example `drive:cerebro`. A plain path is refused.
 3. Link the account, with the `drive.file` scope, into the state directory (the default path of `rclone` would leave it
    unlinked):
 
@@ -98,7 +101,10 @@ Without the steps below no backup is made and the `copia` check fails.
 
 A restore needs the private key and an empty PostgreSQL 17: one with no database of the name in your DSNs. Set
 `config.toml` to that server, copy the newest `brain-….dump.age` from your folder (`rclone copy`), and put the key in a
-file.
+file outside any repository. The server must have no superuser and no login role but yours and the app's.
+
+Restoring runs what is in the file as a superuser, and encryption does not prove who made it. If the machine or the
+account may have been broken into, take a copy made before that, onto a new server.
 
 A **drill**, before real data goes in and after any change of key or folder. Use a separate server, never the live one,
 and run no process against it: a second bot would take the live one's messages.
@@ -114,7 +120,8 @@ came from:
 uv run python -m brain restore <copy> --identity <key file> --recovery
 ```
 
-Delete the key file after either one. If it fails after the data started going in, drop the database before trying
+Delete the key file after either one. A stopped command removes its unencrypted file, but a power cut or `kill -9` can
+leave it in the temporary directory (`/tmp/tmp*/brain.dump`): delete it. If it fails after the data started going in, drop the database before trying
 again; the command drops nothing.
 
 ## Tests

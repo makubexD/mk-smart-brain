@@ -10,6 +10,7 @@ import pytest
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from brain import backup_files, pg_tools
+from brain.config import ConfigError
 from conftest import PASSWORDS
 
 NAME = "brain-20261225T080000Z.dump.age"
@@ -148,3 +149,14 @@ def test_the_environment_of_a_tool() -> None:
 
     wanted = ("PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSSLMODE", "PGCONNECT_TIMEOUT")
     assert [env[name] for name in wanted] == ["db", "6000", "u", "p", "other", "require", "5"]
+
+
+def test_every_connection_option_reaches_the_tools() -> None:
+    env = pg_tools.environment("host=h sslmode=verify-full sslrootcert=/ca.pem channel_binding=require")
+
+    assert (env["PGSSLROOTCERT"], env["PGCHANNELBINDING"], env["PGSSLMODE"]) == ("/ca.pem", "require", "verify-full")
+
+
+def test_an_option_the_tools_cannot_take_is_named() -> None:
+    with pytest.raises(ConfigError, match="keepalives"):
+        pg_tools.environment("host=h keepalives=1")

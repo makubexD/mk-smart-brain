@@ -112,6 +112,11 @@ one with no database of the configured name, or nothing is written. The private 
 3. Set the passwords from configuration.
 4. Check: the role rules of `accounts` A5, forced row security on every table, and row counts.
 
+The server must have no superuser and no login role besides the one restoring and the app's: this is checked before
+loading and again after. A copy is encrypted but not signed, so whoever has the public key and can write to the folder
+can forge one, and its code runs as superuser before any check sees it. After a suspected break-in, restore only a copy
+made before it, onto a new server (accepted risk; signing the copies is an open decision).
+
 What happened after the backup is lost: items done since then are open again, and some messages may be sent twice.
 The command only restores and checks: it starts no process. It must say what it is: `--recovery` or `--drill`. After a
 real recovery (`--recovery`) it leaves a mark that makes `bot` tell the owner, once started. A failed check leaves none.

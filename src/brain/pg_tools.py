@@ -10,17 +10,13 @@ from datetime import timedelta
 from pathlib import Path
 
 from psycopg.conninfo import conninfo_to_dict
+from psycopg.pq import Conninfo
 
+from brain.config import ConfigError
+
+# The variable of each connection option that has one, as libpq itself lists them.
 _VARIABLES = {
-    "host": "PGHOST",
-    "hostaddr": "PGHOSTADDR",
-    "port": "PGPORT",
-    "user": "PGUSER",
-    "password": "PGPASSWORD",
-    "dbname": "PGDATABASE",
-    "sslmode": "PGSSLMODE",
-    "options": "PGOPTIONS",
-    "connect_timeout": "PGCONNECT_TIMEOUT",
+    option.keyword.decode(): option.envvar.decode() for option in Conninfo.get_defaults() if option.envvar
 }
 
 
@@ -38,7 +34,11 @@ def environment(dsn: str, database: str | None = None) -> dict[str, str]:
     parts = conninfo_to_dict(dsn)
     if database is not None:
         parts["dbname"] = database
-    return {**os.environ, **{variable: str(parts[key]) for key, variable in _VARIABLES.items() if key in parts}}
+    unknown = sorted(set(parts) - set(_VARIABLES))
+    if unknown:
+        # The tools would connect without it, perhaps less safely.
+        raise ConfigError(f"a database address has options the backup tools cannot take: {', '.join(unknown)}")
+    return {**os.environ, **{_VARIABLES[key]: str(value) for key, value in parts.items()}}
 
 
 def run(arguments: Sequence[str], env: Mapping[str, str], timeout: timedelta) -> bytes:

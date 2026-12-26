@@ -133,3 +133,30 @@ def test_a_damaged_file_says_nothing_and_the_poll_completes(
 
     assert sent_texts(fake) == []
     assert run_state.instant(loop.record.get("last_cycle")) == AFTER_WORK
+
+
+def test_a_mark_that_cannot_be_removed_is_told_once(
+    owner, fake, start, clock, tmp_path, monkeypatch  # noqa: F811
+):
+    mark = restored_from(tmp_path, at(18, day=MON))
+    loop = start()
+    real = Path.unlink
+
+    def stuck(path: Path, missing_ok: bool = False) -> None:
+        if path == mark:
+            raise OSError
+        real(path, missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", stuck)
+    poll(loop, clock, AFTER_WORK)
+    poll(loop, clock, AFTER_WORK + MINUTE)
+
+    assert sent_texts(fake) == [RESTORED.format("lun 2 mar, 18:00")]
+    # Once it can go, it goes, and a later restore of the same copy is told again.
+    monkeypatch.setattr(Path, "unlink", real)
+    poll(loop, clock, AFTER_WORK + 2 * MINUTE)
+    assert not mark.exists()
+    restored_from(tmp_path, at(18, day=MON))
+    poll(loop, clock, AFTER_WORK + 3 * MINUTE)
+
+    assert sent_texts(fake) == [RESTORED.format("lun 2 mar, 18:00")] * 2

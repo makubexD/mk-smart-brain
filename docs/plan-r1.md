@@ -147,6 +147,9 @@ integration needs.
 - Phase 9d, from the 9a review: `jobs` holds back a failing `vivo` for `stale_minutes` after it starts, but not
   `telegram`, so a problem left in a state file by the previous run can mail a false «down» on restart. Owner to decide.
   State files are 0600: the Compose services run as one user.
+- Phase 9d, from the 9b review: `backup_retry_minutes` (30) is counted from the start of a try, and one tool may run for
+  `backup_timeout_seconds` (30 minutes), so a stalled upload is retried with no pause. Owner to decide.
+- Owner to decide, from the 9b audit: sign each copy so that a forged one is refused before it is loaded.
 - Before a second user exists, from the 9a audit: `telegram` fails on any user's blocked bot or stuck rows, so a guest
   could mute the owner's alert. Limit both to the owner.
 

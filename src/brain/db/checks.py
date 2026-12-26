@@ -57,6 +57,18 @@ def check_row_security(conn: psycopg.Connection) -> list[str]:
     return problems
 
 
+def check_other_roles(conn: psycopg.Connection) -> list[str]:
+    """Roles besides the app's and the caller's that could read everything or log in.
+
+    `restore` asks before and after loading: a forged backup runs its own code on the server.
+    """
+    query = (
+        "SELECT rolname FROM pg_roles WHERE (rolsuper OR rolcanlogin)"
+        " AND rolname <> current_user AND (rolsuper OR NOT rolname = ANY(%s)) ORDER BY rolname"
+    )
+    return [f"{name}: a role the app does not make" for (name,) in conn.execute(query, [list(ROLES)])]
+
+
 def check_roles(conn: psycopg.Connection) -> list[str]:
     """Accounts A5."""
     rows = conn.execute(

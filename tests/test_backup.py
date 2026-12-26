@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from brain import backup, backup_remote, backup_schedule, pg_tools, run_state
+from brain.config import ConfigError
 from test_backup_files import TIMEOUT, Key, dsn, fake_tool, files_under, key, state  # noqa: F401  fixtures
 
 NOW = datetime(2026, 12, 25, 8, 0, tzinfo=UTC)
@@ -176,3 +177,44 @@ def test_what_is_recorded_over_several_runs(config: backup.Config, linked: Path)
     run(config, linked, hours[3])
 
     assert recorded(linked) == (stamps[3], stamps[3], None)
+
+
+def test_between_the_two_limits_the_newest_of_each_day_stays(config: backup.Config, linked: Path) -> None:
+    def made(days: int, hour: int) -> str:
+        return backup_schedule.name_for(NOW - timedelta(days=days, hours=-hour))
+
+    recent = [made(3, 0), made(3, 1)]
+    remote = Path(config.folder)
+    put(remote, *recent, made(30, 0), made(30, 1), made(100, 0))
+
+    run(config, linked)
+
+    assert files_under(remote) == sorted([NAME, *recent, made(30, 1)])
+
+
+def test_every_rclone_call_uses_the_linked_account(
+    config: backup.Config, linked: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran, real = [], pg_tools.run
+
+    def recording(arguments, env, timeout):
+        if Path(arguments[0]).name == "rclone":
+            ran.append(list(arguments))
+        return real(arguments, env, timeout)
+
+    monkeypatch.setattr(pg_tools, "run", recording)
+
+    run(config, linked)
+
+    assert ran
+    for arguments in ran:
+        assert arguments[arguments.index("--config") + 1] == str(linked / "rclone.conf")
+
+
+def test_an_account_file_open_to_others_stops_the_run(config: backup.Config, linked: Path) -> None:
+    (linked / "rclone.conf").chmod(0o640)
+
+    with pytest.raises(ConfigError, match="rclone.conf is open to group or others"):
+        run(config, linked)
+
+    assert not Path(config.folder).exists() and recorded(linked)[2] is not None

@@ -5,6 +5,7 @@ import logging
 import subprocess
 import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from pathlib import Path
@@ -251,7 +252,8 @@ def configure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, values: dict[str,
 def test_the_backup_command(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
-    values = {"backup_dsn": role_dsn(world.database, "backup"), "backup_folder": str(world.remote)}
+    (world.state / "rclone.conf").write_text("[t]\ntype = local\n")
+    values = {"backup_dsn": role_dsn(world.database, "backup"), "backup_folder": f"t:{world.remote}"}
     configure(tmp_path, monkeypatch, {**values, "backup_public_key": world.key.public})
     monkeypatch.setattr(cli.logging, "basicConfig", lambda **kwargs: None)
 
@@ -266,3 +268,23 @@ def test_the_backup_command(
     (world.state / "rclone.conf").unlink()
     assert cli.main(["backup"]) == 1
     assert "no account is linked" in capsys.readouterr().err
+
+
+def test_a_run_finished_just_before_the_lock_is_not_repeated(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The command ends between the pass finding a backup due and the run taking the lock."""
+    real = backup.lock
+    taken = []
+
+    @contextmanager
+    def after_the_command(state_dir: Path):
+        with real(state_dir) as held:
+            taken.append(held)
+            # The first is `empty_work` when `jobs` starts.
+            if len(taken) == 2:
+                (state_dir / "backup.json").write_text(json.dumps({"backup_ok_at": START.isoformat()}))
+            yield held
+
+    monkeypatch.setattr(backup, "lock", after_the_command)
+
+    assert world.pass_at(START) == "good"
+    assert len(taken) == 2 and world.copies() == 0
