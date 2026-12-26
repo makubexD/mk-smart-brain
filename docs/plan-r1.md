@@ -161,6 +161,9 @@ integration needs.
   - Nothing tells the owner to update the pinned images: add Dependabot for `docker` and `github-actions`.
   - `init` or `install` with another `BRAIN_HOME` acts on the live project `brain`; a `BRAIN_PROJECT` ending in `-drill`
     is not refused, and a later drill would delete its volume.
+  - A missing `download/` also refuses `stop`, `status`, `logs` and `restart`; only `rclone` needs it.
+  - The two plain `docker run` calls of `deploy.sh` (`init-config`, `rclone`) lack `--cap-drop ALL` and
+    `no-new-privileges`.
 
 ## Delivery
 

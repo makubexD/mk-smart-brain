@@ -49,7 +49,7 @@ Docker Compose, one application image, so the same files run on a VPS (roadmap Q
 ```
 
 - Each service mounts only its own `config/<name>/`, read only. `db`, `ticker` and `admin` have no way out of the machine. The
-  processes run with no capabilities and can gain no privileges. A key file inside `BRAIN_HOME` is refused.
+  app's Compose services run with no capabilities and can gain no privileges. A key file inside `BRAIN_HOME` is refused.
 - `state/` is mounted whole, read and write, in every process, so each can read the Google token and, during a backup,
   the plain dump, and could change `rclone.conf`, which `rclone` obeys (open: splitting `state/`, not decided).
 - Everything is run with `scripts/deploy.sh`: `init` (never over an existing configuration), `install`, `admin`,
