@@ -76,3 +76,26 @@ def test_resolver_has_only_the_grants_its_functions_need(database):
         }
         assert conn.execute(columns).fetchone()[0] == 0
         assert not conn.execute("SELECT has_schema_privilege('resolver', 'public', 'CREATE')").fetchone()[0]
+
+
+def parameter_limits(database, role):
+    with connect(database, role) as conn:
+        return tuple(
+            conn.execute(f"SHOW {name}").fetchone()[0]
+            for name in ("log_parameter_max_length", "log_parameter_max_length_on_error")
+        )
+
+
+def test_apps_values_stay_out_of_the_database_log(database):
+    assert parameter_limits(database, "app") == ("0", "0")
+
+
+def test_the_log_limits_stay_after_a_second_setup(database):
+    with psycopg.connect(database) as conn:
+        create_roles(conn)
+    assert parameter_limits(database, "app") == ("0", "0")
+
+
+def test_other_roles_keep_the_servers_logging(database):
+    # -1: the whole value. The other setting is already 0 on the server.
+    assert parameter_limits(database, "owner")[0] == "-1"
