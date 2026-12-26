@@ -74,12 +74,33 @@ def _as_written(value: object) -> object:
     return value
 
 
+def write(directory: Path, process: str, values: dict[str, object]) -> None:
+    """Replace the file of `process`; raises `OSError` when it cannot."""
+    target = path_of(directory, process)
+    written = {key: _as_written(value) for key, value in values.items()}
+    # Beside the file, so that the replacement is atomic and a reader never sees half of it.
+    file = tempfile.NamedTemporaryFile(  # noqa: SIM115  closed by the `with` below
+        "w", encoding="utf-8", dir=target.parent, suffix=".tmp", delete=False
+    )
+    temporary = Path(file.name)
+    try:
+        with file:
+            json.dump(written, file)
+            # On disk before the rename, so that a power cut cannot leave an empty file.
+            file.flush()
+            os.fsync(file.fileno())
+        temporary.replace(target)
+    finally:
+        # Already gone after a replacement; left over after an error or an interrupt.
+        temporary.unlink(missing_ok=True)
+
+
 class Recorder:
     """The state of one process. It is held in memory, so a change stands even when the file cannot be written."""
 
     def __init__(self, directory: Path, process: str, clock: Clock) -> None:
         self.directory = directory
-        self._path = path_of(directory, process)
+        self._process = process
         self._clock = clock
         self._values = read(directory, process)
         # A problem is what the last run saw: this one has not seen it yet.
@@ -104,24 +125,7 @@ class Recorder:
 
     def _write(self) -> None:
         try:
-            self._replace_file()
+            write(self.directory, self._process, self._values)
         except OSError as error:
             # The type only: the message holds the path.
             log.warning("state file not written: %s", type(error).__name__)
-
-    def _replace_file(self) -> None:
-        # Beside the file, so that the replacement is atomic and a reader never sees half of it.
-        file = tempfile.NamedTemporaryFile(  # noqa: SIM115  closed by the `with` below
-            "w", encoding="utf-8", dir=self._path.parent, suffix=".tmp", delete=False
-        )
-        temporary = Path(file.name)
-        try:
-            with file:
-                json.dump(self._values, file)
-                # On disk before the rename, so that a power cut cannot leave an empty file.
-                file.flush()
-                os.fsync(file.fileno())
-            temporary.replace(self._path)
-        finally:
-            # Already gone after a replacement; left over after an error or an interrupt.
-            temporary.unlink(missing_ok=True)

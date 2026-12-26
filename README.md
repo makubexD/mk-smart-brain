@@ -31,7 +31,7 @@ Make a private directory outside any repository (`chmod 700`) and copy these fil
 | `jobs.example.toml` | `jobs.toml` | `backup_dsn`, `backup_folder`, `backup_public_key`; `ping_vivo`, `ping_telegram` and `ping_copia` to be told when something stops |
 
 Make a second directory, also outside any repository (`chmod 700`), where `ticker`, `sender`, `bot` and `jobs` share how
-they are doing. It holds codes and instants, and for backups the account's token, the encrypted copies and, during a run, the unencrypted
+they are doing. It holds codes and instants, and for backups the account's token and email, the encrypted copies and, during a run, the unencrypted
 dump: keep it private and do not sync it. None of them starts if others can write to it.
 
 ```sh
@@ -85,16 +85,25 @@ Without the steps below no backup is made and the `copia` check fails.
 1. Make the key pair, best on another device: `age-keygen` with no options prints it and writes no file. Put the public
    key (`age1…`) in `backup_public_key`. Keep the private key (`AGE-SECRET-KEY-…`) in your password manager and on paper,
    never on this machine or in the repository: without it no backup can be read.
-2. Set `backup_folder` in `jobs.toml` to where the copies go, as `<remote>:<folder>` with a remote of the `rclone.conf`
-   below, for example `drive:cerebro`. A plain path is refused.
-3. Link the account, with the `drive.file` scope, into the state directory (the default path of `rclone` would leave it
-   unlinked):
+2. Set `backup_folder` in `jobs.toml` to where the copies go, as `<remote>:<folder>`, for example `drive:cerebro`. A
+   plain path is refused. The remote is `backup_remote` in `bot.toml` (`drive` unless changed); if you already linked by
+   hand under another name, set `backup_remote` to it first.
+3. Make your own Google OAuth client, in the [Google Cloud console](https://console.cloud.google.com): in a project of
+   yours, turn the **Google Drive API** on; set up the consent screen and publish the app **In production** (in testing,
+   Google ends the sign-in after 7 days); create an OAuth client of type **TVs and Limited Input devices**. Put its two
+   values in `google_client_id` and `google_client_secret` of `bot.toml`, and restart `bot`.
+4. In Telegram, open `/ajustes`, «Copia de seguridad», «Cambiar cuenta», open the address it gives and type the code.
+   Leave the Drive permission ticked. It then makes a first copy and tells you; `jobs` must be running.
+
+   To link without the chat instead, run `rclone` with the `drive.file` scope, into the state directory (the default path
+   of `rclone` would leave it unlinked). If you linked from the chat before, delete `account.json` there too, or the
+   screen shows the old address:
 
    ```sh
    rclone config --config "$BRAIN_STATE_DIR/rclone.conf"
    ```
 
-4. Make the first backup and check that it says how many bytes it copied:
+5. To make a backup by hand and see how many bytes it copied:
 
    ```sh
    uv run python -m brain backup

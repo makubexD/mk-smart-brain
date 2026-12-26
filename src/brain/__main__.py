@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import psycopg
 
-from brain import admin, backup, bot, holidays, jobs, pg_tools, restore, run_state, sender, ticker
+from brain import admin, backup, bot, holidays, jobs, pg_tools, restore, run_state, sender, signin_chat, ticker
 from brain.bot_api import BotApi
 from brain.clock import Clock, SystemClock
 from brain.config import ConfigError, load
@@ -92,8 +92,16 @@ def _run_bot(once: bool, clock: Clock) -> str:
         api = BotApi(settings.bot_token, client)
         chat = TelegramChannel(api, connect, settings.send_timeout_seconds)
         days_off = holidays.load()
-        handlers = bot.ChatHandlers(clock, days_off)
-        listener = bot.Bot(api, connect, clock, chat, days_off, settings, handlers, record)
+        sign_in = signin_chat.SignIn(
+            client,
+            settings.google_client_id,
+            settings.google_client_secret,
+            settings.backup_remote,
+            settings.send_timeout_seconds,
+            record,
+        )
+        handlers = bot.ChatHandlers(clock, days_off, record, settings.backup_wait, sign_in)
+        listener = bot.Bot(api, connect, clock, chat, days_off, settings, handlers, record, sign_in)
         try:
             return f"handled: {listener.run(once)}"
         finally:

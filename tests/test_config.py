@@ -238,6 +238,7 @@ def test_jobs_reads_its_addresses_and_numbers_or_their_defaults(directory):
         timedelta(seconds=10),
         timedelta(seconds=30),
     )
+    assert loaded.request_check == timedelta(seconds=5)
     assert SECRET not in repr(loaded)
 
 
@@ -291,6 +292,7 @@ def test_every_backup_key_of_jobs_reaches_its_own_place(directory):
         "backup_grace_hours": 5,
         "backup_retry_minutes": 6,
         "backup_timeout_seconds": 70,
+        "request_check_seconds": 8,
     }
     texts = {"backup_dsn": "d", "backup_folder": "drive:f", "backup_public_key": "k", **addresses}
     lines = [f'{name} = "{value}"' for name, value in texts.items()]
@@ -301,6 +303,7 @@ def test_every_backup_key_of_jobs_reaches_its_own_place(directory):
     assert (loaded.ping_vivo, loaded.ping_telegram, loaded.ping_copia) == tuple(addresses.values())
     assert loaded.backup == backup.Config("d", "drive:f", "k", 3, 40, timedelta(seconds=70))
     assert (loaded.backup_grace, loaded.backup_retry) == (timedelta(hours=5), timedelta(minutes=6))
+    assert loaded.request_check == timedelta(seconds=8)
 
 
 @pytest.mark.parametrize("folder", [SECRET, f"/{SECRET}", f":local:{SECRET}", f"./a:{SECRET}", "drive:"])

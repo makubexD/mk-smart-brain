@@ -60,8 +60,8 @@ repository; the rest is created again.
 - A failed run removes the local copy it made, so an outage does not fill the disk, and is tried again after
   `backup_retry_minutes`.
 - One run at a time: while one runs, a second is refused. `python -m brain backup` makes one on demand.
-- An account is linked when `rclone.conf` exists in `BRAIN_STATE_DIR`. Until the screen below (phase 9c) signs in, it is
-  made once with `rclone config`. With no account linked no backup is made, `copia` fails and no chat message is sent.
+- An account is linked when `rclone.conf` exists in `BRAIN_STATE_DIR`: written by the screen below, or made by hand with
+  `rclone config`. With no account linked no backup is made, `copia` fails and no chat message is sent.
 - «Cada 6 horas» runs at the chosen time and every 6 hours from it; «Semanal» on Monday and «Mensual» on day 1, at the
   chosen time.
 - Retention counts UTC days. A backup made while the clock was far ahead may remove copies that then look old; the
@@ -82,6 +82,7 @@ Frecuencia: diaria, 03:00
 [Copiar ahora]
 [Frecuencia] [Hora]
 [Cambiar cuenta]
+[Volver]
 ```
 
 - **Frequency:** «Cada 6 horas», «Diaria», «Semanal», «Mensual», «Nunca». «Nunca» asks to confirm, pauses the `copia`
@@ -98,8 +99,26 @@ Abre google.com/device y escribe:  ABCD-EFGH
 
 This needs the owner's own Google OAuth client («TVs and Limited Input devices»), published «In production»: while
 in testing, Google ends the sign-in after 7 days. Whether Google asks to verify a personal app is checked at setup
-(docs read 2026-12-22). A restore on a new machine signs in the same way, with the same client, or the files are not
-visible.
+(docs read 2026-12-22). A restore on a new machine uses the same client, or the files are not visible; there
+`rclone config` is still run by hand.
+
+**How the screen works** (phase 9c):
+
+- «Hora» is 24 buttons, whole hours only. A new hour that already passed today, with no copy since, starts one at once.
+- **«Copiar ahora»:** `bot` writes `backup_request.json` (an id), since only `jobs` can read the whole database. `jobs`
+  looks every `request_check_seconds`. While it waits for a result, `bot` polls every `waiting_poll_seconds`, for up to
+  `backup_wait_minutes`; after that it polls as usual and the result still arrives.
+- The result is told at once, at any hour, because it was asked for. A requested copy that fails is told only once; the
+  schedule's retries go on. A second tap before the result makes one copy. If `jobs` is not running no answer arrives:
+  `vivo` and `copia` are what tell it.
+- **«Cambiar cuenta»:** `bot` runs the sign-in and keeps the pending code in memory only, so after a restart the owner
+  taps again. The scopes are `openid email` and `drive.file`; without the Drive permission nothing is linked. An account
+  change made while a copy runs is written when that copy ends.
+- The email is kept in `account.json` in `BRAIN_STATE_DIR` (0600), the one state file that holds an address.
+- `bot` writes only the `rclone` remote `backup_remote`, and `backup_folder` must start with it. An `rclone.conf` with
+  any other remote, or one that cannot be read as remotes, is left alone. Linking by hand again means deleting
+  `account.json`.
+- The local and the old remote copies stay after an account change.
 
 ## 4. Restore
 
@@ -236,7 +255,11 @@ The rest are server configuration, changed without code.
 |---|---|
 | `keep_all_days`, `keep_daily_days` | 7, 90 (O4) |
 | `backup_folder`, `backup_public_key` | none; `jobs` will not start without them |
-| `google_client_id`, `google_client_secret` | none; without them no account can be linked |
+| `google_client_id`, `google_client_secret` | none; without them no account can be linked (`bot.toml`) |
+| `backup_remote` | `drive`: the `rclone` remote «Cambiar cuenta» writes; letters, digits, `_` and `-` (`bot.toml`) |
+| `request_check_seconds` | 5: how soon `jobs` sees a copy asked for (`jobs.toml`) |
+| `waiting_poll_seconds` | 5: the long poll while a sign-in or a requested copy is expected (`bot.toml`) |
+| `backup_wait_minutes` | 30: how long that short poll lasts for a copy (`bot.toml`) |
 | `backup_grace_hours` | 24: how late a scheduled backup may be |
 | `backup_retry_minutes` | 30: how soon a failed backup is tried again |
 | `backup_timeout_seconds` | 1800: the longest a backup tool may run |
@@ -257,7 +280,7 @@ The rest are server configuration, changed without code.
 | `items`, `ledger`, `follow-up`, `availability`, `delivery` | Later, with the export: each reads its own records, and omits those of a given set of items |
 | `proof` (R3) | Files join the backup, and the export once built |
 
-Logs and state files carry ids and codes only.
+Logs and state files carry ids and codes only, except `account.json`, which holds the account's email.
 
 ## 8. Acceptance and boundaries
 

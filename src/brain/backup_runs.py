@@ -42,8 +42,8 @@ def owner_schedule(conn: psycopg.Connection) -> Schedule | None:
     owner_id: uuid.UUID = row[0]
     with as_user(conn, owner_id):
         return Schedule(
-            settings.registry.value(conn, owner_id, "backup_frequency"),
-            settings.registry.value(conn, owner_id, "backup_time"),
+            settings.registry.value(conn, owner_id, backup_schedule.FREQUENCY_KEY),
+            settings.registry.value(conn, owner_id, backup_schedule.TIME_KEY),
             calendar_store.zone_of(conn, owner_id),
         )
 
@@ -60,6 +60,8 @@ class Runs:
         self._record = run_state.Recorder(directory, _STATE, clock)
         self._executor = ThreadPoolExecutor(max_workers=1)
         self._running: Future | None = None
+        # The request whose run has ended: `backup.json` may not be writable.
+        self._ended: str | None = None
 
     def check(self, schedule: Schedule, now: datetime, wait: bool) -> bool:
         """Start a run that is due. Returns what `copia` says, after the run with `wait`."""
@@ -105,19 +107,38 @@ class Runs:
         tried_at = run_state.instant(values.get(backup.TRIED_AT))
         return backup_schedule.is_due(slot, ok_at, tried_at, now, self._retry)
 
+    def _requested(self, now: datetime) -> str | None:
+        """The request to run now, whatever the schedule says."""
+        request = backup.requested(self._directory)
+        if request is None or request == self._ended:
+            return None
+        values = run_state.read(self._directory, backup.STATE)
+        tried_at = run_state.instant(values.get(backup.TRIED_AT))
+        # Tried and not done: a killed run. One tried later than now is a clock gone back.
+        waiting = values.get(backup.REQUEST_TRIED) == request and tried_at is not None
+        return None if waiting and tried_at <= now < tried_at + self._retry else request
+
     def _start_if_due(self, schedule: Schedule, now: datetime) -> None:
         if self._running is not None and not self._running.done():
             return
-        if backup.linked(self._directory) and self._is_due(schedule, now):
-            self._running = self._executor.submit(self._run, schedule, now)
+        if not backup.linked(self._directory):
+            return
+        request = self._requested(now)
+        if request is not None or self._is_due(schedule, now):
+            self._running = self._executor.submit(self._run, schedule, now, request)
 
-    def _run(self, schedule: Schedule, now: datetime) -> None:
+    def _run(self, schedule: Schedule, now: datetime, request: str | None) -> None:
         remote = backup.remote_of(self._config, self._directory)
-        try:
+
+        def still_due() -> bool:
             # Asked again inside the lock: the command may have just finished one.
-            backup.run(self._config, self._directory, now, remote, lambda: self._is_due(schedule, now))
+            return self._is_due(schedule, now) or (request is not None and self._requested(now) == request)
+
+        try:
+            backup.run(self._config, self._directory, now, remote, still_due, request)
         except backup.AlreadyRunning:
             log.info("another backup is running")
+            return
         except pg_tools.ToolError as error:
             log.error("backup failed, error=ToolError, tool=%s, status=%s", error.tool, error.status)
         except ConfigError as error:
@@ -125,3 +146,5 @@ class Runs:
             log.error("backup failed, %s", error)
         except Exception as error:
             log.error("backup failed, error=%s", type(error).__name__)
+        if request is not None:
+            self._ended = request

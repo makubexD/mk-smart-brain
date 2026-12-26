@@ -5,7 +5,18 @@ from datetime import datetime
 
 import psycopg
 
-from brain import accounts, backup_schedule, calendar_store, callbacks, layout, prompts, settings, settings_text, words
+from brain import (
+    accounts,
+    backup_schedule,
+    backup_text,
+    calendar_store,
+    callbacks,
+    layout,
+    prompts,
+    settings,
+    settings_text,
+    words,
+)  # fmt: skip
 from brain.db.session import as_user
 from brain.outgoing import Outgoing, edit
 from brain.screen_text import SETTING_KEYS
@@ -105,7 +116,10 @@ def _list_in(conn: psycopg.Connection, user_id: uuid.UUID) -> tuple[str, layout.
         for setting in settings.registry.settings()
         if setting.module != backup_schedule.MODULE
     ]
-    return settings_text.list_screen(calendar_store.zone_of(conn, user_id).key, values)
+    text, keyboard = settings_text.list_screen(calendar_store.zone_of(conn, user_id).key, values)
+    if accounts.owner_id(conn) == user_id:
+        keyboard.append([backup_text.entry_button()])
+    return text, keyboard
 
 
 def _setting(key: str) -> settings.Setting:

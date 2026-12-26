@@ -46,7 +46,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 8f Telegram settings (done 2026-12-25) | `plan-r1-telegram-settings.md` | `spec-telegram.md`, `spec-availability.md` | `/ajustes`, the week, trips; the 17 examples |
 | 9a Operations: knowing it stopped (done 2026-12-25) | `plan-r1-operations.md` | `spec-operations.md` | operations B7, B8; B6 `vivo` and `telegram` |
 | 9b Operations: backups and restore (done 2026-12-25) | `plan-r1-operations-backups.md` | `spec-operations.md` | operations B1-B3, B5, B13-B16; B6 `copia` |
-| 9c Operations: the backup screen | `plan-r1-operations-account.md` | `spec-operations.md` | operations B17, B18 |
+| 9c Operations: the backup screen (done 2026-12-26) | `plan-r1-operations-account.md` | `spec-operations.md` | operations B17, B18 |
 | 9d Operations: deployment | `plan-r1-operations-deploy.md` | `spec-operations.md` | section 2, and the notes below left for phase 9 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
 
@@ -89,6 +89,7 @@ integration needs.
 | Phase 4 finish | Check the 2026 and 2027 national holiday rows against El Peruano |
 | Phase 8 | Create the bot with BotFather and put the token in the configuration directory |
 | Phase 8 finish | On a real phone: do the bottom buttons survive a question, and does `group_max_items` work |
+| Phase 9c finish | On a real phone with your own Google client: the sign-in, the first copy, and a token refreshed a day later |
 | Phase 9 | healthchecks.io with three checks; a Google OAuth client published "In production"; an `age` keypair (private key in the password manager and on paper); the home machine set as in `spec-operations.md` section 2 |
 | Before real data | Run `create-owner`, then one restore drill with your own key |
 

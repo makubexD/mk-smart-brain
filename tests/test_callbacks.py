@@ -79,6 +79,9 @@ LONGEST = [
     (callbacks.WEEK, callbacks.REMOVE_DAY, OTHER),
     (callbacks.TRIP, callbacks.REMOVE_TRIP, OTHER),
     (callbacks.TRIP, callbacks.PAUSE, OTHER, ITEM, DAY, 9999),
+    (callbacks.BACKUP, callbacks.BACKUP_SET_FREQUENCY, "every_6h"),
+    (callbacks.BACKUP, callbacks.BACKUP_SET_FREQUENCY, "never", 1),
+    (callbacks.BACKUP, callbacks.BACKUP_SET_HOUR, 23),
 ]
 
 
@@ -150,6 +153,9 @@ def test_the_codes_are_the_ones_of_the_plan():
         "wk",
         "tp",
         "tp",
+        "bk",
+        "bk",
+        "bk",
     ]
     assert [code for code, *_ in LONGEST] == codes
 

@@ -144,6 +144,16 @@ REVIEW = "v"  # trip page
 SET_HOME = "h"  # trip item 1|0 page, 1 to pause on trips
 PAUSE = "y"  # trip item day page, the day being the due's ordinal
 
+# «Copia de seguridad», of the owner only: the code, then one of these actions and its value.
+BACKUP = "bk"
+BACKUP_SHOW = "s"
+BACKUP_FREQUENCIES = "f"
+BACKUP_SET_FREQUENCY = "q"  # frequency, and 1 once «never» is confirmed
+BACKUP_HOURS = "h"
+BACKUP_SET_HOUR = "t"  # hour, 0 to 23
+BACKUP_NOW = "n"
+BACKUP_ACCOUNT = "a"
+
 # The lists of a screen.
 TODAY_LIST = "t"
 PENDING_LIST = "p"

@@ -9,6 +9,7 @@ ES = Path(__file__).parent / "text" / "es.toml"
 
 # The modules that declare texts. A module with text adds its name, so that `check` sees it.
 MODULES = [
+    "brain.backup_text",
     "brain.contact_links",
     "brain.layout",
     "brain.prompts",

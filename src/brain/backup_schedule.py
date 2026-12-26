@@ -11,16 +11,15 @@ from brain import settings
 MODULE = "operations"
 
 FREQUENCIES = ("every_6h", "daily", "weekly", "monthly", "never")
+FREQUENCY_KEY, TIME_KEY = "backup_frequency", "backup_time"
 
 _NAME = re.compile(r"brain-(\d{8}T\d{6}Z)\.dump\.age")
 _STAMP = "%Y%m%dT%H%M%SZ"
 # Further back than the longest month, so a monthly slot is always among the days looked at.
 _DAYS_BACK = 32
 
-settings.registry.declare(
-    settings.Setting("backup_frequency", "str", "daily", MODULE, lambda value: value in FREQUENCIES)
-)
-settings.registry.declare(settings.Setting("backup_time", "time", time(3, 0), MODULE))
+settings.registry.declare(settings.Setting(FREQUENCY_KEY, "str", "daily", MODULE, lambda value: value in FREQUENCIES))
+settings.registry.declare(settings.Setting(TIME_KEY, "time", time(3, 0), MODULE))
 
 
 def latest_slot(frequency: str, at: time, zone: ZoneInfo, now: datetime) -> datetime | None:

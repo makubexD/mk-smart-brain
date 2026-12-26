@@ -1,6 +1,7 @@
 """`bot.toml` and the `bot` command."""
 
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
@@ -39,8 +40,35 @@ def test_the_numbers_have_their_defaults(config_directory):
     settings = bot.load_config()
 
     assert (settings.long_poll_seconds, settings.update_tries, settings.send_timeout_seconds) == (30, 3, 10)
+    assert (settings.waiting_poll_seconds, settings.backup_wait) == (5, timedelta(minutes=30))
     assert (settings.app_dsn, settings.bot_token) == ("a", TOKEN)
     assert TOKEN not in repr(settings)
+
+
+def test_the_google_client_is_optional_and_not_shown(config_directory):
+    write_settings(config_directory, app_dsn="a", bot_token=TOKEN)
+    settings = bot.load_config()
+    assert (settings.google_client_id, settings.google_client_secret, settings.backup_remote) == ("", "", "drive")
+
+    write_settings(
+        config_directory,
+        app_dsn="a",
+        bot_token=TOKEN,
+        google_client_id="secret-id",
+        google_client_secret="secret-value",
+        backup_remote="my_drive-2",
+    )
+    settings = bot.load_config()
+    assert (settings.google_client_id, settings.backup_remote) == ("secret-id", "my_drive-2")
+    assert "secret" not in repr(settings)
+
+
+@pytest.mark.parametrize("name", ["drive:", "a/b", "a b", "[x]", "a\n", "ñ", "-drive"])
+def test_a_remote_name_that_rclone_would_read_otherwise_stops_the_bot(config_directory, name):
+    write_settings(config_directory, app_dsn="a", bot_token=TOKEN, backup_remote=name)
+
+    with pytest.raises(ConfigError, match="backup_remote"):
+        bot.load_config()
 
 
 def test_the_token_comes_from_the_variable_before_the_file(config_directory, monkeypatch):
