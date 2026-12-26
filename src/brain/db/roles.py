@@ -12,6 +12,8 @@ _ATTRIBUTES = {
 
 
 ROLES = tuple(_ATTRIBUTES)
+# What `app` sends as parameters is amounts, titles and names: statement logging must not write them.
+_UNLOGGED = ("log_parameter_max_length", "log_parameter_max_length_on_error")
 
 
 class RoleError(Exception):
@@ -35,6 +37,8 @@ def create_roles(conn, passwords=None):
                 # Hashed here, so the server never sees or logs the password itself.
                 hashed = conn.pgconn.encrypt_password(passwords[name].encode(), name.encode(), b"scram-sha-256")
                 conn.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(role, sql.Literal(hashed.decode())))
+        for setting in _UNLOGGED:
+            conn.execute(sql.SQL("ALTER ROLE app SET {} = 0").format(sql.Identifier(setting)))
         conn.execute("GRANT resolver TO owner WITH INHERIT FALSE, SET TRUE")
         _check_memberships(conn)
 

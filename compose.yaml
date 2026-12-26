@@ -1,0 +1,116 @@
+# The app on the home machine (spec-operations.md section 2). Run it through `scripts/deploy.sh`.
+name: brain
+
+# Kept per service: a log that grows for years fills the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+# What every process of the app has. Each adds its own `/config`: none sees another's passwords.
+x-app: &app
+  image: brain-app:${BRAIN_TAG:-live}
+  # Only `jobs` builds it; a missing image is never pulled.
+  pull_policy: never
+  user: ${BRAIN_UID:?}:${BRAIN_GID:?}
+  # So that a stop ends Python.
+  init: true
+  environment:
+    BRAIN_CONFIG_DIR: /config
+    BRAIN_STATE_DIR: /state
+  depends_on:
+    db:
+      condition: service_healthy
+  networks: [data, outside]
+  # The app runs as you, and you can use Docker: no process may gain more than it starts with.
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+# A directory that is not there is an error: Docker would make it as root.
+x-bind: &bind
+  type: bind
+  bind:
+    create_host_path: false
+
+x-state: &state
+  <<: *bind
+  source: ${BRAIN_HOME:?}/state
+  target: /state
+
+services:
+  db:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_PASSWORD_FILE: /config/superuser_password
+      # A restore makes the database itself, so it starts on `postgres`.
+      POSTGRES_DB: ${BRAIN_DB-brain}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - { <<: *bind, source: "${BRAIN_HOME:?}/config/db", target: /config, read_only: true }
+    healthcheck:
+      # Over TCP: the server of the first start listens on the socket only.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 2s
+      retries: 30
+    restart: ${BRAIN_RESTART:-unless-stopped}
+    logging: *logging
+    networks: [data]
+
+  bot:
+    <<: *app
+    command: [bot]
+    volumes:
+      - { <<: *bind, source: "${BRAIN_HOME:?}/config/bot", target: /config, read_only: true }
+      - *state
+    restart: unless-stopped
+    logging: *logging
+
+  ticker:
+    <<: *app
+    command: [ticker]
+    volumes:
+      - { <<: *bind, source: "${BRAIN_HOME:?}/config/ticker", target: /config, read_only: true }
+      - *state
+    restart: unless-stopped
+    logging: *logging
+    networks: [data]
+
+  sender:
+    <<: *app
+    command: [sender]
+    volumes:
+      - { <<: *bind, source: "${BRAIN_HOME:?}/config/sender", target: /config, read_only: true }
+      - *state
+    restart: unless-stopped
+    logging: *logging
+
+  jobs:
+    <<: *app
+    build: .
+    command: [jobs]
+    volumes:
+      - { <<: *bind, source: "${BRAIN_HOME:?}/config/jobs", target: /config, read_only: true }
+      - *state
+    restart: unless-stopped
+    logging: *logging
+
+  # One command at a time, with the administrator's passwords: `compose run --rm admin <command>`.
+  admin:
+    <<: *app
+    profiles: [admin]
+    volumes:
+      - { <<: *bind, source: "${BRAIN_HOME:?}/config/admin", target: /config, read_only: true }
+      - *state
+    tmpfs: [/tmp]
+    # It holds the most: every password, and the private key during a restore.
+    networks: [data]
+
+volumes:
+  pgdata:
+
+networks:
+  # No way out: the database and the ticker need none.
+  data:
+    internal: true
+  outside:

@@ -5,6 +5,7 @@ takes no lock on an item. Logs carry ids and error types only.
 """
 
 import logging
+import math
 import time as timer
 import uuid
 from collections.abc import Callable, Mapping
@@ -13,8 +14,9 @@ from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from brain import follow_up_store, pacing, run_state, schedule, settings
+from brain import config, follow_up_store, pacing, run_state, schedule, settings
 from brain.calendar_store import load_calendar_in
 from brain.clock import Clock
 from brain.db.session import as_user, check_dsn, connect_as
@@ -33,12 +35,30 @@ MORNING_WINDOW = timedelta(hours=3)
 NO_SLEEP_WAKE = time(9)
 # No «yesterday» of any zone starts earlier than this before now.
 YESTERDAY_REACH = timedelta(days=3)
+_FILE = "ticker.toml"
+# So that a database that hangs cannot hang the pass.
+_DEFAULT_NUMBERS = {"connect_timeout_seconds": 10, "statement_timeout_seconds": 30, "lock_timeout_seconds": 10}
 
 
 @dataclass
 class _Tally:
     queued: int = 0
     failed: int = 0  # users' steps and items
+
+
+def load_dsn() -> str:
+    """`ticker_dsn` of `ticker.toml`, with the timeouts."""
+    dsn = config.load(["ticker_dsn"], _FILE)["ticker_dsn"]
+    check_dsn(dsn, "ticker_dsn")
+    numbers = config.load_numbers(_DEFAULT_NUMBERS, _FILE)
+    statement_ms, lock_ms = (int(numbers[key] * 1000) for key in ("statement_timeout_seconds", "lock_timeout_seconds"))
+    # A keyword replaces the DSN's own, so its options are carried over.
+    configured = conninfo_to_dict(dsn).get("options", "")
+    return make_conninfo(
+        dsn,
+        connect_timeout=math.ceil(numbers["connect_timeout_seconds"]),
+        options=f"{configured} -c statement_timeout={statement_ms} -c lock_timeout={lock_ms}".strip(),
+    )
 
 
 def run(

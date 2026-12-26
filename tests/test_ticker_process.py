@@ -17,7 +17,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from brain import availability, follow_up_store, items, ticker
 from brain.clock import SystemClock
@@ -289,3 +289,52 @@ def test_a_wrong_configuration_says_which(configuration: Path, content: str | No
     assert code == 1
     assert said in errors
     assert "s3cret" not in errors
+
+
+def loaded_connection(configuration: Path, monkeypatch: pytest.MonkeyPatch, dsn: str, numbers: str = "") -> tuple:
+    """The DSN the command connects with, from a `ticker.toml` with `numbers`."""
+    write(configuration, dsn)
+    with (configuration / "ticker.toml").open("a", encoding="utf-8") as file:
+        file.write(numbers)
+    monkeypatch.setenv("BRAIN_CONFIG_DIR", str(configuration))
+    loaded = ticker.load_dsn()
+    with psycopg.connect(loaded) as conn:
+        shown = [conn.execute(f"SHOW {name}").fetchone()[0] for name in ("statement_timeout", "lock_timeout")]
+        return conninfo_to_dict(loaded)["connect_timeout"], *shown, conn.execute("SHOW work_mem").fetchone()[0]
+
+
+def test_the_connection_has_the_default_timeouts(
+    database: str, configuration: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connect_timeout, statement, lock, _ = loaded_connection(configuration, monkeypatch, ticker_dsn(database))
+
+    assert (connect_timeout, statement, lock) == ("10", "30s", "10s")
+
+
+def test_a_written_timeout_replaces_its_default(
+    database: str, configuration: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    numbers = "statement_timeout_seconds = 5\n"
+
+    _, statement, lock, _ = loaded_connection(configuration, monkeypatch, ticker_dsn(database), numbers)
+
+    assert (statement, lock) == ("5s", "10s")
+
+
+def test_the_dsns_own_options_are_kept(database: str, configuration: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dsn = make_conninfo(ticker_dsn(database), options="-c work_mem=7MB")
+
+    _, statement, lock, work_mem = loaded_connection(configuration, monkeypatch, dsn)
+
+    assert (statement, lock, work_mem) == ("30s", "10s", "7MB")
+
+
+@pytest.mark.parametrize("key", ["connect_timeout_seconds", "statement_timeout_seconds", "lock_timeout_seconds"])
+def test_a_timeout_out_of_range_is_named(database: str, configuration: Path, key: str) -> None:
+    with (configuration / "ticker.toml").open("a", encoding="utf-8") as file:
+        file.write(f"{key} = 0\n")
+
+    code, out, errors = finish(start(configuration, "--once"))
+
+    assert (code, out) == (1, "")
+    assert errors == f"error: {key} is not a number from 0.001 to 86400 in ticker.toml"

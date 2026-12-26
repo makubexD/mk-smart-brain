@@ -299,3 +299,20 @@ def test_the_command_checks_once(database, state, tmp_path, monkeypatch, pinged,
     monkeypatch.delenv("BRAIN_STATE_DIR")
     assert cli.main(["jobs", "--once"]) == 1
     assert "BRAIN_STATE_DIR" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("passes, told", [(1, []), (5, []), (6, [f"{TELEGRAM}/fail"])])
+def test_a_failing_telegram_is_not_told_just_after_the_start(
+    passes, told, database, state, clock, client, pinged, monkeypatch
+):
+    run_state.Recorder(state, "bot", clock).problem(run_state.BAD_TOKEN)
+
+    run_passes(settings_for(dsn(database, "backup"), vivo=""), clock, client, monkeypatch, passes)
+
+    assert pinged.addresses == told
+
+
+def test_a_good_telegram_is_told_at_the_start(database, state, clock, client, pinged, monkeypatch):
+    run_passes(settings_for(dsn(database, "backup"), vivo=""), clock, client, monkeypatch, 1)
+
+    assert pinged.addresses == [TELEGRAM]

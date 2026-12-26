@@ -1,0 +1,7 @@
+# Everything out, then what the image is built from: no local configuration, dump or tool folder reaches the build.
+*
+!src/
+!pyproject.toml
+!uv.lock
+!*.example.toml
+**/__pycache__

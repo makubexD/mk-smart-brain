@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+# Set up and run the app on this machine with Docker Compose (spec-operations.md section 2).
+# The app's files live in BRAIN_HOME (`~/brain` unless set), outside any repository.
+set -euo pipefail
+
+usage() {
+    cat >&2 <<'END'
+usage: bash scripts/deploy.sh <command>
+  init                                  build, and write the first configuration
+  install                               first start: database, roles, migrations, processes
+  update                                after `git pull`: build, back up, migrate, restart
+  drill <copy> <key>                    a restore test, apart from the running app
+  recover <copy> <key>                  the real restore, on a new machine
+  rclone <arguments>                    rclone with the app's account file
+  admin <command ...>                   create-owner, relink, disable, backup and the like
+  status, logs, restart, stop [service]
+END
+    exit 2
+}
+
+die() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+[ $# -gt 0 ] || usage
+command=$1
+shift
+case $command in
+    init | install | update | status | logs | restart | stop) ;;
+    admin) [ $# -gt 0 ] || usage ;;
+    drill | recover) [ $# -eq 2 ] || usage ;;
+    rclone) [ $# -gt 0 ] || usage ;;
+    *) usage ;;
+esac
+
+BRAIN_UID=$(id -u)
+BRAIN_GID=$(id -g)
+[ "$BRAIN_UID" != 0 ] || die "do not run this as root: the app runs as you"
+# The containers cannot see this: they get single folders and files.
+in_repository() {
+    local directory=$1
+    while :; do
+        [ ! -e "$directory/.git" ] || return 0
+        [ "$directory" != / ] || return 1
+        directory=$(dirname "$directory")
+    done
+}
+
+# Before the `cd`: a relative path is from where you are.
+BRAIN_HOME=$(realpath -m -- "${BRAIN_HOME:-$HOME/brain}")
+! in_repository "$BRAIN_HOME" || die "BRAIN_HOME is inside a git repository"
+if [ "$command" = drill ] || [ "$command" = recover ]; then
+    [ -f "$1" ] || die "there is no file $1"
+    [ -f "$2" ] || die "there is no file $2"
+    # Absolute: Docker reads a bare name given to `-v` as a volume.
+    copy=$(realpath -s -- "$1")
+    key=$(realpath -s -- "$2")
+    # Where it is, and where a link leads.
+    for path in "$key" "$(realpath -- "$key")"; do
+        ! in_repository "$(dirname "$path")" || die "the key file is inside a git repository"
+        # The running app reads `state/`.
+        [[ $path != "$BRAIN_HOME"/* ]] || die "the key file is inside $BRAIN_HOME, where the app can reach it"
+    done
+fi
+export BRAIN_HOME BRAIN_UID BRAIN_GID
+cd "$(dirname "$(realpath "$0")")/.."
+image=brain-app:${BRAIN_TAG:-live}
+# The services that run the app's image for good.
+apps=(bot ticker sender jobs)
+
+# The project is always named, so that COMPOSE_PROJECT_NAME in the shell cannot change it.
+compose() {
+    local files=(-f compose.yaml)
+    [ "${BRAIN_OFFLINE:-}" != 1 ] || files+=(-f scripts/compose.offline.yaml)
+    docker compose -p "${BRAIN_PROJECT:-brain}" "${files[@]}" "$@"
+}
+
+# Every file and folder that `init-config` writes.
+require_configuration() {
+    local file directory
+    for file in db/superuser_password admin/config.toml bot/bot.toml ticker/ticker.toml sender/sender.toml \
+        jobs/jobs.toml; do
+        [ -f "$BRAIN_HOME/config/$file" ] || die "$BRAIN_HOME/config/$file is missing: run init first"
+    done
+    # A plain `docker run` would make a missing one as root.
+    for directory in state download; do
+        [ -d "$BRAIN_HOME/$directory" ] || die "$BRAIN_HOME/$directory is missing: make it (mkdir -m 700)"
+    done
+}
+
+require_installed() {
+    [ -e "$BRAIN_HOME/installed" ] || die "the app is not installed"
+}
+
+run_admin() {
+    compose run --rm admin "$@"
+}
+
+# What `docker inspect` says of a service's container, in the given format. Fails with no container.
+inspect_service() {
+    local id
+    id=$(compose ps -aq "$1") && [ -n "$id" ] && docker inspect --format "$2" "$id"
+}
+
+database_state() {
+    inspect_service db '{{.State.Running}} {{.RestartCount}} {{.State.StartedAt}}'
+}
+
+fail_service() {
+    echo "error: $1 did not stay up; its last lines:" >&2
+    compose logs --tail=20 "$1" >&2 || true
+    exit 1
+}
+
+# «Running» alone can be caught between two restarts of a crash loop.
+start_and_check() {
+    local before service
+    before=$(database_state) && [[ $before == "true "* ]] || fail_service db
+    # New containers, so that each count of restarts starts at 0.
+    compose up -d --force-recreate --no-deps "${apps[@]}"
+    sleep "${BRAIN_SETTLE_SECONDS:-10}"
+    for service in "${apps[@]}"; do
+        [ "$(inspect_service "$service" '{{.State.Running}} {{.RestartCount}}')" = "true 0" ] ||
+            fail_service "$service"
+    done
+    [ "$(database_state)" = "$before" ] || fail_service db
+}
+
+# The same for a first start and for an update.
+set_up_and_start() {
+    run_admin setup-database
+    run_admin migrate
+    start_and_check
+}
+
+# Restores a copy inside `admin`, with both files mounted read only. $1 says what kind of restore.
+run_restore() {
+    local name
+    name=$(basename "$copy")
+    compose run --rm -v "$copy:/restore/$name:ro" -v "$key:/restore-key/identity:ro" admin \
+        restore "/restore/$name" --identity /restore-key/identity "$1"
+}
+
+# Only ever called with the project of a drill: it deletes the database.
+remove_drill() {
+    compose --profile admin down -v --remove-orphans
+}
+
+end_drill() {
+    echo "Delete the key file now: $key" >&2
+    remove_drill || die "the drill could not be removed: run drill again, or remove project $BRAIN_PROJECT"
+}
+
+# For the owner to run: this script never deletes live data.
+removal_command() {
+    echo "docker compose -p ${BRAIN_PROJECT:-brain} --profile admin down -v --remove-orphans"
+}
+
+# A restore goes into an empty volume only.
+refuse_existing_data() {
+    local volumes volume=${BRAIN_PROJECT:-brain}_pgdata
+    volumes=$(docker volume ls -q) || die "could not list the volumes"
+    grep -qxF -- "$volume" <<<"$volumes" || return 0
+    [ -e "$BRAIN_HOME/recovering" ] || die "the volume $volume holds data that is not from a recovery"
+    die "the volume $volume holds a restore that failed. To remove it, then run recover again:
+  $(removal_command)"
+}
+
+recovery_failed() {
+    compose stop db >&2 || echo "error: the database could not be stopped: see status" >&2
+    echo "error: the restore did not finish. Remove what it made, then run recover again:" >&2
+    echo "  $(removal_command)" >&2
+    echo "Delete the key file when you are done with it: $key" >&2
+}
+
+# What the owner must do once the data is on this machine.
+remind_after_restore() {
+    echo "Delete the key file now: $key"
+    echo "The old machine must be off: two would use one bot token."
+}
+
+finish_with_install() {
+    compose stop "${apps[@]}" >&2 || echo "error: the app could not be stopped: see status" >&2
+    echo "error: the data is restored, but the app did not start. Finish with: bash scripts/deploy.sh install" >&2
+    remind_after_restore >&2
+}
+
+# On the way out of an update that did not finish.
+report_stopped() {
+    # A failed start can leave some of them running, or restarting for ever.
+    if ! compose stop "${apps[@]}" >&2; then
+        echo "error: the update did not finish, and the app could not be stopped: see status" >&2
+        return
+    fi
+    cat >&2 <<'END'
+error: the update did not finish, and the app is stopped.
+Going back to the old commit (then update) works only if the update applied no new migration.
+Otherwise the way out is a fixed commit, then update.
+END
+}
+
+[ "$command" = init ] || require_configuration
+
+case $command in
+    init)
+        # A build would replace the image of the running app.
+        [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed in $BRAIN_HOME"
+        # Before Docker can: it would make it as root.
+        mkdir -p "$BRAIN_HOME"
+        chmod 700 "$BRAIN_HOME"
+        compose build
+        # Plain `docker run`: `compose run` would make the folders that it mounts.
+        docker run --rm --pull never --network none --user "$BRAIN_UID:$BRAIN_GID" -v "$BRAIN_HOME:/home-dir" "$image" \
+            init-config /home-dir --examples /app/examples
+        echo "/home-dir above is $BRAIN_HOME on this machine"
+        ;;
+    install)
+        [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed: use update"
+        [ ! -e "$BRAIN_HOME/recovering" ] || die "a recovery has not finished: run recover, not install. To start empty
+instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
+        compose build
+        compose up -d --wait db
+        set_up_and_start
+        touch "$BRAIN_HOME/installed"
+        echo "installed. With no user yet: bash scripts/deploy.sh admin create-owner --telegram-id <number> --name <name>"
+        ;;
+    update)
+        require_installed
+        compose build
+        compose up -d --wait db
+        compose run --rm jobs backup
+        # Ctrl+C and a stop end through the same trap.
+        trap report_stopped EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM HUP
+        compose stop "${apps[@]}"
+        set_up_and_start
+        trap - EXIT
+        echo "updated"
+        ;;
+    drill)
+        # A project of its own, so its own database volume, starting on the database every server has.
+        BRAIN_PROJECT=${BRAIN_PROJECT:-brain}-drill
+        export BRAIN_DB=postgres BRAIN_RESTART=no
+        # What a killed drill left.
+        remove_drill
+        trap end_drill EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM HUP
+        compose up -d --wait db
+        run_restore --drill
+        echo "the drill passed"
+        ;;
+    recover)
+        [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed: recover is for a new machine"
+        refuse_existing_data
+        compose build
+        touch "$BRAIN_HOME/recovering"
+        trap recovery_failed EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM HUP
+        BRAIN_DB=postgres compose up -d --wait db
+        run_restore --recovery
+        rm "$BRAIN_HOME/recovering"
+        trap finish_with_install EXIT
+        set_up_and_start
+        touch "$BRAIN_HOME/installed"
+        trap - EXIT
+        echo "recovered."
+        remind_after_restore
+        ;;
+    rclone)
+        flags=(--rm)
+        [ ! -t 0 ] || [ ! -t 1 ] || flags+=(-it)
+        [ "${BRAIN_OFFLINE:-}" != 1 ] || flags+=(--network none)
+        # Outside Compose, which would make the database volume, and `recover` needs there to be none.
+        docker run "${flags[@]}" --pull never --user "$BRAIN_UID:$BRAIN_GID" -v "$BRAIN_HOME/state:/state" \
+            -v "$BRAIN_HOME/download:/download" --entrypoint rclone "$image" --config /state/rclone.conf "$@"
+        ;;
+    admin)
+        require_installed
+        service="admin"
+        # A backup uses the files of `jobs`.
+        [ "$1" != backup ] || service="jobs"
+        compose run --rm "$service" "$@"
+        ;;
+    status) compose ps -a "$@" ;;
+    logs) compose logs --tail=200 -f "$@" ;;
+    restart | stop) compose "$command" "$@" ;;
+esac

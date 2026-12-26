@@ -15,7 +15,7 @@ import psycopg
 import pytest
 
 from brain import __main__ as cli
-from brain import backup, jobs, settings
+from brain import backup, backup_runs, jobs, run_state, settings
 from brain.clock import FixedClock
 from brain.config import ConfigError
 from test_backup_files import TIMEOUT, Key, files_under, key, state  # noqa: F401  fixtures
@@ -295,3 +295,30 @@ def test_a_refused_setting_is_logged_with_its_reason(world: World, caplog: pytes
     world.pass_at(START)
 
     assert "backup failed, rclone.conf is open to group or others" in caplog.text
+
+
+def test_the_retry_pause_counts_from_the_end_of_a_failed_run(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    tries = []
+
+    def fails_slowly(*args):
+        tries.append(world.clock.now())
+        world.clock.advance(timedelta(minutes=30))
+        raise backup.NotVerified
+
+    monkeypatch.setattr(backup, "_copy", fails_slowly)
+    config = world.settings()
+    runs = backup_runs.Runs(config.backup, config.backup_grace, config.backup_retry, world.state, world.clock)
+    schedule = backup_runs.Schedule("daily", time(3), LIMA)
+
+    def check_at(minutes: int) -> int:
+        at = START + timedelta(minutes=minutes)
+        world.clock.set(at)
+        runs.check(schedule, at, wait=True)
+        return len(tries)
+
+    assert [check_at(minutes) for minutes in (0, 31, 59, 60)] == [1, 1, 1, 2]
+    failed_at = run_state.read(world.state, backup.STATE)[backup.FAILED_AT]
+    assert run_state.instant(failed_at) == START
+    # A pass that began before the second run failed, and reaches the due check after it.
+    runs.check(schedule, START + timedelta(minutes=75), wait=True)
+    assert len(tries) == 2

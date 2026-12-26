@@ -188,7 +188,8 @@ class _Watch:
         # Just started, the others may not have completed a cycle yet: silence, not a failure.
         if alive or self.once or now - self.started >= self.settings.stale:
             self._ping(_ALIVE, self.settings.ping_vivo, alive)
-        if telegram is not None:
+        # Just started, a problem may be one left by a process that has not run yet.
+        if telegram is not None and (telegram or self.once or now - self.started >= self.settings.stale):
             self._ping(_TELEGRAM, self.settings.ping_telegram, telegram)
         # Last, since with `once` it waits for the backup.
         if schedule is not None:

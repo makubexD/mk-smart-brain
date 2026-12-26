@@ -5,50 +5,40 @@ thing is done. The bot speaks Spanish. In progress: release 1.
 
 ## Running it
 
-Needs [uv](https://docs.astral.sh/uv/) and a PostgreSQL 17 server with an empty database.
+The app runs on one machine at home with Docker Compose. It needs Linux, git and
+[Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin, usable by your own user (the script
+refuses to run as root). Everything is done with `scripts/deploy.sh`, and the app's files live in `~/brain`, outside any
+repository (`BRAIN_HOME` changes where).
 
-Backups also need these on `PATH`, on the machine that runs `jobs`:
+| `bash scripts/deploy.sh …` | Does |
+|---|---|
+| `init` | builds, makes `~/brain` with generated passwords, never over an existing one |
+| `install` | first start: database, roles, migrations, processes |
+| `admin <command>` | `create-owner`, `relink`, `disable`, `backup` and the like |
+| `update` | after `git pull`: build, back up, migrate, restart |
+| `status`, `logs`, `restart [service]`, `stop [service]` | the running services |
+| `drill <copy> <key>` | a restore test, apart from the running app |
+| `recover <copy> <key>` | the real restore, on a new machine |
+| `rclone <arguments>` | `rclone` with the app's account file |
 
-- the PostgreSQL client tools (`pg_dump`, `pg_restore`), version 17 or later;
-- [age](https://github.com/FiloSottile/age);
-- [rclone](https://rclone.org/).
+### 1. Prepare the machine, once
 
-### 1. Create the bot
+```sh
+sudo systemctl enable docker      # the app starts when the machine does
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+sudo timedatectl set-ntp true     # keep the clock right
+```
+
+In the BIOS, set the machine to power on again after a power cut.
+
+### 2. Create the bot and find your id
 
 In Telegram, open `@BotFather`, send `/newbot`, choose a name and a username ending in `bot`, and keep the token it
 gives. The token controls the bot: it goes only in the files below, never in the repository or a chat.
 
-### 2. Write the configuration
-
-Make a private directory outside any repository (`chmod 700`) and copy these files into it (`chmod 600`):
-
-| Copy | As | Fill in |
-|---|---|---|
-| `config.example.toml` | `config.toml` | the five database addresses; used by the setup commands |
-| `ticker.example.toml` | `ticker.toml` | `ticker_dsn` |
-| `sender.example.toml` | `sender.toml` | `ticker_dsn`, `app_dsn`, `bot_token` |
-| `bot.example.toml` | `bot.toml` | `app_dsn`, `bot_token` |
-| `jobs.example.toml` | `jobs.toml` | `backup_dsn`, `backup_folder`, `backup_public_key`; `ping_vivo`, `ping_telegram` and `ping_copia` to be told when something stops |
-
-Make a second directory, also outside any repository (`chmod 700`), where `ticker`, `sender`, `bot` and `jobs` share how
-they are doing. It holds codes and instants, and for backups the account's token and email, the encrypted copies and, during a run, the unencrypted
-dump: keep it private and do not sync it. None of them starts if others can write to it.
-
-```sh
-export BRAIN_CONFIG_DIR=<that directory>
-export BRAIN_STATE_DIR=<the second directory>
-```
-
-### 3. Prepare the database, once
-
-```sh
-uv run python -m brain setup-database
-uv run python -m brain migrate
-uv run python -m brain create-owner --telegram-id <your numeric Telegram id> --name "<your name>"
-```
-
-The id is a number, not the `@username`. Anyone can write to a bot, so to find yours send it a word of your own,
-run this before starting the bot, and take `message.from.id` of the message whose `text` is that word:
+`create-owner` needs your Telegram id, which is a number, not the `@username`. Find it **before** `install`, since a
+running bot takes the updates: send your new bot a word of your own, run this, and take `message.from.id` of the message
+whose `text` is that word:
 
 ```sh
 read -rs TOKEN   # paste the token; it is not shown or kept in the history
@@ -57,25 +47,44 @@ printf 'url = "https://api.telegram.org/bot%s/getUpdates"\n' "$TOKEN" | curl -s 
 unset TOKEN
 ```
 
-### 4. Run the four commands
-
-Each runs until stopped, in its own terminal with `BRAIN_CONFIG_DIR` and `BRAIN_STATE_DIR` set:
+### 3. Write the configuration
 
 ```sh
-uv run --no-dev python -m brain ticker   # queues the reminders that are due
-uv run --no-dev python -m brain sender   # sends them
-uv run --no-dev python -m brain bot      # answers what you write and tap
-uv run --no-dev python -m brain jobs     # backs up, and pings healthchecks.io
+bash scripts/deploy.sh init
 ```
 
-Stopping `jobs` during a backup can leave the unencrypted dump in `work/` in the state directory until it starts again.
-If you stop it for good, delete that directory.
+It makes `~/brain` and writes the database passwords for you. Then fill these, under `~/brain/config`:
+
+| File | Fill in |
+|---|---|
+| `bot/bot.toml` | `bot_token` |
+| `sender/sender.toml` | `bot_token`, the same |
+| `jobs/jobs.toml` | `backup_folder`, `backup_public_key` (step 5); `ping_vivo`, `ping_telegram` and `ping_copia` to be told when something stops |
+
+`jobs` will not start without the two backup values, so make the key pair of step 5 now.
 
 To be told by mail when something stops, create three checks in [healthchecks.io](https://healthchecks.io), one for the
 processes (`ping_vivo`), one for Telegram (`ping_telegram`) and one for the backups (`ping_copia`). Set each check's
-Period to `health_every_minutes` and its Grace Time to 5 minutes. Then stop `jobs` once and see that the mail arrives.
+Period to `health_every_minutes` and its Grace Time to 5 minutes.
 
-Then open the bot in Telegram, press Start and write, for example, «pagar la luz mañana».
+### 4. Install
+
+```sh
+bash scripts/deploy.sh install
+bash scripts/deploy.sh admin create-owner --telegram-id <your numeric Telegram id> --name "<your name>"
+```
+
+Then open the bot in Telegram, press Start and write, for example, «pagar la luz mañana». To see that the mail arrives,
+run `bash scripts/deploy.sh stop jobs`, wait for the mail, and then `bash scripts/deploy.sh restart jobs`. A service you stop stays stopped, also
+after a reboot, until you restart it.
+
+After editing a file, `restart` the service that reads it. To move to new code: `git pull`, then
+`bash scripts/deploy.sh update`. It backs up first, so it needs a linked backup account (step 5). If a migration fails,
+the app stays stopped and the script says what to do. Each update leaves the old image on disk;
+`docker image prune` removes it.
+
+Stopping `jobs` during a backup can leave the unencrypted dump in `~/brain/state/work/` until it starts again. If you
+stop it for good, delete that directory.
 
 ### 5. Set up the backups
 
@@ -86,59 +95,82 @@ Without the steps below no backup is made and the `copia` check fails.
    key (`age1…`) in `backup_public_key`. Keep the private key (`AGE-SECRET-KEY-…`) in your password manager and on paper,
    never on this machine or in the repository: without it no backup can be read.
 2. Set `backup_folder` in `jobs.toml` to where the copies go, as `<remote>:<folder>`, for example `drive:cerebro`. A
-   plain path is refused. The remote is `backup_remote` in `bot.toml` (`drive` unless changed); if you already linked by
-   hand under another name, set `backup_remote` to it first.
+   plain path is refused. The remote is `backup_remote` in `bot.toml` (`drive` unless changed).
 3. Make your own Google OAuth client, in the [Google Cloud console](https://console.cloud.google.com): in a project of
    yours, turn the **Google Drive API** on; set up the consent screen and publish the app **In production** (in testing,
    Google ends the sign-in after 7 days); create an OAuth client of type **TVs and Limited Input devices**. Put its two
-   values in `google_client_id` and `google_client_secret` of `bot.toml`, and restart `bot`.
+   values in `google_client_id` and `google_client_secret` of `bot.toml`, and `restart bot`.
 4. In Telegram, open `/ajustes`, «Copia de seguridad», «Cambiar cuenta», open the address it gives and type the code.
-   Leave the Drive permission ticked. It then makes a first copy and tells you; `jobs` must be running.
-
-   To link without the chat instead, run `rclone` with the `drive.file` scope, into the state directory (the default path
-   of `rclone` would leave it unlinked). If you linked from the chat before, delete `account.json` there too, or the
-   screen shows the old address:
-
-   ```sh
-   rclone config --config "$BRAIN_STATE_DIR/rclone.conf"
-   ```
+   Leave the Drive permission ticked. It then makes a first copy and tells you.
+   To link without the chat instead, run `bash scripts/deploy.sh rclone config`, with the Desktop client and the scope
+   of step 6. If you linked from the chat before, delete `~/brain/state/account.json` too, or the screen shows the old
+   address.
 
 5. To make a backup by hand and see how many bytes it copied:
 
    ```sh
-   uv run python -m brain backup
+   bash scripts/deploy.sh admin backup
    ```
 
 ### 6. Restore
 
-A restore needs the private key and an empty PostgreSQL 17: one with no database of the name in your DSNs. Set
-`config.toml` to that server, copy the newest `brain-….dump.age` from your folder (`rclone copy`), and put the key in a
-file outside any repository. The server must have no superuser and no login role but yours and the app's.
+A restore needs the private key, in a file outside any repository and outside `~/brain` (`BRAIN_HOME`). Delete that
+file afterwards.
 
-Restoring runs what is in the file as a superuser, and encryption does not prove who made it. If the machine or the
-account may have been broken into, take a copy made before that, onto a new server.
+Restoring runs what is in the backup as a superuser, and encryption does not prove who made it. If the machine or the
+account may have been broken into, take a copy made before that, onto a new machine.
 
-A **drill**, before real data goes in and after any change of key or folder. Use a separate server, never the live one,
-and run no process against it: a second bot would take the live one's messages.
-
-```sh
-uv run python -m brain restore <copy> --identity <key file> --drill
-```
-
-A real **recovery**, with `BRAIN_STATE_DIR` set. Start the processes afterwards; the bot tells you which backup the data
-came from:
+A **drill**, before real data goes in and after any change of key or folder. It restores into a separate, temporary
+database, starts no process of the app and removes what it made:
 
 ```sh
-uv run python -m brain restore <copy> --identity <key file> --recovery
+bash scripts/deploy.sh rclone lsf drive:cerebro                        # your `backup_folder`
+bash scripts/deploy.sh rclone copy drive:cerebro/<newest file> /download
+bash scripts/deploy.sh drill ~/brain/download/<newest file> <key file>
 ```
 
-Delete the key file after either one. A stopped command removes its unencrypted file, but a power cut or `kill -9` can
-leave it in the temporary directory (`/tmp/tmp*/brain.dump`): delete it. If it fails after the data started going in, drop the database before trying
-again; the command drops nothing.
+A real **recovery**, on a new machine. The old one must be off: two would use one bot token.
+
+1. Prepare the machine (step 1), clone the repository, `init` and fill the files (step 3). Make no new key
+   pair: put the same `backup_public_key` as before. With a new one, keep the old private key while old copies exist.
+2. Give `rclone` your account. The bot's Google client (the TV kind) cannot sign in this way: make a second client of
+   type **Desktop** in the **same** Google project.
+
+   ```sh
+   bash scripts/deploy.sh rclone config
+   ```
+
+   Name the remote as `backup_remote` (`drive`), choose Google Drive, give it the Desktop client's two values and the
+   scope `drive.file`. Answer «no» to using a browser, and run the exact `rclone authorize` command it prints on a
+   device that has one. An empty folder afterwards means the wrong client, not lost copies.
+3. Fetch the newest copy and recover. The bot tells you which backup the data came from:
+
+   ```sh
+   bash scripts/deploy.sh rclone lsf drive:cerebro
+   bash scripts/deploy.sh rclone copy drive:cerebro/<newest file> /download
+   bash scripts/deploy.sh recover ~/brain/download/<newest file> <key file>
+   ```
+
+If it fails, the script says what to run next. It never deletes your data.
+
+## For development
+
+Without the script: [uv](https://docs.astral.sh/uv/), a PostgreSQL 17 server with an empty database and, for backups,
+`pg_dump` and `pg_restore` 17 or later, [age](https://github.com/FiloSottile/age) and [rclone](https://rclone.org/).
+Copy each `*.example.toml` without `.example` into a private directory outside any repository (`chmod 700`, files
+`600`), fill it in, and export `BRAIN_CONFIG_DIR` (that directory) and `BRAIN_STATE_DIR` (a second private one, not synced anywhere). Then
+`uv run python -m brain setup-database`, `migrate` and `create-owner`, and run each of these in its own terminal:
+
+```sh
+uv run --no-dev python -m brain ticker   # queues the reminders that are due
+uv run --no-dev python -m brain sender   # sends them
+uv run --no-dev python -m brain bot      # answers what you write and tap
+uv run --no-dev python -m brain jobs     # backs up, and pings healthchecks.io
+```
 
 ## Tests
 
-Needs uv, Docker and the three backup tools above. `scripts/pg.sh` starts a disposable PostgreSQL 17 and removes it
+Needs uv, Docker and the backup tools above. `scripts/pg.sh` starts a disposable PostgreSQL 17 and removes it
 afterwards:
 
 ```sh
@@ -149,6 +181,12 @@ Formatting, lint and unused code, as CI checks them (no Docker needed):
 
 ```sh
 bash scripts/check.sh
+```
+
+`deploy.sh` against a real Docker, offline and with its own project, as CI runs it:
+
+```sh
+bash scripts/smoke.sh
 ```
 
 Test coverage, to look at; there is no minimum:

@@ -2,11 +2,12 @@
 spec-delivery.md section 2; N16, the grants)."""
 
 import uuid
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import psycopg
 import pytest
 
+from brain.calendar_store import load_calendar_in
 from conftest import USER_A, USER_B, connect
 from seed import AT, row_id
 
@@ -187,10 +188,22 @@ def test_app_deletes_nothing(app, table):
         "SELECT id, user_id, state, urgent FROM item",
         "SELECT id, user_id, item_id, done_on, occurrence_on, recorded_at, undone_at FROM completion",
         "SELECT id, user_id, item_id, direction FROM money",
+        "SELECT user_id, channel, linked_at, blocked_at FROM user_identity",
+        "SELECT id, user_id, kind, first_day, last_day, created_at FROM day_change",
+        "SELECT id, user_id, first_day, last_day FROM trip",
     ],
 )
 def test_ticker_reads_every_users_rows(ticker, query):
     assert {row[0] for row in ticker.execute(f"SELECT user_id FROM ({query}) AS r").fetchall()} == {USER_A, USER_B}
+
+
+def test_ticker_still_loads_a_calendar_with_a_day_off_and_a_trip(ticker):
+    with ticker.transaction():
+        ticker.execute("SELECT set_config('app.user_id', %s, true)", [str(USER_A)])
+        # The seeded day off and trip are of January 2000: what has ended is not loaded.
+        calendar = load_calendar_in(ticker, USER_A, datetime(2000, 1, 1, tzinfo=UTC), {})
+
+    assert (len(calendar.day_changes), len(calendar.trips)) == (1, 1)
 
 
 def test_ticker_locks_and_moves_a_follow_up(ticker):
@@ -205,6 +218,9 @@ def test_ticker_locks_and_moves_a_follow_up(ticker):
     "query",
     [
         "SELECT title FROM item",
+        "SELECT external_id FROM user_identity",
+        "SELECT name FROM trip",
+        "SELECT note FROM day_change",
         "SELECT note FROM item",
         "SELECT note FROM completion",
         "SELECT request_key FROM completion",

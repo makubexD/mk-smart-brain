@@ -47,7 +47,8 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 9a Operations: knowing it stopped (done 2026-12-25) | `plan-r1-operations.md` | `spec-operations.md` | operations B7, B8; B6 `vivo` and `telegram` |
 | 9b Operations: backups and restore (done 2026-12-25) | `plan-r1-operations-backups.md` | `spec-operations.md` | operations B1-B3, B5, B13-B16; B6 `copia` |
 | 9c Operations: the backup screen (done 2026-12-26) | `plan-r1-operations-account.md` | `spec-operations.md` | operations B17, B18 |
-| 9d Operations: deployment | `plan-r1-operations-deploy.md` | `spec-operations.md` | section 2, and the notes below left for phase 9 |
+| 9d Operations: deployment (done 2026-12-26) | `plan-r1-operations-deploy.md` | `spec-operations.md` | section 2, and the notes below that touch deployment |
+| 9e Operations: open notes | `plan-r1-operations-notes.md` | | the other notes below left for phase 9 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
 
 Not in R1: accounts A8 and A9 (R2), operations B9-B11 (export).
@@ -137,22 +138,32 @@ integration needs.
     «Ana María me debe» (offers «María» too). Removing «Ana María» from a turn also ends Ana's.
   - «guardé 500 soles más de mamá» also makes an item; «debo ayer 200 soles» offers the direction.
   - A local database that ran the first `0014` keeps the wider grant: recreate it.
-- Phase 9, from the phase 3 audit: set `log_parameter_max_length` and `log_parameter_max_length_on_error` to 0 for
+- Phase 9, from the phase 3 audit (settled in 9d): set `log_parameter_max_length` and `log_parameter_max_length_on_error` to 0 for
   `app`, so that turning on statement logging does not log amounts.
 - Phase 7, from the phase 5 review: an item dated 9999-12-31, or due 0001-01-01, raises `OverflowError` from the
   recompute. Refuse extreme days with the extreme instants.
-- Phase 9, from the phase 5 audit: `ticker` can still read `trip.name`, `day_change.note` (0009) and
+- Phase 9, from the phase 5 audit (settled in 9d): `ticker` can still read `trip.name`, `day_change.note` (0009) and
   `user_identity.external_id` (0001): narrow those grants to columns. Give the ticker connection `connect_timeout`,
   `statement_timeout` and `lock_timeout`. Mount only `ticker.toml` for it, apart from `config.toml`.
 
-- Phase 9d, from the 9a review: `jobs` holds back a failing `vivo` for `stale_minutes` after it starts, but not
+- Phase 9d, from the 9a review (settled in 9d: `telegram` is held back too): `jobs` holds back a failing `vivo` for `stale_minutes` after it starts, but not
   `telegram`, so a problem left in a state file by the previous run can mail a false «down» on restart. Owner to decide.
   State files are 0600: the Compose services run as one user.
-- Phase 9d, from the 9b review: `backup_retry_minutes` (30) is counted from the start of a try, and one tool may run for
+- Phase 9d, from the 9b review (settled in 9d: counted from the end of a failed try): `backup_retry_minutes` (30) is counted from the start of a try, and one tool may run for
   `backup_timeout_seconds` (30 minutes), so a stalled upload is retried with no pause. Owner to decide.
 - Owner to decide, from the 9b audit: sign each copy so that a forged one is refused before it is loaded.
 - Before a second user exists, from the 9a audit: `telegram` fails on any user's blocked bot or stuck rows, so a guest
   could mute the owner's alert. Limit both to the owner.
+
+- Phase 9e, from the 9d review and audit, not fixed:
+  - Owner to decide: every process gets all of `state/` (Google token, plain dump, `rclone.conf`). Move the backup's
+    files to a folder that only `jobs` and `bot` mount.
+  - Nothing tells the owner to update the pinned images: add Dependabot for `docker` and `github-actions`.
+  - `init` or `install` with another `BRAIN_HOME` acts on the live project `brain`; a `BRAIN_PROJECT` ending in `-drill`
+    is not refused, and a later drill would delete its volume.
+  - A missing `download/` also refuses `stop`, `status`, `logs` and `restart`; only `rclone` needs it.
+  - The two plain `docker run` calls of `deploy.sh` (`init-config`, `rclone`) lack `--cap-drop ALL` and
+    `no-new-privileges`.
 
 ## Delivery
 
