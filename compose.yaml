@@ -23,6 +23,9 @@ x-app: &app
     db:
       condition: service_healthy
   networks: [data, outside]
+  # The app runs as you, and you can use Docker: no process may gain more than it starts with.
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
 
 # A directory that is not there is an error: Docker would make it as root.
 x-bind: &bind
@@ -89,7 +92,6 @@ services:
     volumes:
       - { <<: *bind, source: "${BRAIN_HOME:?}/config/jobs", target: /config, read_only: true }
       - *state
-      - { <<: *bind, source: "${BRAIN_HOME:?}/download", target: /download }
     restart: unless-stopped
     logging: *logging
 
@@ -101,6 +103,8 @@ services:
       - { <<: *bind, source: "${BRAIN_HOME:?}/config/admin", target: /config, read_only: true }
       - *state
     tmpfs: [/tmp]
+    # It holds the most: every password, and the private key during a restore.
+    networks: [data]
 
 volumes:
   pgdata:

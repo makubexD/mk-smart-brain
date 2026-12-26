@@ -319,3 +319,6 @@ def test_the_retry_pause_counts_from_the_end_of_a_failed_run(world: World, monke
     assert [check_at(minutes) for minutes in (0, 31, 59, 60)] == [1, 1, 1, 2]
     failed_at = run_state.read(world.state, backup.STATE)[backup.FAILED_AT]
     assert run_state.instant(failed_at) == START
+    # A pass that began before the second run failed, and reaches the due check after it.
+    runs.check(schedule, START + timedelta(minutes=75), wait=True)
+    assert len(tries) == 2

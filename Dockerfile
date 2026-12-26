@@ -11,6 +11,8 @@ WORKDIR /build
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY src ./src
+# A checkout made with a strict umask: the app runs as another user than the files' owner.
+RUN chmod -R a+rX src
 RUN uv sync --locked --no-dev --no-editable
 
 FROM base
@@ -19,6 +21,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/.venv /app/.venv
 COPY *.example.toml /app/examples/
+RUN chmod -R a+rX /app/examples
 # A `HOME` that any user can write to: Compose runs the app as yours, which the image does not know.
 ENV PATH=/app/.venv/bin:$PATH HOME=/tmp
 WORKDIR /app

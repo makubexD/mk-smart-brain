@@ -68,7 +68,7 @@ class Runs:
     def check(self, schedule: Schedule, now: datetime, wait: bool) -> bool:
         """Start a run that is due. Returns what `copia` says, after the run with `wait`."""
         good = self._good(schedule, now)
-        self._start_if_due(schedule, now)
+        self._start_if_due(schedule)
         if wait and self._running is not None:
             self._running.result()
             return self._good(schedule, self._clock.now())
@@ -121,11 +121,13 @@ class Runs:
         waiting = values.get(backup.REQUEST_TRIED) == request and tried_at is not None
         return None if waiting and tried_at <= now < tried_at + self._retry else request
 
-    def _start_if_due(self, schedule: Schedule, now: datetime) -> None:
+    def _start_if_due(self, schedule: Schedule) -> None:
         if self._running is not None and not self._running.done():
             return
         if not backup.linked(self._directory):
             return
+        # Read after `done()`: a run that failed during this pass ended later than the pass began.
+        now = self._clock.now()
         request = self._requested(now)
         if request is not None or self._is_due(schedule, now):
             self._running = self._executor.submit(self._run, schedule, now, request)

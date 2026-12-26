@@ -68,9 +68,9 @@ def test_no_service_publishes_a_port(project: dict) -> None:
     assert not [name for name, service in project["services"].items() if service.get("ports")]
 
 
-def test_the_database_and_the_ticker_have_no_way_out(project: dict) -> None:
+def test_only_what_talks_to_the_world_has_a_way_out(project: dict) -> None:
     for name in SERVICES:
-        expected = {"data"} if name in ("db", "ticker") else {"data", "outside"}
+        expected = {"data"} if name in ("db", "ticker", "admin") else {"data", "outside"}
         assert set(project["services"][name]["networks"]) == expected, name
     assert project["networks"]["data"]["internal"] is True
     assert not project["networks"]["outside"].get("internal")
@@ -80,10 +80,7 @@ def test_each_service_mounts_its_own_configuration_only(project: dict) -> None:
     services = project["services"]
     assert mounts(services["db"]) == {"/var/lib/postgresql/data": "pgdata", "/config": "config/db"}
     for name in APPS | {"admin"}:
-        expected = {"/config": f"config/{name}", "/state": "state"}
-        if name == "jobs":
-            expected["/download"] = "download"
-        assert mounts(services[name]) == expected, name
+        assert mounts(services[name]) == {"/config": f"config/{name}", "/state": "state"}, name
     for name, service in services.items():
         for volume in service["volumes"]:
             if volume["type"] == "bind":
@@ -103,6 +100,7 @@ def test_the_processes_run_as_you_from_the_local_image(project: dict) -> None:
         service = project["services"][name]
         assert (service["user"], service["image"]) == ("1234:1235", "brain-app:live"), name
         assert (service["pull_policy"], service["init"]) == ("never", True), name
+        assert (service["cap_drop"], service["security_opt"]) == (["ALL"], ["no-new-privileges:true"]), name
         assert service["environment"] == {"BRAIN_CONFIG_DIR": "/config", "BRAIN_STATE_DIR": "/state"}, name
         assert service["depends_on"]["db"]["condition"] == "service_healthy", name
     assert [name for name, service in project["services"].items() if "build" in service] == ["jobs"]

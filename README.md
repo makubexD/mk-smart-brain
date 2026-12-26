@@ -80,7 +80,8 @@ after a reboot, until you restart it.
 
 After editing a file, `restart` the service that reads it. To move to new code: `git pull`, then
 `bash scripts/deploy.sh update`. It backs up first, so it needs a linked backup account (step 5). If a migration fails,
-the app stays stopped and the script says what to do.
+the app stays stopped and the script says what to do. Each update leaves the old image on disk;
+`docker image prune` removes it.
 
 Stopping `jobs` during a backup can leave the unencrypted dump in `~/brain/state/work/` until it starts again. If you
 stop it for good, delete that directory.
@@ -113,7 +114,8 @@ Without the steps below no backup is made and the `copia` check fails.
 
 ### 6. Restore
 
-A restore needs the private key, in a file outside any repository. Delete that file afterwards.
+A restore needs the private key, in a file outside any repository and outside `~/brain` (`BRAIN_HOME`). Delete that
+file afterwards.
 
 Restoring runs what is in the backup as a superuser, and encryption does not prove who made it. If the machine or the
 account may have been broken into, take a copy made before that, onto a new machine.
@@ -129,7 +131,8 @@ bash scripts/deploy.sh drill ~/brain/download/<newest file> <key file>
 
 A real **recovery**, on a new machine. The old one must be off: two would use one bot token.
 
-1. Prepare the machine (step 1), clone the repository, `init` and fill the files (step 3).
+1. Prepare the machine (step 1), clone the repository, `init` and fill the files (step 3). Make no new key
+   pair: put the same `backup_public_key` as before. With a new one, keep the old private key while old copies exist.
 2. Give `rclone` your account. The bot's Google client (the TV kind) cannot sign in this way: make a second client of
    type **Desktop** in the **same** Google project.
 

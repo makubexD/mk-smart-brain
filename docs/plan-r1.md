@@ -155,6 +155,13 @@ integration needs.
 - Before a second user exists, from the 9a audit: `telegram` fails on any user's blocked bot or stuck rows, so a guest
   could mute the owner's alert. Limit both to the owner.
 
+- Phase 9e, from the 9d review and audit, not fixed:
+  - Owner to decide: every process gets all of `state/` (Google token, plain dump, `rclone.conf`). Move the backup's
+    files to a folder that only `jobs` and `bot` mount.
+  - Nothing tells the owner to update the pinned images: add Dependabot for `docker` and `github-actions`.
+  - `init` or `install` with another `BRAIN_HOME` acts on the live project `brain`; a `BRAIN_PROJECT` ending in `-drill`
+    is not refused, and a later drill would delete its volume.
+
 ## Delivery
 
 Each phase is one branch, `feat/r1-<phase>`, and one pull request; 8a to 8f are six phases (`feat/r1-telegram`,

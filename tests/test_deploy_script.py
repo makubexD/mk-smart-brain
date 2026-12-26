@@ -18,6 +18,7 @@ CONFIGURATION = (
     "config/sender/sender.toml",
     "config/jobs/jobs.toml",
 )
+FOLDERS = ("state", "download")
 # Records its arguments, fails when they hold what the test says, and answers for one container a service.
 FAKE_DOCKER = f"""#!{sys.executable}
 import json, os, sys
@@ -102,6 +103,8 @@ class Machine:
         for name in CONFIGURATION:
             (self.home / name).parent.mkdir(parents=True, exist_ok=True)
             (self.home / name).touch()
+        for name in FOLDERS:
+            (self.home / name).mkdir(exist_ok=True)
 
     def install(self) -> None:
         self.initialise()
@@ -128,8 +131,8 @@ def refused(machine: Machine, done: subprocess.CompletedProcess, said: str) -> N
 def test_init_builds_then_writes_the_configuration_as_you(machine: Machine) -> None:
     succeeds(machine.deploy("init"))
 
-    run = f"run --rm --network none --user {os.getuid()}:{os.getgid()} -v {machine.home}:/home-dir brain-app:live"
-    assert machine.commands() == ["build", f"{run} init-config /home-dir --examples /app/examples"]
+    run = f"run --rm --pull never --network none --user {os.getuid()}:{os.getgid()} -v {machine.home}:/home-dir"
+    assert machine.commands() == ["build", f"{run} brain-app:live init-config /home-dir --examples /app/examples"]
     assert machine.home.stat().st_mode & 0o777 == 0o700
 
 
@@ -177,10 +180,18 @@ def test_a_missing_file_is_named(machine: Machine, command: tuple, missing: str)
     refused(machine, machine.deploy(*command), missing)
 
 
+@pytest.mark.parametrize("missing", FOLDERS)
+def test_a_missing_folder_is_named(machine: Machine, missing: str) -> None:
+    machine.initialise()
+    (machine.home / missing).rmdir()
+
+    refused(machine, machine.deploy("rclone", "lsf"), f"{machine.home / missing} is missing")
+
+
 @pytest.mark.parametrize(
     ("command", "called"),
     [
-        (("status",), "ps"),
+        (("status",), "ps -a"),
         (("logs",), "logs --tail=200 -f"),
         (("logs", "bot"), "logs --tail=200 -f bot"),
         (("restart",), "restart"),
@@ -201,7 +212,7 @@ def test_the_shell_does_not_choose_the_project(machine: Machine) -> None:
 
     succeeds(machine.deploy("status", COMPOSE_PROJECT_NAME="other", COMPOSE_FILE="other.yaml"))
 
-    assert machine.commands() == ["ps"]
+    assert machine.commands() == ["ps -a"]
 
 
 def test_another_project_and_the_offline_file(machine: Machine) -> None:
@@ -210,7 +221,7 @@ def test_another_project_and_the_offline_file(machine: Machine) -> None:
     succeeds(machine.deploy("status", BRAIN_PROJECT="brain-smoke", BRAIN_OFFLINE="1"))
 
     assert machine.calls() == [
-        ["compose", "-p", "brain-smoke", "-f", "compose.yaml", "-f", "scripts/compose.offline.yaml", "ps"]
+        ["compose", "-p", "brain-smoke", "-f", "compose.yaml", "-f", "scripts/compose.offline.yaml", "ps", "-a"]
     ]
 
 
@@ -456,6 +467,13 @@ def test_a_key_inside_a_repository_is_refused(machine: Machine, files: tuple, li
     refused(machine, machine.deploy("drill", str(copy), str(key)), "git repository")
 
 
+def test_a_key_inside_the_apps_folder_is_refused(machine: Machine, files: tuple) -> None:
+    copy, key = files
+    key = key.rename(machine.home / "download" / "key.txt")
+
+    refused(machine, machine.deploy("drill", str(copy), str(key)), "the app can reach it")
+
+
 def test_a_drill_needs_both_files(machine: Machine, files: tuple) -> None:
     refused(machine, machine.deploy("drill", str(files[0])), "usage:")
 
@@ -522,6 +540,7 @@ def test_a_failed_restore_stays_marked_and_can_be_run_again(machine: Machine, fi
     assert START not in machine.changes()
     assert machine.commands()[-1] == "stop db"
     assert REMOVE_BY_HAND in done.stderr
+    assert "Delete the key file" in done.stderr
     assert not [command for command in machine.commands() if "down" in command]
 
     succeeds(machine.deploy("recover", *map(str, files)))
@@ -535,13 +554,15 @@ def test_a_failure_after_the_restore_is_finished_with_install(machine: Machine, 
     assert done.returncode != 0
     assert not recovering(machine) and not installed(machine)
     assert "Finish with: bash scripts/deploy.sh install" in done.stderr
+    assert "Delete the key file" in done.stderr and "old machine must be off" in done.stderr
+    assert machine.commands()[-1] == STOP
     assert not [command for command in machine.commands() if "down" in command]
     succeeds(machine.deploy("install"))
 
 
 def rclone_call(machine: Machine, *flags: str) -> list[str]:
     mounts = ["-v", f"{machine.home}/state:/state", "-v", f"{machine.home}/download:/download"]
-    start = ["run", "--rm", *flags, "--user", f"{os.getuid()}:{os.getgid()}"]
+    start = ["run", "--rm", *flags, "--pull", "never", "--user", f"{os.getuid()}:{os.getgid()}"]
     image = ["--entrypoint", "rclone", "brain-app:live", "--config", "/state/rclone.conf"]
     return [*start, *mounts, *image]
 

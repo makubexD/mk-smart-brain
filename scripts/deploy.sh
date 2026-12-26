@@ -59,6 +59,8 @@ if [ "$command" = drill ] || [ "$command" = recover ]; then
     # Where it is, and where a link leads.
     for path in "$key" "$(realpath -- "$key")"; do
         ! in_repository "$(dirname "$path")" || die "the key file is inside a git repository"
+        # The running app reads `state/`.
+        [[ $path != "$BRAIN_HOME"/* ]] || die "the key file is inside $BRAIN_HOME, where the app can reach it"
     done
 fi
 export BRAIN_HOME BRAIN_UID BRAIN_GID
@@ -74,12 +76,16 @@ compose() {
     docker compose -p "${BRAIN_PROJECT:-brain}" "${files[@]}" "$@"
 }
 
-# Every file that `init-config` writes.
+# Every file and folder that `init-config` writes.
 require_configuration() {
-    local file
+    local file directory
     for file in db/superuser_password admin/config.toml bot/bot.toml ticker/ticker.toml sender/sender.toml \
         jobs/jobs.toml; do
         [ -f "$BRAIN_HOME/config/$file" ] || die "$BRAIN_HOME/config/$file is missing: run init first"
+    done
+    # A plain `docker run` would make a missing one as root.
+    for directory in state download; do
+        [ -d "$BRAIN_HOME/$directory" ] || die "$BRAIN_HOME/$directory is missing: make it (mkdir -m 700)"
     done
 }
 
@@ -165,10 +171,19 @@ recovery_failed() {
     compose stop db >&2 || echo "error: the database could not be stopped: see status" >&2
     echo "error: the restore did not finish. Remove what it made, then run recover again:" >&2
     echo "  $(removal_command)" >&2
+    echo "Delete the key file when you are done with it: $key" >&2
+}
+
+# What the owner must do once the data is on this machine.
+remind_after_restore() {
+    echo "Delete the key file now: $key"
+    echo "The old machine must be off: two would use one bot token."
 }
 
 finish_with_install() {
+    compose stop "${apps[@]}" >&2 || echo "error: the app could not be stopped: see status" >&2
     echo "error: the data is restored, but the app did not start. Finish with: bash scripts/deploy.sh install" >&2
+    remind_after_restore >&2
 }
 
 # On the way out of an update that did not finish.
@@ -196,18 +211,19 @@ case $command in
         chmod 700 "$BRAIN_HOME"
         compose build
         # Plain `docker run`: `compose run` would make the folders that it mounts.
-        docker run --rm --network none --user "$BRAIN_UID:$BRAIN_GID" -v "$BRAIN_HOME:/home-dir" "$image" \
+        docker run --rm --pull never --network none --user "$BRAIN_UID:$BRAIN_GID" -v "$BRAIN_HOME:/home-dir" "$image" \
             init-config /home-dir --examples /app/examples
         echo "/home-dir above is $BRAIN_HOME on this machine"
         ;;
     install)
         [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed: use update"
-        [ ! -e "$BRAIN_HOME/recovering" ] || die "a recovery has not finished: run recover, not install"
+        [ ! -e "$BRAIN_HOME/recovering" ] || die "a recovery has not finished: run recover, not install. To start empty
+instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         compose build
         compose up -d --wait db
         set_up_and_start
         touch "$BRAIN_HOME/installed"
-        echo "installed. Now: bash scripts/deploy.sh admin create-owner --telegram-id <number> --name <name>"
+        echo "installed. With no user yet: bash scripts/deploy.sh admin create-owner --telegram-id <number> --name <name>"
         ;;
     update)
         require_installed
@@ -251,15 +267,15 @@ case $command in
         set_up_and_start
         touch "$BRAIN_HOME/installed"
         trap - EXIT
-        echo "recovered. Delete the key file now: $key"
-        echo "The old machine must be off: two would use one bot token."
+        echo "recovered."
+        remind_after_restore
         ;;
     rclone)
         flags=(--rm)
         [ ! -t 0 ] || [ ! -t 1 ] || flags+=(-it)
         [ "${BRAIN_OFFLINE:-}" != 1 ] || flags+=(--network none)
         # Outside Compose, which would make the database volume, and `recover` needs there to be none.
-        docker run "${flags[@]}" --user "$BRAIN_UID:$BRAIN_GID" -v "$BRAIN_HOME/state:/state" \
+        docker run "${flags[@]}" --pull never --user "$BRAIN_UID:$BRAIN_GID" -v "$BRAIN_HOME/state:/state" \
             -v "$BRAIN_HOME/download:/download" --entrypoint rclone "$image" --config /state/rclone.conf "$@"
         ;;
     admin)
@@ -269,7 +285,7 @@ case $command in
         [ "$1" != backup ] || service="jobs"
         compose run --rm "$service" "$@"
         ;;
-    status) compose ps "$@" ;;
+    status) compose ps -a "$@" ;;
     logs) compose logs --tail=200 -f "$@" ;;
     restart | stop) compose "$command" "$@" ;;
 esac

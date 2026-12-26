@@ -89,7 +89,8 @@ fill
 step "an install that fails, then one that passes"
 cp "$BRAIN_HOME/config/bot/bot.toml" "$temporary/bot.toml"
 set_value bot/bot.toml app_dsn ""
-deploy install && die "install passed with an empty app_dsn"
+said=$(deploy install 2>&1) && die "install passed with an empty app_dsn"
+grep -q "bot did not stay up" <<<"$said" && grep -q app_dsn <<<"$said" || die "install failed for another reason: $said"
 [ ! -e "$BRAIN_HOME/installed" ] || die "a failed install was marked as installed"
 cp "$temporary/bot.toml" "$BRAIN_HOME/config/bot/bot.toml"
 deploy install
