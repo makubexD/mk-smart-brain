@@ -1,0 +1,4 @@
+# Added for `scripts/smoke.sh`, so that nothing reaches Telegram or Google.
+networks:
+  outside:
+    internal: true
