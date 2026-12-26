@@ -65,6 +65,13 @@ weekdays = "lun mar mié jue vie sáb dom"
 months = "ene feb mar abr may jun jul ago sep oct nov dic"
 lost_gap = "Estuve sin conexión del {since} al {until}."
 lost_resend = "Si escribiste algo en ese tiempo, puede que no lo tenga: envíalo otra vez."
+backup_failing = "⚠️ No hay copia de seguridad desde {when}."
+backup_none = "⚠️ Todavía no hay ninguna copia de seguridad."
+backup_today = "hoy a las {time}"
+backup_yesterday = "ayer a las {time}"
+backup_day = "el {day} a las {time}"
+restored = "Recuperé tus datos con la copia del {day}, {time}."
+restored_lost = "Lo que escribiste o marcaste después se perdió."
 
 [reply]
 saved = "Guardado: {title}"

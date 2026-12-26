@@ -16,7 +16,7 @@ class ConfigError(Exception):
     """Says what is wrong and never holds a configured value."""
 
 
-def _check_private(path, label):
+def check_private(path, label):
     if path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         raise ConfigError(f"{label} is open to group or others")
 
@@ -40,8 +40,8 @@ def _read(name: str) -> dict[str, Any]:
     # The file may be a link to somewhere else.
     _check_outside_repository(path.resolve().parent)
     try:
-        _check_private(directory, "the configuration directory")
-        _check_private(path, name)
+        check_private(directory, "the configuration directory")
+        check_private(path, name)
         return tomllib.loads(path.read_text(encoding="utf-8"))
     except OSError:
         raise ConfigError(f"cannot read {name}") from None

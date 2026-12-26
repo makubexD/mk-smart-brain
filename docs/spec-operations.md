@@ -50,6 +50,24 @@ and copies it off the machine with `rclone`.
 Not in the dump: database roles and passwords, bot token, `rclone` configuration. Roles come from a script in the
 repository; the rest is created again.
 
+**Files and runs** (phase 9b):
+
+- `backup_folder` is an `rclone` destination, as `drive:cerebro`. Files are named `brain-20261225T080000Z.dump.age`, the
+  instant in UTC. A copy is uploaded as `<name>.part` and renamed once size and MD5 match; leftovers go at the next good
+  run.
+- In `BRAIN_STATE_DIR`: `copies/` holds the local encrypted copies, kept by the same retention rules; the plain dump is
+  only in `work/` (0700), emptied before and after each run and when `jobs` starts.
+- A failed run removes the local copy it made, so an outage does not fill the disk, and is tried again after
+  `backup_retry_minutes`.
+- One run at a time: while one runs, a second is refused. `python -m brain backup` makes one on demand.
+- An account is linked when `rclone.conf` exists in `BRAIN_STATE_DIR`. Until the screen below (phase 9c) signs in, it is
+  made once with `rclone config`. With no account linked no backup is made, `copia` fails and no chat message is sent.
+- «Cada 6 horas» runs at the chosen time and every 6 hours from it; «Semanal» on Monday and «Mensual» on day 1, at the
+  chosen time.
+- Retention counts UTC days. A backup made while the clock was far ahead may remove copies that then look old; the
+  newest always stays.
+- `/ajustes` does not list `backup_frequency` or `backup_time`: they are changed on the screen below.
+
 ### Choosing how to back up
 
 As in WhatsApp, the owner chooses in the chat: `/ajustes`, then «Copia de seguridad». Backups hold every user's data,
@@ -85,7 +103,8 @@ visible.
 
 ## 4. Restore
 
-One command, on an empty PostgreSQL 17, with the private key supplied for that run only:
+One command, `python -m brain restore <copy> --identity <key file> (--recovery | --drill)`, on an empty PostgreSQL 17:
+one with no database of the configured name, or nothing is written. The private key is a file given for that run only.
 
 1. Create the roles of `accounts` section 3, without passwords.
 2. Decrypt, then `pg_restore --create` **as a superuser**. `owner` is subject to forced row security and would fail or
@@ -93,9 +112,14 @@ One command, on an empty PostgreSQL 17, with the private key supplied for that r
 3. Set the passwords from configuration.
 4. Check: the role rules of `accounts` A5, forced row security on every table, and row counts.
 
+The server must have no superuser and no login role besides the one restoring and the app's: this is checked before
+loading and again after. A copy is encrypted but not signed, so whoever has the public key and can write to the folder
+can forge one, and its code runs as superuser before any check sees it. After a suspected break-in, restore only a copy
+made before it, onto a new server (accepted risk; signing the copies is an open decision).
+
 What happened after the backup is lost: items done since then are open again, and some messages may be sent twice.
-The command only restores and checks: it starts no process. After a real recovery it leaves a mark that makes `bot`
-tell the owner, once started:
+The command only restores and checks: it starts no process. It must say what it is: `--recovery` or `--drill`. After a
+real recovery (`--recovery`) it leaves a mark that makes `bot` tell the owner, once started. A failed check leaves none.
 
 ```
 Recuperé tus datos con la copia del mar 22 dic, 18:00.
@@ -103,7 +127,7 @@ Lo que escribiste o marcaste después se perdió.
 ```
 
 The owner runs one drill with their own key before real data goes in, and after any change of key or destination. A
-drill uses a separate Compose project with no bot token and leaves no mark: a second bot on the same token would take
+drill (`--drill`) uses a separate Compose project with no bot token and leaves no mark: a second bot on the same token would take
 the live one's updates, and a second ticker and sender would send old reminders.
 
 ## 5. Knowing it stopped
@@ -117,6 +141,9 @@ A ping is a request to a secret address with no body: no user data leaves.
 | `vivo` | no ping arrives; or the database is down; or `bot`, `ticker` or `sender` has not completed a cycle in `stale_minutes` (for `bot`, a successful poll) |
 | `telegram` | the token is rejected, the bot is blocked, or `jobs` has seen a message overdue, pass after pass, for more than `stuck_minutes` |
 | `copia` | a scheduled backup is more than `backup_grace_hours` late, or no account is linked |
+
+The lateness is counted from the first pass that found the backup due, so leaving «Nunca» does not alert. With «Nunca»
+`copia` keeps getting good pings, since a missing ping would alert. With no owner or no database it is not pinged.
 
 **Chat notices.** The three messages below are sent by `bot` itself, not through the outbox. Each is sent once; `bot`
 keeps what it still has to send in its state file. Recovery and backup notices wait for the next allowed instant
@@ -148,6 +175,9 @@ A failing backup is also told in the chat:
 ```
 ⚠️ No hay copia de seguridad desde ayer a las 18:00.
 ```
+
+It is sent once per run of failures, when the owner may be reminded (not asleep or working), and dropped if a backup
+works first. With no backup ever made it says «⚠️ Todavía no hay ninguna copia de seguridad.».
 
 **Updates lost while off.** Telegram keeps them for 24 hours. When polling works again after more than
 `lost_after_hours` without it, the owner gets, once, as soon as they are not asleep (work hours included), with the dates
@@ -208,6 +238,9 @@ The rest are server configuration, changed without code.
 | `backup_folder`, `backup_public_key` | none; `jobs` will not start without them |
 | `google_client_id`, `google_client_secret` | none; without them no account can be linked |
 | `backup_grace_hours` | 24: how late a scheduled backup may be |
+| `backup_retry_minutes` | 30: how soon a failed backup is tried again |
+| `backup_timeout_seconds` | 1800: the longest a backup tool may run |
+| `restore_timeout_seconds` | 3600: the longest a restore tool may run (`config.toml`) |
 | `health_every_minutes` | 1 |
 | `stale_minutes` | 5 |
 | `stuck_minutes` | 30 |

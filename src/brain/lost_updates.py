@@ -5,13 +5,13 @@ error types only.
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import psycopg
 
-from brain import accounts, layout, run_state
+from brain import accounts, layout, run_state, schedule
 from brain.bot_api import BAD_TOKEN_CODES, BotApi, Refused, Unreachable
 from brain.calendar_store import load_calendar_in
 from brain.db.session import as_user
@@ -48,36 +48,60 @@ def send_notice(
     until = run_state.instant(record.get(_UNTIL))
     if since is None or until is None:
         return
-    not_before = run_state.instant(record.get(_NOT_BEFORE))
+
+    def text_for(calendar: schedule.Calendar) -> str | None:
+        return None if calendar.is_asleep(now) else _text(since, until, now, calendar.zone)
+
+    if tell_owner(record, conn, api, now, holidays, timeout, _NOT_BEFORE, "lost updates", text_for):
+        record.update(**{_SINCE: None, _UNTIL: None, _NOT_BEFORE: None})
+
+
+def tell_owner(
+    record: run_state.Recorder,
+    conn: psycopg.Connection,
+    api: BotApi,
+    now: datetime,
+    holidays: Mapping[date, str],
+    timeout: float,
+    wait_key: str,
+    what: str,
+    text_for: Callable[[schedule.Calendar], str | None],
+) -> bool:
+    """Send the owner the text `text_for` gives; None means not now.
+
+    True when the notice is done with: sent, or refused in a way another try would get too. The wait Telegram asks for
+    is kept in `record` under `wait_key`, which the caller clears once done.
+    """
+    not_before = run_state.instant(record.get(wait_key))
     if not_before is not None and now < not_before:
-        return
+        return False
     try:
         owner = accounts.owner_id(conn)
         if owner is None:
-            return
+            return False
         with as_user(conn, owner):
             calendar = load_calendar_in(conn, owner, now, holidays)
             chat_id = chat_id_of(conn, owner)
-        if chat_id is None or calendar.is_asleep(now):
-            return
-        params = {"chat_id": chat_id, "text": _text(since, until, now, calendar.zone)}
-        api.call("sendMessage", params, timeout=timeout)
+        text = None if chat_id is None else text_for(calendar)
+        if text is None:
+            return False
+        api.call("sendMessage", {"chat_id": chat_id, "text": text}, timeout=timeout)
     except Unreachable as error:
-        log.warning("lost updates notice not sent, code=%s", error.code)
-        return
+        log.warning("%s notice not sent, code=%s", what, error.code)
+        return False
     except Refused as error:
-        log.warning("lost updates notice refused, code=%s", error.code)
+        log.warning("%s notice refused, code=%s", what, error.code)
         if error.code in _KEPT_CODES:
             if error.retry_after:
-                record.update(**{_NOT_BEFORE: now + timedelta(seconds=error.retry_after)})
-            return
+                record.update(**{wait_key: now + timedelta(seconds=error.retry_after)})
+            return False
     except Exception as error:
         # A lost connection is for the loop to open again; nothing else here may stop the bot.
         if conn.closed:
             raise
-        log.error("lost updates notice failed, error=%s", type(error).__name__)
-        return
-    record.update(**{_SINCE: None, _UNTIL: None, _NOT_BEFORE: None})
+        log.error("%s notice failed, error=%s", what, type(error).__name__)
+        return False
+    return True
 
 
 def _text(since: datetime, until: datetime, now: datetime, zone: ZoneInfo) -> str:

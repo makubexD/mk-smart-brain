@@ -1,6 +1,7 @@
 # Copy to a private directory outside the repository, as config.toml (chmod 700 the directory, 600 the file),
 # and set BRAIN_CONFIG_DIR to that directory.
 # The ticker reads its own file instead: see ticker.example.toml.
+# Optional, with its default: restore_timeout_seconds = 3600.
 
 superuser_dsn = ""
 owner_dsn = ""

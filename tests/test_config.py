@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from brain import jobs, sender
+from brain import backup, jobs, sender
 from brain.config import ConfigError, load, load_optional
 
 SECRET = "s3cret-value"
@@ -213,7 +213,7 @@ def write_jobs(directory, content):
     path.chmod(0o600)
 
 
-JOBS = f'backup_dsn = "{SECRET}"\n'
+JOBS = f'backup_dsn = "{SECRET}"\nbackup_folder = "drive:{SECRET}"\nbackup_public_key = "{SECRET}"\n'
 PING = f"https://hc-ping.example/{SECRET}"
 
 
@@ -274,4 +274,34 @@ def test_jobs_checks_no_more_than_once_a_minute(directory):
 def test_the_jobs_example_file_holds_only_its_own_empty_values():
     example = tomllib.loads((Path(__file__).parent.parent / "jobs.example.toml").read_text(encoding="utf-8"))
 
-    assert example == {"backup_dsn": "", "ping_vivo": "", "ping_telegram": ""}
+    empty = ("backup_dsn", "backup_folder", "backup_public_key", "ping_vivo", "ping_telegram", "ping_copia")
+    assert example == dict.fromkeys(empty, "")
+
+
+def test_every_backup_key_of_jobs_reaches_its_own_place(directory):
+    addresses = {name: f"https://hc-ping.example/{name}" for name in ("ping_vivo", "ping_telegram", "ping_copia")}
+    numbers = {
+        "keep_all_days": 3,
+        "keep_daily_days": 40,
+        "backup_grace_hours": 5,
+        "backup_retry_minutes": 6,
+        "backup_timeout_seconds": 70,
+    }
+    texts = {"backup_dsn": "d", "backup_folder": "drive:f", "backup_public_key": "k", **addresses}
+    lines = [f'{name} = "{value}"' for name, value in texts.items()]
+    write_jobs(directory, "\n".join([*lines, *(f"{name} = {value}" for name, value in numbers.items())]))
+
+    loaded = jobs.load_config()
+
+    assert (loaded.ping_vivo, loaded.ping_telegram, loaded.ping_copia) == tuple(addresses.values())
+    assert loaded.backup == backup.Config("d", "drive:f", "k", 3, 40, timedelta(seconds=70))
+    assert (loaded.backup_grace, loaded.backup_retry) == (timedelta(hours=5), timedelta(minutes=6))
+
+
+@pytest.mark.parametrize("folder", [SECRET, f"/{SECRET}", f":local:{SECRET}", f"./a:{SECRET}", "drive:"])
+def test_a_backup_folder_that_names_no_remote_is_refused_and_not_shown(directory, folder):
+    write_jobs(directory, JOBS.replace(f"drive:{SECRET}", folder))
+
+    with pytest.raises(ConfigError, match="backup_folder") as error:
+        jobs.load_config()
+    assert SECRET not in str(error.value)

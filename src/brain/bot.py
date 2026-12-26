@@ -16,7 +16,7 @@ from typing import Protocol
 import psycopg
 
 from brain import (
-    accounts, answers, callbacks, capture, channel, config, delivery, item_taps, layout, lost_updates, prompts,
+    accounts, answers, backup_notices, callbacks, capture, channel, config, delivery, item_taps, layout, lost_updates, prompts,
     replies, run_state, screen_text, screens, settings_taps, swipes, view_taps,
     trip_taps,
     week_taps,
@@ -292,6 +292,7 @@ class Bot:
         if self.record:
             timeout = self._settings.send_timeout_seconds
             lost_updates.send_notice(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
+            backup_notices.send(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
         return offset
 
     def close(self) -> None:

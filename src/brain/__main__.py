@@ -4,11 +4,12 @@ import argparse
 import logging
 import signal
 import sys
+from pathlib import Path
 
 import httpx
 import psycopg
 
-from brain import admin, bot, holidays, jobs, run_state, sender, ticker
+from brain import admin, backup, bot, holidays, jobs, pg_tools, restore, run_state, sender, ticker
 from brain.bot_api import BotApi
 from brain.clock import Clock, SystemClock
 from brain.config import ConfigError, load
@@ -39,6 +40,13 @@ def _parser():
     listen.add_argument("--once", action="store_true", help="one poll, then exit")
     watch = commands.add_parser("jobs", help="ping healthchecks.io about the other processes, until stopped")
     watch.add_argument("--once", action="store_true", help="one pass, then exit")
+    commands.add_parser("backup", help="back up the database now")
+    rebuild = commands.add_parser("restore", help="rebuild an empty PostgreSQL from a backup")
+    rebuild.add_argument("copy", type=Path, help="the encrypted backup")
+    rebuild.add_argument("--identity", type=Path, required=True, help="the file with the private key")
+    kind = rebuild.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--recovery", action="store_true", help="the real one: the bot tells you about it")
+    kind.add_argument("--drill", action="store_true", help="a test: leaves no mark")
     return parser
 
 
@@ -100,7 +108,27 @@ def _run_jobs(once: bool, clock: Clock) -> str:
     return "checked"
 
 
+def _run_backup(clock: Clock) -> str:
+    _set_up_logging()
+    settings = jobs.load_config()
+    check_dsn(settings.backup_dsn, "backup_dsn")
+    connect_as(settings.backup_dsn, "backup", "backup_dsn").close()
+    directory = run_state.directory()
+    remote = backup.remote_of(settings.backup, directory)
+    return f"backed up: {backup.run(settings.backup, directory, clock.now(), remote)} bytes"
+
+
+def _stop_as_interrupted() -> None:
+    """Make a hang-up or a stop unwind as Ctrl+C does, so that no unencrypted file stays."""
+    for number in (signal.SIGHUP, signal.SIGTERM):
+        # Under `nohup` the hang-up stays ignored.
+        if signal.getsignal(number) is not signal.SIG_IGN:
+            signal.signal(number, signal.default_int_handler)
+
+
 def _run(arguments, clock):
+    if arguments.command in ("backup", "restore"):
+        _stop_as_interrupted()
     match arguments.command:
         case "setup-database":
             return admin.setup_database()
@@ -120,6 +148,10 @@ def _run(arguments, clock):
             return _run_bot(arguments.once, clock)
         case "jobs":
             return _run_jobs(arguments.once, clock)
+        case "backup":
+            return _run_backup(clock)
+        case "restore":
+            return restore.run(arguments.copy, arguments.identity, arguments.recovery)
 
 
 def main(argv=None):
@@ -130,9 +162,23 @@ def main(argv=None):
         parser.error("unexpected arguments; quote a name that has spaces")
     try:
         print(_run(arguments, SystemClock()))
-    except (admin.AdminError, ConfigError, MigrationError, RoleError) as error:
+    except (
+        admin.AdminError,
+        ConfigError,
+        MigrationError,
+        RoleError,
+        backup.AlreadyRunning,
+        backup.NotLinked,
+        backup.NotVerified,
+        pg_tools.ToolError,
+    ) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("error: interrupted", file=sys.stderr)
+        if arguments.command == "restore":
+            print("if the data had started going in, drop the database before trying again", file=sys.stderr)
+        return 130
     except psycopg.Error as error:
         # The server's message may quote values; the code is enough to look it up.
         print(f"error: database error {type(error).__name__} ({error.sqlstate})", file=sys.stderr)

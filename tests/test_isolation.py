@@ -4,33 +4,11 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from brain.db.checks import check_row_security, columns, relations, user_column
 from conftest import USER_A, USER_B, connect
 from seed import SEEDS
 
-EXEMPT = "schema_migration"  # no user data
 ROW_SECURITY = "row-level security"
-
-
-def relations(conn, kinds="rpvmf"):
-    """(name, kind) of everything in `public` that holds or shows rows."""
-    return conn.execute(
-        "SELECT relname, relkind::text FROM pg_class"
-        " WHERE relnamespace = 'public'::regnamespace AND relkind::text = ANY(%s) AND relname <> %s"
-        " ORDER BY relname",
-        [list(kinds), EXEMPT],
-    ).fetchall()
-
-
-def columns(conn, table):
-    query = (
-        "SELECT attname FROM pg_attribute WHERE attrelid = %s::regclass AND attnum > 0"
-        " AND NOT attisdropped AND attgenerated = '' ORDER BY attnum"
-    )
-    return [row[0] for row in conn.execute(query, [f"public.{table}"])]
-
-
-def user_column(table):
-    return "id" if table == "app_user" else "user_id"
 
 
 def statement(template, table, column=None):
@@ -51,29 +29,6 @@ def may(conn, table, column, privilege):
 def denied(conn, query, params, reason):
     with pytest.raises(psycopg.errors.InsufficientPrivilege, match=reason):
         conn.execute(query, params)
-
-
-def check_row_security(conn):
-    problems = []
-    for name, kind in relations(conn):
-        if kind in "rp":
-            enabled, forced = conn.execute(
-                "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = %s::regclass",
-                [f"public.{name}"],
-            ).fetchone()
-            if user_column(name) not in columns(conn, name):
-                problems.append(f"{name}: no {user_column(name)} column")
-            if not (enabled and forced):
-                problems.append(f"{name}: row security is not forced")
-        elif kind == "v":
-            options = conn.execute(
-                "SELECT reloptions FROM pg_class WHERE oid = %s::regclass", [f"public.{name}"]
-            ).fetchone()[0]
-            if not {"security_invoker=true", "security_invoker=on"} & set(options or []):
-                problems.append(f"{name}: view without security_invoker")
-        else:
-            problems.append(f"{name}: cannot have row security")
-    return problems
 
 
 def check_composite_keys(conn):
