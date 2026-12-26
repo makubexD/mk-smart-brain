@@ -15,6 +15,7 @@ import psycopg
 
 from brain import backup, backup_schedule, calendar_store, pg_tools, run_state, settings
 from brain.clock import Clock
+from brain.config import ConfigError
 from brain.db.session import as_user
 
 log = logging.getLogger(__name__)
@@ -119,5 +120,8 @@ class Runs:
             log.info("another backup is running")
         except pg_tools.ToolError as error:
             log.error("backup failed, error=ToolError, tool=%s, status=%s", error.tool, error.status)
+        except ConfigError as error:
+            # Its message never holds a configured value.
+            log.error("backup failed, %s", error)
         except Exception as error:
             log.error("backup failed, error=%s", type(error).__name__)

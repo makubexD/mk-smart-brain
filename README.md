@@ -68,6 +68,9 @@ uv run python -m brain bot      # answers what you write and tap
 uv run python -m brain jobs     # backs up, and pings healthchecks.io
 ```
 
+Stopping `jobs` during a backup can leave the unencrypted dump in `work/` in the state directory until it starts again.
+If you stop it for good, delete that directory.
+
 To be told by mail when something stops, create three checks in [healthchecks.io](https://healthchecks.io), one for the
 processes (`ping_vivo`), one for Telegram (`ping_telegram`) and one for the backups (`ping_copia`). Set each check's
 Period to `health_every_minutes` and its Grace Time to 5 minutes. Then stop `jobs` once and see that the mail arrives.

@@ -288,3 +288,11 @@ def test_a_run_finished_just_before_the_lock_is_not_repeated(world: World, monke
 
     assert world.pass_at(START) == "good"
     assert len(taken) == 2 and world.copies() == 0
+
+
+def test_a_refused_setting_is_logged_with_its_reason(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    (world.state / "rclone.conf").chmod(0o640)
+
+    world.pass_at(START)
+
+    assert "backup failed, rclone.conf is open to group or others" in caplog.text
