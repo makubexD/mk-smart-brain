@@ -328,6 +328,11 @@ ask_frequency = "¿Cada cuánto?"
 ask_hour = "¿Desde qué hora?"
 ask_never = "¿No hacer más copias automáticas? Las que ya hay se quedan."
 yes_never = "Sí, no hacer copias"
+asking = "Pido la copia. Te aviso cuando esté."
+link_first = "Primero enlaza una cuenta con «Cambiar cuenta»."
+done = "Copia hecha: {size}."
+done_unsized = "Copia hecha."
+copy_failed = "⚠️ No pude hacer la copia."
 
 [week]
 sleep = "Sueño"

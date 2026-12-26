@@ -41,6 +41,11 @@ _KEYS = {
     "ask_hour": (),
     "ask_never": (),
     "yes_never": (),
+    "asking": (),
+    "link_first": (),
+    "done": ("size",),
+    "done_unsized": (),
+    "copy_failed": (),
 }
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"backup.{_name}", *_placeholders)
@@ -102,6 +107,10 @@ def hours() -> tuple[str, Keyboard]:
 def confirm_never() -> tuple[str, Keyboard]:
     yes = _button(say("yes_never"), callbacks.BACKUP_SET_FREQUENCY, "never", 1)
     return say("ask_never"), [[yes, _back(callbacks.BACKUP_FREQUENCIES)]]
+
+
+def done_text(size: int | None) -> str:
+    return say("done_unsized") if size is None else say("done", size=size_text(size))
 
 
 def size_text(size: int) -> str:

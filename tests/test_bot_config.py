@@ -1,6 +1,7 @@
 """`bot.toml` and the `bot` command."""
 
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
@@ -39,6 +40,7 @@ def test_the_numbers_have_their_defaults(config_directory):
     settings = bot.load_config()
 
     assert (settings.long_poll_seconds, settings.update_tries, settings.send_timeout_seconds) == (30, 3, 10)
+    assert (settings.waiting_poll_seconds, settings.backup_wait) == (5, timedelta(minutes=30))
     assert (settings.app_dsn, settings.bot_token) == ("a", TOKEN)
     assert TOKEN not in repr(settings)
 

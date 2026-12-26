@@ -2,8 +2,9 @@
 data.
 """
 
+import logging
 import uuid
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 import psycopg
@@ -12,6 +13,7 @@ from brain import (
     account_link,
     accounts,
     backup,
+    backup_notices,
     backup_schedule,
     backup_text,
     calendar_store,
@@ -20,8 +22,11 @@ from brain import (
     run_state,
     settings,
 )  # fmt: skip
+from brain.clock import FixedClock
 from brain.db.session import as_user
-from brain.outgoing import Outgoing, edit
+from brain.outgoing import Outgoing, edit, say
+
+log = logging.getLogger(__name__)
 
 # The hour a button holds, as it was written.
 _HOURS = {str(hour): hour for hour in range(24)}
@@ -34,15 +39,35 @@ def tap(
     record: run_state.Recorder,
     parts: list[str],
     message: dict,
+    wait: timedelta,
 ) -> Outgoing:
     """What the tapped message turns into. `record` is the bot's own: `bot.json` has one writer in memory."""
     if user_id != accounts.owner_id(conn):
         return Outgoing(toast=layout.say("gone"))
+    if parts == [callbacks.BACKUP_NOW]:
+        return Outgoing((say(message["chat"]["id"], _copy_now(record, at, wait)),))
     with as_user(conn, user_id):
         screen = _screen_in(conn, user_id, at, record.directory, parts)
     if screen is None:
         return Outgoing(toast=layout.say("gone"))
     return Outgoing((edit(message, *screen),))
+
+
+def _copy_now(record: run_state.Recorder, at: datetime, wait: timedelta) -> str:
+    """Ask `jobs` for a copy, and what the owner hears."""
+    state_dir = record.directory
+    if not backup.linked(state_dir):
+        return backup_text.say("link_first")
+    asked = backup_notices.asked(record)
+    # A second tap joins the request that is still waiting.
+    if asked is None or backup.requested(state_dir) != asked or not backup_notices.waiting(record, at, wait):
+        try:
+            backup_notices.ask(record, backup.request(state_dir, FixedClock(at)), at)
+        except OSError as error:
+            # The type only: the message holds the path.
+            log.warning("backup request not written, error=%s", type(error).__name__)
+            return backup_text.say("copy_failed")
+    return backup_text.say("asking")
 
 
 def _screen_in(

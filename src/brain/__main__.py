@@ -92,7 +92,7 @@ def _run_bot(once: bool, clock: Clock) -> str:
         api = BotApi(settings.bot_token, client)
         chat = TelegramChannel(api, connect, settings.send_timeout_seconds)
         days_off = holidays.load()
-        handlers = bot.ChatHandlers(clock, days_off, record)
+        handlers = bot.ChatHandlers(clock, days_off, record, settings.backup_wait)
         listener = bot.Bot(api, connect, clock, chat, days_off, settings, handlers, record)
         try:
             return f"handled: {listener.run(once)}"

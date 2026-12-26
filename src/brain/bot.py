@@ -49,11 +49,14 @@ log = logging.getLogger(__name__)
 _FILE = "bot.toml"
 _TOKEN_VARIABLE = "BRAIN_BOT_TOKEN"  # noqa: S105  the name of an environment variable
 _LOST_AFTER_HOURS = 24
+_WAITING_POLL_SECONDS, _BACKUP_WAIT_MINUTES = 5, 30
 _DEFAULT_NUMBERS = {
     "long_poll_seconds": 30,
     "update_tries": 3,
     "send_timeout_seconds": 10,
     "lost_after_hours": _LOST_AFTER_HOURS,
+    "waiting_poll_seconds": _WAITING_POLL_SECONDS,
+    "backup_wait_minutes": _BACKUP_WAIT_MINUTES,
 }
 _CHANNEL = "telegram"
 _TOO_MANY = 429
@@ -73,6 +76,12 @@ class Config:
     app_dsn: str = field(default="", repr=False)
     bot_token: str = field(default="", repr=False)
     lost_after_hours: float = _LOST_AFTER_HOURS
+    waiting_poll_seconds: float = _WAITING_POLL_SECONDS
+    backup_wait_minutes: float = _BACKUP_WAIT_MINUTES
+
+    @property
+    def backup_wait(self) -> timedelta:
+        return timedelta(minutes=self.backup_wait_minutes)
 
 
 def load_config() -> Config:
@@ -96,10 +105,17 @@ class Handlers(Protocol):
 class ChatHandlers:
     """What a message and a tap get back."""
 
-    def __init__(self, clock: Clock, holidays: Mapping[date, str], record: run_state.Recorder | None = None) -> None:
+    def __init__(
+        self,
+        clock: Clock,
+        holidays: Mapping[date, str],
+        record: run_state.Recorder | None = None,
+        backup_wait: timedelta = timedelta(minutes=_BACKUP_WAIT_MINUTES),
+    ) -> None:
         self._clock = clock
         self._holidays = holidays
         self._record = record
+        self._backup_wait = backup_wait
 
     def message(self, conn: psycopg.Connection, user_id: uuid.UUID, message: dict) -> Outgoing:
         chat_id = message["chat"]["id"]
@@ -131,7 +147,8 @@ class ChatHandlers:
             return settings_taps.tap(conn, user_id, self._clock.now(), parts, callback["message"])
         if code == callbacks.BACKUP and self._record:
             now = self._clock.now()
-            return backup_taps.tap(conn, user_id, now, self._record, parts, callback["message"])
+            message = callback["message"]
+            return backup_taps.tap(conn, user_id, now, self._record, parts, message, self._backup_wait)
         if code == callbacks.WEEK:
             return week_taps.tap(conn, user_id, self._clock.now(), self._holidays, parts, callback["message"])
         if code == callbacks.TRIP:
@@ -294,8 +311,9 @@ class Bot:
     def poll_once(self, offset: int) -> int:
         """Handle what there is from `offset`, and return the offset that confirms what was handled."""
         conn = self._connection()
-        params = {"offset": offset, "timeout": self._settings.long_poll_seconds, "allowed_updates": list(_KINDS)}
-        timeout = self._settings.long_poll_seconds + _POLL_MARGIN_SECONDS
+        seconds = self._poll_seconds()
+        params = {"offset": offset, "timeout": seconds, "allowed_updates": list(_KINDS)}
+        timeout = seconds + _POLL_MARGIN_SECONDS
         polled = self.api.call("getUpdates", params, timeout=timeout)
         if self.record:
             self.record.solved()
@@ -316,6 +334,12 @@ class Bot:
             lost_updates.send_notice(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
             backup_notices.send(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
         return offset
+
+    def _poll_seconds(self) -> float:
+        """Short while the result of a requested copy is expected, so that it is told soon."""
+        if self.record and backup_notices.waiting(self.record, self.clock.now(), self._settings.backup_wait):
+            return self._settings.waiting_poll_seconds
+        return self._settings.long_poll_seconds
 
     def close(self) -> None:
         if self._conn:
