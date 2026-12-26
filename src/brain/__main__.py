@@ -9,7 +9,20 @@ from pathlib import Path
 import httpx
 import psycopg
 
-from brain import admin, backup, bot, holidays, jobs, pg_tools, restore, run_state, sender, signin_chat, ticker
+from brain import (
+    admin,
+    backup,
+    bot,
+    holidays,
+    init_config,
+    jobs,
+    pg_tools,
+    restore,
+    run_state,
+    sender,
+    signin_chat,
+    ticker,
+)
 from brain.bot_api import BotApi
 from brain.clock import Clock, SystemClock
 from brain.config import ConfigError
@@ -22,6 +35,9 @@ from brain.telegram_channel import TelegramChannel
 def _parser():
     parser = argparse.ArgumentParser(prog="python -m brain")
     commands = parser.add_subparsers(dest="command", required=True)
+    first = commands.add_parser("init-config", help="write the first configuration, with generated passwords")
+    first.add_argument("home", type=Path, help="where the app's files live")
+    first.add_argument("--examples", type=Path, required=True, help="the folder of the example files")
     commands.add_parser("setup-database", help="create the database roles and grants")
     commands.add_parser("migrate", help="apply the pending migrations")
     create = commands.add_parser("create-owner", help="create the first user")
@@ -138,6 +154,8 @@ def _run(arguments, clock):
     if arguments.command in ("backup", "restore"):
         _stop_as_interrupted()
     match arguments.command:
+        case "init-config":
+            return init_config.run(arguments.home, arguments.examples)
         case "setup-database":
             return admin.setup_database()
         case "migrate":
