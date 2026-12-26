@@ -19,6 +19,7 @@ from test_backup_now import CHAT
 from test_bot_updates import fake, handlers, make, refusal, sender_id, sent_texts  # noqa: F401  fixtures
 from test_delivery_due import EVENING, admin, conn, user  # noqa: F401  fixtures
 from test_lost_updates import clock, database, owner, poll, start  # noqa: F401  fixtures
+from test_screens import other  # noqa: F401  fixture
 
 CODE = f"Abre {fake_google.VERIFICATION_URL} y escribe: {fake_google.USER_CODE}"
 LINKED = f"Cuenta enlazada: {fake_google.EMAIL}. Pido una copia."
@@ -237,10 +238,8 @@ def test_an_unforeseen_error_does_not_stop_the_bot(chat, fake) -> None:
     assert sent_texts(fake) == [UNLINKED] and not chat.loop.sign_in.waiting
 
 
-def test_the_second_user_starts_nothing(chat, admin, tmp_path) -> None:
-    admin.execute("UPDATE app_user SET is_owner = false WHERE id = %s", [chat.user])
-
-    assert chat.tap() is None
+def test_the_second_user_starts_nothing(chat, other) -> None:
+    assert chat.tap(user=other) is None
     assert chat.google.calls == [] and not chat.loop.sign_in.waiting
 
 
