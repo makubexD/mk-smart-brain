@@ -9,6 +9,7 @@ usage: bash scripts/deploy.sh <command>
   init                                  build, and write the first configuration
   install                               first start: database, roles, migrations, processes
   update                                after `git pull`: build, back up, migrate, restart
+  drill <copy> <key>                    a restore test, apart from the running app
   admin <command ...>                   create-owner, relink, disable, backup and the like
   status, logs, restart, stop [service]
 END
@@ -26,21 +27,37 @@ shift
 case $command in
     init | install | update | status | logs | restart | stop) ;;
     admin) [ $# -gt 0 ] || usage ;;
+    drill) [ $# -eq 2 ] || usage ;;
     *) usage ;;
 esac
 
 BRAIN_UID=$(id -u)
 BRAIN_GID=$(id -g)
 [ "$BRAIN_UID" != 0 ] || die "do not run this as root: the app runs as you"
-# Before the `cd`: a relative one is from where you are.
+# The containers cannot see this: they get single folders and files.
+in_repository() {
+    local directory=$1
+    while :; do
+        [ ! -e "$directory/.git" ] || return 0
+        [ "$directory" != / ] || return 1
+        directory=$(dirname "$directory")
+    done
+}
+
+# Before the `cd`: a relative path is from where you are.
 BRAIN_HOME=$(realpath -m -- "${BRAIN_HOME:-$HOME/brain}")
-directory=$BRAIN_HOME
-while :; do
-    # The containers cannot see this: they get the folders alone.
-    [ ! -e "$directory/.git" ] || die "BRAIN_HOME is inside a git repository"
-    [ "$directory" != / ] || break
-    directory=$(dirname "$directory")
-done
+! in_repository "$BRAIN_HOME" || die "BRAIN_HOME is inside a git repository"
+if [ "$command" = drill ]; then
+    [ -f "$1" ] || die "there is no file $1"
+    [ -f "$2" ] || die "there is no file $2"
+    # Absolute: Docker reads a bare name given to `-v` as a volume.
+    copy=$(realpath -s -- "$1")
+    key=$(realpath -s -- "$2")
+    # Where it is, and where a link leads.
+    for path in "$key" "$(realpath -- "$key")"; do
+        ! in_repository "$(dirname "$path")" || die "the key file is inside a git repository"
+    done
+fi
 export BRAIN_HOME BRAIN_UID BRAIN_GID
 cd "$(dirname "$(realpath "$0")")/.."
 image=brain-app:${BRAIN_TAG:-live}
@@ -108,6 +125,24 @@ set_up_and_start() {
     start_and_check
 }
 
+# Restores a copy inside `admin`, with both files mounted read only. $1 says what kind of restore.
+run_restore() {
+    local name
+    name=$(basename "$copy")
+    compose run --rm -v "$copy:/restore/$name:ro" -v "$key:/restore-key/identity:ro" admin \
+        restore "/restore/$name" --identity /restore-key/identity "$1"
+}
+
+# Only ever called with the project of a drill: it deletes the database.
+remove_drill() {
+    compose --profile admin down -v --remove-orphans
+}
+
+end_drill() {
+    echo "Delete the key file now: $key" >&2
+    remove_drill || die "the drill could not be removed: run drill again, or remove project $BRAIN_PROJECT"
+}
+
 # On the way out of an update that did not finish.
 report_stopped() {
     # A failed start can leave some of them running, or restarting for ever.
@@ -159,6 +194,19 @@ case $command in
         set_up_and_start
         trap - EXIT
         echo "updated"
+        ;;
+    drill)
+        # A project of its own, so its own database volume, starting on the database every server has.
+        BRAIN_PROJECT=${BRAIN_PROJECT:-brain}-drill
+        export BRAIN_DB=postgres BRAIN_RESTART=no
+        # What a killed drill left.
+        remove_drill
+        trap end_drill EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM HUP
+        compose up -d --wait db
+        run_restore --drill
+        echo "the drill passed"
         ;;
     admin)
         require_installed

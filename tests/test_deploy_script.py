@@ -25,6 +25,8 @@ arguments = sys.argv[1:]
 log = os.environ["FAKE_LOG"]
 with open(log, "a") as file:
     file.write(json.dumps(arguments) + "\\n")
+with open(log + ".env", "a") as file:
+    file.write(json.dumps([os.environ.get("BRAIN_DB"), os.environ.get("BRAIN_RESTART")]) + "\\n")
 failing = os.environ.get("FAKE_FAIL")
 if failing and failing in " ".join(arguments):
     sys.exit(1)
@@ -80,6 +82,10 @@ class Machine:
     def calls(self) -> list[list[str]]:
         log = self.directory / "docker.log"
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def settings(self) -> list[list[str | None]]:
+        """`BRAIN_DB` and `BRAIN_RESTART` of each call."""
+        return [json.loads(line) for line in (self.directory / "docker.log.env").read_text().splitlines()]
 
     def commands(self) -> list[str]:
         """Each call, without what every `compose` call starts with."""
@@ -368,3 +374,85 @@ def test_a_database_restarted_long_ago_passes(machine: Machine) -> None:
     machine.initialise()
 
     succeeds(machine.deploy("install", FAKE_CONTAINERS=json.dumps({"db": {"restarts": 3}})))
+
+
+COPY_NAME = "brain-20260101T030000Z.dump.age"
+DRILL = "compose -p brain-drill -f compose.yaml "
+REMOVE = f"{DRILL}--profile admin down -v --remove-orphans"
+
+
+@pytest.fixture
+def files(machine: Machine) -> tuple[Path, Path]:
+    """A copy and a key, as the owner would hand them over."""
+    machine.initialise()
+    copy, key = machine.directory / COPY_NAME, machine.directory / "key.txt"
+    copy.touch()
+    key.touch()
+    return copy, key
+
+
+def restores(copy: Path, key: Path, project: str, kind: str) -> str:
+    mounted = f"-v {copy}:/restore/{copy.name}:ro -v {key}:/restore-key/identity:ro"
+    command = f"restore /restore/{copy.name} --identity /restore-key/identity {kind}"
+    return f"compose -p {project} -f compose.yaml run --rm {mounted} admin {command}"
+
+
+def test_a_drill_restores_apart_and_removes_what_it_made(machine: Machine, files: tuple) -> None:
+    done = machine.deploy("drill", *map(str, files))
+
+    succeeds(done)
+    assert machine.commands() == [
+        REMOVE,
+        f"{DRILL}up -d --wait db",
+        restores(*files, "brain-drill", "--drill"),
+        REMOVE,
+    ]
+    assert machine.settings() == [["postgres", "no"]] * 4
+    assert "Delete the key file" in done.stderr
+
+
+@pytest.mark.parametrize("failing", ["up -d", "restore"])
+def test_a_drill_that_fails_is_still_removed(machine: Machine, files: tuple, failing: str) -> None:
+    done = machine.deploy("drill", *map(str, files), FAKE_FAIL=failing)
+
+    assert done.returncode != 0
+    assert machine.commands()[-1] == REMOVE
+    assert "the drill passed" not in done.stdout
+
+
+def test_only_a_drill_ever_deletes_a_volume(machine: Machine, files: tuple) -> None:
+    for command in (("install",), ("update",), ("drill", *map(str, files)), ("stop",), ("restart",)):
+        succeeds(machine.deploy(*command))
+
+    deleting = [command for command in machine.commands() if "down" in command or " -v --remove" in command]
+    assert deleting == [REMOVE, REMOVE]
+
+
+def test_relative_paths_are_mounted_as_absolute_ones(machine: Machine, files: tuple) -> None:
+    succeeds(machine.deploy("drill", COPY_NAME, "key.txt"))
+
+    assert restores(*files, "brain-drill", "--drill") in machine.commands()
+
+
+@pytest.mark.parametrize("missing", [0, 1], ids=["copy", "key"])
+def test_a_missing_file_is_refused(machine: Machine, files: tuple, missing: int) -> None:
+    files[missing].unlink()
+
+    refused(machine, machine.deploy("drill", *map(str, files)), str(files[missing]))
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["inside", "a link into one"])
+def test_a_key_inside_a_repository_is_refused(machine: Machine, files: tuple, linked: bool) -> None:
+    copy, key = files
+    repository = machine.directory / "repository"
+    (repository / ".git").mkdir(parents=True)
+    key = key.rename(repository / "key.txt")
+    if linked:
+        (machine.directory / "link.txt").symlink_to(key)
+        key = machine.directory / "link.txt"
+
+    refused(machine, machine.deploy("drill", str(copy), str(key)), "git repository")
+
+
+def test_a_drill_needs_both_files(machine: Machine, files: tuple) -> None:
+    refused(machine, machine.deploy("drill", str(files[0])), "usage:")
