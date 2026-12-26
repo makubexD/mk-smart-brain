@@ -89,6 +89,7 @@ integration needs.
 | Phase 4 finish | Check the 2026 and 2027 national holiday rows against El Peruano |
 | Phase 8 | Create the bot with BotFather and put the token in the configuration directory |
 | Phase 8 finish | On a real phone: do the bottom buttons survive a question, and does `group_max_items` work |
+| Phase 9c finish | On a real phone with your own Google client: the sign-in, the first copy, and a token refreshed a day later |
 | Phase 9 | healthchecks.io with three checks; a Google OAuth client published "In production"; an `age` keypair (private key in the password manager and on paper); the home machine set as in `spec-operations.md` section 2 |
 | Before real data | Run `create-owner`, then one restore drill with your own key |
 
@@ -147,8 +148,6 @@ integration needs.
 - Phase 9d, from the 9a review: `jobs` holds back a failing `vivo` for `stale_minutes` after it starts, but not
   `telegram`, so a problem left in a state file by the previous run can mail a false «down» on restart. Owner to decide.
   State files are 0600: the Compose services run as one user.
-- Owner to check after 9c, on a real phone with your own Google client: the sign-in, the first copy, and a token
-  refreshed a day later.
 - Phase 9d, from the 9b review: `backup_retry_minutes` (30) is counted from the start of a try, and one tool may run for
   `backup_timeout_seconds` (30 minutes), so a stalled upload is retried with no pause. Owner to decide.
 - Owner to decide, from the 9b audit: sign each copy so that a forged one is refused before it is loaded.
