@@ -67,7 +67,7 @@ def test_ticker_reads_identities_time_zones_and_settings_of_everyone(seeded):
     with connect(seeded, "ticker") as conn:
         for query in (
             "SELECT id, timezone, status FROM app_user",
-            "SELECT * FROM user_identity",
+            "SELECT user_id, channel, linked_at, blocked_at FROM user_identity",
             "SELECT * FROM user_setting",
         ):
             assert len(conn.execute(query).fetchall()) == 2
