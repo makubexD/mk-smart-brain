@@ -47,7 +47,8 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 9a Operations: knowing it stopped (done 2026-12-25) | `plan-r1-operations.md` | `spec-operations.md` | operations B7, B8; B6 `vivo` and `telegram` |
 | 9b Operations: backups and restore (done 2026-12-25) | `plan-r1-operations-backups.md` | `spec-operations.md` | operations B1-B3, B5, B13-B16; B6 `copia` |
 | 9c Operations: the backup screen (done 2026-12-26) | `plan-r1-operations-account.md` | `spec-operations.md` | operations B17, B18 |
-| 9d Operations: deployment | `plan-r1-operations-deploy.md` | `spec-operations.md` | section 2, and the notes below left for phase 9 |
+| 9d Operations: deployment | `plan-r1-operations-deploy.md` | `spec-operations.md` | section 2, and the notes below that touch deployment |
+| 9e Operations: open notes | `plan-r1-operations-notes.md` | | the other notes below left for phase 9 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
 
 Not in R1: accounts A8 and A9 (R2), operations B9-B11 (export).
