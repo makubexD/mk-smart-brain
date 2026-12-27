@@ -298,6 +298,21 @@ ask = "¿Nuevo valor de «{name}»?"
 ask_zone = "¿En qué ciudad estás? (o «Europe/Paris»)"
 other = "Otra…"
 
+[keys]
+title = "Llaves de la API"
+private = "{name} · ve privados"
+details = "Creada el {day} · {used}"
+used = "usada {when}"
+unused = "sin usar"
+today = "hoy {time}"
+yesterday = "ayer {time}"
+day = "{day} {time}"
+none = "No hay llaves. Se crean en la terminal de la máquina."
+revoke = "Revocar {name}"
+ask = "¿Revocar la llave «{name}»? Lo que la use dejará de entrar."
+yes = "Sí, revocar"
+no = "No"
+
 [backup]
 title = "Copia de seguridad"
 last = "Última: {when}"

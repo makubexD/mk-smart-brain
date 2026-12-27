@@ -3,11 +3,14 @@
 A button carries the key of its setting, never its number in the list.
 """
 
+import uuid
 from collections.abc import Sequence
-from datetime import time
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from brain import callbacks, screen_text
-from brain.layout import Keyboard
+from brain.api_keys import ApiKey
+from brain.layout import Keyboard, day_text
 from brain.screen_text import SETTING_KEYS, button
 from brain.settings import Setting
 from brain.texts import texts
@@ -17,6 +20,15 @@ _CITIES_PER_ROW = 3
 _KEYS = {"now": ("value",), "default": ("value",), "reset": (), "ask": ("name",), "ask_zone": (), "other": ()}
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"config.{_name}", *_placeholders)
+
+
+_API_KEYS = {
+    "title": (), "private": ("name",), "details": ("day", "used"), "used": ("when",), "unused": (),
+    "today": ("time",), "yesterday": ("time",), "day": ("day", "time"), "none": (), "revoke": ("name",),
+    "ask": ("name",), "yes": (), "no": (),
+}  # fmt: skip
+for _name, _placeholders in _API_KEYS.items():
+    texts.declare(f"keys.{_name}", *_placeholders)
 
 
 def say(name: str, /, **values: object) -> str:
@@ -68,6 +80,52 @@ def zone_screen(zone: str, cities: Sequence[str]) -> tuple[str, Keyboard]:
     keyboard.append([button(say("other"), callbacks.SETTINGS, callbacks.ASK_ZONE)])
     keyboard.append(_back())
     return "\n".join([_name_of("timezone"), say("now", value=zone)]), keyboard
+
+
+def keys_entry_button() -> dict[str, str]:
+    """The way in to «Llaves de la API», under `/ajustes`."""
+    return _keys_button(_say_keys("title"), callbacks.KEYS_SHOW)
+
+
+def keys_screen(keys: Sequence[ApiKey], now: datetime, zone: ZoneInfo) -> tuple[str, Keyboard]:
+    """The live keys, a button to revoke each."""
+    today = now.astimezone(zone).date()
+    blocks = [_key_block(key, today, zone) for key in keys] or [_say_keys("none")]
+    keyboard = [[_keys_button(_say_keys("revoke", name=key.name), callbacks.KEYS_ASK_REVOKE, key.id)] for key in keys]
+    keyboard.append(_back())
+    return "\n\n".join([_say_keys("title"), *blocks]), keyboard
+
+
+def confirm_revoke(key: ApiKey) -> tuple[str, Keyboard]:
+    yes = _keys_button(_say_keys("yes"), callbacks.KEYS_REVOKE, key.id)
+    return _say_keys("ask", name=key.name), [[yes, _keys_button(_say_keys("no"), callbacks.KEYS_SHOW)]]
+
+
+def _key_block(key: ApiKey, today: date, zone: ZoneInfo) -> str:
+    name = _say_keys("private", name=key.name) if key.can_see_private else key.name
+    if key.last_used_at is None:
+        used = _say_keys("unused")
+    else:
+        used = _say_keys("used", when=_when(key.last_used_at.astimezone(zone), today))
+    day = day_text(key.created_at.astimezone(zone).date(), today.year)
+    return f"{name}\n{_say_keys('details', day=day, used=used)}"
+
+
+def _when(moment: datetime, today: date) -> str:
+    at = f"{moment:%H:%M}"
+    if moment.date() == today:
+        return _say_keys("today", time=at)
+    if moment.date() == today - timedelta(days=1):
+        return _say_keys("yesterday", time=at)
+    return _say_keys("day", day=day_text(moment.date(), today.year), time=at)
+
+
+def _say_keys(name: str, /, **values: object) -> str:
+    return texts.render(f"keys.{name}", **values)
+
+
+def _keys_button(text: str, action: str, *values: uuid.UUID) -> dict[str, str]:
+    return button(text, callbacks.API_KEYS, action, *values)
 
 
 def _back() -> list[dict[str, str]]:

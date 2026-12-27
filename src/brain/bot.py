@@ -162,6 +162,8 @@ class ChatHandlers:
             return screens.tap(conn, user_id, self._clock.now(), code, parts, callback["message"])
         if code == callbacks.SETTINGS:
             return settings_taps.tap(conn, user_id, self._clock.now(), parts, callback["message"])
+        if code == callbacks.API_KEYS:
+            return settings_taps.keys_tap(conn, user_id, self._clock.now(), parts, callback["message"])
         if code == callbacks.BACKUP and self._record:
             now = self._clock.now()
             message = callback["message"]
