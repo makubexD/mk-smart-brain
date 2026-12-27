@@ -1,5 +1,6 @@
 """The database roles of spec-accounts.md section 3. Both functions need a superuser connection."""
 
+import psycopg
 from psycopg import sql
 
 _ATTRIBUTES = {
@@ -43,18 +44,23 @@ def create_roles(conn, passwords=None):
         _check_memberships(conn)
 
 
-def _check_memberships(conn):
+def _check_memberships(conn: psycopg.Connection) -> None:
     """A membership nobody planned can undo every rule above, so stop and name it."""
     rows = conn.execute(
-        "SELECT member.rolname, granted.rolname FROM pg_auth_members AS m"
+        "SELECT member.rolname, granted.rolname, m.admin_option, m.inherit_option FROM pg_auth_members AS m"
         " JOIN pg_roles AS member ON member.oid = m.member"
         " JOIN pg_roles AS granted ON granted.oid = m.roleid"
-        " WHERE member.rolname = ANY(%s) ORDER BY 1, 2",
-        [list(_ATTRIBUTES)],
+        " WHERE member.rolname = ANY(%(roles)s) OR granted.rolname = ANY(%(roles)s) ORDER BY 1, 2, 3, 4",
+        {"roles": list(_ATTRIBUTES)},
     ).fetchall()
-    extra = [
-        f"{member} is a member of {granted}" for member, granted in rows if (member, granted) != ("owner", "resolver")
-    ]
+    extra = []
+    for member, granted, has_admin, inherits in rows:
+        membership = f"{member} is a member of {granted}"
+        if (member, granted) != ("owner", "resolver"):
+            extra.append(membership)
+            continue
+        options = [name for name, is_set in (("ADMIN", has_admin), ("INHERIT", inherits)) if is_set]
+        extra.extend(f"{membership} WITH {name} OPTION" for name in options)
     if extra:
         raise RoleError("unexpected role membership, revoke it: " + ", ".join(extra))
 

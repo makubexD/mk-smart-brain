@@ -62,6 +62,33 @@ def test_an_unplanned_membership_stops_the_setup(database):
         conn.rollback()
 
 
+@pytest.mark.parametrize(
+    ("statements", "named"),
+    [
+        (["CREATE ROLE intruder", "GRANT app TO intruder"], "intruder is a member of app"),
+        (
+            ["GRANT resolver TO owner WITH ADMIN OPTION"],
+            "owner is a member of resolver WITH ADMIN OPTION",
+        ),
+    ],
+)
+def test_a_membership_of_one_of_the_roles_or_more_rights_in_the_planned_one_stops_the_setup(
+    database, statements, named
+):
+    with psycopg.connect(database) as conn:
+        for statement in statements:
+            conn.execute(statement)
+        with pytest.raises(RoleError, match=named):
+            create_roles(conn)
+        conn.rollback()
+
+
+def test_the_setup_runs_twice(database):
+    with psycopg.connect(database) as conn:
+        create_roles(conn)
+        create_roles(conn)
+
+
 def test_resolver_has_only_the_grants_its_functions_need(database):
     query = (
         "SELECT c.relname, a.privilege_type FROM pg_class AS c, aclexplode(c.relacl) AS a"
