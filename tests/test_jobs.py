@@ -34,9 +34,14 @@ class Pinged:
     def __init__(self) -> None:
         self.requests = []
         self.replies = []  # `httpx.Response` or an exception, used in order before any `OK`
+        self.health = httpx.Response(200, json={"status": "up"})  # or an exception: what `api` says
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if request.url.host == "api":
+            if isinstance(self.health, Exception):
+                raise self.health
+            return self.health
         if self.replies:
             reply = self.replies.pop(0)
             if isinstance(reply, Exception):
@@ -78,7 +83,7 @@ def clock() -> FixedClock:
     return FixedClock(EVENING)
 
 
-def settings_for(backup_dsn: str, vivo: str = VIVO, telegram: str = TELEGRAM) -> jobs.Config:
+def settings_for(backup_dsn: str, vivo: str = VIVO, telegram: str = TELEGRAM, api: str = "") -> jobs.Config:
     return jobs.Config(
         backup_dsn,
         vivo,
@@ -95,6 +100,7 @@ def settings_for(backup_dsn: str, vivo: str = VIVO, telegram: str = TELEGRAM) ->
         backup_retry=30 * MINUTE,
         # One slice for the whole wait, so that each sleep is a pass.
         request_check=MINUTE,
+        ping_api=api,
     )
 
 
@@ -316,3 +322,59 @@ def test_a_good_telegram_is_told_at_the_start(database, state, clock, client, pi
     run_passes(settings_for(dsn(database, "backup"), vivo=""), clock, client, monkeypatch, 1)
 
     assert pinged.addresses == [TELEGRAM]
+
+
+HEALTH = "http://api:8765/health"
+API = f"https://hc-ping.example/{SECRET}-api"
+
+
+def check_api(database: str, clock: FixedClock, client: httpx.Client) -> None:
+    jobs.run(settings_for(dsn(database, "backup"), api=API), clock, {}, client, once=True)
+
+
+def test_with_no_address_api_is_not_asked(database, state, clock, client, pinged):
+    all_alive(state, clock)
+
+    jobs.run(settings_for(dsn(database, "backup")), clock, {}, client, once=True)
+
+    assert HEALTH not in pinged.addresses
+
+
+def test_an_api_that_is_up_pings_good(database, state, clock, client, pinged):
+    all_alive(state, clock)
+
+    check_api(database, clock, client)
+
+    assert pinged.addresses == [VIVO, TELEGRAM, HEALTH, API]
+
+
+@pytest.mark.parametrize(
+    "health",
+    [
+        httpx.ConnectError("down"),
+        httpx.ReadTimeout("slow"),
+        httpx.Response(503, json={"status": "up"}),
+        httpx.Response(200, json={"status": "other"}),
+        httpx.Response(200, text="<html>"),
+    ],
+    ids=["down", "timeout", "an error status", "a wrong body", "no json"],
+)
+def test_an_api_that_does_not_answer_pings_fail_and_vivo_stays_good(health, database, state, clock, client, pinged):
+    all_alive(state, clock)
+    pinged.health = health
+
+    check_api(database, clock, client)
+
+    assert pinged.addresses == [VIVO, TELEGRAM, HEALTH, f"{API}/fail"]
+
+
+@pytest.mark.parametrize(("passes", "told"), [(5, []), (6, [f"{API}/fail"])], ids=["just started", "after a while"])
+def test_a_failing_api_is_not_told_just_after_the_start(
+    passes, told, database, state, clock, client, pinged, monkeypatch
+):
+    pinged.health = httpx.ConnectError("down")
+    settings = settings_for(dsn(database, "backup"), vivo="", telegram="", api=API)
+
+    run_passes(settings, clock, client, monkeypatch, passes)
+
+    assert [address for address in pinged.addresses if address != HEALTH] == told

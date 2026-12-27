@@ -24,6 +24,7 @@ Docker Compose, one application image, so the same files run on a VPS (roadmap Q
 | `ticker` | the schedule | `ticker` |
 | `sender` | the outbox | `ticker`, then `app` (`delivery` section 2) |
 | `jobs` | backups and health | `backup` |
+| `api` | the programs of the owner (`spec-api.md`) | `app` |
 
 - All start on boot and restart after a crash. Container logs have a size limit.
 - Configuration and secrets come from a directory outside the repository, readable by its owner only. The repository is
@@ -207,6 +208,7 @@ A ping is a request to a secret address with no body: no user data leaves.
 | `vivo` | no ping arrives; or the database is down; or `bot`, `ticker` or `sender` has not completed a cycle in `stale_minutes` (for `bot`, a successful poll) |
 | `telegram` | the token is rejected, the bot is blocked, or `jobs` has seen a message overdue, pass after pass, for more than `stuck_minutes` |
 | `copia` | a scheduled backup is more than `backup_grace_hours` late, or no account is linked |
+| `api` | `api` does not answer `/health` on the internal network |
 
 The lateness is counted from the first pass that found the backup due, so leaving «Nunca» does not alert. With «Nunca»
 `copia` keeps getting good pings, since a missing ping would alert. With no owner or no database it is not pinged.
@@ -227,6 +229,8 @@ own. A `ticker` pass in which a user's step or an item failed records no cycle: 
 - For `stale_minutes` after `jobs` starts, a failing `vivo` is not sent: the others may not have completed a cycle. If it
   stays broken, the missing pings are noticed.
 - A failing `telegram` is held back the same way: a problem left in a state file by the previous run is not news.
+- `api` is asked on every pass when it has an address, and a failing one is held back the same way. It does not change
+  `vivo`: the reminders work without `api`.
 - A cycle more than `stale_minutes` ahead of now (the clock went back) fails `vivo`.
 - **Stuck** measures how long delivery has been failing, not how old the message is. Overdue means pending, for an
   active and awake user with a Telegram identity that is not blocked, and either due or with a failed last try
@@ -316,7 +320,7 @@ The rest are server configuration, changed without code.
 | `stale_minutes` | 5 |
 | `stuck_minutes` | 30 |
 | `lost_after_hours` | 24 |
-| `ping_vivo`, `ping_telegram`, `ping_copia` | none; an empty one is not pinged. `https`, no query, no trailing slash |
+| `ping_vivo`, `ping_telegram`, `ping_copia`, `ping_api` | none; an empty one is not pinged. `https`, no query, no trailing slash |
 | `ping_timeout_seconds`, `connect_timeout_seconds` | 10 |
 | `statement_timeout_seconds` | 30 |
 | `lock_timeout_seconds` | 10 (`ticker.toml`) |

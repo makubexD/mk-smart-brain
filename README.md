@@ -60,12 +60,12 @@ It makes `~/brain` and writes the database passwords for you. Then fill these, u
 |---|---|
 | `bot/bot.toml` | `bot_token` |
 | `sender/sender.toml` | `bot_token`, the same |
-| `jobs/jobs.toml` | `backup_folder`, `backup_public_key` (step 5); `ping_vivo`, `ping_telegram` and `ping_copia` to be told when something stops |
+| `jobs/jobs.toml` | `backup_folder`, `backup_public_key` (step 5); `ping_vivo`, `ping_telegram`, `ping_copia` and `ping_api` to be told when something stops |
 
 `jobs` will not start without the two backup values, so make the key pair of step 5 now.
 
-To be told by mail when something stops, create three checks in [healthchecks.io](https://healthchecks.io), one for the
-processes (`ping_vivo`), one for Telegram (`ping_telegram`) and one for the backups (`ping_copia`). Set each check's
+To be told by mail when something stops, create these checks in [healthchecks.io](https://healthchecks.io), one for the
+processes (`ping_vivo`), one for Telegram (`ping_telegram`), one for the backups (`ping_copia`) and, if you use the API, one for it (`ping_api`). Set each check's
 Period to `health_every_minutes` and its Grace Time to 5 minutes.
 
 ### 4. Install

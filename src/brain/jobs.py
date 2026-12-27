@@ -31,7 +31,10 @@ for _name in ("httpx", "httpcore"):
 _FILE = "jobs.toml"
 _ROLE = "backup"
 # The checks, as named in healthchecks.io and in the logs.
-_ALIVE, _TELEGRAM, _COPY = "vivo", "telegram", "copia"
+_ALIVE, _TELEGRAM, _COPY, _API = "vivo", "telegram", "copia", "api"
+# `api` by its service name in `compose.yaml`.
+_API_HEALTH = "http://api:8765/health"
+_API_UP = {"status": "up"}
 _DEFAULT_NUMBERS = {
     "health_every_minutes": 1,
     "stale_minutes": 5,
@@ -68,6 +71,7 @@ class Config:
     backup_grace: timedelta
     backup_retry: timedelta
     request_check: timedelta
+    ping_api: str = field(repr=False)
 
 
 # A remote of `rclone.conf` and a folder in it. No `:local:` and no path.
@@ -79,7 +83,7 @@ def load_config() -> Config:
     if not _REMOTE_FOLDER.fullmatch(required["backup_folder"]):
         # A bare path would be a copy on this same disk, counted as a good one.
         raise config.ConfigError(f"backup_folder is not <rclone remote>:<folder> in {_FILE}")
-    addresses = config.load_optional(["ping_vivo", "ping_telegram", "ping_copia"], _FILE)
+    addresses = config.load_optional(["ping_vivo", "ping_telegram", "ping_copia", "ping_api"], _FILE)
     for key, address in addresses.items():
         _check_address(key, address)
     numbers = config.load_numbers(_DEFAULT_NUMBERS, _FILE)
@@ -107,6 +111,7 @@ def load_config() -> Config:
         timedelta(hours=numbers["backup_grace_hours"]),
         timedelta(minutes=numbers["backup_retry_minutes"]),
         timedelta(seconds=numbers["request_check_seconds"]),
+        addresses["ping_api"],
     )
 
 
@@ -126,7 +131,12 @@ def run(settings: Config, clock: Clock, holidays: Mapping[date, str], client: ht
     """Check and ping every `settings.health_every` until the process ends. With `once`, one pass."""
     directory = run_state.directory()
     check_dsn(settings.backup_dsn, "backup_dsn")
-    addresses = ((_ALIVE, settings.ping_vivo), (_TELEGRAM, settings.ping_telegram), (_COPY, settings.ping_copia))
+    addresses = (
+        (_ALIVE, settings.ping_vivo),
+        (_TELEGRAM, settings.ping_telegram),
+        (_COPY, settings.ping_copia),
+        (_API, settings.ping_api),
+    )
     for name, address in addresses:
         if not address:
             log.info("check %s has no address and is not pinged", name)
@@ -191,6 +201,11 @@ class _Watch:
         # Just started, a problem may be one left by a process that has not run yet.
         if telegram is not None and (telegram or self.once or now - self.started >= self.settings.stale):
             self._ping(_TELEGRAM, self.settings.ping_telegram, telegram)
+        if self.settings.ping_api:
+            api_up = self._api_answers()
+            # Just started, `api` may not be up yet.
+            if api_up or self.once or now - self.started >= self.settings.stale:
+                self._ping(_API, self.settings.ping_api, api_up)
         # Last, since with `once` it waits for the backup.
         if schedule is not None:
             self._ping(_COPY, self.settings.ping_copia, self.runs.check(schedule, now, wait=self.once))
@@ -233,6 +248,17 @@ class _Watch:
             connect_timeout=math.ceil(self.settings.connect_timeout.total_seconds()),
             options=f"{configured} -c statement_timeout={statement_ms}".strip(),
         )
+
+    def _api_answers(self) -> bool:
+        try:
+            response = self.client.get(_API_HEALTH, timeout=self.settings.ping_timeout.total_seconds())
+            up = response.is_success and response.json() == _API_UP
+        except (httpx.HTTPError, ValueError) as error:
+            log.warning("api fails, error=%s", type(error).__name__)
+            return False
+        if not up:
+            log.warning("api fails, status=%s", response.status_code)
+        return up
 
     def _ping(self, name: str, address: str, good: bool) -> None:
         if not address:

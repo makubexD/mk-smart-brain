@@ -280,12 +280,14 @@ def test_jobs_checks_no_more_than_once_a_minute(directory):
 def test_the_jobs_example_file_holds_only_its_own_empty_values():
     example = tomllib.loads((Path(__file__).parent.parent / "jobs.example.toml").read_text(encoding="utf-8"))
 
-    empty = ("backup_dsn", "backup_folder", "backup_public_key", "ping_vivo", "ping_telegram", "ping_copia")
+    empty = ("backup_dsn", "backup_folder", "backup_public_key", "ping_vivo", "ping_telegram", "ping_copia", "ping_api")
     assert example == dict.fromkeys(empty, "")
 
 
 def test_every_backup_key_of_jobs_reaches_its_own_place(directory):
-    addresses = {name: f"https://hc-ping.example/{name}" for name in ("ping_vivo", "ping_telegram", "ping_copia")}
+    addresses = {
+        name: f"https://hc-ping.example/{name}" for name in ("ping_vivo", "ping_telegram", "ping_copia", "ping_api")
+    }
     numbers = {
         "keep_all_days": 3,
         "keep_daily_days": 40,
@@ -300,7 +302,8 @@ def test_every_backup_key_of_jobs_reaches_its_own_place(directory):
 
     loaded = jobs.load_config()
 
-    assert (loaded.ping_vivo, loaded.ping_telegram, loaded.ping_copia) == tuple(addresses.values())
+    pings = (loaded.ping_vivo, loaded.ping_telegram, loaded.ping_copia, loaded.ping_api)
+    assert pings == tuple(addresses.values())
     assert loaded.backup == backup.Config("d", "drive:f", "k", 3, 40, timedelta(seconds=70))
     assert (loaded.backup_grace, loaded.backup_retry) == (timedelta(hours=5), timedelta(minutes=6))
     assert loaded.request_check == timedelta(seconds=8)
