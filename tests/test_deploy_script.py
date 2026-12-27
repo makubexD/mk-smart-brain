@@ -19,6 +19,7 @@ CONFIGURATION = (
     "config/jobs/jobs.toml",
 )
 FOLDERS = ("state", "download")
+CONFINEMENT = ("--cap-drop", "ALL", "--security-opt", "no-new-privileges")
 # Records its arguments, fails when they hold what the test says, and answers for one container a service.
 FAKE_DOCKER = f"""#!{sys.executable}
 import json, os, sys
@@ -131,8 +132,9 @@ def refused(machine: Machine, done: subprocess.CompletedProcess, said: str) -> N
 def test_init_builds_then_writes_the_configuration_as_you(machine: Machine) -> None:
     succeeds(machine.deploy("init"))
 
-    run = f"run --rm --pull never --network none --user {os.getuid()}:{os.getgid()} -v {machine.home}:/home-dir"
-    assert machine.commands() == ["build", f"{run} brain-app:live init-config /home-dir --examples /app/examples"]
+    run = f"run --rm --pull never --network none --user {os.getuid()}:{os.getgid()} {' '.join(CONFINEMENT)}"
+    init = f"-v {machine.home}:/home-dir brain-app:live init-config /home-dir --examples /app/examples"
+    assert machine.commands() == ["build", f"{run} {init}"]
     assert machine.home.stat().st_mode & 0o777 == 0o700
 
 
@@ -181,11 +183,46 @@ def test_a_missing_file_is_named(machine: Machine, command: tuple, missing: str)
 
 
 @pytest.mark.parametrize("missing", FOLDERS)
-def test_a_missing_folder_is_named(machine: Machine, missing: str) -> None:
+def test_rclone_needs_each_folder_that_it_mounts(machine: Machine, missing: str) -> None:
     machine.initialise()
     (machine.home / missing).rmdir()
 
     refused(machine, machine.deploy("rclone", "lsf"), f"{machine.home / missing} is missing")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("install",),
+        ("update",),
+        ("status",),
+        ("logs",),
+        ("restart",),
+        ("stop",),
+        ("admin", "backup"),
+        ("drill", "copy", "key"),
+        ("recover", "copy", "key"),
+    ],
+    ids=lambda command: command[0],
+)
+def test_every_command_but_init_needs_state(machine: Machine, command: tuple) -> None:
+    machine.initialise()
+    (machine.directory / "copy").touch()
+    (machine.directory / "key").touch()
+    (machine.home / "state").rmdir()
+
+    refused(machine, machine.deploy(*command), f"{machine.home / 'state'} is missing")
+
+
+@pytest.mark.parametrize(
+    ("command", "installed_first"),
+    [("install", False), ("update", True), ("status", True), ("logs", True), ("restart", True), ("stop", True)],
+)
+def test_only_rclone_needs_download(machine: Machine, command: str, installed_first: bool) -> None:
+    machine.install() if installed_first else machine.initialise()
+    (machine.home / "download").rmdir()
+
+    succeeds(machine.deploy(command))
 
 
 @pytest.mark.parametrize(
@@ -564,7 +601,7 @@ def rclone_call(machine: Machine, *flags: str) -> list[str]:
     mounts = ["-v", f"{machine.home}/state:/state", "-v", f"{machine.home}/download:/download"]
     start = ["run", "--rm", *flags, "--pull", "never", "--user", f"{os.getuid()}:{os.getgid()}"]
     image = ["--entrypoint", "rclone", "brain-app:live", "--config", "/state/rclone.conf"]
-    return [*start, *mounts, *image]
+    return [*start, *CONFINEMENT, *mounts, *image]
 
 
 @pytest.mark.parametrize(("offline", "flags"), [("", ()), ("1", ("--network", "none"))], ids=["online", "offline"])

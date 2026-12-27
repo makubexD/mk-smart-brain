@@ -68,6 +68,8 @@ cd "$(dirname "$(realpath "$0")")/.."
 image=brain-app:${BRAIN_TAG:-live}
 # The services that run the app's image for good.
 apps=(bot ticker sender jobs)
+# What a plain `docker run` needs too: `compose.yaml` gives the services the same.
+confinement=(--cap-drop ALL --security-opt no-new-privileges)
 
 # The project is always named, so that COMPOSE_PROJECT_NAME in the shell cannot change it.
 compose() {
@@ -76,15 +78,16 @@ compose() {
     docker compose -p "${BRAIN_PROJECT:-brain}" "${files[@]}" "$@"
 }
 
-# Every file and folder that `init-config` writes.
+# Every file that `init-config` writes, and the folders that the command mounts.
 require_configuration() {
-    local file directory
+    local file directory directories=(state)
     for file in db/superuser_password admin/config.toml bot/bot.toml ticker/ticker.toml sender/sender.toml \
         jobs/jobs.toml; do
         [ -f "$BRAIN_HOME/config/$file" ] || die "$BRAIN_HOME/config/$file is missing: run init first"
     done
     # A plain `docker run` would make a missing one as root.
-    for directory in state download; do
+    [ "$command" != rclone ] || directories+=(download)
+    for directory in "${directories[@]}"; do
         [ -d "$BRAIN_HOME/$directory" ] || die "$BRAIN_HOME/$directory is missing: make it (mkdir -m 700)"
     done
 }
@@ -211,8 +214,8 @@ case $command in
         chmod 700 "$BRAIN_HOME"
         compose build
         # Plain `docker run`: `compose run` would make the folders that it mounts.
-        docker run --rm --pull never --network none --user "$BRAIN_UID:$BRAIN_GID" -v "$BRAIN_HOME:/home-dir" "$image" \
-            init-config /home-dir --examples /app/examples
+        docker run --rm --pull never --network none --user "$BRAIN_UID:$BRAIN_GID" "${confinement[@]}" \
+            -v "$BRAIN_HOME:/home-dir" "$image" init-config /home-dir --examples /app/examples
         echo "/home-dir above is $BRAIN_HOME on this machine"
         ;;
     install)
@@ -275,8 +278,8 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         [ ! -t 0 ] || [ ! -t 1 ] || flags+=(-it)
         [ "${BRAIN_OFFLINE:-}" != 1 ] || flags+=(--network none)
         # Outside Compose, which would make the database volume, and `recover` needs there to be none.
-        docker run "${flags[@]}" --pull never --user "$BRAIN_UID:$BRAIN_GID" -v "$BRAIN_HOME/state:/state" \
-            -v "$BRAIN_HOME/download:/download" --entrypoint rclone "$image" --config /state/rclone.conf "$@"
+        docker run "${flags[@]}" --pull never --user "$BRAIN_UID:$BRAIN_GID" "${confinement[@]}" \
+            -v "$BRAIN_HOME/state:/state" -v "$BRAIN_HOME/download:/download" --entrypoint rclone "$image" --config /state/rclone.conf "$@"
         ;;
     admin)
         require_installed
