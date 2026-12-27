@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import psycopg
+import uvicorn
 
 from brain import (
     admin,
@@ -23,6 +24,9 @@ from brain import (
     signin_chat,
     ticker,
 )
+from brain.api import database as api_database
+from brain.api import settings as api_settings
+from brain.api.app import create_app, server_config
 from brain.bot_api import BotApi
 from brain.clock import Clock, SystemClock
 from brain.config import ConfigError
@@ -64,6 +68,7 @@ def _parser():
     listen.add_argument("--once", action="store_true", help="one poll, then exit")
     watch = commands.add_parser("jobs", help="ping healthchecks.io about the other processes, until stopped")
     watch.add_argument("--once", action="store_true", help="one pass, then exit")
+    commands.add_parser("api", help="serve the HTTP API, until stopped")
     commands.add_parser("backup", help="back up the database now")
     rebuild = commands.add_parser("restore", help="rebuild an empty PostgreSQL from a backup")
     rebuild.add_argument("copy", type=Path, help="the encrypted backup")
@@ -140,6 +145,15 @@ def _run_jobs(once: bool, clock: Clock) -> str:
     return "checked"
 
 
+def _run_api(clock: Clock) -> str:
+    _set_up_logging()
+    settings = api_settings.load_config()
+    check_dsn(settings.app_dsn, "app_dsn")
+    app = create_app(api_database.opener(settings), clock, settings)
+    uvicorn.Server(server_config(app)).run()
+    return "stopped"
+
+
 def _run_backup(clock: Clock) -> str:
     _set_up_logging()
     settings = jobs.load_config()
@@ -190,6 +204,8 @@ def _run(arguments, clock):
             return _run_bot(arguments.once, clock)
         case "jobs":
             return _run_jobs(arguments.once, clock)
+        case "api":
+            return _run_api(clock)
         case "backup":
             return _run_backup(clock)
         case "restore":
