@@ -199,6 +199,14 @@ def _api_key(conn, user_id):
     )
 
 
+def _api_request(conn, user_id):
+    conn.execute(
+        "INSERT INTO api_request (user_id, key_id, idempotency_key, request_hash, status, result, created_at)"
+        " VALUES (%s, %s, 'test', '', 200, '{}', %s)",
+        [user_id, row_id(user_id, "api_key"), AT],
+    )
+
+
 # In dependency order.
 SEEDS = {
     "app_user": _app_user,
@@ -226,6 +234,7 @@ SEEDS = {
     "capture_part": _capture_part,
     "bot_prompt": _bot_prompt,
     "api_key": _api_key,
+    "api_request": _api_request,
 }
 
 
