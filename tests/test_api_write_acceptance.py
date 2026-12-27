@@ -1,4 +1,4 @@
-"""spec-api.md section 9, the writing half: R3-R8 over every `POST`."""
+"""spec-api.md section 9, the writing half: R3-R8 and R14 over every write."""
 
 import json
 import uuid
@@ -27,8 +27,10 @@ from test_api_done import (  # noqa: F401  fixtures
 )
 from test_api_lists import make_key  # noqa: F401  fixture
 from test_api_reschedule import LATER, repeating, taking_turns
+from test_delivery_edits import edit
+from test_delivery_send import channel  # noqa: F401  fixture
 from test_messages import LATER as REMINDED_AT
-from test_messages import NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
+from test_messages import NOW, admin, conn, no_holidays, queue, user  # noqa: F401  fixtures
 
 MISSING = {"error": "not_found"}
 OTHER_INSTANT = "2000-01-01T00:00:00+00:00"
@@ -310,7 +312,6 @@ def stored(admin, user):
             sql.Identifier(schema, table)
         )
         found[table] = admin.execute(rows, [user]).fetchall()
-    assert found["item"]
     return found
 
 
@@ -341,16 +342,19 @@ def test_every_write_is_in_the_table(app):
     assert found == set(ROUTES)
 
 
-# R7
+# R6 and R7
 
 
 @pytest.mark.parametrize("route", ROUTES, ids=" ".join)
-def test_a_write_needs_its_key_and_keeps_to_one_body(conn, admin, user, post, route):
+def test_a_write_needs_its_key_runs_once_and_keeps_to_one_body(conn, admin, user, post, route):
     call, method = ROUTES[route](conn, admin, user), route[0]
 
     assert_answer(post(call.path, call.body, key=None, method=method), 422, {"error": "invalid"})
     first = post(call.path, call.body, method=method)
     assert first.status_code == 200, first.json()
+    after = stored(admin, user)
+    assert_answer(post(call.path, call.body, method=method), 200, first.json())
+    assert stored(admin, user) == after
     assert_answer(
         post(call.other_path or call.path, call.body | call.changed, method=method), 409, refused("key_reused")
     )
@@ -396,6 +400,7 @@ def completed(conn, user, item_id):
 
 def assert_not_found(post, admin, user, attempts):
     before = stored(admin, user)
+    assert before["item"]
     for number, (method, path, body) in enumerate(attempts):
         assert_answer(post(path, body, key=f"attempt-{number}", method=method), 404, MISSING)
     assert stored(admin, user) == before
@@ -444,6 +449,23 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
         ("POST", f"/v1/capture/parts/{offer.id}", {"action": "confirm", "choice": str(side.item)}),
     ]
 
+    # Their ids in the body of a request on the user's own.
+    open_id = create(conn, user)
+    seen = {"version": version(admin, open_id)}
+    mine_path = f"/v1/items/{open_id}"
+    for name, entry_id in (("category_id", side.category), ("project_id", side.project)):
+        attempts += [
+            ("POST", "/v1/items", {"title": "Uno", name: str(entry_id)}),
+            ("PATCH", mine_path, seen | {name: str(entry_id)}),
+        ]
+    attempts += [
+        ("PUT", f"{mine_path}/links", seen | {"item_id": str(side.item)}),
+        ("DELETE", f"{mine_path}/links", seen | {"item_id": str(side.item)}),
+        ("PUT", f"{mine_path}/waits-for", seen | {"item_id": str(side.item)}),
+        ("PUT", f"{mine_path}/people", seen | {"person_id": str(side.person), "role": "with"}),
+        ("DELETE", f"{mine_path}/people", seen | {"person_id": str(side.person), "role": "with"}),
+    ]
+
     assert my_completion != completion_id
     assert_not_found(post, admin, user, attempts)
 
@@ -463,6 +485,34 @@ def test_no_answer_to_a_write_holds_a_private_thing(conn, admin, user, post):
             assert leaked(response, data, held) == [], (route, response.text)
     # Else nothing was answered with content.
     assert 200 in statuses
+
+
+def test_no_answer_to_a_write_off_an_item_holds_a_private_thing(conn, admin, user, post):
+    data = private_data.make(conn, user, NOW)
+    _, held = private_data.add_held(conn, user, NOW, data)
+    shown = data.shown
+    [entry_id, *_] = [row[0] for row in admin.execute("SELECT id FROM ledger_entry WHERE item_id = %s", [shown.item])]
+    item = {"title": "Uno", "category_id": str(shown.category), "project_id": str(shown.project)}
+    attempts = [
+        ("POST", "/v1/items", item, 200),
+        ("POST", f"/v1/entries/{entry_id}/reverse", {"version": version(admin, shown.item)}, 200),
+        ("POST", "/v1/money/held", {"person_id": str(shown.person)}, 200),
+        # Names that only the private item uses are refused as taken.
+        ("POST", "/v1/categories", {"name": "Cuidado"}, 422),
+        ("POST", "/v1/projects", {"name": "Salud"}, 422),
+        ("POST", "/v1/people", {"name": "Rosa"}, 422),
+        ("POST", "/v1/money/held", {"person": "Rosa"}, 422),
+        ("DELETE", f"/v1/categories/{shown.category}", {}, 200),
+        ("DELETE", f"/v1/projects/{shown.project}", {}, 200),
+        ("DELETE", f"/v1/people/{shown.person}", {}, 200),
+        ("POST", f"/v1/projects/{shown.project}/restore", {}, 200),
+        ("POST", f"/v1/people/{shown.person}/restore", {}, 200),
+    ]
+
+    for number, (method, path, body, status) in enumerate(attempts):
+        response = post(path, body, key=f"write-{number}", method=method)
+        assert response.status_code == status, (method, path, response.text)
+        assert leaked(response, data, held) == [], (path, response.text)
 
 
 # R4
@@ -524,3 +574,18 @@ def test_an_item_done_in_the_bot_is_not_done_again_with_the_old_version(conn, ad
 
     assert_answer(response, 409, {"error": "stale"})
     assert len(completions(admin, item_id)) == 1
+
+
+# R14
+
+
+def test_a_rename_after_the_reminder_was_sent_edits_the_message(conn, admin, user, post, queue, channel):
+    item_id = create(conn, user)
+    queue.send(queue.row(item_id))
+
+    body = {"title": "Pagar agua", "version": version(admin, item_id)}
+    assert post(f"/v1/items/{item_id}", body, method="PATCH").status_code == 200
+
+    assert edit(queue, channel, now=REMINDED_AT).answer is not None
+    [message] = [sent for what, _, _, sent in channel.calls if what == "edit"]
+    assert [(line.item_id, line.title) for line in message.lines] == [(item_id, "Pagar agua")]
