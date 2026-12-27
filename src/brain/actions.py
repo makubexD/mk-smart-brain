@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
+from decimal import Decimal
 
 import psycopg
 
@@ -14,6 +15,7 @@ from brain import (
     follow_up_store,
     items,
     ledger,
+    line_facts,
     lists,
     occurrences,
     outbox_store,
@@ -22,7 +24,7 @@ from brain import (
     views,
 )  # fmt: skip
 from brain.clock import require_aware
-from brain.errors import NotFound, Stale
+from brain.errors import AlreadyDone, NeedsAmount, NotFound, NotOpen, Stale
 
 
 def lock_for_change(
@@ -211,3 +213,33 @@ def undo_snooze_in(
     # The pause before is not kept: undoing a second snooze leaves the item not snoozed.
     before = follow_up.Snoozed(None, max((row[0] if row else 0) - 1, 0), revision, False)
     return bool(follow_up.undo_snooze_in(conn, user_id, item_id, at, before))
+
+
+def check_done_count(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, count: int) -> None:
+    """A repeating item is not done twice from one old view."""
+    if line_facts.done_count(conn, user_id, item_id) != count:
+        raise AlreadyDone
+
+
+def require_no_amount(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> None:
+    if line_facts.is_bill(conn, user_id, item_id):
+        record = ledger.balance_in(conn, user_id, item_id)
+        raise NeedsAmount(record.usual_amount, record.currency)
+
+
+def pay_bill_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    amount: Decimal,
+    request_key: str,
+    currency: str | None = None,
+    paid_on: date | None = None,
+) -> ledger.Recorded:
+    """This time's payment of a repeating bill. The caller holds the item's lock."""
+    if states.state_of(conn, user_id, item_id) == "dropped":
+        raise NotOpen("dropped")
+    if not line_facts.is_bill(conn, user_id, item_id):
+        raise ValueError("the item is not a bill")
+    return ledger.record_in(conn, user_id, item_id, at, "occurrence_payment", amount, request_key, currency, paid_on)

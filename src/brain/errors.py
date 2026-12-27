@@ -28,6 +28,21 @@ class Stale(ValueError):
         super().__init__("the item has changed")
 
 
+class AlreadyDone(ValueError):
+    """The item was done since the view that was acted on was drawn."""
+
+    def __init__(self):
+        super().__init__("the item was already done")
+
+
+class NeedsAmount(ValueError):
+    """A bill is closed by a payment, so its amount is asked. `usual` and `currency` may be None."""
+
+    def __init__(self, usual, currency):
+        super().__init__("the payment needs an amount")
+        self.usual, self.currency = usual, currency
+
+
 class ArchivedName(ValueError):
     """The name is held by an archived entry, which can be restored."""
 

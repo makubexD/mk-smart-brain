@@ -31,7 +31,7 @@ from brain import (
 from brain.calendar_store import zone_of
 from brain.channel import Line, Message
 from brain.db.session import as_user
-from brain.errors import BalanceChanged, HasBalance, HeldOpen, NotFound, NotOpen
+from brain.errors import AlreadyDone, BalanceChanged, HasBalance, HeldOpen, NotFound, NotOpen
 from brain.texts import texts
 
 _REST = {callbacks.DONE_PAID: "paid", callbacks.DONE_FORGIVEN: "forgive"}
@@ -447,7 +447,9 @@ def _done(
     if states.state_of(conn, user_id, item_id) == "dropped":
         return Result(layout.say("gone"))
     already = Result(layout.say("already"))
-    if line_facts.done_count(conn, user_id, item_id) != count:
+    try:
+        actions.check_done_count(conn, user_id, item_id, count)
+    except AlreadyDone:
         return already
     if bill:
         return _ask_bill(conn, user_id, item_id)
@@ -515,7 +517,7 @@ def _pay_usual(
     if stale := _stale_bill(conn, user_id, item_id, count, sent_at):
         return stale
     key = f"tg:bill:{item_id}:{count}"
-    paid = ledger.record_in(conn, user_id, item_id, at, "occurrence_payment", amount, key, currency)
+    paid = actions.pay_bill_in(conn, user_id, item_id, at, amount, key, currency)
     if not paid.new:
         return Result(layout.say("already"))
     number, name = replies.money_words(amount, currency)

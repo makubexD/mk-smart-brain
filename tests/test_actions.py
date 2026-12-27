@@ -2,13 +2,14 @@
 
 import uuid
 from datetime import timedelta
+from decimal import Decimal
 
 import psycopg
 import pytest
 
 from brain import actions, availability, follow_up, items, ledger, lists, occurrences, states
 from brain.db.session import as_user
-from brain.errors import HeldOpen, NotFound, NotOpen, Stale
+from brain.errors import AlreadyDone, HeldOpen, NeedsAmount, NotFound, NotOpen, Stale
 from seed import seed
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
     FRIDAY,
@@ -297,3 +298,83 @@ def test_an_undo_of_a_snooze(conn, admin, user):
     with as_user(conn, user):
         assert actions.undo_snooze_in(conn, user, item_id, NOW, snoozed.revision) is True
     assert admin.execute(query, [item_id]).fetchone() == (None, 0, snoozed.revision + 1)
+
+
+def bill(conn, user):
+    item_id = create(conn, user, "Luz")
+    follow_up.set_repeat(conn, user, item_id, NOW, 1, "month")
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+    return item_id
+
+
+def completions(admin, item_id):
+    return admin.execute("SELECT count(*) FROM completion WHERE item_id = %s", [item_id]).fetchone()[0]
+
+
+def test_an_old_count_raises_and_writes_nothing(conn, admin, user):
+    item_id = repeating(conn, user)
+    states.done(conn, user, item_id, "tg:done:1", NOW)
+
+    with as_user(conn, user), pytest.raises(AlreadyDone):
+        actions.check_done_count(conn, user, item_id, 0)
+
+    assert completions(admin, item_id) == 1
+
+
+def test_the_current_count_passes(conn, user):
+    item_id = repeating(conn, user)
+
+    with as_user(conn, user):
+        actions.check_done_count(conn, user, item_id, 0)
+
+
+def test_an_item_that_is_no_bill_needs_no_amount(conn, user):
+    item_id = repeating(conn, user)
+
+    with as_user(conn, user):
+        actions.require_no_amount(conn, user, item_id)
+
+
+@pytest.mark.parametrize("usual", [None, Decimal(80)])
+def test_a_bill_needs_an_amount(conn, user, usual):
+    item_id = bill(conn, user)
+    if usual is not None:
+        ledger.set_usual_amount(conn, user, item_id, NOW, usual)
+
+    with as_user(conn, user), pytest.raises(NeedsAmount) as needed:
+        actions.require_no_amount(conn, user, item_id)
+
+    assert (needed.value.usual, needed.value.currency) == (usual, "PEN")
+
+
+def pay(conn, user, item_id, key="pay"):
+    with as_user(conn, user):
+        return actions.pay_bill_in(conn, user, item_id, NOW, Decimal(80), key)
+
+
+def test_a_payment_of_a_date_closes_it(conn, admin, user):
+    item_id = bill(conn, user)
+
+    paid = pay(conn, user, item_id)
+
+    assert (paid.new, paid.completion_id is not None) == (True, True)
+    assert completions(admin, item_id) == 1
+
+
+def test_the_same_key_twice_records_once(conn, admin, user):
+    item_id = bill(conn, user)
+
+    pay(conn, user, item_id)
+
+    assert pay(conn, user, item_id).new is False
+    assert completions(admin, item_id) == 1
+
+
+def test_a_payment_is_refused_when_dropped_or_not_a_bill(conn, user):
+    dropped, plain = bill(conn, user), repeating(conn, user)
+    states.drop(conn, user, dropped, NOW)
+
+    with pytest.raises(NotOpen):
+        pay(conn, user, dropped)
+    with pytest.raises(ValueError, match="not a bill"):
+        pay(conn, user, plain, "other")

@@ -590,7 +590,7 @@ def _amount_apply(answer: _Answer) -> Outgoing | str:
     if found is None:
         raise ValueError("no amount in the answer")
     value, currency = found
-    ledger.record_in(conn, user_id, item_id, answer.at, "occurrence_payment", value, key, currency, paid_on)
+    actions.pay_bill_in(conn, user_id, item_id, answer.at, value, key, currency, paid_on)
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
     return _amount_said(answer)
 
