@@ -174,12 +174,12 @@ def tap(
                 asked = prompts.say("ask.title", title=item_title(conn, user_id, item_id))
                 return Result(asks=(prompts.Question("title", asked, item_id=item_id),))
             case callbacks.ASK_SNOOZE_DATE:
-                if _revision(conn, user_id, item_id) != values[1]:
+                if follow_up.revision_in(conn, user_id, item_id) != values[1]:
                     return gone
                 asked = prompts.say("ask.snooze_date", title=item_title(conn, user_id, item_id))
                 return Result(asks=(prompts.Question("snooze", asked, item_id=item_id, seen=values[1]),))
             case callbacks.ASK_NEW_DATE:
-                if _revision(conn, user_id, item_id) != values[1]:
+                if follow_up.revision_in(conn, user_id, item_id) != values[1]:
                     return gone
                 # A done or a skip leaves the revision, and the question would move the next occurrence.
                 # Telegram gives no date of a message it can no longer read: then a repeating item is refused.
@@ -346,12 +346,6 @@ def moved_on_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.U
 def skipped_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime) -> bool:
     query = "SELECT 1 FROM follow_up WHERE user_id = %s AND item_id = %s AND skipped_at >= %s"
     return conn.execute(query, [user_id, item_id, since]).fetchone() is not None
-
-
-def _revision(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> int | None:
-    query = "SELECT snooze_revision FROM follow_up WHERE user_id = %s AND item_id = %s"
-    row = conn.execute(query, [user_id, item_id]).fetchone()
-    return row[0] if row else None
 
 
 def item_title(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str:

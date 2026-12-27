@@ -249,6 +249,14 @@ def standing_snooze_in(
     return Snoozed(None, max(count - 1, 0), revision, _asks(conn, user_id, on_ignore, count))
 
 
+def revision_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> int:
+    """How often the item was snoozed or unsnoozed, for a button or a request to tell a later change."""
+    require_user(conn, user_id)
+    query = "SELECT snooze_revision FROM follow_up WHERE user_id = %s AND item_id = %s"
+    row = conn.execute(query, [user_id, item_id]).fetchone()
+    return row[0] if row else 0
+
+
 def _asks(conn: psycopg.Connection, user_id: uuid.UUID, on_ignore: str | None, count: int) -> bool:
     return on_ignore != "never" and count >= settings.registry.value(conn, user_id, "snooze_limit")
 

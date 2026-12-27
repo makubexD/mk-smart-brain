@@ -6,16 +6,16 @@ item's `id` and its `version` after the change, read through the private filter,
 
 import uuid
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 import psycopg
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from brain import actions, api_requests, ledger, line_facts, states, views
+from brain import actions, api_requests, follow_up, ledger, line_facts, states, views
 from brain.api import auth, shapes, writes
-from brain.errors import NotFound, NotOpen
+from brain.errors import NotFound, NotOpen, Refused
 
 
 class Drop(writes.Versioned):
@@ -27,6 +27,11 @@ class UndoDone(writes.Versioned):
     completion_id: uuid.UUID
 
 
+class Snooze(writes.Versioned):
+    choice: str
+    day: writes.Day | None = None
+
+
 class Done(writes.Versioned):
     done_on: writes.Day | None = None
     rest: Literal["paid", "forgive"] | None = None
@@ -34,6 +39,8 @@ class Done(writes.Versioned):
     amount: writes.Amount | None = None
 
 
+# A change to a locked item, at an instant. What it adds to the answer.
+Apply = Callable[[psycopg.Connection, datetime], dict[str, Any]]
 # Takes the completion or the drop back, at an instant. Whether that changed anything.
 Reverse = Callable[[psycopg.Connection, datetime], bool]
 
@@ -90,20 +97,24 @@ def router() -> APIRouter:
 
         return writes.once(request, who, sent, work, render)
 
-    def undo(
-        request: Request, who: auth.Caller, item_id: uuid.UUID, sent: writes.Sent, reverse: Reverse
-    ) -> JSONResponse:
+    def change(request: Request, who: auth.Caller, item_id: uuid.UUID, sent: writes.Sent, apply: Apply) -> JSONResponse:
         def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
             with actions.changing_item(
                 conn, who.user_id, at, item_id, version=sent.fields.version, see_private=who.see_private
             ):
-                changed = reverse(conn, at)
-            return {"item_id": str(item_id), "changed": changed}
+                made = apply(conn, at)
+            return {"item_id": str(item_id)} | made
 
         def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
-            return _versioned(_item(conn, who, result)) | {"changed": result["changed"]}
+            made = {name: value for name, value in result.items() if name != "item_id"}
+            return _versioned(_item(conn, who, result)) | made
 
         return writes.once(request, who, sent, work, render)
+
+    def undo(
+        request: Request, who: auth.Caller, item_id: uuid.UUID, sent: writes.Sent, reverse: Reverse
+    ) -> JSONResponse:
+        return change(request, who, item_id, sent, lambda conn, at: {"changed": reverse(conn, at)})
 
     @routes.post("/items/{item_id}/undo-done")
     def undo_done(
@@ -129,7 +140,68 @@ def router() -> APIRouter:
 
         return undo(request, who, item_id, sent, reverse)
 
+    @routes.post("/items/{item_id}/snooze")
+    def snooze(
+        request: Request, who: auth.Who, item_id: uuid.UUID, sent: Annotated[writes.Sent[Snooze], writes.body(Snooze)]
+    ) -> JSONResponse:
+        choice, day = sent.fields.choice, sent.fields.day
+        # Before the version check: a body out of form is a 422 whatever the item is.
+        if choice not in follow_up.SNOOZE_CHOICES:
+            raise ValueError("unknown kind of snooze")
+
+        def apply(conn: psycopg.Connection, at: datetime) -> dict[str, Any]:
+            return {"ask": _snooze_in(conn, who.user_id, at, item_id, choice, day)}
+
+        return change(request, who, item_id, sent, apply)
+
+    @routes.post("/items/{item_id}/undo-snooze")
+    def undo_snooze(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[writes.Versioned], writes.body(writes.Versioned)],
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> dict[str, Any]:
+            standing = follow_up.standing_snooze_in(conn, who.user_id, item_id, at)
+            if standing is None:
+                raise Refused("not_snoozed")
+            actions.undo_snooze_in(conn, who.user_id, item_id, at, standing.revision)
+            return {}
+
+        return change(request, who, item_id, sent, apply)
+
+    @routes.post("/items/{item_id}/keep")
+    def keep(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[writes.Versioned], writes.body(writes.Versioned)],
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> dict[str, Any]:
+            states.require_open(conn, who.user_id, item_id)
+            follow_up.keep_in(conn, who.user_id, item_id, at)
+            return {}
+
+        return change(request, who, item_id, sent, apply)
+
     return routes
+
+
+def _snooze_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    choice: str,
+    day: date | None,
+) -> bool:
+    """Hold back an open item's reminders. Whether to ask now to keep or drop it."""
+    states.require_open(conn, user_id, item_id)
+    if choice not in follow_up.snooze_choices_in(conn, user_id, at):
+        raise Refused("not_offered")
+    # The caller checked the version under the item's lock, so no other change can come in between.
+    revision = follow_up.revision_in(conn, user_id, item_id)
+    return follow_up.snooze_in(conn, user_id, item_id, at, choice, revision, day).ask
 
 
 def _complete_in(
