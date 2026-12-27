@@ -112,7 +112,8 @@ refuse_another_home() {
 and not
   $expected
 If you moved the folder, run \`docker compose -p $project --profile admin down\`, then
-\`bash scripts/deploy.sh update\` (\`install\` if the app is not installed yet)."
+\`bash scripts/deploy.sh update\` (\`install\` if the app is not installed yet).
+\`update\` needs a linked backup account: without one, delete $BRAIN_HOME/installed and run \`install\`."
 }
 
 run_admin() {

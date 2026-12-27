@@ -85,7 +85,8 @@ the app stays stopped and the script says what to do. Each update leaves the old
 
 The script refuses to act on a project whose database uses another `BRAIN_HOME`. If you moved the folder, run
 `docker compose -p brain --profile admin down` (no `-v`, so the data stays), then `bash scripts/deploy.sh update`,
-which starts the app again (`install` if it was never installed).
+which starts the app again (`install` if it was never installed). `update` needs a linked backup account (step 5): with
+none yet, delete `installed` in the app's folder and run `install`.
 
 Stopping `jobs` during a backup can leave the unencrypted dump in `~/brain/state/work/` until it starts again. If you
 stop it for good, delete that directory.

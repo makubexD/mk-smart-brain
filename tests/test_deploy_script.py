@@ -659,6 +659,8 @@ def test_another_installations_containers_are_left_alone(machine: Machine, name:
     assert "docker compose -p brain --profile admin down`" in done.stderr
     # `restart` would find no container after `down`, and start nothing.
     assert "bash scripts/deploy.sh update`" in done.stderr
+    # With no backup account linked, `update` stops before it starts the app.
+    assert f"delete {machine.home}/installed and run `install`" in done.stderr
     assert " -v" not in done.stderr
     assert all(said.startswith(READS) for said in machine.commands())
     assert not recovering(machine)
