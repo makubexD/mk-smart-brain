@@ -26,6 +26,15 @@ _COLUMNS = {
     "person": ("id", "name", "also_called", "archived_at", "phone", "telegram_username", "note"),
 }
 _ARCHIVABLE = ("project", "person")
+# The items that use an entry `e`, up to the end of the subquery's WHERE: `u` is the item.
+_USES = {
+    "category": "item AS u WHERE u.user_id = e.user_id AND u.category_id = e.id",
+    "project": "item AS u WHERE u.user_id = e.user_id AND u.project_id = e.id",
+    "person": (
+        "item_person AS p JOIN item AS u ON u.user_id = p.user_id AND u.id = p.item_id"
+        " WHERE p.user_id = e.user_id AND p.person_id = e.id"
+    ),
+}
 _DETAILS = ("phone", "telegram_username", "note")
 
 # The longest a name, word or key may be, the longest any other text may be, and the most words of one entry.
@@ -146,33 +155,46 @@ def set_words_in(conn, user_id, kind, entry_id, words):
     _found(conn.execute(query, [words, user_id, entry_id]))
 
 
-def entries(conn, user_id, kind, archived=False):
+def entries(conn, user_id, kind, archived=False, *, see_private=True):
     with as_user(conn, user_id):
-        return entries_in(conn, user_id, kind, archived)
+        return entries_in(conn, user_id, kind, archived, see_private=see_private)
 
 
-def entries_in(conn, user_id, kind, archived=False):
-    """By name. Archived entries are left out unless asked for."""
+def entries_in(conn, user_id, kind, archived=False, *, see_private=True):
+    """By name. Archived entries are left out unless asked for, and without `see_private` those used only by private
+    items.
+    """
     columns = _COLUMNS[kind]
     require_user(conn, user_id)
     where = "user_id = %s"
     if kind in _ARCHIVABLE and not archived:
         where += " AND archived_at IS NULL"
-    query = f"SELECT {', '.join(columns)} FROM {kind} WHERE {where} ORDER BY lower(name), id"  # noqa: S608  kind and columns checked against _COLUMNS
+    if not see_private:
+        where += f" AND {_visible(kind)}"
+    query = f"SELECT {', '.join(columns)} FROM {kind} AS e WHERE {where} ORDER BY lower(name), id"  # noqa: S608  kind and columns checked against _COLUMNS
     return [Entry(**dict(zip(columns, row, strict=True))) for row in conn.execute(query, [user_id])]
 
 
-def match(conn, user_id, kind, word, archived=False):
+def require_visible_entry_in(conn: psycopg.Connection, user_id: uuid.UUID, kind: str, entry_id: uuid.UUID) -> None:
+    """`NotFound` when there is no such entry, or only private items use it."""
+    _COLUMNS[kind]
+    require_user(conn, user_id)
+    query = f"SELECT 1 FROM {kind} AS e WHERE user_id = %s AND id = %s AND {_visible(kind)}"  # noqa: S608  kind checked against _COLUMNS
+    if not conn.execute(query, [user_id, entry_id]).fetchone():
+        raise NotFound
+
+
+def match(conn, user_id, kind, word, archived=False, *, see_private=True):
     with as_user(conn, user_id):
-        return match_in(conn, user_id, kind, word, archived)
+        return match_in(conn, user_id, kind, word, archived, see_private=see_private)
 
 
-def match_in(conn, user_id, kind, word, archived=False):
+def match_in(conn, user_id, kind, word, archived=False, *, see_private=True):
     """The ids whose name or word is `word`. Link one only when there is exactly one."""
     wanted = normalise(clean_name(word))
     return [
         entry.id
-        for entry in entries_in(conn, user_id, kind, archived)
+        for entry in entries_in(conn, user_id, kind, archived, see_private=see_private)
         if wanted in map(normalise, [entry.name, *entry.also_called])
     ]
 
@@ -184,27 +206,39 @@ def take_turns_adding(conn: psycopg.Connection, user_id: uuid.UUID) -> None:
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"capture-add:{user_id}"])
 
 
-def named_in(conn: psycopg.Connection, user_id: uuid.UUID, kind: str, name: str) -> list[uuid.UUID]:
+def named_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, kind: str, name: str, *, see_private: bool = True
+) -> list[uuid.UUID]:
     """The ids that `name` means, archived ones too. A person also answers to their other words; the words of a
     category or a project only help to file a message, so for those the name alone counts.
     """
     if kind == "person":
-        return match_in(conn, user_id, kind, name, archived=True)
+        return match_in(conn, user_id, kind, name, archived=True, see_private=see_private)
     wanted = normalise(clean_name(name))
-    same = [each for each in entries_in(conn, user_id, kind, archived=True) if normalise(each.name) == wanted]
+    listed = entries_in(conn, user_id, kind, archived=True, see_private=see_private)
+    same = [each for each in listed if normalise(each.name) == wanted]
     # Two names that differ in an accent are both allowed: the one typed exactly wins.
     exact = [each for each in same if each.name.casefold() == clean_label(name).casefold()]
     return [each.id for each in (exact or same)[:1]]
 
 
 def take_in(
-    conn: psycopg.Connection, user_id: uuid.UUID, kind: str, name: str, choice: str | uuid.UUID | None = None
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    kind: str,
+    name: str,
+    choice: str | uuid.UUID | None = None,
+    *,
+    see_private: bool = True,
 ) -> uuid.UUID:
     """The entry of that name, restored if archived, adding one only when there is none. A name of several people
-    raises `SeveralPeople` unless `choice` says which.
+    raises `SeveralPeople` unless `choice` says which. Without `see_private`, a name that only hidden entries have is
+    refused as taken.
     """
     take_turns_adding(conn, user_id)
-    found = named_in(conn, user_id, kind, name)
+    found = named_in(conn, user_id, kind, name, see_private=see_private)
+    if not found and not see_private and named_in(conn, user_id, kind, name):
+        raise ValueError(f"there is already a {kind} with that name")
     if len(found) > 1:
         chosen = [each for each in found if str(each) == str(choice)]
         if not chosen:
@@ -276,6 +310,12 @@ def edit_person_in(conn, user_id, person_id, **details):
     changes = ", ".join(f"{column} = %s" for column in details)
     query = f"UPDATE person SET {changes} WHERE user_id = %s AND id = %s"  # noqa: S608  column names checked against _DETAILS
     _found(conn.execute(query, [*values, user_id, person_id]))
+
+
+def _visible(kind):
+    """The condition on an entry `e` for a read without private items: nothing uses it, or a public item does."""
+    uses = _USES[kind]
+    return f"(NOT EXISTS (SELECT FROM {uses}) OR EXISTS (SELECT FROM {uses} AND NOT u.is_private))"  # noqa: S608  SQL fragments written in this module
 
 
 def _check_archivable(kind):

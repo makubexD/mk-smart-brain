@@ -6,9 +6,9 @@ from decimal import Decimal
 import pytest
 
 import private_data
-from brain import availability, follow_up, items, ledger, views
+from brain import availability, follow_up, items, ledger, lists, views
 from brain.db.session import as_user
-from brain.errors import NotFound
+from brain.errors import NotFound, SeveralPeople
 from test_messages import NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
 
 
@@ -134,3 +134,74 @@ def test_a_trip_review_leaves_the_private_item_out(conn, user, data):
     everything = {data.shown.item, data.hidden.item, data.waiting}
     assert reviewed() == everything
     assert reviewed(see_private=False) == everything - {data.hidden.item}
+
+
+KINDS = ["person", "project", "category"]
+HIDDEN_NAMES = {"person": "Rosa", "project": "Salud", "category": "Cuidado"}
+
+
+def uses(kind, entry_id):
+    """The fields that make a new item use an entry."""
+    return {"people": [(entry_id, "with")]} if kind == "person" else {f"{kind}_id": entry_id}
+
+
+def visible(conn, user_id, kind):
+    return {entry.id for entry in lists.entries(conn, user_id, kind, see_private=False)}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_name_used_only_by_private_items_is_hidden(conn, user, data, kind):
+    hidden, name = getattr(data.hidden, kind), HIDDEN_NAMES[kind]
+
+    assert hidden in {entry.id for entry in lists.entries(conn, user, kind)}
+    assert hidden not in visible(conn, user, kind)
+    assert lists.match(conn, user, kind, name) == [hidden]
+    assert lists.match(conn, user, kind, name, see_private=False) == []
+    with as_user(conn, user):
+        assert lists.named_in(conn, user, kind, name) == [hidden]
+        assert lists.named_in(conn, user, kind, name, see_private=False) == []
+        with pytest.raises(NotFound):
+            lists.require_visible_entry_in(conn, user, kind, hidden)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_name_a_public_item_or_no_item_uses_is_shown(conn, user, data, kind):
+    shared, unused = getattr(data.shown, kind), lists.add(conn, user, kind, "Nadie")
+    items.create(conn, user, NOW, "Secreto", is_private=True, **uses(kind, shared))
+
+    assert visible(conn, user, kind) >= {shared, unused}
+    with as_user(conn, user):
+        for entry_id in (shared, unused):
+            lists.require_visible_entry_in(conn, user, kind, entry_id)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_hidden_name_cannot_be_taken(conn, user, data, kind):
+    hidden = getattr(data.hidden, kind)
+    if kind != "category":
+        lists.archive(conn, user, kind, hidden, NOW)
+    before = lists.entries(conn, user, kind, archived=True)
+
+    with as_user(conn, user), pytest.raises(ValueError) as refused:  # noqa: PT011  the class is checked below
+        lists.take_in(conn, user, kind, HIDDEN_NAMES[kind], see_private=False)
+
+    assert type(refused.value) is ValueError
+    assert str(hidden) not in str(refused.value)
+    assert lists.entries(conn, user, kind, archived=True) == before
+    with as_user(conn, user):
+        assert lists.take_in(conn, user, kind, HIDDEN_NAMES[kind]) == hidden
+
+
+def test_a_choice_of_people_offers_no_hidden_one(conn, user, data):
+    first = lists.add(conn, user, "person", "Rosa")
+
+    with as_user(conn, user):
+        assert lists.take_in(conn, user, "person", "Rosa", see_private=False) == first
+
+    second = lists.add(conn, user, "person", "Rosa")
+    with as_user(conn, user):
+        with pytest.raises(SeveralPeople) as refused:
+            lists.take_in(conn, user, "person", "Rosa", see_private=False)
+        assert set(refused.value.people) == {first, second}
+        with pytest.raises(SeveralPeople):
+            lists.take_in(conn, user, "person", "Rosa", str(data.hidden.person), see_private=False)
