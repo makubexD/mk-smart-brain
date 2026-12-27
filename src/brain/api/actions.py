@@ -13,7 +13,7 @@ import psycopg
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from brain import actions, api_requests, follow_up, ledger, line_facts, states, views
+from brain import actions, api_requests, follow_up, ledger, line_facts, occurrences, states, views
 from brain.api import auth, shapes, writes
 from brain.errors import NotFound, NotOpen, Refused
 
@@ -30,6 +30,10 @@ class UndoDone(writes.Versioned):
 class Snooze(writes.Versioned):
     choice: str
     day: writes.Day | None = None
+
+
+class Reschedule(writes.Versioned):
+    day: writes.Day
 
 
 class Done(writes.Versioned):
@@ -184,6 +188,46 @@ def router() -> APIRouter:
 
         return change(request, who, item_id, sent, apply)
 
+    @routes.post("/items/{item_id}/reschedule")
+    def reschedule(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[Reschedule], writes.body(Reschedule)],
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> dict[str, Any]:
+            states.require_open(conn, who.user_id, item_id)
+            previous = follow_up.reschedule_in(conn, who.user_id, item_id, at, sent.fields.day)
+            return {"previous": None if previous is None else previous.isoformat()}
+
+        return change(request, who, item_id, sent, apply)
+
+    @routes.post("/items/{item_id}/skip-once")
+    def skip_once(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[writes.Versioned], writes.body(writes.Versioned)],
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> dict[str, Any]:
+            _skip_in(conn, who.user_id, at, item_id)
+            return {}
+
+        return change(request, who, item_id, sent, apply)
+
+    @routes.post("/items/{item_id}/swap-turn")
+    def swap_turn(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[writes.Versioned], writes.body(writes.Versioned)],
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> dict[str, Any]:
+            _swap_turn_in(conn, who.user_id, at, item_id)
+            return {}
+
+        return change(request, who, item_id, sent, apply)
+
     return routes
 
 
@@ -202,6 +246,24 @@ def _snooze_in(
     # The caller checked the version under the item's lock, so no other change can come in between.
     revision = follow_up.revision_in(conn, user_id, item_id)
     return follow_up.snooze_in(conn, user_id, item_id, at, choice, revision, day).ask
+
+
+def _skip_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID) -> None:
+    """Skip the occurrence an open repeating item is on, as the version the caller read shows it."""
+    states.require_open(conn, user_id, item_id)
+    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+    if occurrence is None or not follow_up.skip_once_in(conn, user_id, item_id, at, occurrence.day):
+        raise Refused("not_repeating")
+
+
+def _swap_turn_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID) -> None:
+    # `follow_up.swap_turn_in` does not look at the state.
+    states.require_open(conn, user_id, item_id)
+    turns = follow_up.rhythm_in(conn, user_id, item_id).turns
+    if turns is None:
+        raise Refused("no_turns")
+    _, anchor = turns
+    follow_up.swap_turn_in(conn, user_id, item_id, at, anchor)
 
 
 def _complete_in(
