@@ -2,8 +2,9 @@
 
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
+from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from brain import ledger, lists, settings, words  # noqa: F401  `ledger` declares `default_currency`
@@ -66,6 +67,35 @@ def part_in(conn, user_id, part_id):
 
 def set_status_in(conn, user_id, part_id, status):
     conn.execute("UPDATE capture_part SET status = %s WHERE user_id = %s AND id = %s", [status, user_id, part_id])
+
+
+def visible_parts_in(conn: Connection, user_id: uuid.UUID, parts: list[Stored]) -> list[Stored]:
+    """The parts as one who may not see private items gets them.
+
+    A part on a private item, or waiting for one, is left out. Private items and the people only they use leave its
+    lists, and a part with an emptied list is left out too.
+    """
+    named = set()
+    for part in parts:
+        named |= {part.item_id} - {None}
+        named |= {uuid.UUID(each["item_id"]) for each in part.value.get("items", ())}
+        if part.kind == "wait":
+            named.add(uuid.UUID(part.value["item_id"]))
+    query = "SELECT id FROM item WHERE user_id = %s AND id = ANY(%s) AND is_private"
+    private = {str(row[0]) for row in conn.execute(query, [user_id, list(named)])}
+    people = {str(each.id) for each in lists.entries_in(conn, user_id, "person", archived=True, see_private=False)}
+
+    shown = []
+    for part in parts:
+        value = dict(part.value)
+        if "items" in value:
+            value["items"] = [each for each in value["items"] if each["item_id"] not in private]
+        if "people" in value:
+            value["people"] = [each for each in value["people"] if each in people]
+        hidden = str(part.item_id) in private or (part.kind == "wait" and value["item_id"] in private)
+        if not hidden and value.get("items", True) and value.get("people", True):
+            shown.append(replace(part, value=value))
+    return shown
 
 
 def _pay_items(conn, user_id, see_private):

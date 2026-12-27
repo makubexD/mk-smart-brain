@@ -154,13 +154,20 @@ def is_fixed(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, f
 
 
 def give_in(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, field: str, entry_id: uuid.UUID
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    field: str,
+    entry_id: uuid.UUID,
+    *,
+    see_private: bool = True,
 ) -> None:
     """The item takes the entry: its category, its project, or a person in a role. NotFound if the entry is gone or
-    archived.
+    archived, or without `see_private` used only by private items. The item is the caller's to check.
     """
     kind = kind_of(field)
-    if entry_id not in {entry.id for entry in lists.entries_in(conn, user_id, kind)}:
+    if entry_id not in {entry.id for entry in lists.entries_in(conn, user_id, kind, see_private=see_private)}:
         raise NotFound
     held = held_entries(conn, user_id, item_id, field)
     if entry_id in held:
