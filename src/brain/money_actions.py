@@ -9,7 +9,10 @@ from decimal import Decimal
 import psycopg
 
 from brain import callbacks, follow_up_store, items, ledger, lists, states, views
-from brain.errors import AlreadyReversed, HeldOpen, NotFound, NotReversible, Refused
+from brain.errors import AlreadyReversed, BalanceChanged, HeldOpen, NotFound, NotReversible, Refused
+
+# The entries that can ask for more than there is.
+ABOVE_ENTRIES = ("repayment", "write_off", "adjustment_down")
 
 
 @dataclass(frozen=True)
@@ -197,6 +200,38 @@ def change_currency_in(
     record = ledger.balance_in(conn, user_id, item_id)
     if currency != record.currency:
         ledger.set_money_in(conn, user_id, item_id, at, record.direction, currency, record.agreed_total)
+
+
+def pay_above_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    entry_type: str,
+    amount: Decimal,
+    revision: int,
+    raising: bool,
+    request_key: str,
+) -> ledger.Recorded:
+    """The answer to an entry above what is left: `raising` raises the debt and pays `amount`, else only what is left
+    is recorded. `revision` is the one the user saw. BalanceChanged if an entry was written or reversed since.
+    """
+    if entry_type not in ABOVE_ENTRIES:
+        raise ValueError("this entry cannot be above what is left")
+    states.require_open(conn, user_id, item_id)
+    record = ledger.balance_in(conn, user_id, item_id)
+    left = record.outstanding
+    if ledger.revision_in(conn, user_id, item_id) != revision:
+        raise BalanceChanged(left, record.currency)
+    if amount <= left:
+        raise ValueError("the amount is not above what is left")
+    if raising:
+        if entry_type != "repayment":
+            raise ValueError("only a payment raises a debt")
+        return ledger.pay_above_in(conn, user_id, item_id, at, amount, request_key)
+    if not left:
+        raise ValueError("nothing is left")
+    return ledger.record_in(conn, user_id, item_id, at, entry_type, left, request_key)
 
 
 def reverse_shown_in(

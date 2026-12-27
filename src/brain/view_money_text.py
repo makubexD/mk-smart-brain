@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Sequence
 from decimal import Decimal
 
-from brain import callbacks, layout, ledger, replies
+from brain import callbacks, layout, ledger, money_actions, replies
 from brain.texts import texts
 
 for _name in (
@@ -26,7 +26,7 @@ _REVERSE_PER_ROW = 3
 # What the button and the question of each amount of the record are called.
 FIELD_NAMES = dict(zip(callbacks.FIELDS, ("total", "usual"), strict=True))
 # The entries that can ask for more than there is, as the buttons of the offer name them.
-ABOVE_TYPES = {"r": "repayment", "w": "write_off", "d": "adjustment_down"}
+ABOVE_TYPES = dict(zip("rwd", money_actions.ABOVE_ENTRIES, strict=True))
 _ABOVE_LETTERS = {entry_type: letter for letter, entry_type in ABOVE_TYPES.items()}
 
 
