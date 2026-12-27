@@ -97,6 +97,11 @@ def swap_turn(conn, admin, user):
     return on_item(admin, "swap-turn", taking_turns(conn, user))
 
 
+def change_item(conn, admin, user):
+    item_id = create(conn, user)
+    return Call(f"/v1/items/{item_id}", {"title": "Uno", "version": version(admin, item_id)}, {"title": "Dos"})
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -123,6 +128,7 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/skip-once"): skip_once,
     ("POST", "/v1/items/{item_id}/swap-turn"): swap_turn,
     ("POST", "/v1/items"): create_item,
+    ("PATCH", "/v1/items/{item_id}"): change_item,
     ("POST", "/v1/capture"): capture_text,
     ("POST", "/v1/capture/parts/{part_id}"): change_part,
 }
@@ -206,6 +212,7 @@ def body_of(route, completion_id, version):
         UNDO_DONE: {"completion_id": str(completion_id)},
         ("POST", "/v1/items/{item_id}/snooze"): {"choice": "tomorrow"},
         ("POST", "/v1/items/{item_id}/reschedule"): {"day": LATER.isoformat()},
+        ("PATCH", "/v1/items/{item_id}"): {"title": "Otro"},
     }
     return {"version": version} | extra.get(route, {})
 

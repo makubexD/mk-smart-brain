@@ -7,8 +7,9 @@ from typing import Annotated, Any
 import psycopg
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from pydantic import model_validator
 
-from brain import actions, api_requests, items, lists
+from brain import actions, api_requests, items, lists, states
 from brain.api import auth, writes
 from brain.errors import NotFound
 
@@ -20,6 +21,36 @@ class NewItem(writes.Body):
     project_id: uuid.UUID | None = None
     urgent: bool = False
     private: bool = False
+
+
+# What `null` takes away. No other field takes one.
+_REMOVABLE = frozenset({"note", "category_id", "project_id"})
+
+
+class ItemChange(writes.Versioned):
+    """Only the fields sent are changed."""
+
+    title: str | None = None
+    note: str | None = None
+    add_note: str | None = None
+    category_id: uuid.UUID | None = None
+    project_id: uuid.UUID | None = None
+    urgent: bool | None = None
+    private: bool | None = None
+
+    @model_validator(mode="after")
+    def _changes_are_in_form(self) -> ItemChange:
+        changed = self.model_fields_set - {"version"}
+        if not changed:
+            raise ValueError("nothing to change")
+        if {"note", "add_note"} <= changed:
+            raise ValueError("a note is replaced or added to, not both")
+        if any(getattr(self, name) is None for name in changed - _REMOVABLE):
+            raise ValueError("only a note, a category and a project are taken away")
+        # A blank note would otherwise remove it.
+        if self.note is not None and not self.note.strip():
+            raise ValueError("a note is blank")
+        return self
 
 
 def router() -> APIRouter:
@@ -55,7 +86,50 @@ def router() -> APIRouter:
 
         return writes.once(request, who, sent, work, render)
 
+    @routes.patch("/items/{item_id}")
+    def change(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[ItemChange], writes.body(ItemChange)],
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
+            fields = sent.fields
+            actions.check_private_change(who.see_private, ["is_private"] if fields.private is not None else [])
+            with actions.changing_item(
+                conn, who.user_id, at, item_id, version=fields.version, see_private=who.see_private
+            ):
+                states.require_open(conn, who.user_id, item_id)
+                _change_in(conn, who, at, item_id, fields)
+            return {"item_id": str(item_id)}
+
+        def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
+            return writes.versioned(writes.item_of(conn, who, result))
+
+        return writes.once(request, who, sent, work, render)
+
     return routes
+
+
+def _change_in(
+    conn: psycopg.Connection, who: auth.Caller, at: datetime, item_id: uuid.UUID, fields: ItemChange
+) -> None:
+    changed = fields.model_fields_set
+    content = {name: getattr(fields, name) for name in ("title", "note", "urgent") if name in changed}
+    if fields.private is not None:
+        content["is_private"] = fields.private
+    if content:
+        items.edit_in(conn, who.user_id, item_id, at, **content)
+    if fields.add_note is not None:
+        items.add_note_in(conn, who.user_id, item_id, at, fields.add_note)
+    for kind, entry_id in (("category", fields.category_id), ("project", fields.project_id)):
+        if f"{kind}_id" not in changed:
+            continue
+        if entry_id is not None:
+            actions.give_in(conn, who.user_id, item_id, at, kind, entry_id, see_private=who.see_private)
+            continue
+        for held in actions.held_entries(conn, who.user_id, item_id, kind):
+            actions.take_away_in(conn, who.user_id, item_id, at, kind, held)
 
 
 def _require_listed(conn: psycopg.Connection, who: auth.Caller, kind: str, entry_id: uuid.UUID | None) -> None:
