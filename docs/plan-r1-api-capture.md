@@ -219,7 +219,7 @@ Files: `src/brain/api/actions.py`, `src/brain/follow_up.py`, `tests/test_api_sno
 Cases: each choice; `later` at the end of the day; `date` without `day`; a done item, 409; undo gives back the next
 reminder; the same snooze key twice counts once (R6); private, 404.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_snooze.py tests/test_follow_up_snooze.py tests/test_item_view.py`.
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_snooze.py tests/test_follow_up_snooze.py tests/test_tap_snooze.py`.
 
 ## Step 8: reschedule, skip once, swap the turn `[inline: worker unavailable]`
 
