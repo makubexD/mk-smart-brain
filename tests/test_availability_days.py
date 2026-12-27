@@ -7,6 +7,7 @@ import psycopg
 import pytest
 
 from brain import availability
+from brain.db.session import as_user
 from brain.errors import NotFound
 from conftest import USER_A, USER_B, connect
 from seed import AT, SEEDS
@@ -177,3 +178,42 @@ def test_another_users_trip_or_day_is_not_found_and_stays(conn, database):
 
     assert changes(database) == [("off", MON, MON, None)]
     assert trips(database) == [(MON, TUE, None)]
+
+
+def move(conn, trip_id, first_day, last_day, at=AT):
+    with as_user(conn, USER_A):
+        availability.move_trip_in(conn, USER_A, at, trip_id, first_day, last_day)
+
+
+def test_a_moved_trip_keeps_its_name(conn, database):
+    trip = availability.add_trip(conn, USER_A, AT, MON, TUE, "Cusco")
+
+    move(conn, trip.id, THU, FRI)
+
+    assert trips(database) == [(THU, FRI, "Cusco")]
+
+
+def test_a_trip_is_not_moved_onto_the_days_of_another(conn, database):
+    trip = availability.add_trip(conn, USER_A, AT, MON, TUE)
+    availability.add_trip(conn, USER_A, AT, THU, FRI)
+
+    with pytest.raises(ValueError, match="another trip"):
+        move(conn, trip.id, THU, FRI)
+
+    assert trips(database) == [(MON, TUE, None), (THU, FRI, None)]
+
+
+def test_a_trip_that_is_over_is_not_found(conn, database):
+    trip = availability.add_trip(conn, USER_A, AT, MON, TUE)
+
+    with pytest.raises(NotFound):
+        move(conn, trip.id, THU, FRI, at=AT.replace(month=3, day=5))
+
+
+def test_a_trip_is_not_moved_to_past_days(conn, database):
+    trip = availability.add_trip(conn, USER_A, AT, THU, FRI)
+
+    with pytest.raises(ValueError, match="over"):
+        move(conn, trip.id, MON, TUE, at=AT.replace(month=3, day=5))
+
+    assert trips(database) == [(THU, FRI, None)]

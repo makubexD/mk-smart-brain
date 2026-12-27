@@ -218,6 +218,33 @@ def edit_trip_in(
             raise NotFound
 
 
+def move_trip_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    trip_id: uuid.UUID,
+    first_day: date,
+    last_day: date,
+) -> None:
+    """Move a trip not over yet to new days, keeping its name. NotFound for one that is over, ValueError when another
+    coming trip has those days or the new last day is past.
+    """
+    require_aware(at)
+    require_user(conn, user_id)
+    # Before the trips are read, so that a trip cannot take those days meanwhile.
+    follow_up_store.schedule_lock(conn, user_id)
+    today = at.astimezone(zone_of(conn, user_id)).date()
+    query = "SELECT id, first_day, last_day, name FROM trip WHERE user_id = %s AND last_day >= %s"
+    coming = {row[0]: row[1:] for row in conn.execute(query, [user_id, today]).fetchall()}
+    if trip_id not in coming:
+        raise NotFound
+    if last_day < today:
+        raise ValueError("the new days are over")
+    if any((other[0], other[1]) == (first_day, last_day) for each, other in coming.items() if each != trip_id):
+        raise ValueError("another trip has those days")
+    edit_trip_in(conn, user_id, at, trip_id, first_day, last_day, coming[trip_id][2])
+
+
 def remove_trip(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID) -> bool:
     """Whether there was one."""
     with as_user(conn, user_id):
