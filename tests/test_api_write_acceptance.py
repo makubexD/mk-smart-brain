@@ -97,6 +97,10 @@ def swap_turn(conn, admin, user):
     return on_item(admin, "swap-turn", taking_turns(conn, user))
 
 
+def create_item(conn, admin, user):
+    return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
+
+
 def capture_text(conn, admin, user):
     return Call("/v1/capture", {"text": "comprar arena"}, {"text": "comprar pan"})
 
@@ -107,30 +111,33 @@ def change_part(conn, admin, user):
     return Call(f"/v1/capture/parts/{part.id}", {"action": "remove"}, {"action": "confirm"})
 
 
-ROUTES: dict[str, Callable[..., Call]] = {
-    "/v1/items/{item_id}/done": done,
-    "/v1/items/{item_id}/drop": drop,
-    "/v1/items/{item_id}/undo-done": undo_done,
-    "/v1/items/{item_id}/undo-drop": undo_drop,
-    "/v1/items/{item_id}/snooze": snooze,
-    "/v1/items/{item_id}/undo-snooze": undo_snooze,
-    "/v1/items/{item_id}/keep": keep,
-    "/v1/items/{item_id}/reschedule": reschedule,
-    "/v1/items/{item_id}/skip-once": skip_once,
-    "/v1/items/{item_id}/swap-turn": swap_turn,
-    "/v1/capture": capture_text,
-    "/v1/capture/parts/{part_id}": change_part,
+ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
+    ("POST", "/v1/items/{item_id}/done"): done,
+    ("POST", "/v1/items/{item_id}/drop"): drop,
+    ("POST", "/v1/items/{item_id}/undo-done"): undo_done,
+    ("POST", "/v1/items/{item_id}/undo-drop"): undo_drop,
+    ("POST", "/v1/items/{item_id}/snooze"): snooze,
+    ("POST", "/v1/items/{item_id}/undo-snooze"): undo_snooze,
+    ("POST", "/v1/items/{item_id}/keep"): keep,
+    ("POST", "/v1/items/{item_id}/reschedule"): reschedule,
+    ("POST", "/v1/items/{item_id}/skip-once"): skip_once,
+    ("POST", "/v1/items/{item_id}/swap-turn"): swap_turn,
+    ("POST", "/v1/items"): create_item,
+    ("POST", "/v1/capture"): capture_text,
+    ("POST", "/v1/capture/parts/{part_id}"): change_part,
 }
-ITEM_ACTIONS = [route.rsplit("/", 1)[1] for route in ROUTES if route.startswith("/v1/items/")]
+ITEM_ROUTES = [route for route in ROUTES if route[1].startswith("/v1/items/{item_id}")]
+UNDO_DONE = ("POST", "/v1/items/{item_id}/undo-done")
+_METHODS = ("post", "put", "patch", "delete")
 
 
 @pytest.fixture
 def post(app, headers):
-    def post(path, body, key: str | None = "one"):
+    def post(path, body, key: str | None = "one", method: str = "POST"):
         sent = headers() | {"content-type": "application/json"}
         if key is not None:
             sent["idempotency-key"] = key
-        return request(app, "POST", path, content=json.dumps(body), headers=sent)
+        return request(app, method, path, content=json.dumps(body), headers=sent)
 
     return post
 
@@ -168,32 +175,45 @@ def leaked(response, data, held):
 
 def test_every_write_is_in_the_table(app):
     paths = app.openapi()["paths"].items()
-    assert {path for path, methods in paths if path.startswith("/v1") and "post" in methods} == set(ROUTES)
+    found = {
+        (method.upper(), path)
+        for path, methods in paths
+        if path.startswith("/v1")
+        for method in methods
+        if method in _METHODS
+    }
+    assert found == set(ROUTES)
 
 
 # R7
 
 
-@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("route", ROUTES, ids=" ".join)
 def test_a_write_needs_its_key_and_keeps_to_one_body(conn, admin, user, post, route):
-    call = ROUTES[route](conn, admin, user)
+    call, method = ROUTES[route](conn, admin, user), route[0]
 
-    assert_answer(post(call.path, call.body, key=None), 422, {"error": "invalid"})
-    first = post(call.path, call.body)
+    assert_answer(post(call.path, call.body, key=None, method=method), 422, {"error": "invalid"})
+    first = post(call.path, call.body, method=method)
     assert first.status_code == 200, first.json()
-    assert_answer(post(call.path, call.body | call.changed), 409, refused("key_reused"))
+    assert_answer(post(call.path, call.body | call.changed, method=method), 409, refused("key_reused"))
 
 
 # R3 and R5
 
 
-def body_of(action, completion_id, version):
+def body_of(route, completion_id, version):
     extra = {
-        "undo-done": {"completion_id": str(completion_id)},
-        "snooze": {"choice": "tomorrow"},
-        "reschedule": {"day": LATER.isoformat()},
+        UNDO_DONE: {"completion_id": str(completion_id)},
+        ("POST", "/v1/items/{item_id}/snooze"): {"choice": "tomorrow"},
+        ("POST", "/v1/items/{item_id}/reschedule"): {"day": LATER.isoformat()},
     }
-    return {"version": version} | extra.get(action, {})
+    return {"version": version} | extra.get(route, {})
+
+
+def on(route, item_id, completion_id, version):
+    """The method, path and body of an item's route."""
+    method, path = route
+    return method, path.format(item_id=item_id), body_of(route, completion_id, version)
 
 
 def completed(conn, user, item_id):
@@ -202,8 +222,8 @@ def completed(conn, user, item_id):
 
 def assert_not_found(post, admin, user, attempts):
     before = stored(admin, user)
-    for number, (path, body) in enumerate(attempts):
-        assert_answer(post(path, body, key=f"attempt-{number}"), 404, MISSING)
+    for number, (method, path, body) in enumerate(attempts):
+        assert_answer(post(path, body, key=f"attempt-{number}", method=method), 404, MISSING)
     assert stored(admin, user) == before
 
 
@@ -234,15 +254,12 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
     payment = capture.capture(conn, user, NOW, "Ana Luz me pagó 5", "telegram", 2)
     [offer] = [each for each in payment.parts if each.kind == "payment"]
 
-    attempts = [
-        (f"/v1/items/{side.item}/{action}", body_of(action, completion_id, version(admin, side.item)))
-        for action in ITEM_ACTIONS
-    ]
+    attempts = [on(route, side.item, completion_id, version(admin, side.item)) for route in ITEM_ROUTES]
     attempts += [
-        (f"/v1/items/{mine}/undo-done", body_of("undo-done", completion_id, version(admin, mine))),
-        (f"/v1/capture/parts/{part.id}", {"action": "confirm"}),
-        (f"/v1/capture/parts/{part.id}", {"action": "remove"}),
-        (f"/v1/capture/parts/{offer.id}", {"action": "confirm", "choice": str(side.item)}),
+        on(UNDO_DONE, mine, completion_id, version(admin, mine)),
+        ("POST", f"/v1/capture/parts/{part.id}", {"action": "confirm"}),
+        ("POST", f"/v1/capture/parts/{part.id}", {"action": "remove"}),
+        ("POST", f"/v1/capture/parts/{offer.id}", {"action": "confirm", "choice": str(side.item)}),
     ]
 
     assert my_completion != completion_id
@@ -256,12 +273,12 @@ def test_no_answer_to_a_write_holds_a_private_thing(conn, admin, user, post):
     statuses = []
     # Both name the private item: one is linked to it, the other waits for it.
     for item_id in (data.shown.item, data.waiting):
-        for action in ITEM_ACTIONS:
+        for route in ITEM_ROUTES:
             number += 1
-            body = body_of(action, uuid.uuid4(), version(admin, item_id))
-            response = post(f"/v1/items/{item_id}/{action}", body, key=f"write-{number}")
+            method, path, body = on(route, item_id, uuid.uuid4(), version(admin, item_id))
+            response = post(path, body, key=f"write-{number}", method=method)
             statuses.append(response.status_code)
-            assert leaked(response, data, held) == [], (action, response.text)
+            assert leaked(response, data, held) == [], (route, response.text)
     # Else nothing was answered with content.
     assert 200 in statuses
 

@@ -99,6 +99,10 @@ def app(seeded_database, clock, ran, work):
     def version(request: Request, who: auth.Who, sent: Annotated[writes.Sent, writes.body(writes.Versioned)]):
         return answer(request, who, sent, lambda conn, at, value: {"version": sent.fields.version.isoformat()})
 
+    @router.post("/probe/empty")
+    def empty(request: Request, who: auth.Who, sent: Annotated[writes.Sent, writes.body(writes.Body)]):
+        return answer(request, who, sent, lambda conn, at, value: {})
+
     app.include_router(router)
     return app
 
@@ -184,6 +188,19 @@ def test_the_same_request_runs_once(post, ran):
     assert (again.status_code, again.json()) == (first.status_code, first.json())
     assert first.status_code == 200
     assert ran == ["one"]
+
+
+def test_an_empty_body_is_an_empty_object(post, ran):
+    path = f"{PATH}/empty"
+
+    statuses = [post(sent, path=path).status_code for sent in ("", "", "{}")]
+
+    assert statuses == [200, 200, 200]
+    assert ran == ["one"]
+
+
+def test_an_empty_body_still_needs_the_fields(post, ran):
+    assert_invalid(post(""), ran)
 
 
 @pytest.mark.parametrize("change", [{"sent": '{"number": 2}'}, {"path": f"{PATH}/other"}])

@@ -19,7 +19,7 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from brain import errors
-from brain.api import actions, capture, items, lists, money, shapes
+from brain.api import actions, capture, edit, items, lists, money, shapes
 from brain.api.database import Busy
 from brain.api.settings import ApiSettings
 from brain.clock import Clock
@@ -111,7 +111,7 @@ def create_app(connect: Callable[[], psycopg.Connection], clock: Clock, settings
     def health() -> dict[str, str]:
         return {"status": "up"}
 
-    for module in (items, money, lists, actions, capture):
+    for module in (items, money, lists, actions, capture, edit):
         app.include_router(module.router())
     return app
 

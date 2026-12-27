@@ -19,8 +19,8 @@ from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, BeforeValidator, ConfigDict
 
-from brain import api_requests, errors, states
-from brain.api import auth, database
+from brain import api_requests, errors, states, views
+from brain.api import auth, database, shapes
 from brain.db.session import as_user
 
 FIRST_DAY, LAST_DAY = date(1900, 1, 1), date(9000, 12, 31)
@@ -95,7 +95,7 @@ def body[T: Body](model: type[T]) -> Any:
         key = request.headers.get("idempotency-key", "")
         if not api_requests.well_formed(key):
             raise ValueError("the Idempotency-Key is missing or out of form")
-        raw = await request.body()
+        raw = await request.body() or b"{}"
         fields = model.model_validate_json(raw)
         return Sent(key, fields, _hash(request.method, request.url.path, raw))
 
@@ -139,6 +139,16 @@ def once[T: Body](
         return database.run(request, write)
     except errors.HeldOpen as error:
         raise errors.HeldOpen(_shown(request, who, error.item_id)) from None
+
+
+def item_of(conn: psycopg.Connection, who: auth.Caller, result: dict[str, Any]) -> views.Item:
+    """The item of a result's `item_id` as it is now. `NotFound` if the key can no longer see it."""
+    return views.get_in(conn, who.user_id, uuid.UUID(result["item_id"]), see_private=who.see_private).item
+
+
+def versioned(item: views.Item) -> dict[str, Any]:
+    """What every write to an item answers."""
+    return {"id": str(item.id), "version": shapes.version(item.updated_at)}
 
 
 def _shown(request: Request, who: auth.Caller, item_id: uuid.UUID) -> uuid.UUID | None:
