@@ -190,6 +190,13 @@ def remove_money(conn, admin, user):
     return on_setting(admin, "money", item_id)
 
 
+def add_entry(conn, admin, user):
+    item_id = create(conn, user)
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+    body = {"type": "principal", "amount": "5", "version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/entries", body, {"version": OTHER_INSTANT})
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -232,6 +239,7 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("DELETE", "/v1/items/{item_id}/dates"): remove_date,
     ("PUT", "/v1/items/{item_id}/money"): put_money,
     ("DELETE", "/v1/items/{item_id}/money"): remove_money,
+    ("POST", "/v1/items/{item_id}/entries"): add_entry,
     ("POST", "/v1/capture"): capture_text,
     ("POST", "/v1/capture/parts/{part_id}"): change_part,
 }
@@ -330,6 +338,7 @@ def body_of(route, completion_id, version):
         ("PUT", "/v1/items/{item_id}/dates"): {"role": "due", "day": LATER.isoformat()},
         ("DELETE", "/v1/items/{item_id}/dates"): {"role": "due"},
         ("PUT", "/v1/items/{item_id}/money"): {"direction": "owe"},
+        ("POST", "/v1/items/{item_id}/entries"): {"type": "principal", "amount": "5"},
     }
     return {"version": version} | extra.get(route, {})
 

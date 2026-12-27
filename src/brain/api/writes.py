@@ -146,11 +146,13 @@ def change_open[T: Versioned](
     who: auth.Caller,
     item_id: uuid.UUID,
     sent: Sent[T],
-    apply: Callable[[psycopg.Connection, datetime], object],
+    apply: Callable[[psycopg.Connection, datetime], dict[str, str | None] | None],
     other_id: uuid.UUID | None = None,
     waits: bool = False,
 ) -> JSONResponse:
-    """`apply` a change to the open item, locked and checked against its version, and answer its new version."""
+    """`apply` a change to the open item, locked and checked against its version, and answer its new version with
+    what `apply` returned.
+    """
 
     def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
         with actions.changing_item(
@@ -164,11 +166,12 @@ def change_open[T: Versioned](
             see_private=who.see_private,
         ):
             states.require_open(conn, who.user_id, item_id)
-            apply(conn, at)
-        return {"item_id": str(item_id)}
+            made = apply(conn, at)
+        return {"item_id": str(item_id)} | (made or {})
 
     def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
-        return versioned(item_of(conn, who, result))
+        made = {name: value for name, value in result.items() if name != "item_id"}
+        return versioned(item_of(conn, who, result)) | made
 
     return once(request, who, sent, work, render)
 
