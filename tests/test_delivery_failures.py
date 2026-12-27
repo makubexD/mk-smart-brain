@@ -261,3 +261,48 @@ def test_a_wait_marks_the_sent_rows_only_and_a_later_send_clears_it(conn, user, 
     later = EVENING + SECONDS_30
     send(queue, channel, later)
     assert [state_of(queue, row)[3] for row in rows] == [None] * 9
+
+
+def fail_rows(queue, *row_ids):
+    queue.admin.execute("UPDATE outbox SET status = 'failed' WHERE id = ANY(%s)", [list(row_ids)])
+
+
+def listed(conn, user):
+    return [row.id for row in delivery.failed(conn, user)]
+
+
+@pytest.mark.parametrize("close", ["done", "drop"])
+def test_a_closed_items_failed_message_is_not_listed_until_it_is_reopened(conn, user, queue, close):
+    item = create(conn, user)
+    row = queue.row(item)
+    fail_rows(queue, row)
+    assert listed(conn, user) == [row]
+
+    if close == "done":
+        completion = states.done(conn, user, item, "key", EVENING).completion_id
+        assert listed(conn, user) == []
+        states.undo_done(conn, user, item, completion, EVENING)
+    else:
+        states.drop(conn, user, item, EVENING)
+        assert listed(conn, user) == []
+        states.undo_drop(conn, user, item, EVENING)
+
+    assert listed(conn, user) == [row]
+
+
+def test_a_failed_morning_check_is_listed(conn, user, queue):
+    queue.reminded(create(conn, user))
+    check = queue.check(MON, at(18))
+    fail_rows(queue, check)
+
+    assert listed(conn, user) == [check]
+
+
+def test_closed_items_rows_do_not_fill_the_list(conn, user, queue):
+    closed = create(conn, user)
+    old = [queue.row(closed, at(8)) for _ in range(delivery.LIST_LIMIT)]
+    wanted = queue.row(create(conn, user))
+    fail_rows(queue, wanted, *old)
+    states.done(conn, user, closed, "key", EVENING)
+
+    assert listed(conn, user) == [wanted]

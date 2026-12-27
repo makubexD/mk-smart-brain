@@ -84,7 +84,7 @@ def failed(conn: psycopg.Connection, user_id: uuid.UUID) -> list[Queued]:
 
 
 def failed_in(conn: psycopg.Connection, user_id: uuid.UUID) -> list[Queued]:
-    """What the channel would not take, the oldest first."""
+    """What the channel would not take, the oldest first. Nothing about an item that is no longer open."""
     return _queued(conn, user_id, "failed")
 
 
@@ -93,7 +93,11 @@ def _queued(conn: psycopg.Connection, user_id: uuid.UUID, status: str) -> list[Q
     with conn.cursor(row_factory=class_row(Queued)) as cursor:
         return cursor.execute(
             "SELECT id, item_id, kind, scheduled_for, tries, next_try_at, error_code FROM outbox"
-            " WHERE user_id = %s AND status = %s ORDER BY scheduled_for, id LIMIT %s",
+            " WHERE user_id = %s AND status = %s"
+            # A closed item's failed message is of no use; one of no item, the morning check's, stays.
+            " AND (status <> 'failed' OR item_id IS NULL OR EXISTS (SELECT FROM item AS i"
+            " WHERE i.user_id = outbox.user_id AND i.id = outbox.item_id AND i.state = 'open'))"
+            " ORDER BY scheduled_for, id LIMIT %s",
             [user_id, status, LIST_LIMIT],
         ).fetchall()
 
