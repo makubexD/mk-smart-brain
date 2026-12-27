@@ -6,9 +6,9 @@ from datetime import timedelta
 import psycopg
 import pytest
 
-from brain import actions, follow_up, items, occurrences, states
+from brain import actions, follow_up, items, ledger, lists, occurrences, states
 from brain.db.session import as_user
-from brain.errors import NotFound, NotOpen, Stale
+from brain.errors import HeldOpen, NotFound, NotOpen, Stale
 from seed import seed
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
     FRIDAY,
@@ -19,6 +19,7 @@ from test_messages import (  # noqa: F401  `admin` and the like are fixtures
     conn,
     create,
     queue,
+    repeating,
     user,
 )  # fmt: skip
 
@@ -175,3 +176,76 @@ def test_no_role_above_the_repeating_one_is_offered(conn, user):
 
     with as_user(conn, user):
         assert actions.offered_roles(conn, user, item_id) == occurrences.ROLES[occurrences.ROLES.index("on") :]
+
+
+def person(conn, user, name):
+    return lists.add(conn, user, "person", name)
+
+
+def people_of(admin, item_id):
+    query = "SELECT person_id, role FROM item_person WHERE item_id = %s"
+    return set(admin.execute(query, [item_id]).fetchall())
+
+
+def give(conn, user, item_id, field, entry_id):
+    with as_user(conn, user):
+        actions.give_in(conn, user, item_id, NOW, field, entry_id)
+
+
+def take(conn, user, item_id, field, entry_id):
+    with as_user(conn, user):
+        return actions.take_away_in(conn, user, item_id, NOW, field, entry_id)
+
+
+def test_a_money_items_counterparty_is_replaced_and_not_removed(conn, admin, user):
+    ana, bea = person(conn, user, "Ana"), person(conn, user, "Bea")
+    item_id = create(conn, user)
+    items.add_person(conn, user, item_id, NOW, ana, "counterparty")
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+
+    give(conn, user, item_id, "person_counterparty", bea)
+
+    assert people_of(admin, item_id) == {(bea, "counterparty")}
+    assert take(conn, user, item_id, "person_counterparty", bea) is False
+    assert people_of(admin, item_id) == {(bea, "counterparty")}
+
+
+def test_a_refused_replacement_keeps_the_old_one(conn, admin, user):
+    ana, bea = person(conn, user, "Ana"), person(conn, user, "Bea")
+    first, second = create(conn, user), create(conn, user, "Otro")
+    for item_id, holder in ((first, ana), (second, bea)):
+        items.add_person(conn, user, item_id, NOW, holder, "counterparty")
+        ledger.set_money(conn, user, item_id, NOW, "held", "PEN")
+
+    with pytest.raises(HeldOpen):
+        give(conn, user, second, "person_counterparty", ana)
+
+    assert people_of(admin, second) == {(bea, "counterparty")}
+
+
+def test_removing_the_last_with_person_ends_the_turns(conn, user):
+    ana = person(conn, user, "Ana")
+    item_id = repeating(conn, user)
+    give(conn, user, item_id, "person_with", ana)
+    follow_up.set_turn(conn, user, item_id, NOW, 7)
+
+    assert take(conn, user, item_id, "person_with", ana) is True
+
+    with as_user(conn, user):
+        assert not follow_up.rhythm_in(conn, user, item_id).turns
+
+
+def test_an_entry_the_item_lacks_is_not_removed(conn, user):
+    ana = person(conn, user, "Ana")
+    item_id = create(conn, user)
+
+    assert take(conn, user, item_id, "person_with", ana) is False
+
+
+def test_an_archived_entry_is_not_found(conn, user):
+    ana = person(conn, user, "Ana")
+    item_id = create(conn, user)
+    lists.archive(conn, user, "person", ana, NOW)
+
+    with pytest.raises(NotFound):
+        give(conn, user, item_id, "person_with", ana)

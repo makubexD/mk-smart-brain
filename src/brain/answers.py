@@ -41,7 +41,6 @@ from brain import (
     view_edit_text,
     view_money,
     view_money_text,
-    view_taps,
     week_taps,
     week_text,
 )  # fmt: skip
@@ -279,12 +278,12 @@ def _name_apply(answer: _Answer) -> Outgoing | str:
     states.lock_item(conn, user_id, item_id)
     if states.state_of(conn, user_id, item_id) != "open":
         return "gone"
-    kind = "person" if field.startswith("person_") else field
+    kind = actions.kind_of(field)
     try:
         # Together, so that a refused name is neither added nor restored.
         with conn.transaction():
             entry_id = lists.take_in(conn, user_id, kind, answer.text)
-            view_taps.give_in(conn, user_id, item_id, answer.at, field, entry_id)
+            actions.give_in(conn, user_id, item_id, answer.at, field, entry_id)
     except SeveralPeople as several:
         return _which(answer, several.people)
     except HeldOpen as held:
@@ -308,7 +307,7 @@ def _refused_holder(answer: _Answer, person_id: uuid.UUID) -> uuid.UUID | None:
         with conn.transaction():
             # As `take_in` did the first time: an archived person cannot be given.
             lists.restore_in(conn, user_id, "person", person_id)
-            view_taps.give_in(conn, user_id, item_id, answer.at, field, person_id)
+            actions.give_in(conn, user_id, item_id, answer.at, field, person_id)
             raise psycopg.Rollback
     except HeldOpen as held:
         return held.item_id

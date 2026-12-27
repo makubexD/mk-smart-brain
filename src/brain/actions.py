@@ -12,14 +12,16 @@ from brain import (
     follow_up,
     follow_up_store,
     items,
+    ledger,
     lists,
     occurrences,
     outbox_store,
     pacing,
     states,
+    views,
 )  # fmt: skip
 from brain.clock import require_aware
-from brain.errors import Stale
+from brain.errors import NotFound, Stale
 
 
 def lock_for_change(
@@ -118,3 +120,64 @@ def set_day_in(
     moved = occurrences.shifted(dates[role], day - pacing.day_of(dates[role], zone), zone)
     value = items.At(moved.at) if moved.at else items.Day(moved.first_day, moved.last_day)
     items.set_date_in(conn, user_id, item_id, at, role, value)
+
+
+def kind_of(field: str) -> str:
+    """The kind of entry that `field` holds: a category, a project or a person."""
+    return "person" if field.startswith("person_") else field
+
+
+def held_entries(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, field: str) -> set[uuid.UUID]:
+    """What the item has in `field` now."""
+    item = views.item_in(conn, user_id, item_id)
+    if kind_of(field) == "person":
+        return {person_id for person_id, role in item.people if f"person_{role}" == field}
+    entry_id = item.category_id if field == "category" else item.project_id
+    return {entry_id} if entry_id else set()
+
+
+def is_fixed(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, field: str) -> bool:
+    """Whether what `field` holds is only replaced, never removed."""
+    return field == "person_counterparty" and ledger.has_money_in(conn, user_id, item_id)
+
+
+def give_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, field: str, entry_id: uuid.UUID
+) -> None:
+    """The item takes the entry: its category, its project, or a person in a role. NotFound if the entry is gone or
+    archived.
+    """
+    kind = kind_of(field)
+    if entry_id not in {entry.id for entry in lists.entries_in(conn, user_id, kind)}:
+        raise NotFound
+    held = held_entries(conn, user_id, item_id, field)
+    if entry_id in held:
+        return
+    if kind != "person":
+        items.edit_in(conn, user_id, item_id, at, **{f"{kind}_id": entry_id})
+        return
+    role = field.removeprefix("person_")
+    # A money item has one counterparty: the one before leaves only if the new one is taken.
+    with conn.transaction():
+        if is_fixed(conn, user_id, item_id, field):
+            for other in held:
+                items.remove_person_in(conn, user_id, item_id, at, other, role)
+        items.add_person_in(conn, user_id, item_id, at, entry_id, role)
+
+
+def take_away_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, field: str, entry_id: uuid.UUID
+) -> bool:
+    """The item loses the entry it has. False when it does not have it or it can only be replaced."""
+    if entry_id not in held_entries(conn, user_id, item_id, field) or is_fixed(conn, user_id, item_id, field):
+        return False
+    if kind_of(field) != "person":
+        items.edit_in(conn, user_id, item_id, at, **{f"{field}_id": None})
+        return True
+    role = field.removeprefix("person_")
+    items.remove_person_in(conn, user_id, item_id, at, entry_id, role)
+    # Turns are taken with the `with` person: with nobody left they end.
+    turns = follow_up.rhythm_in(conn, user_id, item_id).turns
+    if role == "with" and turns and not held_entries(conn, user_id, item_id, field):
+        follow_up.set_turn_in(conn, user_id, item_id, at, None)
+    return True
