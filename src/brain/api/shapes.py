@@ -150,7 +150,9 @@ def linked(found: Item) -> dict[str, str]:
 def rhythm(found: Rhythm) -> dict[str, Any]:
     return {
         "pace": None if found.pace is None else dict(zip(("every", "unit"), found.pace, strict=True)),
-        "repeat": None if found.repeat is None else dict(zip(("every", "unit", "up_to"), found.repeat, strict=True)),
+        "repeat": None
+        if found.repeat is None
+        else dict(zip(("every", "unit", "up_to", "from"), found.repeat, strict=True)),
         "turns": None if found.turns is None else {"days": found.turns[0], "anchor": found.turns[1].isoformat()},
         "on_ignore": found.on_ignore,
         "waits_for": None if found.awaited_id is None else str(found.awaited_id),

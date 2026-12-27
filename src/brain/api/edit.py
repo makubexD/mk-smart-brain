@@ -8,7 +8,7 @@ from typing import Annotated, Any
 import psycopg
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
 from brain import actions, api_requests, follow_up, items, lists, states
 from brain.api import auth, writes
@@ -86,6 +86,35 @@ class OtherItem(writes.Versioned):
 
 class Awaited(writes.Versioned):
     item_id: uuid.UUID | None  # None stops the wait
+
+
+class Pace(writes.Versioned):
+    every: int | None  # both null: the default pace
+    unit: str | None
+
+
+class Repeat(writes.Versioned):
+    every: int | None  # null with `unit`: it stops repeating
+    unit: str | None
+    repeat_from: str | None = Field(None, alias="from")
+    up_to: int | None = None
+
+    @model_validator(mode="after")
+    def _says_what_it_counts_from(self) -> Repeat:
+        if self.every is None:
+            if self.repeat_from is not None or self.up_to is not None:
+                raise ValueError("a repeat that ends counts from nothing")
+        elif self.repeat_from is None:
+            raise ValueError("a repeat says what it counts from")
+        return self
+
+
+class OnIgnore(writes.Versioned):
+    on_ignore: str | None  # null goes back to asking
+
+
+class Turns(writes.Versioned):
+    days: int | None  # null ends the turns
 
 
 # A change to a locked open item, at an instant.
@@ -257,6 +286,56 @@ def router() -> APIRouter:
             follow_up.set_wait_in(conn, who.user_id, item_id, at, awaited_id)
 
         return change_open(request, who, item_id, sent, apply, awaited_id, waits=True)
+
+    @routes.put("/items/{item_id}/pace")
+    def set_pace(
+        request: Request, who: auth.Who, item_id: uuid.UUID, sent: Annotated[writes.Sent[Pace], writes.body(Pace)]
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            follow_up.set_pace_in(conn, who.user_id, item_id, at, sent.fields.every, sent.fields.unit)
+
+        return change_open(request, who, item_id, sent, apply)
+
+    @routes.put("/items/{item_id}/repeat")
+    def set_repeat(
+        request: Request, who: auth.Who, item_id: uuid.UUID, sent: Annotated[writes.Sent[Repeat], writes.body(Repeat)]
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            fields = sent.fields
+            # What a repeat that ends counts from is read by nothing.
+            follow_up.set_repeat_in(
+                conn,
+                who.user_id,
+                item_id,
+                at,
+                fields.every,
+                fields.unit,
+                fields.repeat_from or follow_up.REPEAT_FROM[0],
+                fields.up_to,
+            )
+
+        return change_open(request, who, item_id, sent, apply)
+
+    @routes.put("/items/{item_id}/on-ignore")
+    def set_on_ignore(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[OnIgnore], writes.body(OnIgnore)],
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            follow_up.set_on_ignore_in(conn, who.user_id, item_id, at, sent.fields.on_ignore)
+
+        return change_open(request, who, item_id, sent, apply)
+
+    @routes.put("/items/{item_id}/turns")
+    def set_turns(
+        request: Request, who: auth.Who, item_id: uuid.UUID, sent: Annotated[writes.Sent[Turns], writes.body(Turns)]
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            actions.set_turn_days_in(conn, who.user_id, item_id, at, sent.fields.days)
+
+        return change_open(request, who, item_id, sent, apply)
 
     return routes
 

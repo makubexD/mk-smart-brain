@@ -150,6 +150,28 @@ def set_wait(conn, admin, user):
     return Call(f"/v1/items/{item_id}/waits-for", body, {"version": OTHER_INSTANT})
 
 
+def on_setting(admin, setting, item_id, **body):
+    body |= {"version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/{setting}", body, {"version": OTHER_INSTANT})
+
+
+def set_pace(conn, admin, user):
+    return on_setting(admin, "pace", create(conn, user), every=3, unit="day")
+
+
+def set_repeat(conn, admin, user):
+    return on_setting(admin, "repeat", create(conn, user, due=TODAY), every=1, unit="week", **{"from": "date"})
+
+
+def set_on_ignore(conn, admin, user):
+    return on_setting(admin, "on-ignore", create(conn, user), on_ignore="never")
+
+
+def set_turns(conn, admin, user):
+    ana = lists.add(conn, user, "person", "Ana")
+    return on_setting(admin, "turns", create(conn, user, people=[(ana, "with")]), days=7)
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -177,6 +199,10 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/swap-turn"): swap_turn,
     ("POST", "/v1/items"): create_item,
     ("PATCH", "/v1/items/{item_id}"): change_item,
+    ("PUT", "/v1/items/{item_id}/pace"): set_pace,
+    ("PUT", "/v1/items/{item_id}/repeat"): set_repeat,
+    ("PUT", "/v1/items/{item_id}/on-ignore"): set_on_ignore,
+    ("PUT", "/v1/items/{item_id}/turns"): set_turns,
     ("PUT", "/v1/items/{item_id}/waits-for"): set_wait,
     ("PUT", "/v1/items/{item_id}/links"): add_link,
     ("DELETE", "/v1/items/{item_id}/links"): remove_link,
@@ -268,6 +294,10 @@ def body_of(route, completion_id, version):
         ("POST", "/v1/items/{item_id}/snooze"): {"choice": "tomorrow"},
         ("POST", "/v1/items/{item_id}/reschedule"): {"day": LATER.isoformat()},
         ("PATCH", "/v1/items/{item_id}"): {"title": "Otro"},
+        ("PUT", "/v1/items/{item_id}/pace"): {"every": 3, "unit": "day"},
+        ("PUT", "/v1/items/{item_id}/repeat"): {"every": None, "unit": None},
+        ("PUT", "/v1/items/{item_id}/on-ignore"): {"on_ignore": None},
+        ("PUT", "/v1/items/{item_id}/turns"): {"days": 7},
         ("PUT", "/v1/items/{item_id}/waits-for"): {"item_id": None},
         ("PUT", "/v1/items/{item_id}/links"): {"item_id": str(uuid.uuid4())},
         ("DELETE", "/v1/items/{item_id}/links"): {"item_id": str(uuid.uuid4())},

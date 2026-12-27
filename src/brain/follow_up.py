@@ -471,7 +471,7 @@ class Rhythm:
     """How an item comes back. Each of the first three is None if the item has none."""
 
     pace: tuple[int, str] | None  # every, unit
-    repeat: tuple[int, str, int | None] | None  # every, unit, up_to
+    repeat: tuple[int, str, int | None, str] | None  # every, unit, up_to, repeat_from
     turns: tuple[int, date] | None  # days, anchor
     on_ignore: str
     awaited_id: uuid.UUID | None  # the item it still waits for
@@ -487,7 +487,7 @@ def rhythm_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, 
     require_user(conn, user_id)
     states.require_visible_in(conn, user_id, item_id, see_private)
     row = conn.execute(
-        "SELECT f.pace_every, f.pace_unit, f.repeat_every, f.repeat_unit, f.repeat_up_to,"
+        "SELECT f.pace_every, f.pace_unit, f.repeat_every, f.repeat_unit, f.repeat_up_to, f.repeat_from,"
         " f.turn_days, f.turn_anchor, f.on_ignore,"
         # A wait ends once the awaited item is done after it began, and after this one was last done.
         " CASE WHEN NOT EXISTS (SELECT FROM completion AS c WHERE c.user_id = i.user_id"

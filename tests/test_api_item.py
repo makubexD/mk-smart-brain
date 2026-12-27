@@ -98,7 +98,7 @@ def test_a_repeating_bill_has_its_unpaid_dates(conn, user, call):
     owed = follow_up.owed(conn, user, item_id, NOW)
     assert len(owed) > 1
     assert found["unpaid_dates"] == [day.isoformat() for day in owed]
-    assert found["repeat"] == {"every": 1, "unit": "month", "up_to": None}
+    assert found["repeat"] == {"every": 1, "unit": "month", "up_to": None, "from": "date"}
 
 
 def test_a_closed_item_has_no_reminder_to_tell(conn, user, call):
