@@ -141,6 +141,23 @@ def edit_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at
         outbox_store.mark_stale(conn, user_id, [item_id], at)
 
 
+def add_note(conn, user_id, item_id, at, line):
+    with as_user(conn, user_id):
+        add_note_in(conn, user_id, item_id, at, line)
+
+
+def add_note_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, line: str) -> None:
+    """Add a line under the note; it is the note when there is none."""
+    line = clean_name(line, MAX_TEXT)
+    require_user(conn, user_id)
+    # Locked before it is read, so that two lines added at once are both kept.
+    query = "SELECT note FROM item WHERE user_id = %s AND id = %s FOR NO KEY UPDATE"
+    row = conn.execute(query, [user_id, item_id]).fetchone()
+    if row is None:
+        raise NotFound
+    edit_in(conn, user_id, item_id, at, note=line if row[0] is None else f"{row[0]}\n{line}")
+
+
 def set_date(conn, user_id, item_id, at, role, value):
     with as_user(conn, user_id):
         set_date_in(conn, user_id, item_id, at, role, value)

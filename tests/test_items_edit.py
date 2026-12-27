@@ -11,6 +11,7 @@ from psycopg.conninfo import make_conninfo
 from brain import items
 from brain.db.session import as_user, connect
 from brain.errors import NotFound
+from brain.lists import MAX_TEXT
 from conftest import PASSWORDS, USER_A, USER_B
 from seed import AT, row_id
 
@@ -228,5 +229,44 @@ def test_another_users_item_is_not_found(conn, admin, change):
 
     with pytest.raises(NotFound):
         change(conn)
+
+    assert everything(admin) == before
+
+
+@pytest.mark.parametrize("note, expected", [(None, "leche"), ("pan", "pan\nleche")])
+def test_a_line_is_added_under_the_note(conn, admin, note, expected):
+    items.edit(conn, USER_A, ITEM, AT, note=note)
+
+    items.add_note(conn, USER_A, ITEM, LATER, "  leche  ")
+
+    assert item(admin, "note, updated_at") == (expected, LATER)
+
+
+def test_a_blank_line_is_refused(conn, admin):
+    before = everything(admin)
+
+    with pytest.raises(ValueError):
+        items.add_note(conn, USER_A, ITEM, LATER, "  ")
+
+    assert everything(admin) == before
+
+
+def test_a_note_grows_up_to_the_longest_text(conn, admin):
+    items.edit(conn, USER_A, ITEM, AT, note="n" * (MAX_TEXT - 2))
+
+    items.add_note(conn, USER_A, ITEM, LATER, "x")
+    full = item(admin, "note")[0]
+    with pytest.raises(ValueError):
+        items.add_note(conn, USER_A, ITEM, LATER, "x")
+
+    assert len(full) == MAX_TEXT
+    assert item(admin, "note")[0] == full
+
+
+def test_no_line_is_added_to_the_item_of_another_user(conn, admin):
+    before = everything(admin)
+
+    with pytest.raises(NotFound):
+        items.add_note(conn, USER_B, ITEM, LATER, "leche")
 
     assert everything(admin) == before
