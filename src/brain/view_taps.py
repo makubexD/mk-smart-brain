@@ -7,12 +7,13 @@ import tomllib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 import psycopg
 
 from brain import (
+    actions,
     availability,
     calendar_store,
     callbacks,
@@ -23,7 +24,6 @@ from brain import (
     ledger,
     lists,
     occurrences,
-    pacing,
     prompts,
     replies,
     screen_text,
@@ -175,7 +175,7 @@ def tap(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[
 
     def act() -> item_taps.Result:
         nonlocal undo, title
-        if action not in _UNDOS | view_money.ON_CLOSED and item_taps._state(conn, user_id, item_id) != "open":
+        if action not in _UNDOS | view_money.ON_CLOSED and states.state_of(conn, user_id, item_id) != "open":
             return item_taps.Result(layout.say("gone"))
         before = _completions(tapped)
         try:
@@ -185,7 +185,7 @@ def tap(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[
             said = item_taps.held_open_in(conn, user_id, held.item_id, _place(message))
             return item_taps.Result(notices=(said,), refused=True)
         # A done that leaves the item open, a repeating one, offers its undo on the view.
-        if action in _DONES and item_taps._state(conn, user_id, item_id) == "open":
+        if action in _DONES and states.state_of(conn, user_id, item_id) == "open":
             undo = next(iter(_completions(tapped) - before), None)
         if _question_of(result):
             title = item_taps.item_title(conn, user_id, item_id)
@@ -229,7 +229,7 @@ def _menu(
         with as_user(conn, user_id):
             # Another user's item is not found.
             states.lock_item(conn, user_id, item_id)
-            if item_taps._state(conn, user_id, item_id) != "open":
+            if states.state_of(conn, user_id, item_id) != "open":
                 return gone
             text, _ = screens.item_view_in(conn, user_id, at, item_id, place)
             keyboard = _menu_keyboard(conn, user_id, at, item_id, action, values, place)
@@ -293,7 +293,7 @@ def _menu_keyboard(
             return view_edit_text.ignore_menu(item_id, follow_up.ON_IGNORE, place)
         case callbacks.TURNS_MENU:
             # Turns are taken with the `with` person: with nobody there, one is picked first.
-            if not _held(conn, user_id, item_id, "person_with"):
+            if not actions.held_entries(conn, user_id, item_id, "person_with"):
                 return _picker(conn, user_id, item_id, "person_with", 1, place)
             return view_edit_text.turns_menu(item_id, _turn_choices(), place)
         case callbacks.WAIT_MENU:
@@ -302,13 +302,13 @@ def _menu_keyboard(
             return _link_menu(conn, user_id, at, item_id, values[0], place)
         case callbacks.DATE_MENU:
             dates = occurrences.dates_of(conn, user_id, item_id)
-            offered = offered_roles(conn, user_id, item_id)
+            offered = actions.offered_roles(conn, user_id, item_id)
             return view_edit_text.date_menu(item_id, offered, dates, place)
         case callbacks.DATE_ROLE:
             [role] = values
             if role not in occurrences.dates_of(conn, user_id, item_id):
                 raise NotFound
-            removable = role != _repeating_role(conn, user_id, item_id)
+            removable = role != actions.repeating_role(conn, user_id, item_id)
             return view_edit_text.date_role_menu(item_id, role, place, removable=removable)
         case _:
             offered = follow_up.snooze_choices_in(conn, user_id, at)
@@ -343,10 +343,7 @@ def _set_turn(tapped: _Tap, preset: str) -> item_taps.Result:
     offered = {str(days): days for days in _listed_presets("turns")} | {"": None}
     if preset not in offered:
         return item_taps.Result(layout.say("gone"))
-    turns = follow_up.rhythm_in(conn, user_id, item_id).turns
-    # The same length again would start the turns over, and lose whose turn it is.
-    if offered[preset] != (turns[0] if turns else None):
-        follow_up.set_turn_in(conn, user_id, item_id, tapped.at, offered[preset])
+    actions.set_turn_days_in(conn, user_id, item_id, tapped.at, offered[preset])
     return item_taps.Result()
 
 
@@ -431,8 +428,8 @@ def _set_repeat(tapped: _Tap, preset: str, source: str) -> item_taps.Result:
 def _picker(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, field: str, requested: int, place: list[str]
 ) -> layout.Keyboard:
-    kind = _kind(field)
-    held = _held(conn, user_id, item_id, field)
+    kind = actions.kind_of(field)
+    held = actions.held_entries(conn, user_id, item_id, field)
     # Archived ones are left out, except those the item has and can only lose here.
     entries = [
         entry
@@ -443,95 +440,8 @@ def _picker(
     page = screen_text.page_of(requested, len(entries), size)
     moves = screen_text.moves(page, callbacks.VIEW_ACT, item_id, callbacks.PICK_MENU, view_edit_text.CODES[field])
     shown = entries[page.offset : page.offset + size]
-    removable = not _is_fixed(conn, user_id, item_id, field)
+    removable = not actions.is_fixed(conn, user_id, item_id, field)
     return view_edit_text.picker(item_id, field, shown, held, moves, place, removable=removable)
-
-
-def _repeating_role(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str | None:
-    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
-    return occurrence.role if occurrence else None
-
-
-def offered_roles(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[str, ...]:
-    """The roles a date can be given in: no other date ranks above the one that repeats."""
-    repeating = _repeating_role(conn, user_id, item_id)
-    if repeating is None:
-        return occurrences.ROLES
-    return occurrences.ROLES[occurrences.ROLES.index(repeating) :]
-
-
-def set_day_in(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, role: str, day: date
-) -> None:
-    """Put the date of `role` on `day`: a clock time keeps its hour and a range its length. ValueError for a day the
-    repeat does not take.
-    """
-    dates = occurrences.dates_of(conn, user_id, item_id)
-    # The date that drives the item is moved as «Otra fecha» moves it.
-    if role == next((each for each in occurrences.ROLES if each in dates), None):
-        follow_up.reschedule_in(conn, user_id, item_id, at, day)
-        return
-    if role not in dates:
-        items.set_date_in(conn, user_id, item_id, at, role, items.Day(day, day))
-        return
-    zone = calendar_store.zone_of(conn, user_id)
-    moved = occurrences.shifted(dates[role], day - pacing.day_of(dates[role], zone), zone)
-    value = items.At(moved.at) if moved.at else items.Day(moved.first_day, moved.last_day)
-    items.set_date_in(conn, user_id, item_id, at, role, value)
-
-
-def give_in(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, field: str, entry_id: uuid.UUID
-) -> None:
-    """The item takes the entry: its category, its project, or a person in a role. NotFound if the entry is gone or
-    archived.
-    """
-    kind = _kind(field)
-    if entry_id not in {entry.id for entry in lists.entries_in(conn, user_id, kind)}:
-        raise NotFound
-    held = _held(conn, user_id, item_id, field)
-    if entry_id in held:
-        return
-    if kind != "person":
-        items.edit_in(conn, user_id, item_id, at, **{f"{kind}_id": entry_id})
-        return
-    role = field.removeprefix("person_")
-    # A money item has one counterparty: the one before leaves only if the new one is taken.
-    with conn.transaction():
-        if _is_fixed(conn, user_id, item_id, field):
-            for other in held:
-                items.remove_person_in(conn, user_id, item_id, at, other, role)
-        items.add_person_in(conn, user_id, item_id, at, entry_id, role)
-
-
-def _take_away(tapped: _Tap, field: str, entry_id: uuid.UUID) -> item_taps.Result:
-    """The item loses the entry it has. A button for one it no longer has is stale."""
-    conn, user_id, item_id, at = tapped.conn, tapped.user_id, tapped.item_id, tapped.at
-    if entry_id not in _held(conn, user_id, item_id, field) or _is_fixed(conn, user_id, item_id, field):
-        return item_taps.Result(layout.say("gone"))
-    if _kind(field) != "person":
-        items.edit_in(conn, user_id, item_id, at, **{f"{field}_id": None})
-        return item_taps.Result()
-    role = field.removeprefix("person_")
-    items.remove_person_in(conn, user_id, item_id, at, entry_id, role)
-    # Turns are taken with the `with` person: with nobody left they end.
-    turns = follow_up.rhythm_in(conn, user_id, item_id).turns
-    if role == "with" and turns and not _held(conn, user_id, item_id, field):
-        follow_up.set_turn_in(conn, user_id, item_id, at, None)
-    return item_taps.Result()
-
-
-def _kind(field: str) -> str:
-    return "person" if field.startswith("person_") else field
-
-
-def _held(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, field: str) -> set[uuid.UUID]:
-    """What the item has in `field` now."""
-    item = views.item_in(conn, user_id, item_id)
-    if _kind(field) == "person":
-        return {person_id for person_id, role in item.people if f"person_{role}" == field}
-    entry_id = item.category_id if field == "category" else item.project_id
-    return {entry_id} if entry_id else set()
 
 
 def _direction(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str | None:
@@ -539,11 +449,6 @@ def _direction(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID)
     if not ledger.has_money_in(conn, user_id, item_id):
         return None
     return ledger.balance_in(conn, user_id, item_id).direction
-
-
-def _is_fixed(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, field: str) -> bool:
-    """Whether what `field` holds is only replaced, never removed."""
-    return field == "person_counterparty" and ledger.has_money_in(conn, user_id, item_id)
 
 
 def _ask_text(tapped: _Tap, place: list[str]) -> item_taps.Result:
@@ -585,7 +490,7 @@ def _ask(tapped: _Tap) -> item_taps.Result:
 def _ask_date(tapped: _Tap, role: str) -> item_taps.Result:
     """The day of a role, asked in words; the answer is refused once the item moved on."""
     conn, user_id, item_id = tapped.conn, tapped.user_id, tapped.item_id
-    if role not in offered_roles(conn, user_id, item_id):
+    if role not in actions.offered_roles(conn, user_id, item_id):
         return item_taps.Result(layout.say("gone"))
     asked = prompts.say("ask.date", title=item_taps.item_title(conn, user_id, item_id))
     revision = item_taps._revision(conn, user_id, item_id)
@@ -629,23 +534,22 @@ def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
             availability.set_moment_in(conn, user_id, at, item_id, tapped.values[0])
             return item_taps.Result()
         case callbacks.SET_TRIP:
-            # A write with no trip would clear a confirmed pause.
-            if calendar_store.item_rules_in(conn, user_id, item_id).needs_home is not tapped.values[0]:
-                availability.set_needs_home_in(conn, user_id, at, item_id, tapped.values[0])
+            actions.set_pause_choice_in(conn, user_id, item_id, at, tapped.values[0])
             return item_taps.Result()
         case callbacks.SET_ENTRY:
-            give_in(conn, user_id, item_id, at, *tapped.values)
+            actions.give_in(conn, user_id, item_id, at, *tapped.values)
             return item_taps.Result()
         case callbacks.SET_NAMED:
             field, entry_id = tapped.values
             # A refused one stays archived.
             with conn.transaction():
-                if _kind(field) != "category":
-                    lists.restore_in(conn, user_id, _kind(field), entry_id)
-                give_in(conn, user_id, item_id, at, field, entry_id)
+                if actions.kind_of(field) != "category":
+                    lists.restore_in(conn, user_id, actions.kind_of(field), entry_id)
+                actions.give_in(conn, user_id, item_id, at, field, entry_id)
             return item_taps.Result()
         case callbacks.REMOVE_ENTRY:
-            return _take_away(tapped, *tapped.values)
+            removed = actions.take_away_in(conn, user_id, item_id, at, *tapped.values)
+            return item_taps.Result() if removed else item_taps.Result(layout.say("gone"))
         case callbacks.ASK_NAME:
             asked = prompts.say("ask.new_name")
             question = prompts.Question("new_name", asked, item_id=item_id, subject=tapped.values[0])

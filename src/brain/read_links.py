@@ -128,6 +128,27 @@ def _unknown(text, folded, person, taken):
     return [found[start] for start in sorted(found)]
 
 
+def _lock_word(spanish):
+    lock = spanish["lock"]
+    return rf"(?:{words.any_of(lock['marks'])}|{words.any_of(lock['words'])}(?!\w))"
+
+
+def _lock(folded, spanish):
+    """The match of the lock that starts a message, or None."""
+    return re.match(rf"\s*{_lock_word(spanish)}[:,]?", folded)
+
+
+def is_locked(text):
+    """Whether the message starts with a lock mark or word."""
+    return bool(_lock(words.fold(text), words.load()))
+
+
+def names_lock(text):
+    """Whether a lock mark or word is anywhere in the message."""
+    spanish = words.load()
+    return bool(re.search(rf"(?<!\w){_lock_word(spanish)}", words.fold(text)))
+
+
 def read(text, people, projects, categories, has_money):
     """The lock, people, project and category of a message.
 
@@ -137,9 +158,7 @@ def read(text, people, projects, categories, has_money):
     folded = words.fold(text)
     found = []
 
-    lock = spanish["lock"]
-    lead = rf"\s*(?:{words.any_of(lock['marks'])}|{words.any_of(lock['words'])}(?!\w))[:,]?"
-    if match := re.match(lead, folded):
+    if match := _lock(folded, spanish):
         found.append(Found("lock", True, *match.span()))
 
     roles = _Roles(text, folded, spanish, has_money)

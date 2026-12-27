@@ -19,7 +19,7 @@ from brain import (
     trip_text,
 )  # fmt: skip
 from brain.db.session import as_user
-from brain.errors import NeedsConfirmation, NotFound
+from brain.errors import NeedsConfirmation
 from brain.outgoing import Outgoing, edit
 
 # A page in a button has so many digits at most, so «Pausar» fits.
@@ -82,12 +82,7 @@ def answer_in(
     if trip_id is None:
         availability.add_trip_in(conn, user_id, at, *days)
         return
-    trip = _coming(conn, user_id, at).get(trip_id)
-    if trip is None:
-        raise NotFound
-    if any((other.first_day, other.last_day) == days for other in _coming(conn, user_id, at).values() if other != trip):
-        raise ValueError("another trip has those days")
-    availability.edit_trip_in(conn, user_id, at, trip.id, *days, trip.name)
+    availability.move_trip_in(conn, user_id, at, trip_id, *days)
 
 
 def answered_screen_in(

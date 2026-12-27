@@ -13,6 +13,50 @@ class NotFound(Exception):
     """It does not exist, or it is not the user's: the two are not told apart."""
 
 
+class NotOpen(ValueError):
+    """The item is closed, so the change is refused. `state` is what it is now."""
+
+    def __init__(self, state):
+        super().__init__("the item is not open")
+        self.state = state
+
+
+class Stale(ValueError):
+    """The item changed since the version the caller read."""
+
+    def __init__(self):
+        super().__init__("the item has changed")
+
+
+class AlreadyDone(ValueError):
+    """The item was done since the view that was acted on was drawn."""
+
+    def __init__(self):
+        super().__init__("the item was already done")
+
+
+class NeedsAmount(ValueError):
+    """A bill is closed by a payment, so its amount is asked. `usual` and `currency` may be None."""
+
+    def __init__(self, usual, currency):
+        super().__init__("the payment needs an amount")
+        self.usual, self.currency = usual, currency
+
+
+class AlreadyReversed(ValueError):
+    """The entry was reversed before."""
+
+    def __init__(self):
+        super().__init__("the entry is already reversed")
+
+
+class NotReversible(ValueError):
+    """The record's entries cannot be reversed now."""
+
+    def __init__(self):
+        super().__init__("the entry cannot be reversed now")
+
+
 class ArchivedName(ValueError):
     """The name is held by an archived entry, which can be restored."""
 
@@ -47,6 +91,13 @@ class SeveralPeople(ValueError):
     def __init__(self, people):
         super().__init__("several people have this name")
         self.people = people
+
+
+class PrivateRefused(ValueError):
+    """Without seeing private items, none is made and no mark is put on or taken off."""
+
+    def __init__(self):
+        super().__init__("private items cannot be made or changed")
 
 
 class HeldOpen(ValueError):

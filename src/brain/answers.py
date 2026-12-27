@@ -14,6 +14,7 @@ from functools import partial
 import psycopg
 
 from brain import (
+    actions,
     callbacks,
     capture,
     capture_store,
@@ -26,6 +27,7 @@ from brain import (
     line_facts,
     lists,
     messages,
+    money_actions,
     occurrences,
     outbox_store,
     pacing,
@@ -40,7 +42,6 @@ from brain import (
     view_edit_text,
     view_money,
     view_money_text,
-    view_taps,
     week_taps,
     week_text,
 )  # fmt: skip
@@ -141,7 +142,10 @@ def _held_view(
     view = None
     with conn.transaction():
         person_id = take_person()
-        item_id = view_money.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}:{person_id}")
+        people = lists.entries_in(conn, user_id, "person", archived=True)
+        [name] = [entry.name for entry in people if entry.id == person_id]
+        title = view_money_text.say("held_title", name=name)
+        item_id = money_actions.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}:{person_id}", title)
         if item_id is None:
             raise psycopg.Rollback
         view = screens.item_view_in(conn, user_id, at, item_id, [callbacks.HELD_LIST, "", "", "1"])
@@ -239,8 +243,7 @@ def _again(answer: _Answer) -> Outgoing:
 def _title_apply(answer: _Answer) -> Outgoing | str:
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     states.lock_item(conn, user_id, item_id)
-    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
-    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+    if states.state_of(conn, user_id, item_id) != "open":
         return "gone"
     items.edit_in(conn, user_id, item_id, answer.at, title=answer.text)
     # Last, as `outbox` rows are locked last.
@@ -258,8 +261,7 @@ def _title_said(answer: _Answer) -> Outgoing:
 def _note_apply(answer: _Answer) -> Outgoing | str:
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     states.lock_item(conn, user_id, item_id)
-    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
-    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+    if states.state_of(conn, user_id, item_id) != "open":
         return "gone"
     # A blank one would empty the note, which «Quitar» does.
     if not answer.text.strip():
@@ -278,15 +280,14 @@ def _name_apply(answer: _Answer) -> Outgoing | str:
     # Before the item lock, as `take_in` asks.
     lists.take_turns_adding(conn, user_id)
     states.lock_item(conn, user_id, item_id)
-    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
-    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+    if states.state_of(conn, user_id, item_id) != "open":
         return "gone"
-    kind = "person" if field.startswith("person_") else field
+    kind = actions.kind_of(field)
     try:
         # Together, so that a refused name is neither added nor restored.
         with conn.transaction():
             entry_id = lists.take_in(conn, user_id, kind, answer.text)
-            view_taps.give_in(conn, user_id, item_id, answer.at, field, entry_id)
+            actions.give_in(conn, user_id, item_id, answer.at, field, entry_id)
     except SeveralPeople as several:
         return _which(answer, several.people)
     except HeldOpen as held:
@@ -310,7 +311,7 @@ def _refused_holder(answer: _Answer, person_id: uuid.UUID) -> uuid.UUID | None:
         with conn.transaction():
             # As `take_in` did the first time: an archived person cannot be given.
             lists.restore_in(conn, user_id, "person", person_id)
-            view_taps.give_in(conn, user_id, item_id, answer.at, field, person_id)
+            actions.give_in(conn, user_id, item_id, answer.at, field, person_id)
             raise psycopg.Rollback
     except HeldOpen as held:
         return held.item_id
@@ -489,12 +490,12 @@ def _date_apply(answer: _Answer) -> Outgoing | str:
     if refused := _date_refused(answer):
         return refused
     # A repeat set since the question can rule the role out: asked again, it would be refused for ever.
-    if answer.prompt.subject not in view_taps.offered_roles(conn, user_id, item_id):
+    if answer.prompt.subject not in actions.offered_roles(conn, user_id, item_id):
         return "gone"
     day, _ = _day(answer)
     if day is None:
         raise ValueError("no day in the answer")
-    view_taps.set_day_in(conn, user_id, item_id, answer.at, answer.prompt.subject, day)
+    actions.set_day_in(conn, user_id, item_id, answer.at, answer.prompt.subject, day)
     # Last, as `outbox` rows are locked last.
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
     return _view(answer)
@@ -583,9 +584,7 @@ def _amount_apply(answer: _Answer) -> Outgoing | str:
     """This time's payment of a repeating bill."""
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     states.lock_item(conn, user_id, item_id)
-    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
-    state = conn.execute(query, [user_id, item_id]).fetchone()[0]
-    if state == "dropped" or not line_facts.is_bill(conn, user_id, item_id):
+    if states.state_of(conn, user_id, item_id) == "dropped" or not line_facts.is_bill(conn, user_id, item_id):
         return "gone"
     payment = _payment_of(answer)
     if isinstance(payment, str):
@@ -595,7 +594,7 @@ def _amount_apply(answer: _Answer) -> Outgoing | str:
     if found is None:
         raise ValueError("no amount in the answer")
     value, currency = found
-    ledger.record_in(conn, user_id, item_id, answer.at, "occurrence_payment", value, key, currency, paid_on)
+    actions.pay_bill_in(conn, user_id, item_id, answer.at, value, key, currency, paid_on)
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
     return _amount_said(answer)
 
@@ -604,12 +603,11 @@ def _money_apply(answer: _Answer) -> Outgoing | str:
     """An amount typed from the view: of an entry, on today, or of a field of the record."""
     conn, user_id, item_id, prompt = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt
     states.lock_item(conn, user_id, item_id)
-    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
-    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+    if states.state_of(conn, user_id, item_id) != "open":
         return "gone"
     is_field = prompt.subject in callbacks.FIELDS
     # The record may have changed since the question: what it no longer takes would be asked again forever.
-    takes_in = view_money.fields_in if is_field else ledger.entry_types_in
+    takes_in = money_actions.fields_in if is_field else ledger.entry_types_in
     takes = takes_in(conn, user_id, item_id)
     if prompt.subject not in takes or prompt.seen != view_money.asked_as_in(conn, user_id, item_id):
         return "gone"
@@ -619,7 +617,7 @@ def _money_apply(answer: _Answer) -> Outgoing | str:
     value, currency = found
     try:
         if is_field:
-            view_money.set_field_in(conn, user_id, item_id, answer.at, prompt.subject, value, currency)
+            money_actions.set_field_in(conn, user_id, item_id, answer.at, prompt.subject, value, currency)
         else:
             key = _entry_key(prompt)
             ledger.record_in(conn, user_id, item_id, answer.at, prompt.subject, value, key, currency)
@@ -646,7 +644,7 @@ def _money_said(answer: _Answer) -> Outgoing:
     if offered and not ledger.keyed_entry_in(conn, user_id, _entry_key(prompt)):
         amount, _ = read_answers.amount(answer.text)
         record = ledger.balance_in(conn, user_id, item_id)
-        if item_taps._state(conn, user_id, item_id) == "open" and amount > record.outstanding:
+        if states.state_of(conn, user_id, item_id) == "open" and amount > record.outstanding:
             return _offer_above(answer, amount)
     return _view(answer)
 

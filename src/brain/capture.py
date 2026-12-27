@@ -7,7 +7,7 @@ import logging
 import re
 import unicodedata
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
@@ -27,6 +27,7 @@ from brain import (
     parse,
     read_about,
     read_dates,
+    read_links,
     schedule,
     settings,
     states,
@@ -36,7 +37,7 @@ from brain.calendar_store import load_calendar_in, zone_of
 from brain.capture_store import Stored
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import BalanceChanged
+from brain.errors import BalanceChanged, NotFound, PrivateRefused
 from brain.lists import MAX_NAME, check_text
 from brain.pacing import Dated
 from brain.parse import Known, Part, Reading
@@ -109,14 +110,18 @@ def capture(
     message_id: int | str,
     position: int = 0,
     said_at: datetime | None = None,
+    *,
+    see_private: bool = True,
 ) -> Captured | Proposed | Answer:
     """Make the item of a message, or answer it when it is about what exists.
 
     The same channel, message and position give the first result again. Days and times are read from `said_at`,
-    for a message handled after it was sent; every write is made `at`.
+    for a message handled after it was sent; every write is made `at`. Without `see_private`, private items do not
+    exist: none is counted, offered or waited for, no name that only they use is known, and a message that would
+    make one raises `PrivateRefused` with nothing written.
     """
     with as_user(conn, user_id):
-        return capture_in(conn, user_id, at, message, channel, message_id, position, said_at)
+        return capture_in(conn, user_id, at, message, channel, message_id, position, said_at, see_private=see_private)
 
 
 def capture_in(
@@ -128,6 +133,8 @@ def capture_in(
     message_id: int | str,
     position: int = 0,
     said_at: datetime | None = None,
+    *,
+    see_private: bool = True,
 ) -> Captured | Proposed | Answer:
     require_aware(at)
     said_at = said_at or at
@@ -137,16 +144,24 @@ def capture_in(
     key = check_text(items.source_key(channel, message_id, position), MAX_NAME)
     # Two deliveries of one message take turns: the second finds what the first saved.
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"capture:{user_id}:{key}"])
-    if earlier := _earlier(conn, user_id, key):
+    if earlier := _earlier(conn, user_id, key, see_private):
         return earlier
+    if not see_private and read_links.is_locked(text):
+        raise PrivateRefused
     about = _read_about(text)
     if isinstance(about, read_about.Question):
-        return _answer(conn, user_id, about)
-    if about and (proposed := _propose(conn, user_id, at, said_at, key, about)):
+        return _answer(conn, user_id, about, see_private)
+    if about and (proposed := _propose(conn, user_id, at, said_at, key, about, see_private)):
         return proposed
 
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
-    reading, known, failure = _read(conn, user_id, said_at, text, calendar)
+    reading, known, failure = _read(conn, user_id, said_at, text, calendar, see_private)
+    if not see_private:
+        # A date before the lock is blanked, so the lock can start the line only for the parser. With no reading
+        # there is no telling what the line is.
+        if any(part.kind == "lock" for part in reading.parts) or (failure and read_links.names_lock(text)):
+            raise PrivateRefused
+        reading = _without_hidden_names(conn, user_id, reading)
     # A payment of a debt no open item matches: the message is an item that offers to record it as paid. A `held`
     # or `advance` payment offers nothing, as those never close by themselves.
     unmatched = isinstance(about, read_about.Payment) and about.direction in ("owe", "owed")
@@ -164,11 +179,11 @@ def capture_in(
         follow_up_store.lock_waits(conn, user_id)  # Before any item lock, as `set_wait_in` asks.
     created, kept = _create(conn, user_id, at, key, reading, known, text)
     if not created.new:
-        return _earlier(conn, user_id, key)
+        return _earlier(conn, user_id, key, see_private)
     if failure:
         log.warning("the rules failed on item %s: %s", created.item_id, failure)
 
-    followed = _apply_rest(conn, user_id, at, created.item_id, kept)
+    followed = _apply_rest(conn, user_id, at, created.item_id, kept, see_private)
     if len(followed) < len(kept):
         # The words of a refused part go back into the title.
         items.edit_in(conn, user_id, created.item_id, at, title=_title(text, followed))
@@ -176,7 +191,8 @@ def capture_in(
     if deposit:
         offered = [(deposit.part, OFFERED)]
         saved += capture_store.add_in(conn, user_id, at, key, deposit.item_id, offered, len(saved))
-    if unmatched:
+    # Its confirming would take the name, which a hidden one refuses.
+    if unmatched and (see_private or not _is_hidden(conn, user_id, about.name)):
         offered = [(_new_payment(conn, user_id, about), OFFERED)]
         saved += capture_store.add_in(conn, user_id, at, key, created.item_id, offered, len(saved))
     return Captured(created.item_id, True, tuple(saved), bool(saved))
@@ -186,6 +202,21 @@ def _without_kinds(reading: Reading, *kinds: str) -> Reading:
     return Reading(tuple(part for part in reading.parts if part.kind not in kinds), reading.title)
 
 
+def _is_hidden(conn: Connection, user_id: uuid.UUID, name: str) -> bool:
+    """Whether the name is taken by people only private items use."""
+    if len(name) > MAX_NAME or lists.named_in(conn, user_id, "person", name, see_private=False):
+        return False
+    return bool(lists.named_in(conn, user_id, "person", name))
+
+
+def _without_hidden_names(conn: Connection, user_id: uuid.UUID, reading: Reading) -> Reading:
+    """No hidden name is offered as a new person: its words stay in the title."""
+    kept = tuple(
+        part for part in reading.parts if part.kind != "new_person" or not _is_hidden(conn, user_id, part.value["name"])
+    )
+    return Reading(kept, reading.title)
+
+
 def _new_payment(conn: Connection, user_id: uuid.UUID, payment: read_about.Payment) -> Part:
     # The currency is settled now, so that a tap writes the one that was shown.
     currency = payment.currency or settings.registry.value(conn, user_id, "default_currency")
@@ -193,23 +224,30 @@ def _new_payment(conn: Connection, user_id: uuid.UUID, payment: read_about.Payme
     return Part("payment_new", value)
 
 
-def _earlier(conn: Connection, user_id: uuid.UUID, key: str) -> Captured | Proposed | None:
-    """What this message already made, if anything."""
-    parts = tuple(capture_store.parts_in(conn, user_id, key))
+def _earlier(conn: Connection, user_id: uuid.UUID, key: str, see_private: bool) -> Captured | Proposed | None:
+    """What this message already made, if anything.
+
+    Without `see_private`, `NotFound` when the item it made is private, or when it made none and nothing of it is left.
+    """
+    parts = capture_store.parts_in(conn, user_id, key)
+    shown = parts if see_private else capture_store.visible_parts_in(conn, user_id, parts)
     query = "SELECT id FROM item WHERE user_id = %s AND source_key = %s"
     if row := conn.execute(query, [user_id, key]).fetchone():
-        return Captured(row[0], False, parts, bool(parts))
-    return Proposed(parts) if parts else None
+        states.require_visible_in(conn, user_id, row[0], see_private)
+        return Captured(row[0], False, tuple(shown), bool(parts))
+    if parts and not shown:
+        raise NotFound
+    return Proposed(tuple(shown)) if parts else None
 
 
 def _read(
-    conn: Connection, user_id: uuid.UUID, at: datetime, text: str, calendar: Calendar
+    conn: Connection, user_id: uuid.UUID, at: datetime, text: str, calendar: Calendar, see_private: bool
 ) -> tuple[Reading, Known, str | None]:
     """The reading of the message and what was known, or empty ones and the type of what was raised."""
     try:
         # A savepoint, so a failed query leaves the transaction usable for the item.
         with conn.transaction():
-            known = capture_store.known_in(conn, user_id)
+            known = capture_store.known_in(conn, user_id, see_private=see_private)
             return parse.read(text, at, calendar.zone, known, calendar.is_asleep), known, None
     except Exception as error:  # Whatever a rule raises, the message must not be lost.
         return Reading((), text), Known(), type(error).__name__
@@ -223,16 +261,16 @@ def _read_about(text: str) -> read_about.About | None:
         return None
 
 
-def _answer(conn: Connection, user_id: uuid.UUID, question: read_about.Question) -> Answer:
+def _answer(conn: Connection, user_id: uuid.UUID, question: read_about.Question, see_private: bool) -> Answer:
     person_id = None
     if question.name:
-        found = _people_named(conn, user_id, question.name)
+        found = _people_named(conn, user_id, question.name, see_private)
         if not found:
             return Answer("no_one")
         if len(found) > 1:
             return Answer("which_one", rows=tuple(Row(person_id=each) for each in found))
         [person_id] = found
-    totals = ledger.totals_in(conn, user_id, person_id)
+    totals = ledger.totals_in(conn, user_id, person_id, see_private=see_private)
     rows = [Row(code, amount) for (way, code), amount in sorted(totals.sums.items()) if way == question.direction]
     for item_id in totals.missing:
         balance = ledger.balance_in(conn, user_id, item_id)
@@ -241,17 +279,25 @@ def _answer(conn: Connection, user_id: uuid.UUID, question: read_about.Question)
     return Answer("balance" if person_id else "totals", person_id, tuple(rows))
 
 
-def _people_named(conn: Connection, user_id: uuid.UUID, name: str) -> list[uuid.UUID]:
+def _people_named(conn: Connection, user_id: uuid.UUID, name: str, see_private: bool) -> list[uuid.UUID]:
     """The people of that name. One too long to be stored is no one's."""
-    return lists.match_in(conn, user_id, "person", name) if len(name) <= MAX_NAME else []
+    if len(name) > MAX_NAME:
+        return []
+    return lists.match_in(conn, user_id, "person", name, see_private=see_private)
 
 
 def _propose(
-    conn: Connection, user_id: uuid.UUID, at: datetime, said_at: datetime, key: str, about: read_about.About
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    said_at: datetime,
+    key: str,
+    about: read_about.About,
+    see_private: bool,
 ) -> Proposed | None:
     """What a message that makes no item asks to do, or None when it turns out to be an item."""
     if isinstance(about, read_about.Payment):
-        return _offer_payment(conn, user_id, at, key, about)
+        return _offer_payment(conn, user_id, at, key, about, see_private)
     if isinstance(about, read_about.Zone):
         return _proposed(conn, user_id, at, key, Part("timezone", {"zone": about.zone}), OFFERED)
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
@@ -309,13 +355,15 @@ def _day_off(
 
 
 def _offer_payment(
-    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, payment: read_about.Payment
+    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, payment: read_about.Payment, see_private: bool
 ) -> Proposed | None:
     """The payment on the open items it may be for, or None when there is none: then the message is an item."""
     offered = [
         {"item_id": str(item_id), "currency": ledger.balance_in(conn, user_id, item_id).currency}
-        for person_id in _people_named(conn, user_id, payment.name)
-        for item_id in ledger.open_with_in(conn, user_id, person_id, payment.direction, payment.currency)
+        for person_id in _people_named(conn, user_id, payment.name, see_private)
+        for item_id in ledger.open_with_in(
+            conn, user_id, person_id, payment.direction, payment.currency, see_private=see_private
+        )
     ]
     if not offered:
         return None
@@ -407,7 +455,12 @@ def _date_value(value: dict) -> items.Day | items.At:
 
 
 def _apply_rest(
-    conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, kept: list[tuple[Part, str]]
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    kept: list[tuple[Part, str]],
+    see_private: bool,
 ) -> list[tuple[Part, str]]:
     """Set what needs the item to exist, and drop the parts that were refused."""
     refused, done = [], {}
@@ -416,7 +469,7 @@ def _apply_rest(
         try:
             # A savepoint of its own: a refused part is undone alone.
             with conn.transaction():
-                done[part.kind] = _apply(conn, user_id, at, item_id, part)
+                done[part.kind] = _apply(conn, user_id, at, item_id, part, see_private)
         except ValueError:
             refused.append(part)
     # With no record there is nothing to offer the amount for.
@@ -428,7 +481,9 @@ def _apply_rest(
     ]
 
 
-def _apply(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, part: Part) -> Part:
+def _apply(
+    conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, part: Part, see_private: bool
+) -> Part:
     """Set what the part says, and return the part as it is to be saved."""
     value = part.value
     if part.kind == "repeat":
@@ -443,10 +498,23 @@ def _apply(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUI
     elif part.kind == "money":
         ledger.set_money_in(conn, user_id, item_id, at, value["direction"], value["currency"])
     elif part.kind == "wait":
-        follow_up.set_wait_in(conn, user_id, item_id, at, uuid.UUID(value["item_id"]))
+        _set_wait(conn, user_id, at, item_id, uuid.UUID(value["item_id"]), see_private)
     else:
         availability.set_moment_in(conn, user_id, at, item_id, value["moment"])
     return part
+
+
+def _set_wait(
+    conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, awaited_id: uuid.UUID, see_private: bool
+) -> None:
+    """The caller holds the waits lock. An awaited item made private since it was read is refused."""
+    if not see_private:
+        states.lock_items(conn, user_id, {item_id, awaited_id})
+        try:
+            states.require_visible_in(conn, user_id, awaited_id, see_private)
+        except NotFound as error:
+            raise ValueError("there is no such item to wait for") from error
+    follow_up.set_wait_in(conn, user_id, item_id, at, awaited_id)
 
 
 def _apply_repeat(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, part: Part) -> Part:
@@ -474,28 +542,39 @@ def _date_json(dated: Dated | None) -> dict | None:
     return {"first": first and first.isoformat(), "last": last and last.isoformat(), "at": at}
 
 
-def remove_part(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime) -> Stored:
-    """Undo one part and put its words back in the title. It returns the part: its status says whether it was."""
+def remove_part(
+    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, *, see_private: bool = True
+) -> Stored:
+    """Undo one part and put its words back in the title. It returns the part: its status says whether it was.
+
+    Without `see_private`, a part on a private item is `NotFound`, and a lock is never removed: `PrivateRefused`.
+    """
     with as_user(conn, user_id):
-        return remove_part_in(conn, user_id, part_id, at)
+        return remove_part_in(conn, user_id, part_id, at, see_private=see_private)
 
 
-def remove_part_in(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime) -> Stored:
+def remove_part_in(
+    conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at: datetime, *, see_private: bool = True
+) -> Stored:
     require_aware(at)
     require_user(conn, user_id)
     part, parts = _locked(conn, user_id, part_id)
     if part.status not in (APPLIED, OFFERED):
-        return part
+        return _shown(conn, user_id, part, see_private)
     if part.kind == "wait":
         follow_up_store.lock_waits(conn, user_id)
     if part.item_id:
         states.lock_item(conn, user_id, part.item_id)
+    # Asked after the item's lock, and before the removal: it may end the last public use of what the part names.
+    shown = _shown(conn, user_id, part, see_private)
+    if part.kind == "lock" and not see_private:
+        raise PrivateRefused
     try:
         with conn.transaction():
             gone = _undo(conn, user_id, at, part, parts) if part.status == APPLIED else [part]
     except ValueError:
         # Changed since, or the module refuses: nothing is undone.
-        return part
+        return shown
     # An amount waits for its record or its direction: without them it cannot be confirmed.
     if part.kind in ("money", "direction"):
         gone += [each for each in parts if each.kind == "amount" and each.status == OFFERED]
@@ -503,7 +582,16 @@ def remove_part_in(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID, at:
         capture_store.set_status_in(conn, user_id, each.id, REMOVED)
     if part.item_id:
         _retitle(conn, user_id, at, part, parts, {each.id for each in gone})
-    return capture_store.part_in(conn, user_id, part_id)
+    return replace(shown, status=capture_store.part_in(conn, user_id, part_id).status)
+
+
+def _shown(conn: Connection, user_id: uuid.UUID, part: Stored, see_private: bool) -> Stored:
+    """The part as the caller may get it. Without `see_private`, `NotFound` when nothing of it is left to see."""
+    if see_private:
+        return part
+    if shown := capture_store.visible_parts_in(conn, user_id, [part]):
+        return shown[0]
+    raise NotFound
 
 
 def _locked(conn: Connection, user_id: uuid.UUID, part_id: uuid.UUID) -> tuple[Stored, list[Stored]]:
@@ -521,6 +609,8 @@ def confirm_part(
     choice: Choice = None,
     above: str | None = None,
     seen: int | None = None,
+    *,
+    see_private: bool = True,
 ) -> Stored:
     """Apply an offered part, or swap an applied time for its other one.
 
@@ -531,10 +621,11 @@ def confirm_part(
     raises the debt first. `seen` is the revision of the entries the user was shown; a choice made of any other is
     refused with `BalanceChanged`.
 
-    A refusal is raised as the module that refuses raises it, and the part stays offered.
+    A refusal is raised as the module that refuses raises it, and the part stays offered. Without `see_private`,
+    `NotFound` when the part's item or the one chosen is private.
     """
     with as_user(conn, user_id):
-        return confirm_part_in(conn, user_id, part_id, at, choice, above, seen)
+        return confirm_part_in(conn, user_id, part_id, at, choice, above, seen, see_private=see_private)
 
 
 def confirm_part_in(
@@ -545,24 +636,35 @@ def confirm_part_in(
     choice: Choice = None,
     above: str | None = None,
     seen: int | None = None,
+    *,
+    see_private: bool = True,
 ) -> Stored:
     require_aware(at)
     require_user(conn, user_id)
     part, _ = _locked(conn, user_id, part_id)
+    # shortcut: no item lock here, as the locks for adding and for waits come first. Each confirm asks again after
+    # it locks its item.
+    shown = _shown(conn, user_id, part, see_private)
     if part.kind == "date" and part.status == APPLIED and part.value["other"]:
-        _swap_time(conn, user_id, at, part, choice)
-        return part
+        _swap_time(conn, user_id, at, part, choice, see_private)
+        return shown
     if part.status != OFFERED:
-        return part
+        return shown
     confirm = _CONFIRM.get(part.kind)
     if not confirm:
         raise ValueError("this part is not confirmed with a tap")
-    if above is None:
-        confirm(conn, user_id, at, part, choice)
-    else:
-        _confirm_above(conn, user_id, at, part, choice, above, seen)
+    with states.hiding_holder(conn, user_id, see_private), conn.transaction():
+        if above is None:
+            confirm(conn, user_id, at, part, choice, see_private)
+        else:
+            _confirm_above(conn, user_id, at, part, choice, above, seen, see_private)
     capture_store.set_status_in(conn, user_id, part.id, CONFIRMED)
-    return capture_store.part_in(conn, user_id, part.id)
+    return _shown(conn, user_id, capture_store.part_in(conn, user_id, part.id), see_private)
+
+
+def _lock_shown(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, see_private: bool) -> None:
+    states.lock_item(conn, user_id, item_id)
+    states.require_visible_in(conn, user_id, item_id, see_private)
 
 
 def _record(
@@ -585,8 +687,10 @@ def _require_direction(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID,
         raise ValueError("the record changed since the offer")
 
 
-def _confirm_amount(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, currency: str | None) -> None:
-    states.lock_item(conn, user_id, part.item_id)
+def _confirm_amount(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, currency: str | None, see_private: bool
+) -> None:
+    _lock_shown(conn, user_id, part.item_id, see_private)
     if currency:
         record = _row(conn, user_id, part.item_id, "money", "direction, agreed_total")
         _require(record is not None)
@@ -596,8 +700,10 @@ def _confirm_amount(conn: Connection, user_id: uuid.UUID, at: datetime, part: St
     _record(conn, user_id, at, part, part.item_id, "principal")
 
 
-def _confirm_direction(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, direction: str | None) -> None:
-    states.lock_item(conn, user_id, part.item_id)
+def _confirm_direction(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, direction: str | None, see_private: bool
+) -> None:
+    _lock_shown(conn, user_id, part.item_id, see_private)
     # The ledger takes a record on a dropped item, and the amount could then never be recorded.
     if _row(conn, user_id, part.item_id, "item", "state") == ("dropped",):
         raise ValueError("the item is dropped")
@@ -606,29 +712,38 @@ def _confirm_direction(conn: Connection, user_id: uuid.UUID, at: datetime, part:
     ledger.set_money_in(conn, user_id, part.item_id, at, direction, part.value["currency"])
 
 
-def _confirm_deposit(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
-    states.lock_item(conn, user_id, part.item_id)
+def _confirm_deposit(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None, see_private: bool
+) -> None:
+    _lock_shown(conn, user_id, part.item_id, see_private)
     _require_direction(conn, user_id, part.item_id, part.value["direction"])
     # The currency that was shown: a record that changed since refuses it.
     _record(conn, user_id, at, part, part.item_id, "principal", part.value["currency"])
 
 
-def _offered_item(part: Stored, choice: str | uuid.UUID | None) -> tuple[uuid.UUID, str]:
-    """The item of a payment that `choice` names, and its currency when it was offered."""
+def _offered_item(
+    conn: Connection, user_id: uuid.UUID, part: Stored, choice: str | uuid.UUID | None, see_private: bool
+) -> tuple[uuid.UUID, str]:
+    """The item of a payment that `choice` names, and its currency when it was offered. With no choice, the only one
+    the caller was shown.
+    """
     offered = {each["item_id"]: each["currency"] for each in part.value["items"]}
-    if choice is None and len(offered) == 1:
-        [choice] = offered
+    shown = _shown(conn, user_id, part, see_private).value["items"]
+    if choice is None and len(shown) == 1:
+        choice = shown[0]["item_id"]
     if str(choice) not in offered:
         raise ValueError("pick one of the items offered")
-    return uuid.UUID(str(choice)), offered[str(choice)]
+    item_id = uuid.UUID(str(choice))
+    states.require_visible_in(conn, user_id, item_id, see_private)
+    return item_id, offered[str(choice)]
 
 
 def _confirm_payment(
-    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None, see_private: bool
 ) -> None:
     """The part offers the open items the payment may be for, and `choice` names one."""
-    item_id, currency = _offered_item(part, choice)
-    states.lock_item(conn, user_id, item_id)
+    item_id, currency = _offered_item(conn, user_id, part, choice, see_private)
+    _lock_shown(conn, user_id, item_id, see_private)
     _require_direction(conn, user_id, item_id, part.value["direction"])
     repeats = occurrences.occurrence_of(conn, user_id, item_id)
     entry_type = "occurrence_payment" if repeats else "repayment"
@@ -636,13 +751,13 @@ def _confirm_payment(
 
 
 def _confirm_payment_new(
-    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None, see_private: bool
 ) -> None:
     """Record a debt to the person named and its payment, which closes the item. Several people: `choice` says which."""
     value, item_id = part.value, part.item_id
     # It takes the lock for adding, which comes before any item lock.
-    person_id = lists.take_in(conn, user_id, "person", value["name"], choice)
-    states.lock_item(conn, user_id, item_id)
+    person_id = lists.take_in(conn, user_id, "person", value["name"], choice, see_private=see_private)
+    _lock_shown(conn, user_id, item_id, see_private)
     if _row(conn, user_id, item_id, "item", "state") != ("open",):
         raise ValueError("the item is not open")
     # `set_money_in` would overwrite a record made since, and takes a repeating item.
@@ -677,12 +792,13 @@ def _confirm_above(
     choice: str | uuid.UUID | None,
     above: str,
     seen: int | None,
+    see_private: bool,
 ) -> None:
     """A payment above the balance, recorded as the user chose."""
     if part.kind != "payment" or above not in (ABOVE_REST, ABOVE_RAISE):
         raise ValueError("only a payment can be above a balance")
-    item_id, currency = _offered_item(part, choice)
-    states.lock_item(conn, user_id, item_id)
+    item_id, currency = _offered_item(conn, user_id, part, choice, see_private)
+    _lock_shown(conn, user_id, item_id, see_private)
     _require_direction(conn, user_id, item_id, part.value["direction"])
     _require(_row(conn, user_id, item_id, "item", "state") == ("open",))
     record = ledger.balance_in(conn, user_id, item_id)
@@ -698,37 +814,50 @@ def _confirm_above(
 
 
 def _confirm_person(
-    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None, see_private: bool
 ) -> None:
     """The part names the people the message may mean, and `choice` is one of them."""
     if str(choice) not in part.value["people"]:
         raise ValueError("pick one of the people offered")
+    _lock_shown(conn, user_id, part.item_id, see_private)
+    if not see_private:
+        lists.require_visible_entry_in(conn, user_id, "person", uuid.UUID(str(choice)))
     items.add_person_in(conn, user_id, part.item_id, at, uuid.UUID(str(choice)), part.value["role"])
 
 
 def _confirm_new_person(
-    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None, see_private: bool
 ) -> None:
     """Link the person of that name, adding one only when there is none. Several: `choice` says which."""
     name, role = part.value["name"], part.value["role"]
-    person_id = lists.take_in(conn, user_id, "person", name, choice)
+    person_id = lists.take_in(conn, user_id, "person", name, choice, see_private=see_private)
+    _lock_shown(conn, user_id, part.item_id, see_private)
     if role:  # A name with no role words is only added.
         items.add_person_in(conn, user_id, part.item_id, at, person_id, role)
 
 
 def _confirm_pay_item(
-    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | int | None
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    part: Stored,
+    choice: str | uuid.UUID | int | None,
+    see_private: bool,
 ) -> None:
     """Make the item wait for the pay. `choice` is the day of the month it comes, or the item that is it."""
     lists.take_turns_adding(conn, user_id)
     follow_up_store.lock_waits(conn, user_id)  # Before any item lock, as `set_wait_in` asks.
     # An exact type: bool is a subclass of int.
     if type(choice) is int:
-        pay_items = capture_store.known_in(conn, user_id).pay_items
+        pay_items = capture_store.known_in(conn, user_id, see_private=see_private).pay_items
         # One made since the offer, by another message's tap, is the one.
         awaited_id = pay_items[0] if len(pay_items) == 1 else _add_pay_item(conn, user_id, at, choice)
     else:
         awaited_id = uuid.UUID(str(choice))
+    if not see_private:
+        states.lock_items(conn, user_id, {part.item_id, awaited_id})
+        for item_id in (part.item_id, awaited_id):
+            states.require_visible_in(conn, user_id, item_id, see_private)
     follow_up.set_wait_in(conn, user_id, part.item_id, at, awaited_id)
 
 
@@ -747,12 +876,14 @@ def _add_pay_item(conn: Connection, user_id: uuid.UUID, at: datetime, day_of_mon
     return item_id
 
 
-def _swap_time(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, wanted: str | None) -> None:
+def _swap_time(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, wanted: str | None, see_private: bool
+) -> None:
     """Give the date whichever of the part's two times it does not have, when that one is `wanted` or none is.
 
     With neither time, it was changed since.
     """
-    states.lock_item(conn, user_id, part.item_id)
+    _lock_shown(conn, user_id, part.item_id, see_private)
     role = part.value["role"]
     first, other = (items.At(datetime.fromisoformat(part.value[key])) for key in ("at", "other"))
     current = _current_date(conn, user_id, part.item_id, role)
@@ -787,23 +918,31 @@ def _move_due(
         items.set_date_in(conn, user_id, item_id, at, "due", moved)
 
 
-def _confirm_day_off(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
+def _confirm_day_off(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None, see_private: bool
+) -> None:
     first, last = (date.fromisoformat(part.value[end]) for end in ("first", "last"))
     availability.add_day_in(conn, user_id, at, "off", first, last)
 
 
-def _confirm_week(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
+def _confirm_week(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None, see_private: bool
+) -> None:
     value = part.value
     starts, ends = (time.fromisoformat(value[end]) for end in ("starts", "ends"))
     block = schedule.Block("work", tuple(value["weekdays"]), starts, ends)
     availability.set_blocks_in(conn, user_id, at, "work", [block])
 
 
-def _confirm_timezone(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None) -> None:
+def _confirm_timezone(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: None, see_private: bool
+) -> None:
     accounts.set_timezone_in(conn, user_id, part.value["zone"], at)
 
 
-def _confirm_trip(conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | date | None) -> None:
+def _confirm_trip(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | date | None, see_private: bool
+) -> None:
     """`choice` is the day of the return."""
     if choice is None:
         raise ValueError("pick the day of the return")

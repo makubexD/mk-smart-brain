@@ -15,12 +15,12 @@ from brain import (
     ledger,
     line_facts,
     lists,
+    money_actions,
     occurrences,
     screen_text,
     settings,
     settings_taps,
     view_edit_text,
-    view_money,
     views,
     week_taps,
 )  # fmt: skip
@@ -261,7 +261,7 @@ def item_view_in(
     if view.item.state == "open":
         reminder = follow_up.next_reminder_in(conn, user_id, item_id)
         done_count = line_facts.done_count(conn, user_id, item_id)
-        money = view_money.offered_in(conn, user_id, item_id)
+        money = money_actions.offered_in(conn, user_id, item_id)
         # Each unpaid date of a bill stays owed, so money is never skipped.
         if rhythm.repeat and balance is None:
             occurrence = occurrences.occurrence_of(conn, user_id, item_id)

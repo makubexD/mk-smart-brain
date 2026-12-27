@@ -323,12 +323,12 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None, se
         return states.done_in(conn, user_id, item_id, request_key, at, done_on)
 
 
-def drop(conn, user_id, item_id, request_key, at, balance=None, seen: int | None = None):
+def drop(conn, user_id, item_id, request_key, at, balance=None, seen: int | None = None, *, see_private=True):
     with as_user(conn, user_id):
-        return drop_in(conn, user_id, item_id, request_key, at, balance, seen)
+        return drop_in(conn, user_id, item_id, request_key, at, balance, seen, see_private=see_private)
 
 
-def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen: int | None = None):
+def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen: int | None = None, *, see_private=True):
     """`states.drop_in`, asking first what happens to a balance: `balance` is "keep" or "forgive". `seen` is as
     in `done_in`, for "forgive".
     """
@@ -337,7 +337,8 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen: int | N
     require_user(conn, user_id)
     with conn.transaction():
         follow_up_store.lock_waits(conn, user_id)
-        states.lock_item(conn, user_id, item_id)
+        states.lock_items(conn, user_id, [item_id, *follow_up_store.waiting_on(conn, user_id, item_id)])
+        states.require_visible_in(conn, user_id, item_id, see_private)
         key = f"rest:{request_key}"
         entry = _entry_by_key(conn, user_id, key)
         if entry:
@@ -368,7 +369,7 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen: int | N
             if recorded.completion_id:
                 follow_up_store.respond_in(conn, user_id, at, [item_id])
                 return Dropped("done", recorded.completion_id)
-        dropped = states.drop_in(conn, user_id, item_id, at)
+        dropped = states.drop_in(conn, user_id, item_id, at, see_private=see_private)
         return Dropped("dropped", None, dropped.released)
 
 
@@ -401,6 +402,7 @@ def undo_done_in(conn, user_id, item_id, completion_id, at):
             if entry and not entry[3]:
                 # Reversing it reopens the item.
                 _reverse(conn, user_id, item_id, entry[0], at, f"undo:{completion_id}", _today(conn, user_id, at))
+                states.touch(conn, user_id, [item_id], at)
                 follow_up_store.respond_in(conn, user_id, at, [item_id])
                 outbox_store.mark_stale(conn, user_id, [item_id], at)
                 return True
@@ -439,16 +441,15 @@ def undo_drop_in(conn, user_id, item_id, at):
         return True
 
 
-def history(conn, user_id, item_id):
+def history(conn, user_id, item_id, *, see_private=True):
     with as_user(conn, user_id):
-        return history_in(conn, user_id, item_id)
+        return history_in(conn, user_id, item_id, see_private=see_private)
 
 
-def history_in(conn, user_id, item_id):
+def history_in(conn, user_id, item_id, *, see_private=True):
     """The entries of an item, the oldest first."""
     require_user(conn, user_id)
-    if not conn.execute("SELECT 1 FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone():
-        raise NotFound
+    _require_item(conn, user_id, item_id, see_private)
     _record_currency(conn, user_id, item_id)
     # Some writes make two entries at one instant: a currency fix reverses before it rewrites, and a payment above
     # the balance raises the debt before it pays.
@@ -506,9 +507,9 @@ def revision_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID
     return conn.execute(query, [user_id, item_id]).fetchone()[0]
 
 
-def balance(conn, user_id, item_id):
+def balance(conn, user_id, item_id, *, see_private=True):
     with as_user(conn, user_id):
-        return balance_in(conn, user_id, item_id)
+        return balance_in(conn, user_id, item_id, see_private=see_private)
 
 
 def has_money_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
@@ -517,10 +518,9 @@ def has_money_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUI
     return conn.execute(query, [user_id, item_id]).fetchone() is not None
 
 
-def balance_in(conn, user_id, item_id):
+def balance_in(conn, user_id, item_id, *, see_private=True):
     require_user(conn, user_id)
-    if not conn.execute("SELECT 1 FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone():
-        raise NotFound
+    _require_item(conn, user_id, item_id, see_private)
     query = (
         "SELECT b.direction, b.currency, b.outstanding, b.missing, m.agreed_total, m.usual_amount"
         " FROM item_balance AS b JOIN money AS m ON m.user_id = b.user_id AND m.item_id = b.item_id"
@@ -534,17 +534,17 @@ def balance_in(conn, user_id, item_id):
     return Balance(*row[:5], None if total is None else max(total - row[2], Decimal(0)), row[5])
 
 
-def totals(conn, user_id, person_id=None, project_id=None):
+def totals(conn, user_id, person_id=None, project_id=None, *, see_private=True):
     with as_user(conn, user_id):
-        return totals_in(conn, user_id, person_id, project_id)
+        return totals_in(conn, user_id, person_id, project_id, see_private=see_private)
 
 
-def totals_in(conn, user_id, person_id=None, project_id=None):
+def totals_in(conn, user_id, person_id=None, project_id=None, *, see_private=True):
     """The open money items by direction and currency, repeating ones left out. A person is the counterparty."""
     require_user(conn, user_id)
     sums, missing = {}, []
     # A repeating bill has no balance: each payment closes one month of it.
-    found = _open_money(conn, user_id, person_id, project_id, repeating=False)
+    found = _open_money(conn, user_id, person_id, project_id, repeating=False, see_private=see_private)
     for item_id, direction, currency, outstanding, unknown in found:
         if unknown:
             missing.append(item_id)
@@ -553,23 +553,24 @@ def totals_in(conn, user_id, person_id=None, project_id=None):
     return Totals(sums, missing)
 
 
-def open_balances(conn: psycopg.Connection, user_id: uuid.UUID) -> list[OpenBalance]:
+def open_balances(conn: psycopg.Connection, user_id: uuid.UUID, *, see_private: bool = True) -> list[OpenBalance]:
     with as_user(conn, user_id):
-        return open_balances_in(conn, user_id)
+        return open_balances_in(conn, user_id, see_private=see_private)
 
 
-def open_balances_in(conn: psycopg.Connection, user_id: uuid.UUID) -> list[OpenBalance]:
+def open_balances_in(conn: psycopg.Connection, user_id: uuid.UUID, *, see_private: bool = True) -> list[OpenBalance]:
     """The open money items with what each one holds, repeating ones left out, the oldest first."""
     require_user(conn, user_id)
-    return [OpenBalance(*row) for row in _open_money(conn, user_id, repeating=False)]
+    found = _open_money(conn, user_id, repeating=False, see_private=see_private)
+    return [OpenBalance(*row) for row in found]
 
 
-def open_with(conn, user_id, person_id, direction, currency=None):
+def open_with(conn, user_id, person_id, direction, currency=None, *, see_private=True):
     with as_user(conn, user_id):
-        return open_with_in(conn, user_id, person_id, direction, currency)
+        return open_with_in(conn, user_id, person_id, direction, currency, see_private=see_private)
 
 
-def open_with_in(conn, user_id, person_id, direction, currency=None):
+def open_with_in(conn, user_id, person_id, direction, currency=None, *, see_private=True):
     """Who can take a payment by person: one item takes it, several mean ask, none means offer to create."""
     if person_id is None:
         raise ValueError("a payment by person names the person")
@@ -580,12 +581,21 @@ def open_with_in(conn, user_id, person_id, direction, currency=None):
     require_user(conn, user_id)
     return [
         item_id
-        for item_id, found_direction, found_currency, _, _ in _open_money(conn, user_id, person_id)
+        for item_id, found_direction, found_currency, _, _ in _open_money(
+            conn, user_id, person_id, see_private=see_private
+        )
         if found_direction == direction and currency in (None, found_currency)
     ]
 
 
-def _open_money(conn, user_id, person_id=None, project_id=None, repeating=True):
+def _require_item(conn, user_id, item_id, see_private):
+    """`NotFound` when there is no such item, or it is private and the read may not see it."""
+    query = "SELECT 1 FROM item WHERE user_id = %s AND id = %s AND (%s OR NOT is_private)"
+    if not conn.execute(query, [user_id, item_id, see_private]).fetchone():
+        raise NotFound
+
+
+def _open_money(conn, user_id, person_id=None, project_id=None, repeating=True, see_private=True):
     """(item, direction, currency, outstanding, missing) of the open money items, the oldest first."""
     where, params = ["b.user_id = %(user)s", "i.state = 'open'"], {"user": user_id}
     if person_id is not None:
@@ -597,6 +607,8 @@ def _open_money(conn, user_id, person_id=None, project_id=None, repeating=True):
     if project_id is not None:
         where.append("i.project_id = %(project)s")
         params["project"] = project_id
+    if not see_private:
+        where.append("NOT i.is_private")
     if not repeating:
         where.append(
             "NOT EXISTS (SELECT FROM follow_up AS f WHERE f.user_id = i.user_id AND f.item_id = i.id"

@@ -13,18 +13,17 @@ from brain import (
     callbacks,
     follow_up_store,
     item_taps,
-    items,
     layout,
     ledger,
-    lists,
+    money_actions,
     prompts,
     screen_text,
     settings,
+    states,
     view_money_text,
-    views,
     words,
 )  # fmt: skip
-from brain.errors import AboveBalance, HeldOpen, NotFound
+from brain.errors import AboveBalance, AlreadyReversed, HeldOpen, NotFound, NotReversible
 
 # The directions a repeating item takes: each of its dates is money that goes one way or the other.
 _REPEATING = ("owe", "owed")
@@ -80,82 +79,6 @@ ON_CLOSED = PAYS | {callbacks.REVERSE}
 MENUS = frozenset({callbacks.MONEY_MENU, callbacks.CURRENCY_MENU, callbacks.DIRECTION_MENU, callbacks.FIELD_MENU})
 
 
-def offered_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
-    """Whether the view has «Dinero»: an item that repeats from when it is done can have no record."""
-    if ledger.has_money_in(conn, user_id, item_id):
-        return True
-    repeat = follow_up_store.repeat_of(conn, user_id, item_id)
-    return repeat is None or repeat.repeat_from != "done"
-
-
-def fields_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> dict[str, bool]:
-    """The amounts the item's record takes beside its entries, and whether each is set."""
-    if not ledger.has_money_in(conn, user_id, item_id):
-        return {}
-    record = ledger.balance_in(conn, user_id, item_id)
-    total, usual = callbacks.FIELDS
-    fields = {}
-    if record.direction == "advance":
-        fields[total] = record.agreed_total is not None
-    if follow_up_store.repeat_of(conn, user_id, item_id):
-        fields[usual] = record.usual_amount is not None
-    return fields
-
-
-def set_field_in(
-    conn: psycopg.Connection,
-    user_id: uuid.UUID,
-    item_id: uuid.UUID,
-    at: datetime,
-    field: str,
-    amount: Decimal | None,
-    currency: str | None = None,
-) -> None:
-    """None removes it. ValueError for an amount in a currency that is not the record's."""
-    record = ledger.balance_in(conn, user_id, item_id)
-    if currency not in (None, record.currency):
-        raise ValueError("an amount in another currency")
-    if field == callbacks.FIELDS[0]:
-        # With no currency the record keeps its own.
-        ledger.set_money_in(conn, user_id, item_id, at, record.direction, agreed_total=amount)
-    else:
-        ledger.set_usual_amount_in(conn, user_id, item_id, at, amount)
-
-
-def held_item_in(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, person_id: uuid.UUID, request_key: str
-) -> uuid.UUID | None:
-    """The item that keeps the person's money in the default currency: the open one, or a new one.
-
-    The same `request_key` gives the same item. None when the item it made no longer keeps their money.
-    """
-    [name] = [entry.name for entry in lists.entries_in(conn, user_id, "person", archived=True) if entry.id == person_id]
-    try:
-        # The ledger's pair check says who already holds it: the item made for that is rolled back.
-        with conn.transaction():
-            title = view_money_text.say("held_title", name=name)
-            people = [(person_id, "counterparty")]
-            created = items.create_in(conn, user_id, at, title, people=people, source_key=request_key)
-            if created.new:
-                ledger.set_money_in(conn, user_id, created.item_id, at, "held")
-            elif not _keeps_in(conn, user_id, created.item_id, person_id):
-                return None
-    except HeldOpen as held:
-        return held.item_id
-    return created.item_id
-
-
-def _keeps_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, person_id: uuid.UUID) -> bool:
-    """Whether the item is open `held` money of the person."""
-    item = views.item_in(conn, user_id, item_id)
-    return (
-        item.state == "open"
-        and ledger.has_money_in(conn, user_id, item_id)
-        and ledger.balance_in(conn, user_id, item_id).direction == "held"
-        and (person_id, "counterparty") in item.people
-    )
-
-
 def menu_in(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
@@ -168,12 +91,12 @@ def menu_in(
     directions = _REPEATING if follow_up_store.repeat_of(conn, user_id, item_id) else ledger.DIRECTIONS
     has_record = ledger.has_money_in(conn, user_id, item_id)
     if action == callbacks.MONEY_MENU and not has_record:
-        if not offered_in(conn, user_id, item_id):
+        if not money_actions.offered_in(conn, user_id, item_id):
             raise NotFound
         return view_money_text.new_record_menu(item_id, directions, place)
     if not has_record:
         raise NotFound
-    fields = fields_in(conn, user_id, item_id)
+    fields = money_actions.fields_in(conn, user_id, item_id)
     if action == callbacks.FIELD_MENU:
         [field] = values
         if fields.get(field):
@@ -222,11 +145,11 @@ def apply_in(
     if action == callbacks.REVERSE:
         return _reverse(conn, user_id, item_id, at, *values, place)
     if action in (callbacks.ASK_FIELD, callbacks.REMOVE_FIELD):
-        if values[0] not in fields_in(conn, user_id, item_id):
+        if values[0] not in money_actions.fields_in(conn, user_id, item_id):
             return item_taps.Result(layout.say("gone"))
         if action == callbacks.ASK_FIELD:
             return item_taps.Result(asks=(_question(conn, user_id, item_id, values[0]),))
-        set_field_in(conn, user_id, item_id, at, values[0], None)
+        money_actions.set_field_in(conn, user_id, item_id, at, values[0], None)
         return item_taps.Result()
     if action in PAYS:
         return _pay_above(conn, user_id, item_id, at, action, *values)
@@ -237,14 +160,9 @@ def apply_in(
                 case callbacks.NEW_MONEY:
                     ledger.set_money_in(conn, user_id, item_id, at, values[0])
                 case callbacks.SET_DIRECTION:
-                    # Setting every field again would drop the total of an advance.
-                    if values[0] != record.direction:
-                        ledger.set_money_in(conn, user_id, item_id, at, values[0])
+                    money_actions.change_direction_in(conn, user_id, item_id, at, values[0])
                 case callbacks.SET_CURRENCY:
-                    if values[0] != record.currency:
-                        ledger.set_money_in(
-                            conn, user_id, item_id, at, record.direction, values[0], record.agreed_total
-                        )
+                    money_actions.change_currency_in(conn, user_id, item_id, at, values[0])
                 case _:
                     ledger.remove_money_in(conn, user_id, item_id, at)
     except HeldOpen as held:
@@ -292,16 +210,13 @@ def _reverse(
     place: list[str],
 ) -> item_taps.Result:
     """«Anular» of an entry, and the history as it is then."""
-    entry = next((each for each in ledger.history_in(conn, user_id, item_id) if each.id == entry_id), None)
-    if entry is None or entry.entry_type == "reversal":
-        return item_taps.Result(layout.say("gone"))
-    if entry.reversed:
-        return item_taps.Result(layout.say("already"))
-    if not ledger.reversible_in(conn, user_id, item_id):
-        return item_taps.Result(layout.say("gone"))
     toast = None
     try:
-        ledger.reverse_in(conn, user_id, entry_id, at, f"tg:rev:{entry_id}")
+        money_actions.reverse_shown_in(conn, user_id, item_id, entry_id, at, f"tg:rev:{entry_id}")
+    except AlreadyReversed:
+        return item_taps.Result(layout.say("already"))
+    except NotFound, NotReversible:
+        return item_taps.Result(layout.say("gone"))
     except AboveBalance:
         toast = view_money_text.say("cannot_reverse")
     return item_taps.Result(toast, screen=history_in(conn, user_id, at, item_id, page, place))
@@ -341,7 +256,7 @@ def _pay_above(
         raised = ledger.keyed_entry_in(conn, user_id, f"{key}:up") is not None
         same = paid_type == entry_type and raised == raising and (not raising or paid_amount == amount)
         return item_taps.Result(layout.say("already") if same else changed)
-    if item_taps._state(conn, user_id, item_id) != "open":
+    if states.state_of(conn, user_id, item_id) != "open":
         return item_taps.Result(layout.say("gone"))
     left = ledger.balance_in(conn, user_id, item_id).outstanding
     if ledger.revision_in(conn, user_id, item_id) != revision:

@@ -4,6 +4,8 @@ Every operation is a pair: `name` opens the user's transaction and `name_in` wor
 """
 
 import uuid
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -13,7 +15,7 @@ import psycopg
 from brain import follow_up_store, occurrences, outbox_store
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import NotFound, refusals
+from brain.errors import HeldOpen, NotFound, NotOpen, refusals
 from brain.lists import MAX_NAME, check_text, clean_optional
 
 
@@ -62,20 +64,29 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None):
     return Done(completion_id, completion_id == new_id) if completion_id else None
 
 
-def drop(conn, user_id, item_id, at):
+def drop(conn, user_id, item_id, at, *, see_private=True):
     with as_user(conn, user_id):
-        return drop_in(conn, user_id, item_id, at)
+        return drop_in(conn, user_id, item_id, at, see_private=see_private)
 
 
-def drop_in(conn, user_id, item_id, at):
-    """None if nothing changed: only an open item is dropped."""
+def drop_in(conn, user_id, item_id, at, *, see_private=True):
+    """None if nothing changed: only an open item is dropped. Without `see_private`, a private item is `NotFound`,
+    and private waiters are released all the same and left out of the answer.
+    """
     require_aware(at)
     require_user(conn, user_id)
     follow_up_store.lock_waits(conn, user_id)
-    _check_item(conn, user_id, item_id)
+    # Before any `follow_up` row: an edit of a waiter holds its item and then asks for that row.
+    lock_items(conn, user_id, [item_id, *follow_up_store.waiting_on(conn, user_id, item_id)])
+    require_visible_in(conn, user_id, item_id, see_private)
     if not conn.execute("SELECT drop_item(%s, %s)", [item_id, at]).fetchone()[0]:
         return None
-    return Dropped(follow_up_store.release_in(conn, user_id, at, item_id))
+    released = follow_up_store.release_in(conn, user_id, at, item_id)
+    touch(conn, user_id, released, at)
+    if not see_private:
+        hidden = _private_of(conn, user_id, released)
+        released = tuple(each for each in released if each not in hidden)
+    return Dropped(released)
 
 
 def undo_done(conn, user_id, item_id, completion_id, at):
@@ -120,9 +131,44 @@ def set_note_in(conn, user_id, completion_id, text):
         raise NotFound
 
 
-def _check_item(conn, user_id, item_id):
-    if not conn.execute("SELECT 1 FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone():
+def state_of(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str:
+    row = conn.execute("SELECT state FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone()
+    if not row:
         raise NotFound
+    return row[0]
+
+
+def require_open(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> None:
+    state = state_of(conn, user_id, item_id)
+    if state != "open":
+        raise NotOpen(state)
+
+
+def require_visible_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, see_private: bool) -> None:
+    """`NotFound` for a private item when `see_private` is False. A change asks after its locks."""
+    if see_private:
+        return
+    query = "SELECT 1 FROM item WHERE user_id = %s AND id = %s AND NOT is_private"
+    if not conn.execute(query, [user_id, item_id]).fetchone():
+        raise NotFound
+
+
+@contextmanager
+def hiding_holder(conn: psycopg.Connection, user_id: uuid.UUID, see_private: bool) -> Iterator[None]:
+    """A `HeldOpen` of a private holder leaves without its id when `see_private` is False. It goes around the
+    savepoint of the change, so that the transaction can still be asked.
+    """
+    try:
+        yield
+    except HeldOpen as held:
+        if see_private or not _private_of(conn, user_id, [held.item_id]):
+            raise
+        raise HeldOpen(None) from None
+
+
+def _private_of(conn: psycopg.Connection, user_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
+    query = "SELECT id FROM item WHERE user_id = %s AND id = ANY(%s) AND is_private"
+    return {row[0] for row in conn.execute(query, [user_id, list(item_ids)])}
 
 
 def lock_item(conn, user_id, item_id):
@@ -132,10 +178,25 @@ def lock_item(conn, user_id, item_id):
         raise NotFound
 
 
+def lock_items(conn: psycopg.Connection, user_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> None:
+    """In id order, so two changes to the same items cannot deadlock."""
+    for item_id in sorted(set(item_ids)):
+        lock_item(conn, user_id, item_id)
+
+
+def touch(conn: psycopg.Connection, user_id: uuid.UUID, item_ids: Collection[uuid.UUID], at: datetime) -> None:
+    """Move the version of items changed by an operation that writes no column of `item`."""
+    require_aware(at)
+    query = "UPDATE item SET updated_at = %s WHERE user_id = %s AND id = ANY(%s)"
+    conn.execute(query, [at, user_id, list(item_ids)])
+
+
 def _reopen(conn, user_id, item_id, completion_id, at):
     with refusals(conn, user_id, item_id):
         changed = conn.execute("SELECT reopen_item(%s, %s, %s)", [item_id, completion_id, at]).fetchone()[0]
     if changed:
+        # A repeating item stays open, so the database function writes nothing on it.
+        touch(conn, user_id, [item_id], at)
         occurrence = occurrences.occurrence_of(conn, user_id, item_id)
         if occurrence and completion_id:
             move_after_undo(conn, user_id, item_id, occurrence, completion_id)
