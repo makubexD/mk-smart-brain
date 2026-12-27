@@ -4,13 +4,17 @@ set -euo pipefail
 
 [ $# -gt 0 ] || { echo "usage: $0 <command...>" >&2; exit 2; }
 
+# The app's own server, which Dependabot updates in one place.
+image=$(grep -oE 'postgres:[^[:space:]]+@sha256:[0-9a-f]{64}' "$(dirname "$0")/../compose.yaml") ||
+    { echo "no PostgreSQL image in compose.yaml" >&2; exit 1; }
+
 id=''
 cleanup() { [ -z "$id" ] || docker rm -f -v "$id" >/dev/null; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-id=$(docker run -d -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325)
+id=$(docker run -d -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 "$image")
 
 deadline=$((SECONDS + 60))
 # -h 127.0.0.1: the init-time server listens on the socket only.
