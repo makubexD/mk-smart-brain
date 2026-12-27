@@ -7,7 +7,7 @@ import logging
 import re
 import unicodedata
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
@@ -565,8 +565,8 @@ def remove_part_in(
         follow_up_store.lock_waits(conn, user_id)
     if part.item_id:
         states.lock_item(conn, user_id, part.item_id)
-    # Asked after the item's lock. A lock part is the private mark itself.
-    _shown(conn, user_id, part, see_private)
+    # Asked after the item's lock, and before the removal: it may end the last public use of what the part names.
+    shown = _shown(conn, user_id, part, see_private)
     if part.kind == "lock" and not see_private:
         raise PrivateRefused
     try:
@@ -574,7 +574,7 @@ def remove_part_in(
             gone = _undo(conn, user_id, at, part, parts) if part.status == APPLIED else [part]
     except ValueError:
         # Changed since, or the module refuses: nothing is undone.
-        return _shown(conn, user_id, part, see_private)
+        return shown
     # An amount waits for its record or its direction: without them it cannot be confirmed.
     if part.kind in ("money", "direction"):
         gone += [each for each in parts if each.kind == "amount" and each.status == OFFERED]
@@ -582,7 +582,7 @@ def remove_part_in(
         capture_store.set_status_in(conn, user_id, each.id, REMOVED)
     if part.item_id:
         _retitle(conn, user_id, at, part, parts, {each.id for each in gone})
-    return _shown(conn, user_id, capture_store.part_in(conn, user_id, part_id), see_private)
+    return replace(shown, status=capture_store.part_in(conn, user_id, part_id).status)
 
 
 def _shown(conn: Connection, user_id: uuid.UUID, part: Stored, see_private: bool) -> Stored:

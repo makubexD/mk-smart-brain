@@ -463,3 +463,28 @@ def test_an_entry_only_private_items_use_now_leaves_the_parts(
     with pytest.raises(NotFound):
         remove(app, part)
     assert kind in {each.kind for each in send(app, message, see_private=True).parts}
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "words", "message"),
+    [
+        ("project", "azotea", [], "limpiar la azotea"),
+        ("category", "Cuidado", ["ortodoncista"], "llamar al ortodoncista"),
+        ("person", "Rosa", [], "almorzar con Rosa"),
+    ],
+    ids=["project", "category", "person"],
+)
+def test_removing_the_last_public_use_of_an_entry_works(
+    app: Connection, kind: str, name: str, words: list[str], message: str
+) -> None:
+    entry_id = lists.add(app, USER_A, kind, name, words)
+    shared = {"people": [(entry_id, "with")]} if kind == "person" else {f"{kind}_id": entry_id}
+    add(app, "Secreto", is_private=True, **shared)
+    add(app, "Publico", **shared)
+    made = send(app, message)
+    part = part_of(made, kind)
+    for (other,) in rows(app, "SELECT id FROM item WHERE title = 'Publico'"):
+        make_private(app, other)  # the message's item is now the last public use
+
+    assert remove(app, part).status == "removed"
+    assert status(app, part) == "removed"
