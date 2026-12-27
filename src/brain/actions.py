@@ -3,11 +3,21 @@
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 
 import psycopg
 
-from brain import follow_up_store, lists, outbox_store, states
+from brain import (
+    calendar_store,
+    follow_up,
+    follow_up_store,
+    items,
+    lists,
+    occurrences,
+    outbox_store,
+    pacing,
+    states,
+)  # fmt: skip
 from brain.clock import require_aware
 from brain.errors import Stale
 
@@ -75,3 +85,36 @@ def changing_item(
         yield
         # Last, as `outbox` rows are locked last.
         outbox_store.mark_stale(conn, user_id, [item_id], at)
+
+
+def repeating_role(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str | None:
+    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
+    return occurrence.role if occurrence else None
+
+
+def offered_roles(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[str, ...]:
+    """The roles a date can be given in: no other date ranks above the one that repeats."""
+    repeating = repeating_role(conn, user_id, item_id)
+    if repeating is None:
+        return occurrences.ROLES
+    return occurrences.ROLES[occurrences.ROLES.index(repeating) :]
+
+
+def set_day_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, role: str, day: date
+) -> None:
+    """Put the date of `role` on `day`: a clock time keeps its hour and a range its length. ValueError for a day the
+    repeat does not take.
+    """
+    dates = occurrences.dates_of(conn, user_id, item_id)
+    # The date that drives the item is moved as «Otra fecha» moves it.
+    if role == next((each for each in occurrences.ROLES if each in dates), None):
+        follow_up.reschedule_in(conn, user_id, item_id, at, day)
+        return
+    if role not in dates:
+        items.set_date_in(conn, user_id, item_id, at, role, items.Day(day, day))
+        return
+    zone = calendar_store.zone_of(conn, user_id)
+    moved = occurrences.shifted(dates[role], day - pacing.day_of(dates[role], zone), zone)
+    value = items.At(moved.at) if moved.at else items.Day(moved.first_day, moved.last_day)
+    items.set_date_in(conn, user_id, item_id, at, role, value)

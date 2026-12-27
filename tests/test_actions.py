@@ -6,13 +6,16 @@ from datetime import timedelta
 import psycopg
 import pytest
 
-from brain import actions, follow_up, items, states
+from brain import actions, follow_up, items, occurrences, states
 from brain.db.session import as_user
 from brain.errors import NotFound, NotOpen, Stale
 from seed import seed
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
+    FRIDAY,
+    LIMA,
     NOW,
     admin,
+    at,
     conn,
     create,
     queue,
@@ -121,3 +124,54 @@ def test_the_items_that_wait_are_locked_too(conn, admin, user):
 
         with pytest.raises(psycopg.errors.LockNotAvailable):
             admin.execute(query, [waiting])
+
+
+def date_of(admin, item_id, role):
+    query = "SELECT first_day, last_day, at FROM item_date WHERE item_id = %s AND role = %s"
+    return admin.execute(query, [item_id, role]).fetchone()
+
+
+def move(conn, user, item_id, role, day):
+    with as_user(conn, user):
+        actions.set_day_in(conn, user, item_id, NOW, role, day)
+
+
+def test_a_clock_time_keeps_its_hour(conn, admin, user):
+    moment = at(9, 30)
+    item_id = items.create(conn, user, NOW, "Foco", dates={"on": items.At(moment)}).item_id
+
+    move(conn, user, item_id, "on", moment.astimezone(LIMA).date() + timedelta(days=3))
+
+    assert date_of(admin, item_id, "on")[2] == moment + timedelta(days=3)
+
+
+def test_a_range_keeps_its_length(conn, admin, user):
+    days = items.Day(FRIDAY, FRIDAY + timedelta(days=2))
+    item_id = items.create(conn, user, NOW, "Foco", dates={"on": items.Day(FRIDAY, FRIDAY), "due": days}).item_id
+
+    move(conn, user, item_id, "due", FRIDAY + timedelta(days=7))
+
+    first, last, _ = date_of(admin, item_id, "due")
+    assert (first, last) == (FRIDAY + timedelta(days=7), FRIDAY + timedelta(days=9))
+
+
+def test_the_date_that_drives_the_item_reschedules_it(conn, admin, user):
+    item_id = create(conn, user)
+    before = admin.execute("SELECT next_fire_at FROM follow_up WHERE item_id = %s", [item_id]).fetchone()[0]
+
+    move(conn, user, item_id, "on", FRIDAY + timedelta(days=7))
+
+    assert date_of(admin, item_id, "on")[0] == FRIDAY + timedelta(days=7)
+    assert admin.execute("SELECT next_fire_at FROM follow_up WHERE item_id = %s", [item_id]).fetchone()[0] > before
+
+
+def test_no_role_above_the_repeating_one_is_offered(conn, user):
+    item_id = create(conn, user)
+
+    with as_user(conn, user):
+        assert actions.offered_roles(conn, user, item_id) == occurrences.ROLES
+
+    follow_up.set_repeat(conn, user, item_id, NOW, 1, "week")
+
+    with as_user(conn, user):
+        assert actions.offered_roles(conn, user, item_id) == occurrences.ROLES[occurrences.ROLES.index("on") :]

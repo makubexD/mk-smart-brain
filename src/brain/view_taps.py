@@ -7,12 +7,13 @@ import tomllib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 import psycopg
 
 from brain import (
+    actions,
     availability,
     calendar_store,
     callbacks,
@@ -23,7 +24,6 @@ from brain import (
     ledger,
     lists,
     occurrences,
-    pacing,
     prompts,
     replies,
     screen_text,
@@ -302,13 +302,13 @@ def _menu_keyboard(
             return _link_menu(conn, user_id, at, item_id, values[0], place)
         case callbacks.DATE_MENU:
             dates = occurrences.dates_of(conn, user_id, item_id)
-            offered = offered_roles(conn, user_id, item_id)
+            offered = actions.offered_roles(conn, user_id, item_id)
             return view_edit_text.date_menu(item_id, offered, dates, place)
         case callbacks.DATE_ROLE:
             [role] = values
             if role not in occurrences.dates_of(conn, user_id, item_id):
                 raise NotFound
-            removable = role != _repeating_role(conn, user_id, item_id)
+            removable = role != actions.repeating_role(conn, user_id, item_id)
             return view_edit_text.date_role_menu(item_id, role, place, removable=removable)
         case _:
             offered = follow_up.snooze_choices_in(conn, user_id, at)
@@ -447,39 +447,6 @@ def _picker(
     return view_edit_text.picker(item_id, field, shown, held, moves, place, removable=removable)
 
 
-def _repeating_role(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str | None:
-    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
-    return occurrence.role if occurrence else None
-
-
-def offered_roles(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> tuple[str, ...]:
-    """The roles a date can be given in: no other date ranks above the one that repeats."""
-    repeating = _repeating_role(conn, user_id, item_id)
-    if repeating is None:
-        return occurrences.ROLES
-    return occurrences.ROLES[occurrences.ROLES.index(repeating) :]
-
-
-def set_day_in(
-    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, role: str, day: date
-) -> None:
-    """Put the date of `role` on `day`: a clock time keeps its hour and a range its length. ValueError for a day the
-    repeat does not take.
-    """
-    dates = occurrences.dates_of(conn, user_id, item_id)
-    # The date that drives the item is moved as «Otra fecha» moves it.
-    if role == next((each for each in occurrences.ROLES if each in dates), None):
-        follow_up.reschedule_in(conn, user_id, item_id, at, day)
-        return
-    if role not in dates:
-        items.set_date_in(conn, user_id, item_id, at, role, items.Day(day, day))
-        return
-    zone = calendar_store.zone_of(conn, user_id)
-    moved = occurrences.shifted(dates[role], day - pacing.day_of(dates[role], zone), zone)
-    value = items.At(moved.at) if moved.at else items.Day(moved.first_day, moved.last_day)
-    items.set_date_in(conn, user_id, item_id, at, role, value)
-
-
 def give_in(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, field: str, entry_id: uuid.UUID
 ) -> None:
@@ -585,7 +552,7 @@ def _ask(tapped: _Tap) -> item_taps.Result:
 def _ask_date(tapped: _Tap, role: str) -> item_taps.Result:
     """The day of a role, asked in words; the answer is refused once the item moved on."""
     conn, user_id, item_id = tapped.conn, tapped.user_id, tapped.item_id
-    if role not in offered_roles(conn, user_id, item_id):
+    if role not in actions.offered_roles(conn, user_id, item_id):
         return item_taps.Result(layout.say("gone"))
     asked = prompts.say("ask.date", title=item_taps.item_title(conn, user_id, item_id))
     revision = item_taps._revision(conn, user_id, item_id)

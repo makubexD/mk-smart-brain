@@ -14,6 +14,7 @@ from functools import partial
 import psycopg
 
 from brain import (
+    actions,
     callbacks,
     capture,
     capture_store,
@@ -486,12 +487,12 @@ def _date_apply(answer: _Answer) -> Outgoing | str:
     if refused := _date_refused(answer):
         return refused
     # A repeat set since the question can rule the role out: asked again, it would be refused for ever.
-    if answer.prompt.subject not in view_taps.offered_roles(conn, user_id, item_id):
+    if answer.prompt.subject not in actions.offered_roles(conn, user_id, item_id):
         return "gone"
     day, _ = _day(answer)
     if day is None:
         raise ValueError("no day in the answer")
-    view_taps.set_day_in(conn, user_id, item_id, answer.at, answer.prompt.subject, day)
+    actions.set_day_in(conn, user_id, item_id, answer.at, answer.prompt.subject, day)
     # Last, as `outbox` rows are locked last.
     outbox_store.mark_stale(conn, user_id, [item_id], answer.at)
     return _view(answer)
