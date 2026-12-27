@@ -1,17 +1,19 @@
-"""spec-api.md section 9, the writing half: R3-R8 over every `POST`."""
+"""spec-api.md section 9, the writing half: R3-R8 and R14 over every write."""
 
 import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 import pytest
 from psycopg import sql
 
 import private_data
 from api_client import request
-from brain import callbacks, capture, follow_up, item_taps, ledger, lists
+from brain import callbacks, capture, follow_up, item_taps, items, ledger, lists
 from brain.api import shapes
+from brain.channel import Sent
 from brain.db.session import as_user
 from seed import SEEDS
 from test_api_done import (  # noqa: F401  fixtures
@@ -24,10 +26,13 @@ from test_api_done import (  # noqa: F401  fixtures
     headers,
     refused,
 )
+from test_api_drop import marked
 from test_api_lists import make_key  # noqa: F401  fixture
 from test_api_reschedule import LATER, repeating, taking_turns
+from test_delivery_edits import edit
+from test_delivery_send import channel  # noqa: F401  fixture
 from test_messages import LATER as REMINDED_AT
-from test_messages import NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
+from test_messages import NOW, admin, conn, no_holidays, queue, user  # noqa: F401  fixtures
 
 MISSING = {"error": "not_found"}
 OTHER_INSTANT = "2000-01-01T00:00:00+00:00"
@@ -40,6 +45,7 @@ class Call:
     path: str
     body: dict = field(default_factory=dict)
     changed: dict = field(default_factory=dict)  # makes it another body
+    other_path: str | None = None  # makes it another request, where there is no body to change
 
 
 def version(admin, item_id):
@@ -97,6 +103,137 @@ def swap_turn(conn, admin, user):
     return on_item(admin, "swap-turn", taking_turns(conn, user))
 
 
+def change_item(conn, admin, user):
+    item_id = create(conn, user)
+    return Call(f"/v1/items/{item_id}", {"title": "Uno", "version": version(admin, item_id)}, {"title": "Dos"})
+
+
+def on_dates(admin, item_id, **body):
+    body |= {"role": "due", "version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/dates", body, {"version": OTHER_INSTANT})
+
+
+def set_date(conn, admin, user):
+    return on_dates(admin, create(conn, user), day=LATER.isoformat())
+
+
+def remove_date(conn, admin, user):
+    return on_dates(admin, create(conn, user, due=TODAY))
+
+
+def on_people(admin, item_id, person_id):
+    body = {"person_id": str(person_id), "role": "with", "version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/people", body, {"version": OTHER_INSTANT})
+
+
+def add_person(conn, admin, user):
+    return on_people(admin, create(conn, user), lists.add(conn, user, "person", "Eva"))
+
+
+def remove_person(conn, admin, user):
+    ana = lists.add(conn, user, "person", "Eva")
+    return on_people(admin, create(conn, user, people=[(ana, "with")]), ana)
+
+
+def on_links(admin, item_id, other_id):
+    body = {"item_id": str(other_id), "version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/links", body, {"version": OTHER_INSTANT})
+
+
+def add_link(conn, admin, user):
+    return on_links(admin, create(conn, user), create(conn, user))
+
+
+def remove_link(conn, admin, user):
+    item_id, other_id = create(conn, user), create(conn, user)
+    items.link(conn, user, item_id, NOW, other_id)
+    return on_links(admin, item_id, other_id)
+
+
+def set_wait(conn, admin, user):
+    item_id, awaited = create(conn, user), create(conn, user)
+    body = {"item_id": str(awaited), "version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/waits-for", body, {"version": OTHER_INSTANT})
+
+
+def on_setting(admin, setting, item_id, **body):
+    body |= {"version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/{setting}", body, {"version": OTHER_INSTANT})
+
+
+def set_pace(conn, admin, user):
+    return on_setting(admin, "pace", create(conn, user), every=3, unit="day")
+
+
+def set_repeat(conn, admin, user):
+    return on_setting(admin, "repeat", create(conn, user, due=TODAY), every=1, unit="week", **{"from": "date"})
+
+
+def set_on_ignore(conn, admin, user):
+    return on_setting(admin, "on-ignore", create(conn, user), on_ignore="never")
+
+
+def set_turns(conn, admin, user):
+    ana = lists.add(conn, user, "person", "Eva")
+    return on_setting(admin, "turns", create(conn, user, people=[(ana, "with")]), days=7)
+
+
+def set_moment(conn, admin, user):
+    return on_setting(admin, "moment", create(conn, user), moment="free")
+
+
+def set_needs_home(conn, admin, user):
+    return on_setting(admin, "needs-home", create(conn, user), needs_home=True)
+
+
+def put_money(conn, admin, user):
+    return on_setting(admin, "money", create(conn, user), direction="owed")
+
+
+def remove_money(conn, admin, user):
+    item_id = create(conn, user)
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+    return on_setting(admin, "money", item_id)
+
+
+def add_entry(conn, admin, user):
+    item_id = create(conn, user)
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+    body = {"type": "principal", "amount": "5", "version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/entries", body, {"version": OTHER_INSTANT})
+
+
+def reverse_entry(conn, admin, user):
+    item_id = create(conn, user)
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+    entry_id = ledger.record(conn, user, item_id, NOW, "principal", Decimal(5), "bot:lent").entry_id
+    body = {"version": version(admin, item_id)}
+    return Call(f"/v1/entries/{entry_id}/reverse", body, {"version": OTHER_INSTANT})
+
+
+def keep_held(conn, admin, user):
+    return Call("/v1/money/held", {"person": "Ana"}, {"person": "Beto"})
+
+
+def add_name(path):
+    def call(conn, admin, user):
+        return Call(path, {"name": "Casa"}, {"name": "Obra"})
+
+    return call
+
+
+def on_entry(path, kind, suffix=""):
+    def call(conn, admin, user):
+        first, second = (lists.add(conn, user, kind, name) for name in ("Uno", "Dos"))
+        return Call(f"{path}/{first}{suffix}", other_path=f"{path}/{second}{suffix}")
+
+    return call
+
+
+def create_item(conn, admin, user):
+    return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
+
+
 def capture_text(conn, admin, user):
     return Call("/v1/capture", {"text": "comprar arena"}, {"text": "comprar pan"})
 
@@ -107,30 +244,60 @@ def change_part(conn, admin, user):
     return Call(f"/v1/capture/parts/{part.id}", {"action": "remove"}, {"action": "confirm"})
 
 
-ROUTES: dict[str, Callable[..., Call]] = {
-    "/v1/items/{item_id}/done": done,
-    "/v1/items/{item_id}/drop": drop,
-    "/v1/items/{item_id}/undo-done": undo_done,
-    "/v1/items/{item_id}/undo-drop": undo_drop,
-    "/v1/items/{item_id}/snooze": snooze,
-    "/v1/items/{item_id}/undo-snooze": undo_snooze,
-    "/v1/items/{item_id}/keep": keep,
-    "/v1/items/{item_id}/reschedule": reschedule,
-    "/v1/items/{item_id}/skip-once": skip_once,
-    "/v1/items/{item_id}/swap-turn": swap_turn,
-    "/v1/capture": capture_text,
-    "/v1/capture/parts/{part_id}": change_part,
+ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
+    ("POST", "/v1/items/{item_id}/done"): done,
+    ("POST", "/v1/items/{item_id}/drop"): drop,
+    ("POST", "/v1/items/{item_id}/undo-done"): undo_done,
+    ("POST", "/v1/items/{item_id}/undo-drop"): undo_drop,
+    ("POST", "/v1/items/{item_id}/snooze"): snooze,
+    ("POST", "/v1/items/{item_id}/undo-snooze"): undo_snooze,
+    ("POST", "/v1/items/{item_id}/keep"): keep,
+    ("POST", "/v1/items/{item_id}/reschedule"): reschedule,
+    ("POST", "/v1/items/{item_id}/skip-once"): skip_once,
+    ("POST", "/v1/items/{item_id}/swap-turn"): swap_turn,
+    ("POST", "/v1/items"): create_item,
+    ("PATCH", "/v1/items/{item_id}"): change_item,
+    ("PUT", "/v1/items/{item_id}/moment"): set_moment,
+    ("PUT", "/v1/items/{item_id}/needs-home"): set_needs_home,
+    ("PUT", "/v1/items/{item_id}/pace"): set_pace,
+    ("PUT", "/v1/items/{item_id}/repeat"): set_repeat,
+    ("PUT", "/v1/items/{item_id}/on-ignore"): set_on_ignore,
+    ("PUT", "/v1/items/{item_id}/turns"): set_turns,
+    ("PUT", "/v1/items/{item_id}/waits-for"): set_wait,
+    ("PUT", "/v1/items/{item_id}/links"): add_link,
+    ("DELETE", "/v1/items/{item_id}/links"): remove_link,
+    ("PUT", "/v1/items/{item_id}/people"): add_person,
+    ("DELETE", "/v1/items/{item_id}/people"): remove_person,
+    ("PUT", "/v1/items/{item_id}/dates"): set_date,
+    ("DELETE", "/v1/items/{item_id}/dates"): remove_date,
+    ("PUT", "/v1/items/{item_id}/money"): put_money,
+    ("DELETE", "/v1/items/{item_id}/money"): remove_money,
+    ("POST", "/v1/items/{item_id}/entries"): add_entry,
+    ("POST", "/v1/entries/{entry_id}/reverse"): reverse_entry,
+    ("POST", "/v1/money/held"): keep_held,
+    ("POST", "/v1/categories"): add_name("/v1/categories"),
+    ("POST", "/v1/projects"): add_name("/v1/projects"),
+    ("POST", "/v1/people"): add_name("/v1/people"),
+    ("DELETE", "/v1/categories/{entry_id}"): on_entry("/v1/categories", "category"),
+    ("DELETE", "/v1/projects/{entry_id}"): on_entry("/v1/projects", "project"),
+    ("DELETE", "/v1/people/{entry_id}"): on_entry("/v1/people", "person"),
+    ("POST", "/v1/projects/{entry_id}/restore"): on_entry("/v1/projects", "project", "/restore"),
+    ("POST", "/v1/people/{entry_id}/restore"): on_entry("/v1/people", "person", "/restore"),
+    ("POST", "/v1/capture"): capture_text,
+    ("POST", "/v1/capture/parts/{part_id}"): change_part,
 }
-ITEM_ACTIONS = [route.rsplit("/", 1)[1] for route in ROUTES if route.startswith("/v1/items/")]
+ITEM_ROUTES = [route for route in ROUTES if route[1].startswith("/v1/items/{item_id}")]
+UNDO_DONE = ("POST", "/v1/items/{item_id}/undo-done")
+_METHODS = ("post", "put", "patch", "delete")
 
 
 @pytest.fixture
 def post(app, headers):
-    def post(path, body, key: str | None = "one"):
+    def post(path, body, key: str | None = "one", method: str = "POST"):
         sent = headers() | {"content-type": "application/json"}
         if key is not None:
             sent["idempotency-key"] = key
-        return request(app, "POST", path, content=json.dumps(body), headers=sent)
+        return request(app, method, path, content=json.dumps(body), headers=sent)
 
     return post
 
@@ -147,7 +314,6 @@ def stored(admin, user):
             sql.Identifier(schema, table)
         )
         found[table] = admin.execute(rows, [user]).fetchall()
-    assert found["item"]
     return found
 
 
@@ -168,32 +334,66 @@ def leaked(response, data, held):
 
 def test_every_write_is_in_the_table(app):
     paths = app.openapi()["paths"].items()
-    assert {path for path, methods in paths if path.startswith("/v1") and "post" in methods} == set(ROUTES)
+    found = {
+        (method.upper(), path)
+        for path, methods in paths
+        if path.startswith("/v1")
+        for method in methods
+        if method in _METHODS
+    }
+    assert found == set(ROUTES)
 
 
-# R7
+# R6 and R7
 
 
-@pytest.mark.parametrize("route", ROUTES)
-def test_a_write_needs_its_key_and_keeps_to_one_body(conn, admin, user, post, route):
-    call = ROUTES[route](conn, admin, user)
+@pytest.mark.parametrize("route", ROUTES, ids=" ".join)
+def test_a_write_needs_its_key_runs_once_and_keeps_to_one_body(conn, admin, user, post, route):
+    call, method = ROUTES[route](conn, admin, user), route[0]
 
-    assert_answer(post(call.path, call.body, key=None), 422, {"error": "invalid"})
-    first = post(call.path, call.body)
+    assert_answer(post(call.path, call.body, key=None, method=method), 422, {"error": "invalid"})
+    first = post(call.path, call.body, method=method)
     assert first.status_code == 200, first.json()
-    assert_answer(post(call.path, call.body | call.changed), 409, refused("key_reused"))
+    after = stored(admin, user)
+    assert_answer(post(call.path, call.body, method=method), 200, first.json())
+    assert stored(admin, user) == after
+    assert_answer(
+        post(call.other_path or call.path, call.body | call.changed, method=method), 409, refused("key_reused")
+    )
 
 
 # R3 and R5
 
 
-def body_of(action, completion_id, version):
+def body_of(route, completion_id, version, other_id, person_id):
     extra = {
-        "undo-done": {"completion_id": str(completion_id)},
-        "snooze": {"choice": "tomorrow"},
-        "reschedule": {"day": LATER.isoformat()},
+        UNDO_DONE: {"completion_id": str(completion_id)},
+        ("POST", "/v1/items/{item_id}/snooze"): {"choice": "tomorrow"},
+        ("POST", "/v1/items/{item_id}/reschedule"): {"day": LATER.isoformat()},
+        ("PATCH", "/v1/items/{item_id}"): {"title": "Otro"},
+        ("PUT", "/v1/items/{item_id}/moment"): {"moment": "free"},
+        ("PUT", "/v1/items/{item_id}/needs-home"): {"needs_home": True},
+        ("PUT", "/v1/items/{item_id}/pace"): {"every": 3, "unit": "day"},
+        ("PUT", "/v1/items/{item_id}/repeat"): {"every": None, "unit": None},
+        ("PUT", "/v1/items/{item_id}/on-ignore"): {"on_ignore": None},
+        ("PUT", "/v1/items/{item_id}/turns"): {"days": 7},
+        ("PUT", "/v1/items/{item_id}/waits-for"): {"item_id": None},
+        ("PUT", "/v1/items/{item_id}/links"): {"item_id": str(other_id)},
+        ("DELETE", "/v1/items/{item_id}/links"): {"item_id": str(other_id)},
+        ("PUT", "/v1/items/{item_id}/people"): {"person_id": str(person_id), "role": "with"},
+        ("DELETE", "/v1/items/{item_id}/people"): {"person_id": str(person_id), "role": "with"},
+        ("PUT", "/v1/items/{item_id}/dates"): {"role": "due", "day": LATER.isoformat()},
+        ("DELETE", "/v1/items/{item_id}/dates"): {"role": "due"},
+        ("PUT", "/v1/items/{item_id}/money"): {"direction": "owe"},
+        ("POST", "/v1/items/{item_id}/entries"): {"type": "principal", "amount": "5"},
     }
-    return {"version": version} | extra.get(action, {})
+    return {"version": version} | extra.get(route, {})
+
+
+def on(route, item_id, completion_id, version, other_id, person_id):
+    """The method, path and body of an item's route."""
+    method, path = route
+    return method, path.format(item_id=item_id), body_of(route, completion_id, version, other_id, person_id)
 
 
 def completed(conn, user, item_id):
@@ -202,8 +402,9 @@ def completed(conn, user, item_id):
 
 def assert_not_found(post, admin, user, attempts):
     before = stored(admin, user)
-    for number, (path, body) in enumerate(attempts):
-        assert_answer(post(path, body, key=f"attempt-{number}"), 404, MISSING)
+    assert before["item"]
+    for number, (method, path, body) in enumerate(attempts):
+        assert_answer(post(path, body, key=f"attempt-{number}", method=method), 404, MISSING)
     assert stored(admin, user) == before
 
 
@@ -229,41 +430,97 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
     mine = create(conn, user)
     my_completion = ledger.done(conn, user, mine, "bot:mine", NOW).completion_id
     ana = lists.add(conn, user, "person", "Ana Luz")
+    visible = create(conn, user)
     debt = create(conn, user, people=[(ana, "counterparty")])
     ledger.set_money(conn, user, debt, NOW, "owed", "PEN")
     payment = capture.capture(conn, user, NOW, "Ana Luz me pagó 5", "telegram", 2)
     [offer] = [each for each in payment.parts if each.kind == "payment"]
 
-    attempts = [
-        (f"/v1/items/{side.item}/{action}", body_of(action, completion_id, version(admin, side.item)))
-        for action in ITEM_ACTIONS
-    ]
+    # The other ids in these bodies are the user's own, so only the item in the path can be refused.
+    attempts = [on(route, side.item, completion_id, version(admin, side.item), visible, ana) for route in ITEM_ROUTES]
+    [entry_id, *_] = [row[0] for row in admin.execute("SELECT id FROM ledger_entry WHERE item_id = %s", [side.item])]
     attempts += [
-        (f"/v1/items/{mine}/undo-done", body_of("undo-done", completion_id, version(admin, mine))),
-        (f"/v1/capture/parts/{part.id}", {"action": "confirm"}),
-        (f"/v1/capture/parts/{part.id}", {"action": "remove"}),
-        (f"/v1/capture/parts/{offer.id}", {"action": "confirm", "choice": str(side.item)}),
+        ("POST", f"/v1/entries/{entry_id}/reverse", {"version": version(admin, side.item)}),
+        ("POST", "/v1/money/held", {"person_id": str(side.person)}),
+        ("DELETE", f"/v1/categories/{side.category}", {}),
+        ("DELETE", f"/v1/projects/{side.project}", {}),
+        ("DELETE", f"/v1/people/{side.person}", {}),
+        ("POST", f"/v1/projects/{side.project}/restore", {}),
+        ("POST", f"/v1/people/{side.person}/restore", {}),
+        on(UNDO_DONE, mine, completion_id, version(admin, mine), visible, ana),
+        ("POST", f"/v1/capture/parts/{part.id}", {"action": "confirm"}),
+        ("POST", f"/v1/capture/parts/{part.id}", {"action": "remove"}),
+        ("POST", f"/v1/capture/parts/{offer.id}", {"action": "confirm", "choice": str(side.item)}),
+    ]
+
+    # Their ids in the body of a request on the user's own.
+    open_id = create(conn, user)
+    seen = {"version": version(admin, open_id)}
+    mine_path = f"/v1/items/{open_id}"
+    for name, entry_id in (("category_id", side.category), ("project_id", side.project)):
+        attempts += [
+            ("POST", "/v1/items", {"title": "Uno", name: str(entry_id)}),
+            ("PATCH", mine_path, seen | {name: str(entry_id)}),
+        ]
+    attempts += [
+        ("PUT", f"{mine_path}/links", seen | {"item_id": str(side.item)}),
+        ("DELETE", f"{mine_path}/links", seen | {"item_id": str(side.item)}),
+        ("PUT", f"{mine_path}/waits-for", seen | {"item_id": str(side.item)}),
+        ("PUT", f"{mine_path}/people", seen | {"person_id": str(side.person), "role": "with"}),
+        ("DELETE", f"{mine_path}/people", seen | {"person_id": str(side.person), "role": "with"}),
     ]
 
     assert my_completion != completion_id
     assert_not_found(post, admin, user, attempts)
 
 
-def test_no_answer_to_a_write_holds_a_private_thing(conn, admin, user, post):
+@pytest.mark.parametrize("relation", ["linked", "waiting"])
+@pytest.mark.parametrize("route", ITEM_ROUTES, ids=" ".join)
+def test_no_answer_to_a_write_holds_a_private_thing(conn, admin, user, post, route, relation):
     data = private_data.make(conn, user, NOW)
     _, held = private_data.add_held(conn, user, NOW, data)
-    number = 0
-    statuses = []
-    # Both name the private item: one is linked to it, the other waits for it.
-    for item_id in (data.shown.item, data.waiting):
-        for action in ITEM_ACTIONS:
-            number += 1
-            body = body_of(action, uuid.uuid4(), version(admin, item_id))
-            response = post(f"/v1/items/{item_id}/{action}", body, key=f"write-{number}")
-            statuses.append(response.status_code)
-            assert leaked(response, data, held) == [], (action, response.text)
-    # Else nothing was answered with content.
-    assert 200 in statuses
+    call = ROUTES[route](conn, admin, user)
+    item_id = uuid.UUID(call.path.split("/")[3])
+    if relation == "linked":
+        items.link(conn, user, item_id, NOW, data.hidden.item)
+    else:
+        follow_up.set_wait(conn, user, item_id, NOW, data.hidden.item)
+
+    response = post(call.path, call.body | {"version": version(admin, item_id)}, method=route[0])
+
+    # A refusal would hold nothing whatever the code does.
+    assert response.status_code == 200, response.json()
+    assert leaked(response, data, held) == []
+    assert "Rosa" not in response.text
+
+
+def test_no_answer_to_a_write_off_an_item_holds_a_private_thing(conn, admin, user, post):
+    data = private_data.make(conn, user, NOW)
+    _, held = private_data.add_held(conn, user, NOW, data)
+    shown = data.shown
+    [entry_id, *_] = [row[0] for row in admin.execute("SELECT id FROM ledger_entry WHERE item_id = %s", [shown.item])]
+    item = {"title": "Uno", "category_id": str(shown.category), "project_id": str(shown.project)}
+    attempts = [
+        ("POST", "/v1/items", item, 200),
+        ("POST", f"/v1/entries/{entry_id}/reverse", {"version": version(admin, shown.item)}, 200),
+        ("POST", "/v1/money/held", {"person_id": str(shown.person)}, 200),
+        # Names that only the private item uses are refused as taken.
+        ("POST", "/v1/categories", {"name": "Cuidado"}, 422),
+        ("POST", "/v1/projects", {"name": "Salud"}, 422),
+        ("POST", "/v1/people", {"name": "Rosa"}, 422),
+        ("POST", "/v1/money/held", {"person": "Rosa"}, 422),
+        ("DELETE", f"/v1/categories/{shown.category}", {}, 200),
+        ("DELETE", f"/v1/projects/{shown.project}", {}, 200),
+        ("DELETE", f"/v1/people/{shown.person}", {}, 200),
+        ("POST", f"/v1/projects/{shown.project}/restore", {}, 200),
+        ("POST", f"/v1/people/{shown.person}/restore", {}, 200),
+    ]
+
+    for number, (method, path, body, status) in enumerate(attempts):
+        response = post(path, body, key=f"write-{number}", method=method)
+        assert response.status_code == status, (method, path, response.text)
+        assert leaked(response, data, held) == [], (path, response.text)
+        assert "Rosa" not in response.text, path
 
 
 # R4
@@ -325,3 +582,20 @@ def test_an_item_done_in_the_bot_is_not_done_again_with_the_old_version(conn, ad
 
     assert_answer(response, 409, {"error": "stale"})
     assert len(completions(admin, item_id)) == 1
+
+
+# R14
+
+
+def test_a_rename_after_the_reminder_was_sent_edits_the_message(conn, admin, user, post, queue, channel):
+    item_id = create(conn, user)
+    queue.send(queue.row(item_id))
+
+    body = {"title": "Pagar agua", "version": version(admin, item_id)}
+    assert post(f"/v1/items/{item_id}", body, method="PATCH").status_code == 200
+
+    assert marked(admin, item_id) == 1
+    assert isinstance(edit(queue, channel, now=REMINDED_AT).answer, Sent)
+    assert marked(admin, item_id) == 0
+    [message] = [sent for what, _, _, sent in channel.calls if what == "edit"]
+    assert [(line.item_id, line.title) for line in message.lines] == [(item_id, "Pagar agua")]

@@ -142,9 +142,7 @@ def _held_view(
     view = None
     with conn.transaction():
         person_id = take_person()
-        people = lists.entries_in(conn, user_id, "person", archived=True)
-        [name] = [entry.name for entry in people if entry.id == person_id]
-        title = view_money_text.say("held_title", name=name)
+        title = money_actions.held_title_in(conn, user_id, person_id)
         item_id = money_actions.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}:{person_id}", title)
         if item_id is None:
             raise psycopg.Rollback

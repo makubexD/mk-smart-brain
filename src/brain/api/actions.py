@@ -13,8 +13,8 @@ import psycopg
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from brain import actions, api_requests, follow_up, ledger, line_facts, occurrences, states, views
-from brain.api import auth, shapes, writes
+from brain import actions, api_requests, follow_up, ledger, line_facts, occurrences, states
+from brain.api import auth, writes
 from brain.errors import NotFound, NotOpen, Refused
 
 
@@ -65,7 +65,7 @@ def router() -> APIRouter:
             return {"item_id": str(item_id), "completion_id": None if completion_id is None else str(completion_id)}
 
         def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
-            return _versioned(_item(conn, who, result)) | {"completion_id": result["completion_id"]}
+            return writes.versioned(writes.item_of(conn, who, result)) | {"completion_id": result["completion_id"]}
 
         return writes.once(request, who, sent, work, render)
 
@@ -94,10 +94,10 @@ def router() -> APIRouter:
             }
 
         def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
-            item = _item(conn, who, result)
+            item = writes.item_of(conn, who, result)
             completion = {} if result["completion_id"] is None else {"completion_id": result["completion_id"]}
             released = [each for each in result["released"] if _is_shown(conn, who, uuid.UUID(each))]
-            return _versioned(item) | {"state": item.state, "released": released} | completion
+            return writes.versioned(item) | {"state": item.state, "released": released} | completion
 
         return writes.once(request, who, sent, work, render)
 
@@ -111,7 +111,7 @@ def router() -> APIRouter:
 
         def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
             made = {name: value for name, value in result.items() if name != "item_id"}
-            return _versioned(_item(conn, who, result)) | made
+            return writes.versioned(writes.item_of(conn, who, result)) | made
 
         return writes.once(request, who, sent, work, render)
 
@@ -281,15 +281,6 @@ def _complete_in(
     if (sent.rest is None) != (sent.seen is None):
         raise ValueError("a rest is recorded of the balance that was seen, and nothing else names one")
     return ledger.done_in(conn, user_id, item_id, key, at, sent.done_on, sent.rest, sent.seen).completion_id
-
-
-def _item(conn: psycopg.Connection, who: auth.Caller, result: dict[str, Any]) -> views.Item:
-    """The changed item as it is now. `NotFound` if the key can no longer see it."""
-    return views.get_in(conn, who.user_id, uuid.UUID(result["item_id"]), see_private=who.see_private).item
-
-
-def _versioned(item: views.Item) -> dict[str, Any]:
-    return {"id": str(item.id), "version": shapes.version(item.updated_at)}
 
 
 def _is_shown(conn: psycopg.Connection, who: auth.Caller, item_id: uuid.UUID) -> bool:

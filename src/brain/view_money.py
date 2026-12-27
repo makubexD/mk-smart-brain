@@ -19,11 +19,10 @@ from brain import (
     prompts,
     screen_text,
     settings,
-    states,
     view_money_text,
     words,
 )  # fmt: skip
-from brain.errors import AboveBalance, AlreadyReversed, HeldOpen, NotFound, NotReversible
+from brain.errors import AboveBalance, AlreadyReversed, BalanceChanged, HeldOpen, NotFound, NotReversible
 
 # The directions a repeating item takes: each of its dates is money that goes one way or the other.
 _REPEATING = ("owe", "owed")
@@ -256,22 +255,17 @@ def _pay_above(
         raised = ledger.keyed_entry_in(conn, user_id, f"{key}:up") is not None
         same = paid_type == entry_type and raised == raising and (not raising or paid_amount == amount)
         return item_taps.Result(layout.say("already") if same else changed)
-    if states.state_of(conn, user_id, item_id) != "open":
-        return item_taps.Result(layout.say("gone"))
-    left = ledger.balance_in(conn, user_id, item_id).outstanding
-    if ledger.revision_in(conn, user_id, item_id) != revision:
+    try:
+        money_actions.pay_above_in(conn, user_id, item_id, at, entry_type, amount, revision, raising, key)
+    except BalanceChanged as error:
         # An amount that fits now is no longer a case of the offer: it is asked again.
-        if amount <= left and entry_type in ledger.entry_types_in(conn, user_id, item_id):
+        if amount <= error.left and entry_type in ledger.entry_types_in(conn, user_id, item_id):
             asked = _ask_entry(conn, user_id, item_id, entry_type)
             return item_taps.Result(changed, keyboard=[], asks=asked.asks)
         offer = offer_above_in(conn, user_id, item_id, entry_type, amount)
         return item_taps.Result(changed, screen=offer)
-    if amount <= left or (raising and entry_type != "repayment") or (not raising and not left):
+    except ValueError:
         return item_taps.Result(layout.say("gone"))
-    if raising:
-        ledger.pay_above_in(conn, user_id, item_id, at, amount, key)
-    else:
-        ledger.record_in(conn, user_id, item_id, at, entry_type, left, key)
     return item_taps.Result()
 
 

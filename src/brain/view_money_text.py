@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Sequence
 from decimal import Decimal
 
-from brain import callbacks, layout, ledger, replies
+from brain import callbacks, layout, ledger, money_actions, replies
 from brain.texts import texts
 
 for _name in (
@@ -16,7 +16,6 @@ for _name in (
     texts.declare(f"money.{_name}")
 texts.declare("money.held_open", "name", "title")
 texts.declare("money.new_held")
-texts.declare("money.held_title", "name")
 texts.declare("money.usual_line", "sum")
 texts.declare("money.history_title", "title")
 texts.declare("money.history_line", "number", "day", "name", "amount")
@@ -25,8 +24,9 @@ texts.declare("money.reverse", "number")
 _REVERSE_PER_ROW = 3
 # What the button and the question of each amount of the record are called.
 FIELD_NAMES = dict(zip(callbacks.FIELDS, ("total", "usual"), strict=True))
-# The entries that can ask for more than there is, as the buttons of the offer name them.
-ABOVE_TYPES = {"r": "repayment", "w": "write_off", "d": "adjustment_down"}
+# The entries that can ask for more than there is, as the buttons of the offer name them. The letters pair with
+# `ABOVE_ENTRIES` by position, and buttons already sent carry them: add at the end, never reorder.
+ABOVE_TYPES = dict(zip("rwd", money_actions.ABOVE_ENTRIES, strict=True))
 _ABOVE_LETTERS = {entry_type: letter for letter, entry_type in ABOVE_TYPES.items()}
 
 

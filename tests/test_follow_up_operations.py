@@ -249,6 +249,6 @@ def test_the_rhythm_of_an_item(conn: psycopg.Connection) -> None:
 
     assert follow_up.rhythm(conn, USER_A, bare) == follow_up.Rhythm(None, None, None, "ask", None)
     assert follow_up.rhythm(conn, USER_A, paced) == follow_up.Rhythm((2, "hour"), None, None, "ask", None)
-    assert follow_up.rhythm(conn, USER_A, repeating) == follow_up.Rhythm(None, (2, "day", 3), None, "ask", None)
+    assert follow_up.rhythm(conn, USER_A, repeating) == follow_up.Rhythm(None, (2, "day", 3, "done"), None, "ask", None)
     with pytest.raises(NotFound):
         follow_up.rhythm(conn, USER_B, bare)

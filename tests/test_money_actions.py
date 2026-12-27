@@ -6,7 +6,7 @@ import pytest
 
 from brain import ledger, lists, money_actions, states
 from brain.db.session import as_user
-from brain.errors import AlreadyReversed, NotFound, NotReversible
+from brain.errors import AlreadyReversed, BalanceChanged, NotFound, NotOpen, NotReversible
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
     NOW,
     admin,
@@ -108,9 +108,11 @@ def lent(conn, user):
 def test_an_entry_is_reversed(conn, user):
     item_id, entry_id = lent(conn, user)
 
-    reverse(conn, user, item_id, entry_id)
+    with as_user(conn, user):
+        recorded = money_actions.reverse_shown_in(conn, user, item_id, entry_id, NOW, "rev")
 
     assert balance(conn, user, item_id).outstanding == 0
+    assert recorded.entry_id in {each.id for each in entries_of(conn, user, item_id) if each.entry_type == "reversal"}
 
 
 def test_an_entry_of_another_item_or_a_reversal_is_not_found(conn, user):
@@ -167,3 +169,69 @@ def test_held_money_is_named_by_its_person_else_its_title(conn, user):
 
     assert {row.item_id: (row.name, row.missing) for row in seen} == {theirs: ("Ana", True), nobody: ("Foco", True)}
     assert [row.item_id for row in public] == [theirs]
+
+
+def above(conn, user, item_id, amount, entry_type="repayment", raising=False, revision=1):
+    with as_user(conn, user):
+        return money_actions.pay_above_in(
+            conn, user, item_id, NOW, entry_type, Decimal(amount), revision, raising, "above"
+        )
+
+
+def written(conn, user, item_id):
+    return sorted((each.entry_type, each.amount) for each in entries_of(conn, user, item_id))
+
+
+def test_a_payment_above_raises_the_debt(conn, user):
+    item_id, _ = lent(conn, user)
+
+    recorded = above(conn, user, item_id, 80, raising=True)
+
+    assert recorded.new
+    assert written(conn, user, item_id) == [("adjustment_up", 30), ("principal", 50), ("repayment", 80)]
+    assert balance(conn, user, item_id).outstanding == 0
+
+
+@pytest.mark.parametrize("entry_type", money_actions.ABOVE_ENTRIES)
+def test_only_the_rest_of_an_entry_above_is_recorded(conn, user, entry_type):
+    item_id, _ = lent(conn, user)
+
+    above(conn, user, item_id, 80, entry_type)
+
+    assert written(conn, user, item_id) == sorted([("principal", 50), (entry_type, 50)])
+
+
+@pytest.mark.parametrize(
+    "changes, error",
+    [
+        ({"entry_type": "principal"}, ValueError),
+        ({"entry_type": "adjustment_up"}, ValueError),
+        ({"entry_type": "write_off", "raising": True}, ValueError),
+        ({"amount": 50}, ValueError),
+        ({"revision": 0}, BalanceChanged),
+    ],
+)
+def test_a_refused_entry_above_writes_nothing(conn, user, changes, error):
+    item_id, _ = lent(conn, user)
+
+    with pytest.raises(error):
+        above(conn, user, item_id, **{"amount": 80} | changes)
+
+    assert written(conn, user, item_id) == [("principal", 50)]
+
+
+def test_nothing_left_has_no_rest(conn, user):
+    item_id = money(conn, user, "advance")
+    ledger.record(conn, user, item_id, NOW, "principal", Decimal(5), "in")
+    ledger.record(conn, user, item_id, NOW, "repayment", Decimal(5), "out")
+
+    with pytest.raises(ValueError, match="nothing is left"):
+        above(conn, user, item_id, 8, revision=2)
+
+
+def test_a_closed_item_takes_no_entry_above(conn, user):
+    item_id, _ = lent(conn, user)
+    states.drop(conn, user, item_id, NOW)
+
+    with pytest.raises(NotOpen):
+        above(conn, user, item_id, 80)

@@ -400,3 +400,26 @@ def test_the_locks_that_come_before_any_item_lock(conn, user, monkeypatch, optio
         pass
 
     assert order == [taken, "lock_items"]
+
+
+@pytest.mark.parametrize("role, removed", [("due", True), ("start", False)])
+def test_only_a_date_the_item_has_is_removed(conn, admin, user, role, removed):
+    dated = {"due": items.Day(NOW.date(), NOW.date())}
+    item_id = items.create(conn, user, NOW, "Foco", dates=dated).item_id
+
+    with as_user(conn, user):
+        assert actions.remove_day_in(conn, user, item_id, NOW, role) is removed
+
+    assert (date_of(admin, item_id, "due") is None) is removed
+
+
+def test_a_link_and_its_removal_are_told_apart_from_nothing(conn, user):
+    first, second = (items.create(conn, user, NOW, title).item_id for title in ("Uno", "Dos"))
+
+    with as_user(conn, user):
+        missing = actions.unlink_in(conn, user, first, NOW, second)
+        actions.link_in(conn, user, first, NOW, second)
+        actions.link_in(conn, user, first, NOW, second)
+        removed = actions.unlink_in(conn, user, second, NOW, first)
+
+    assert (missing, removed) == (False, True)

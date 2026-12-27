@@ -1,4 +1,4 @@
-"""What every `POST` under `/v1` does around its operation (spec-api.md sections 4 and 5).
+"""What every write under `/v1` does around its operation (spec-api.md sections 4 and 5).
 
 A route takes its body from `body(Model)`, which runs after the key of the request is checked, and answers with
 `once`, so that a repeat of a request changes nothing.
@@ -19,8 +19,8 @@ from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, BeforeValidator, ConfigDict
 
-from brain import api_requests, errors, states
-from brain.api import auth, database
+from brain import actions, api_requests, errors, states, views
+from brain.api import auth, database, shapes
 from brain.db.session import as_user
 
 FIRST_DAY, LAST_DAY = date(1900, 1, 1), date(9000, 12, 31)
@@ -95,7 +95,7 @@ def body[T: Body](model: type[T]) -> Any:
         key = request.headers.get("idempotency-key", "")
         if not api_requests.well_formed(key):
             raise ValueError("the Idempotency-Key is missing or out of form")
-        raw = await request.body()
+        raw = await request.body() or b"{}"
         fields = model.model_validate_json(raw)
         return Sent(key, fields, _hash(request.method, request.url.path, raw))
 
@@ -139,6 +139,51 @@ def once[T: Body](
         return database.run(request, write)
     except errors.HeldOpen as error:
         raise errors.HeldOpen(_shown(request, who, error.item_id)) from None
+
+
+def change_open[T: Versioned](
+    request: Request,
+    who: auth.Caller,
+    item_id: uuid.UUID,
+    sent: Sent[T],
+    apply: Callable[[psycopg.Connection, datetime], dict[str, str | None] | None],
+    other_id: uuid.UUID | None = None,
+    waits: bool = False,
+) -> JSONResponse:
+    """`apply` a change to the open item, locked and checked against its version, and answer its new version with
+    what `apply` returned.
+    """
+
+    def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
+        with actions.changing_item(
+            conn,
+            who.user_id,
+            at,
+            item_id,
+            other_id=other_id,
+            waits=waits,
+            version=sent.fields.version,
+            see_private=who.see_private,
+        ):
+            states.require_open(conn, who.user_id, item_id)
+            made = apply(conn, at)
+        return {"item_id": str(item_id)} | (made or {})
+
+    def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
+        made = {name: value for name, value in result.items() if name != "item_id"}
+        return versioned(item_of(conn, who, result)) | made
+
+    return once(request, who, sent, work, render)
+
+
+def item_of(conn: psycopg.Connection, who: auth.Caller, result: dict[str, Any]) -> views.Item:
+    """The item of a result's `item_id` as it is now. `NotFound` if the key can no longer see it."""
+    return views.get_in(conn, who.user_id, uuid.UUID(result["item_id"]), see_private=who.see_private).item
+
+
+def versioned(item: views.Item) -> dict[str, Any]:
+    """What every write to an item answers."""
+    return {"id": str(item.id), "version": shapes.version(item.updated_at)}
 
 
 def _shown(request: Request, who: auth.Caller, item_id: uuid.UUID) -> uuid.UUID | None:

@@ -184,7 +184,7 @@ def item_screen(
     *,
     balance: Balance | None,
     pace: tuple[int, str] | None,
-    repeat: tuple[int, str, int | None] | None,
+    repeat: tuple[int, str, int | None, str] | None,
     reminder: datetime | None,
     overdue: bool,
     zone: tzinfo,
@@ -219,7 +219,7 @@ def item_screen(
         details.append(replies.say("person", name=named))
     details += _money_lines(balance, item.state, bill=repeat is not None)
     if repeat:
-        every, unit, up_to = repeat
+        every, unit, up_to, _ = repeat
         details.append(replies.say("repeat", words=replies.every_words({"every": every, "unit": unit, "up_to": up_to})))
     if pace:
         every, unit = pace

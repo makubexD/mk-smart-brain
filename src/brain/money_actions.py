@@ -1,6 +1,7 @@
-"""The rules of an item's money that the bot and the API share. It words nothing."""
+"""The rules of an item's money that the bot and the API share. It words only the title of the item it makes."""
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -8,7 +9,13 @@ from decimal import Decimal
 import psycopg
 
 from brain import callbacks, follow_up_store, items, ledger, lists, states, views
-from brain.errors import AlreadyReversed, HeldOpen, NotFound, NotReversible
+from brain.errors import AlreadyReversed, BalanceChanged, HeldOpen, NotFound, NotReversible, Refused
+from brain.texts import texts
+
+texts.declare("money.held_title", "name")
+
+# The entries that can ask for more than there is.
+ABOVE_ENTRIES = ("repayment", "write_off", "adjustment_down")
 
 
 @dataclass(frozen=True)
@@ -94,6 +101,52 @@ def set_field_in(
         ledger.set_usual_amount_in(conn, user_id, item_id, at, amount)
 
 
+def put_record_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    direction: str,
+    currency: str | None,
+    amounts: Mapping[str, Decimal | None],
+) -> None:
+    """Add the item's money record or change it, then set `amounts`, by field. With no currency a record keeps its
+    own, and a new one takes the default.
+    """
+    if not ledger.has_money_in(conn, user_id, item_id):
+        ledger.set_money_in(conn, user_id, item_id, at, direction, currency)
+    else:
+        record = ledger.balance_in(conn, user_id, item_id)
+        currency = currency or record.currency
+        if direction != record.direction and currency != record.currency:
+            # In two steps, the pair the person holds would be checked in the old currency.
+            ledger.set_money_in(conn, user_id, item_id, at, direction, currency)
+        else:
+            change_direction_in(conn, user_id, item_id, at, direction)
+            change_currency_in(conn, user_id, item_id, at, currency)
+    taken = fields_in(conn, user_id, item_id)
+    for name, amount in amounts.items():
+        if name not in taken:
+            raise Refused("field_not_taken")
+        set_field_in(conn, user_id, item_id, at, name, amount)
+
+
+def remove_record_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> None:
+    """Remove the item's money record. An item with any entry, reversed ones included, keeps it."""
+    if not ledger.has_money_in(conn, user_id, item_id):
+        raise Refused("no_money")
+    if not ledger.changeable_in(conn, user_id, item_id).removable:
+        raise Refused("has_entries")
+    ledger.remove_money_in(conn, user_id, item_id, at)
+
+
+def held_title_in(conn: psycopg.Connection, user_id: uuid.UUID, person_id: uuid.UUID) -> str:
+    """The title of the item that keeps the person's money."""
+    people = lists.entries_in(conn, user_id, "person", archived=True)
+    [name] = [entry.name for entry in people if entry.id == person_id]
+    return texts.render("money.held_title", name=name)
+
+
 def held_item_in(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
@@ -159,6 +212,38 @@ def change_currency_in(
         ledger.set_money_in(conn, user_id, item_id, at, record.direction, currency, record.agreed_total)
 
 
+def pay_above_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    entry_type: str,
+    amount: Decimal,
+    revision: int,
+    raising: bool,
+    request_key: str,
+) -> ledger.Recorded:
+    """The answer to an entry above what is left: `raising` raises the debt and pays `amount`, else only what is left
+    is recorded. `revision` is the one the user saw. BalanceChanged if an entry was written or reversed since.
+    """
+    if entry_type not in ABOVE_ENTRIES:
+        raise ValueError("this entry cannot be above what is left")
+    states.require_open(conn, user_id, item_id)
+    record = ledger.balance_in(conn, user_id, item_id)
+    left = record.outstanding
+    if ledger.revision_in(conn, user_id, item_id) != revision:
+        raise BalanceChanged(left, record.currency)
+    if amount <= left:
+        raise ValueError("the amount is not above what is left")
+    if raising:
+        if entry_type != "repayment":
+            raise ValueError("only a payment raises a debt")
+        return ledger.pay_above_in(conn, user_id, item_id, at, amount, request_key)
+    if not left:
+        raise ValueError("nothing is left")
+    return ledger.record_in(conn, user_id, item_id, at, entry_type, left, request_key)
+
+
 def reverse_shown_in(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
@@ -168,7 +253,7 @@ def reverse_shown_in(
     request_key: str,
     *,
     see_private: bool = True,
-) -> None:
+) -> ledger.Recorded:
     """Reverse an entry the item's history shows. AboveBalance passes through."""
     if not see_private:
         states.lock_item(conn, user_id, item_id)
@@ -180,4 +265,4 @@ def reverse_shown_in(
         raise AlreadyReversed
     if not ledger.reversible_in(conn, user_id, item_id):
         raise NotReversible
-    ledger.reverse_in(conn, user_id, entry_id, at, request_key)
+    return ledger.reverse_in(conn, user_id, entry_id, at, request_key)
