@@ -149,6 +149,19 @@ A part that capture offers or applies is confirmed or removed with `POST $API/ca
 `{"action": "confirm"}` or `{"action": "remove"}`. To swap the time of a captured item, `confirm` its `date` part with
 `choice` as `HHMM` in your time zone, such as `"2000"`.
 
+`PUT`, `PATCH` and `DELETE` take the same headers as `POST`. With the same `brain` and `API`, this creates an item,
+renames it and records a payment of a debt. A change to an item sends the `version` of the last answer about it:
+
+```sh
+JSON='Content-Type: application/json'
+brain -H "$JSON" -H 'Idempotency-Key: luz-1' -d '{"title": "pagar luz"}' $API/items
+ITEM=...      # the answer's id
+brain -X PATCH -H "$JSON" -H 'Idempotency-Key: luz-2' -d '{"title": "pagar la luz", "version": "..."}' $API/items/$ITEM
+# A payment (`repayment`) needs a debt: first PUT $API/items/$ITEM/money with "direction": "owe", then POST a
+# "principal" entry, the amount owed, to the address below.
+brain -H "$JSON" -H 'Idempotency-Key: luz-5' -d '{"type": "repayment", "amount": "20", "version": "..."}' $API/items/$ITEM/entries
+```
+
 `list-api-keys` and `revoke-api-key --name casa` (also under `admin`) show and end them.
 
 To reach it from your home network, write one address of this machine, and if you want a port, in

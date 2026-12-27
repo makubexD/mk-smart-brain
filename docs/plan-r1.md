@@ -71,7 +71,8 @@ Left by phase 6:
 - Phase 8's adapter sets `send_timeout` on its calls (rows are locked meanwhile) and returns short codes only, never
   provider text. The `sender` command silences the `psycopg` logger, as `ticker`'s does.
 - A changed phone or username does not update the links already sent.
-- `failed` lists the oldest 100 and leaves out those of closed items (9e); nothing removes their rows (phase 10).
+- `failed` lists the oldest 100 and leaves out those of closed items (9e); nothing removes their rows. Settled in
+  phase 10d: they stay, with no endpoint (`spec-api.md` D5).
 - The gaps of this phase around «ticking yesterday» on a repeating item are closed in 8d: the morning check keeps an
   item whose message was about a later date than the one ticked, and a pending question about that later date goes as a
   reminder. `skip_once` voiding the following date's messages has no real sequence: a skip moves past today and the
