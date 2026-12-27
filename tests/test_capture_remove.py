@@ -9,6 +9,7 @@ from brain import capture, follow_up, items, ledger, states
 from brain.db.session import as_user
 from brain.errors import NotFound
 from conftest import USER_A, USER_B
+from test_capture_confirm import sent_message
 from test_capture_create import AT, app, send, stored  # noqa: F401  `app` is a fixture
 
 LIMA = ZoneInfo("America/Lima")
@@ -262,3 +263,12 @@ def test_another_users_part_is_not_found(app: Connection) -> None:
 
     with pytest.raises(NotFound):
         capture.remove_part(app, USER_B, part_of(result, "urgent"), AT)
+
+
+def test_a_removal_that_changes_the_title_marks_the_message(app: Connection, fresh_database: str) -> None:
+    result = send(app, "comprar arena el viernes")
+    marked = sent_message(fresh_database, app, result.item_id)
+
+    remove(app, result, "date")
+
+    assert marked() == {result.item_id}

@@ -24,6 +24,7 @@ from brain import (
     ledger,
     lists,
     occurrences,
+    outbox_store,
     parse,
     read_about,
     read_dates,
@@ -54,6 +55,14 @@ ABOVE_REST, ABOVE_RAISE = "rest", "raise"
 # What is set after the item exists, in the order it is set: a turn needs the people, a repeat the dates, and the
 # money record is refused or not according to the repeat.
 _AFTER_CREATE_KINDS = ("repeat", "pace", "on_ignore", "turn", "moment", "money", "wait")
+# What the `choice` of a tap names, for the parts where it is an id.
+_CHOICE_KINDS = {
+    "payment": "item",
+    "pay_item": "item",
+    "person": "person",
+    "new_person": "person",
+    "payment_new": "person",
+}
 # What waits for a tap. An amount is never recorded without one.
 _OFFERED_KINDS = ("person", "new_person", "trip", "amount", "direction")
 
@@ -64,6 +73,8 @@ class Captured:
     new: bool  # False on a repeat of the same source message
     parts: tuple[Stored, ...] = field(repr=False)
     understood: bool  # False when the rules raised or read nothing
+    # The kinds that were refused when set, their words left in the title. A repeat of the message has none.
+    not_recorded: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -195,7 +206,9 @@ def capture_in(
     if unmatched and (see_private or not _is_hidden(conn, user_id, about.name)):
         offered = [(_new_payment(conn, user_id, about), OFFERED)]
         saved += capture_store.add_in(conn, user_id, at, key, created.item_id, offered, len(saved))
-    return Captured(created.item_id, True, tuple(saved), bool(saved))
+    recorded = {part.kind for part, _ in followed}
+    not_recorded = tuple(part.kind for part, _ in kept if part.kind not in recorded)
+    return Captured(created.item_id, True, tuple(saved), bool(saved), not_recorded)
 
 
 def _without_kinds(reading: Reading, *kinds: str) -> Reading:
@@ -582,6 +595,8 @@ def remove_part_in(
         capture_store.set_status_in(conn, user_id, each.id, REMOVED)
     if part.item_id:
         _retitle(conn, user_id, at, part, parts, {each.id for each in gone})
+        # Last, as `outbox` rows are locked last.
+        outbox_store.mark_stale(conn, user_id, [part.item_id], at)
     return replace(shown, status=capture_store.part_in(conn, user_id, part_id).status)
 
 
@@ -638,7 +653,9 @@ def confirm_part_in(
     seen: int | None = None,
     *,
     see_private: bool = True,
+    toggles: bool = True,
 ) -> Stored:
+    """`confirm_part` inside a transaction. Without `toggles`, a swap of a time says which one with `choice`."""
     require_aware(at)
     require_user(conn, user_id)
     part, _ = _locked(conn, user_id, part_id)
@@ -646,20 +663,42 @@ def confirm_part_in(
     # it locks its item.
     shown = _shown(conn, user_id, part, see_private)
     if part.kind == "date" and part.status == APPLIED and part.value["other"]:
-        _swap_time(conn, user_id, at, part, choice, see_private)
+        if choice is None and not toggles:
+            raise ValueError("say which of the two times")
+        if choice is not None and choice not in _clocks(conn, user_id, part):
+            raise ValueError("not one of the two times")
+        if _swap_time(conn, user_id, at, part, choice, see_private):
+            outbox_store.mark_stale(conn, user_id, [part.item_id], at)
         return shown
     if part.status != OFFERED:
         return shown
     confirm = _CONFIRM.get(part.kind)
     if not confirm:
         raise ValueError("this part is not confirmed with a tap")
+    if not see_private:
+        _require_visible_choice(conn, user_id, part.kind, choice)
     with states.hiding_holder(conn, user_id, see_private), conn.transaction():
         if above is None:
-            confirm(conn, user_id, at, part, choice, see_private)
+            chosen = confirm(conn, user_id, at, part, choice, see_private)
         else:
-            _confirm_above(conn, user_id, at, part, choice, above, seen, see_private)
+            chosen = _confirm_above(conn, user_id, at, part, choice, above, seen, see_private)
     capture_store.set_status_in(conn, user_id, part.id, CONFIRMED)
+    # Last, as `outbox` rows are locked last.
+    outbox_store.mark_stale(conn, user_id, {part.item_id, chosen} - {None}, at)
     return _shown(conn, user_id, capture_store.part_in(conn, user_id, part.id), see_private)
+
+
+def _require_visible_choice(conn: Connection, user_id: uuid.UUID, kind: str, choice: Choice) -> None:
+    """`NotFound` for an id the caller cannot see, so that it does not learn whether it was offered."""
+    named = _CHOICE_KINDS.get(kind)
+    # A day of the month is not an id.
+    if not named or not isinstance(choice, str | uuid.UUID):
+        return
+    chosen_id = uuid.UUID(str(choice))
+    if named == "item":
+        states.require_visible_in(conn, user_id, chosen_id, False)
+    else:
+        lists.require_visible_entry_in(conn, user_id, named, chosen_id)
 
 
 def _lock_shown(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, see_private: bool) -> None:
@@ -740,7 +779,7 @@ def _offered_item(
 
 def _confirm_payment(
     conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None, see_private: bool
-) -> None:
+) -> uuid.UUID:
     """The part offers the open items the payment may be for, and `choice` names one."""
     item_id, currency = _offered_item(conn, user_id, part, choice, see_private)
     _lock_shown(conn, user_id, item_id, see_private)
@@ -748,6 +787,7 @@ def _confirm_payment(
     repeats = occurrences.occurrence_of(conn, user_id, item_id)
     entry_type = "occurrence_payment" if repeats else "repayment"
     _record(conn, user_id, at, part, item_id, entry_type, currency)
+    return item_id
 
 
 def _confirm_payment_new(
@@ -793,7 +833,7 @@ def _confirm_above(
     above: str,
     seen: int | None,
     see_private: bool,
-) -> None:
+) -> uuid.UUID:
     """A payment above the balance, recorded as the user chose."""
     if part.kind != "payment" or above not in (ABOVE_REST, ABOVE_RAISE):
         raise ValueError("only a payment can be above a balance")
@@ -811,6 +851,7 @@ def _confirm_above(
     else:
         _require(0 < record.outstanding < amount)
         ledger.record_in(conn, user_id, item_id, at, "repayment", record.outstanding, key)
+    return item_id
 
 
 def _confirm_person(
@@ -843,7 +884,7 @@ def _confirm_pay_item(
     part: Stored,
     choice: str | uuid.UUID | int | None,
     see_private: bool,
-) -> None:
+) -> uuid.UUID:
     """Make the item wait for the pay. `choice` is the day of the month it comes, or the item that is it."""
     lists.take_turns_adding(conn, user_id)
     follow_up_store.lock_waits(conn, user_id)  # Before any item lock, as `set_wait_in` asks.
@@ -859,6 +900,7 @@ def _confirm_pay_item(
         for item_id in (part.item_id, awaited_id):
             states.require_visible_in(conn, user_id, item_id, see_private)
     follow_up.set_wait_in(conn, user_id, part.item_id, at, awaited_id)
+    return awaited_id
 
 
 def _add_pay_item(conn: Connection, user_id: uuid.UUID, at: datetime, day_of_month: int) -> uuid.UUID:
@@ -876,22 +918,28 @@ def _add_pay_item(conn: Connection, user_id: uuid.UUID, at: datetime, day_of_mon
     return item_id
 
 
+def _clocks(conn: Connection, user_id: uuid.UUID, part: Stored) -> set[str]:
+    """The part's two times as a tap names them: `HHMM` in the user's zone."""
+    zone = zone_of(conn, user_id)
+    return {f"{datetime.fromisoformat(part.value[key]).astimezone(zone):%H%M}" for key in ("at", "other")}
+
+
 def _swap_time(
     conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, wanted: str | None, see_private: bool
-) -> None:
+) -> bool:
     """Give the date whichever of the part's two times it does not have, when that one is `wanted` or none is.
 
-    With neither time, it was changed since.
+    With neither time, it was changed since. Whether the date changed.
     """
     _lock_shown(conn, user_id, part.item_id, see_private)
     role = part.value["role"]
     first, other = (items.At(datetime.fromisoformat(part.value[key])) for key in ("at", "other"))
     current = _current_date(conn, user_id, part.item_id, role)
     if current not in (first, other):
-        return
+        return False
     swapped = other if current == first else first
     if wanted and f"{swapped.instant.astimezone(zone_of(conn, user_id)):%H%M}" != wanted:
-        return
+        return False
     # The date of a repeating item changes only with its repeat.
     with conn.transaction():
         columns = "repeat_every, repeat_unit, repeat_from, repeat_up_to"
@@ -906,6 +954,7 @@ def _swap_time(
             _move_due(conn, user_id, at, part.item_id, current, swapped)
         if repeats:
             follow_up.set_repeat_in(conn, user_id, part.item_id, at, *rule)
+    return True
 
 
 def _move_due(

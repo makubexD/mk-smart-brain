@@ -8,9 +8,11 @@ import psycopg
 import pytest
 from psycopg import Connection
 
-from brain import actions, capture, follow_up, items, ledger, lists, parse
-from brain.errors import PrivateRefused
-from conftest import USER_A, connect
+from brain import actions, capture, capture_store, follow_up, items, ledger, lists, parse
+from brain.db.session import as_user
+from brain.errors import NotFound, PrivateRefused
+from brain.parse import Part
+from conftest import USER_A, USER_B, connect
 from seed import SEEDS
 from test_capture_money import AT, pay_item, rows, title
 
@@ -184,3 +186,57 @@ def test_the_private_mark_is_not_changed_without_seeing(value: bool) -> None:
 
     actions.check_private_change(False, {"title": "x"})
     actions.check_private_change(True, {"is_private": value})
+
+
+def test_money_a_private_item_already_holds_is_not_recorded_and_said_so(app: Connection) -> None:
+    ana = person(app, "Ana")
+    money(app, ana, "held", "80", is_private=True)
+
+    result = send(app, "tengo 100 soles de Ana")
+
+    assert {"money", "amount"} <= set(result.not_recorded)
+    assert "100" in title(app, result.item_id)
+    assert rows(app, "SELECT 1 FROM money WHERE item_id = %s", result.item_id) == []
+
+
+def test_an_ordinary_message_has_nothing_unrecorded(app: Connection) -> None:
+    assert send(app, "comprar arena el viernes").not_recorded == ()
+
+
+@pytest.mark.parametrize("kind", ["payment", "person", "new_person", "pay_item"])
+@pytest.mark.parametrize("whose", ["private", "missing", "another"])
+def test_a_choice_the_key_cannot_see_is_not_found(app: Connection, fresh_database: str, kind: str, whose: str) -> None:
+    chosen = uuid.uuid4()
+    if whose == "private":
+        rosa = person(app, "Rosa", public=False)
+        hidden = money(app, rosa, "owed", "30", is_private=True)
+        chosen = hidden if kind in ("payment", "pay_item") else rosa
+    elif whose == "another":
+        with psycopg.connect(fresh_database) as conn:
+            SEEDS["app_user"](conn, USER_B)
+        with connect(fresh_database, "app") as conn:
+            if kind in ("payment", "pay_item"):
+                chosen = items.create(conn, USER_B, AT, "Ajeno").item_id
+            else:
+                chosen = lists.add(conn, USER_B, "person", "Ajeno")
+    values = {
+        "payment": {"amount": "1", "direction": "owe", "items": []},
+        "person": {"people": [], "role": "with"},
+        "new_person": {"name": "Carla", "role": "with"},
+        "pay_item": {},
+    }
+    item_id = items.create(app, USER_A, AT, "Saludar").item_id
+    with as_user(app, USER_A):
+        offered = [(Part(kind, values[kind]), capture.OFFERED)]
+        [part] = capture_store.add_in(app, USER_A, AT, "telegram:9:0", item_id, offered)
+
+    with pytest.raises(NotFound):
+        capture.confirm_part(app, USER_A, part.id, AT, chosen, see_private=False)
+
+
+def test_a_private_part_is_not_found_before_its_choice_is_looked_at(app: Connection) -> None:
+    result = send(app, "🔒 llamar a mamá a las 8", see_private=True)
+    [part] = [each for each in result.parts if each.kind == "date"]
+
+    with pytest.raises(NotFound), as_user(app, USER_A):
+        capture.confirm_part_in(app, USER_A, part.id, AT, see_private=False, toggles=False)

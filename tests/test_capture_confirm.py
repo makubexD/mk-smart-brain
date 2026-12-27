@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 
+import psycopg
 import pytest
 from psycopg import Connection
 
@@ -13,11 +14,26 @@ from brain.errors import AboveBalance, BalanceChanged, NotFound, SeveralPeople
 from brain.parse import Part
 from conftest import USER_A, USER_B, connect
 from test_capture_create import AT, app, send  # noqa: F401  `app` is a fixture
+from test_messages import Queue
 
 
 def part_of(result: capture.Captured | capture.Proposed, kind: str) -> uuid.UUID:
     [part] = [p for p in result.parts if p.kind == kind]
     return part.id
+
+
+def sent_message(database: str, conn: Connection, *item_ids: uuid.UUID) -> Callable[[], set[uuid.UUID]]:
+    """Send one message with the items. Calling the result gives those whose message is marked for editing."""
+    admin = psycopg.connect(database, autocommit=True)
+    queue = Queue(admin, conn, USER_A)
+    queue.send(*[queue.row(item_id) for item_id in item_ids])
+    admin.execute("UPDATE outbox SET stale_at = NULL")
+
+    def marked() -> set[uuid.UUID]:
+        query = "SELECT item_id FROM outbox WHERE stale_at IS NOT NULL"
+        return {item_id for (item_id,) in admin.execute(query)}
+
+    return marked
 
 
 def confirm(conn: Connection, part_id: uuid.UUID, choice: str | uuid.UUID | None = None) -> str:
@@ -346,3 +362,46 @@ def test_a_removed_payment_offer_records_nothing(app: Connection) -> None:
     assert capture.remove_part(app, USER_A, part_id, AT).status == "removed"
     assert confirm(app, part_id) == "removed"
     assert entries(app) == []
+
+
+def test_a_time_swap_marks_the_message_and_says_which_time(app: Connection, fresh_database: str) -> None:
+    result = send(app, "llamar a Ana a las 8")
+    part_id = part_of(result, "date")
+    marked = sent_message(fresh_database, app, result.item_id)
+
+    with pytest.raises(ValueError, match="which of the two"):
+        confirm_alone(app, part_id, None)
+    with pytest.raises(ValueError, match="not one of the two"):
+        confirm(app, part_id, "0930")
+    assert marked() == set()
+
+    confirm_alone(app, part_id, "2000")  # the time it already has
+    assert marked() == set()
+
+    confirm_alone(app, part_id, "0800")
+
+    assert marked() == {result.item_id}
+
+
+def confirm_alone(conn: Connection, part_id: uuid.UUID, choice: str | None) -> None:
+    """A confirm that does not toggle."""
+    with as_user(conn, USER_A):
+        capture.confirm_part_in(conn, USER_A, part_id, AT, choice, toggles=False)
+
+
+def test_an_added_person_marks_the_message(app: Connection, fresh_database: str) -> None:
+    result = send(app, "almorzar con Carla")
+    marked = sent_message(fresh_database, app, result.item_id)
+
+    confirm(app, part_of(result, "new_person"))
+
+    assert marked() == {result.item_id}
+
+
+def test_a_payment_marks_the_message_of_the_item_chosen(app: Connection, fresh_database: str) -> None:
+    item_id = debt(app)
+    marked = sent_message(fresh_database, app, item_id)
+
+    confirm(app, payment(app, "100", item_id), item_id)
+
+    assert marked() == {item_id}
