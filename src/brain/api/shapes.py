@@ -11,8 +11,10 @@ from fastapi import Depends, Query, Request
 from brain.channel import Link
 from brain.follow_up import Rhythm
 from brain.items import At, Day
-from brain.ledger import Balance, Entry
+from brain.ledger import Balance, Entry, OpenBalance
+from brain.lists import Entry as Named
 from brain.messages import Contact
+from brain.money_actions import HeldBalance
 from brain.views import Item
 
 _LAST_OFFSET = 2**63 - 1  # the largest the database takes
@@ -39,6 +41,11 @@ def page(
 
 
 Paging = Annotated[Page, Depends(page)]
+
+
+def part[T](entries: Sequence[T], asked: Page) -> Sequence[T]:
+    """The asked page of a list read whole."""
+    return entries[asked.offset : asked.offset + asked.limit]
 
 
 def listed(entries: Sequence[dict[str, Any]], total: int, asked: Page) -> dict[str, Any]:
@@ -78,12 +85,16 @@ def amount(value: Decimal | None) -> str | None:
     return None if value is None else f"{value:f}"
 
 
+def _outstanding(found: Balance | OpenBalance | HeldBalance) -> str | None:
+    # With no entry the amount is unknown rather than zero.
+    return None if found.missing else amount(found.outstanding)
+
+
 def money(balance: Balance) -> dict[str, Any]:
     return {
         "direction": balance.direction,
         "currency": balance.currency,
-        # With no entry the amount is unknown rather than zero.
-        "outstanding": None if balance.missing else amount(balance.outstanding),
+        "outstanding": _outstanding(balance),
         "missing": balance.missing,
         "agreed_total": amount(balance.agreed_total),
         "left_to_pay": amount(balance.left_to_pay),
@@ -125,3 +136,36 @@ def rhythm(found: Rhythm) -> dict[str, Any]:
         "on_ignore": found.on_ignore,
         "waits_for": None if found.awaited_id is None else str(found.awaited_id),
     }
+
+
+def total(direction: str, currency: str, summed: Decimal) -> dict[str, Any]:
+    return {"direction": direction, "currency": currency, "amount": amount(summed)}
+
+
+def open_balance(found: OpenBalance) -> dict[str, Any]:
+    return {
+        "item_id": str(found.item_id),
+        "direction": found.direction,
+        "currency": found.currency,
+        "outstanding": _outstanding(found),
+        "missing": found.missing,
+    }
+
+
+def held(found: HeldBalance) -> dict[str, Any]:
+    return {
+        "item_id": str(found.item_id),
+        "name": found.name,
+        "currency": found.currency,
+        "outstanding": _outstanding(found),
+        "missing": found.missing,
+    }
+
+
+def named(found: Named) -> dict[str, Any]:
+    """A category, project or person."""
+    return {"id": str(found.id), "name": found.name, "also_called": found.also_called}
+
+
+def listed_person(found: Named) -> dict[str, Any]:
+    return named(found) | {"phone": found.phone, "telegram_username": found.telegram_username, "note": found.note}

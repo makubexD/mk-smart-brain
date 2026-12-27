@@ -85,8 +85,7 @@ def router() -> APIRouter:
                 if not ledger.has_money_in(conn, who.user_id, item_id):
                     raise HTTPException(409)
                 entries = ledger.history_in(conn, who.user_id, item_id, see_private=who.see_private)
-            part = entries[asked.offset : asked.offset + asked.limit]
-            return shapes.listed([shapes.entry(each) for each in part], len(entries), asked)
+            return shapes.listed([shapes.entry(each) for each in shapes.part(entries, asked)], len(entries), asked)
 
         return database.run(request, read)
 

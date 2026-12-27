@@ -139,3 +139,31 @@ def test_an_item_that_takes_no_reversal_is_refused(conn, user):
 
     with pytest.raises(NotReversible):
         reverse(conn, user, item_id, entry_id)
+
+
+def test_the_summary_leaves_out_held_money_and_zero_sums(conn, user):
+    money(conn, user, "held")
+    unknown = money(conn, user, "owe")
+    returned = money(conn, user, "advance")
+    ledger.record(conn, user, returned, NOW, "principal", Decimal(5), "in")
+    ledger.record(conn, user, returned, NOW, "repayment", Decimal(5), "out")
+
+    with as_user(conn, user):
+        summary = money_actions.summary_in(conn, user)
+
+    assert summary == money_actions.Summary({}, [unknown])
+
+
+def test_held_money_is_named_by_its_person_else_its_title(conn, user):
+    person = lists.add(conn, user, "person", "Ana")
+    theirs = create(conn, user, people=[(person, "counterparty")])
+    nobody = create(conn, user, is_private=True)
+    for item_id in (theirs, nobody):
+        ledger.set_money(conn, user, item_id, NOW, "held", "PEN")
+
+    with as_user(conn, user):
+        seen = money_actions.held_in(conn, user)
+        public = money_actions.held_in(conn, user, see_private=False)
+
+    assert {row.item_id: (row.name, row.missing) for row in seen} == {theirs: ("Ana", True), nobody: ("Foco", True)}
+    assert [row.item_id for row in public] == [theirs]
