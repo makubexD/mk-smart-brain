@@ -28,7 +28,8 @@ the API. An ID that names reads or changes of several phases is checked again by
   `:<position>` of a source key, `rest:`, `ledger:`, `:up`) so that the longest stored key still passes `_check_key`
   and `check_text(..., MAX_NAME)`. Writes go through `actions.changing_item` (10a), except capture
   parts, which keep `confirm_part_in`'s own lock order.
-- **10d.** A private field in a request goes through `actions.check_private_change`. Old `failed` outbox rows stay,
+- **10d.** A private field in a request goes through `actions.check_private_change`, and every
+  person, project or category id through `lists.require_visible_entry_in`. Old `failed` outbox rows stay,
   with no endpoint (spec D5): the note about them in `plan-r1.md` is settled.
 - **10e.** First fix the two faults of `plan-r1.md`: `week_taps` reads the kept blocks before `set_blocks_in` takes the
   schedule lock; an answer to «Cambiar fechas…» locks its `bot_prompt` row before the schedule lock, the reverse of

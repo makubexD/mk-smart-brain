@@ -41,10 +41,14 @@ Files: `src/brain/errors.py`, `src/brain/states.py`, `src/brain/actions.py` (new
   version=None)` (`see_private` comes in step 15): waits, then items in id order (with `waits=True` the items that wait for
   `item_id` are read after the waits lock, which freezes that set, and locked in the same id-ordered set), then `Stale` unless `version` is None or equals the item's `updated_at`. `item_taps.on_item` calls it. With `adding=True` it first takes `lists.take_turns_adding`, and with `schedule=True`
   `follow_up_store.schedule_lock`: both come before any item lock. It runs inside the caller's `as_user`.
-- `actions.changing_item(conn, user_id, at, item_id, *, other_id=None, waits=False, version=None)`: a context manager
-  that takes the same arguments, runs inside the caller's
-  `as_user` (it never opens one), locks as above, runs the body in a savepoint and, on a normal exit, calls `outbox_store.mark_stale` for the item. The bot keeps its own
-  marking in `on_item`; the API will use this one.
+- `actions.changing_item(conn, user_id, at, item_id, *, other_id=None, waits=False, adding=False, schedule=False,
+  version=None)`: a context manager that takes the same arguments, runs inside the caller's `as_user` (it never opens
+  one), passes them all to `lock_for_change`, runs the body in a savepoint and, on a normal exit, calls
+  `outbox_store.mark_stale` for the item. The bot keeps its own marking in `on_item`; the API will use this one. A body
+  that calls `take_in` needs `adding=True`, and one that sets a trip choice with a `trip_id` needs `schedule=True`:
+  taking those locks after an item lock can deadlock with the bot.
+- The new errors of steps 1, 5, 7 and 14 are `ValueError` subclasses, as the others in `errors.py`; a caller catches
+  them before its general `except ValueError`.
 
 Cases: open passes, done and dropped raise `NotOpen`, another user's item is `NotFound`; the right version passes, an
 older one raises `Stale` and writes nothing; after `changing_item` the item's sent message is marked, after an
@@ -236,35 +240,53 @@ Files: `src/brain/errors.py`, `src/brain/actions.py`, `src/brain/capture.py`,
 - `errors`: `PrivateRefused`.
 - `actions.check_private_change(see_private, fields)`: `PrivateRefused` when `see_private` is False and `is_private`
   is among the fields, whatever its value.
-- `capture_in` with `see_private=False`: a message the rules read as private (the `lock` part) raises `PrivateRefused`
-  before anything is written. So that a failing rule cannot make such a line public, the check is a function of its
-  own, `read_links.is_locked(text)`, taken out of the lock rule (it matches at the start of the message only) and used
-  by both.
+- `capture_in` with `see_private=False` raises `PrivateRefused` before anything is written: (a) when
+  `read_links.is_locked(text)`, checked before `_read_about`; (b) when the reading has a `lock` part, checked right
+  after `_read` and before the deposit, `lock_waits` and `_create`; (c) when the rules failed, when a lock mark or word
+  is anywhere in the text. `is_locked` is taken out of the lock rule (start of the message) and used by both.
+  (b) is needed because `parse.read` blanks date words first, so «mañana 🔒 …» is a lock line too.
 
-Cases: «🔒 cita médica el viernes» and «privado: …» refused with nothing stored; a plain line is made; the same with
-True makes a private item; a rule that raises still stores no lock line.
+Cases: «🔒 cita médica el viernes», «privado: …», «mañana 🔒 cita médica» and «el viernes privado cita médica» refused
+with nothing stored; a plain line is made; the same with True makes a private item; with a failing rule, a lock line
+with and without a leading date stores nothing.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_private_capture.py tests/test_capture_create.py tests/test_read_links.py`.
 
 ## Step 15: private item ids in writes and capture parts `[inline: worker unavailable]`
 
 Files: `src/brain/states.py`, `src/brain/actions.py`, `src/brain/money_actions.py`, `src/brain/capture.py`,
-`src/brain/follow_up.py`, `tests/test_private_writes.py` (new).
+`src/brain/capture_store.py`, `src/brain/ledger.py`, `src/brain/follow_up.py`, `src/brain/view_taps.py`,
+`src/brain/errors.py`, `tests/test_private_writes.py` (new).
 
 - `states.require_visible_in(conn, user_id, item_id, see_private)`: `NotFound` for a private item when False.
-- `lock_for_change` and `changing_item` take `see_private=True` and check both ids after the locks. `next_reminder`,
-  `owed` and the item of an entry (`reverse_shown_in`) are checked the same way.
-- No answer carries a private id: `HeldOpen` for a private holder is raised with no id (also from `held_item_in`, which
-  must not return it), and a drop's `released` leaves private waiters out. The bot, with True, is unchanged.
+- `lock_for_change` and `changing_item` take `see_private=True`. After the locks, both ids are checked **before** the
+  version is compared (a private item must not answer `Stale`). `next_reminder`, `owed`, `rhythm` and the item of an
+  entry (`reverse_shown_in`) are checked the same way.
+- No answer carries a private id:
+  - `HeldOpen.item_id` may be None. One context manager, `states.hiding_holder(conn, user_id, see_private)`, raises it
+    again with None when the holder is private; `changing_item`, `confirm_part_in` and `held_item_in` use it.
+  - `held_item_in(..., see_private=True)`: with False, an item the same key made earlier that is private now is
+    `NotFound`.
+  - `states.drop_in` and `ledger.drop_in` take `see_private=True`: with False, private waiters are still released and
+    versioned but left out of `released`.
+  - With False, every returned `Stored` goes through `capture_store.visible_parts_in`: it drops parts whose `item_id`
+    is private and a `wait` part whose `value['item_id']` is private, and removes private entries from
+    `value['items']` and hidden ids from `value['people']`. `_earlier` raises `NotFound` only when the item the message
+    made is private, or nothing is left.
+- With False, a chosen person goes through `require_visible_entry_in` (`_confirm_person`, and `give_in`, which takes
+  `see_private`).
 - `confirm_part(_in)`, `remove_part(_in)` and `capture._earlier` take `see_private`. With False: `NotFound` when the
-  part's item or the chosen item is private; `known_in` and `take_in` are filtered; removing a `lock` part is
-  `PrivateRefused`.
+  part's item or the chosen item is private; `known_in` and `take_in` are filtered; removing a `lock` part of an item
+  that is no longer private is `PrivateRefused` (on a private item it is `NotFound`).
 
 Cases: one per path: a private pay item as a wait, a payment or a payment above the balance on a private item, a new
-payment or new person with a hidden name, removing a lock part, a repeated message whose item was made private since, a
-private holder of held money, a private waiter released, and both ids of a link.
+payment or new person with a hidden name, a hidden person chosen by id, removing a lock part (both answers), a repeated
+message whose item was made private since, a payment offered on two items with one made private since (confirm and
+repeat), a wait whose pay item and a deposit whose held item were made private, a private holder of held money
+(undo-drop, a confirmed direction, a repeated key), a private waiter released, both ids of a link, and a private item
+with an old version (`NotFound`).
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_private_writes.py tests/test_private_capture.py tests/test_actions.py tests/test_money_actions.py tests/test_capture_confirm.py tests/test_capture_confirm_links.py tests/test_capture_remove.py tests/test_part_taps.py`.
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_private_writes.py tests/test_private_capture.py tests/test_actions.py tests/test_money_actions.py tests/test_capture_confirm.py tests/test_capture_confirm_links.py tests/test_capture_remove.py tests/test_part_taps.py tests/test_ledger_close.py tests/test_states.py tests/test_follow_up_close.py`.
 
 ## Finish
 
