@@ -12,7 +12,7 @@ from pydantic import model_validator
 
 from brain import actions, api_requests, items, lists, states
 from brain.api import auth, writes
-from brain.errors import NotFound
+from brain.errors import NotFound, Refused
 
 
 class NewItem(writes.Body):
@@ -67,6 +67,17 @@ class DateRole(writes.Versioned):
 
 class DateOn(DateRole):
     day: writes.Day
+
+
+class PersonInRole(writes.Versioned):
+    person_id: uuid.UUID
+    role: str
+
+    @model_validator(mode="after")
+    def _names_a_role(self) -> PersonInRole:
+        if self.role not in items.PERSON_ROLES:
+            raise ValueError("unknown person role")
+        return self
 
 
 # A change to a locked open item, at an instant.
@@ -157,7 +168,43 @@ def router() -> APIRouter:
 
         return change_open(request, who, item_id, sent, apply)
 
+    @routes.put("/items/{item_id}/people")
+    def add_person(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[PersonInRole], writes.body(PersonInRole)],
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            person_id, field = _person_in(conn, who, sent.fields)
+            actions.give_in(conn, who.user_id, item_id, at, field, person_id, see_private=who.see_private)
+
+        return change_open(request, who, item_id, sent, apply)
+
+    @routes.delete("/items/{item_id}/people")
+    def remove_person(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[PersonInRole], writes.body(PersonInRole)],
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            person_id, field = _person_in(conn, who, sent.fields)
+            if person_id not in actions.held_entries(conn, who.user_id, item_id, field):
+                return
+            if actions.is_fixed(conn, who.user_id, item_id, field):
+                raise Refused("fixed")
+            actions.take_away_in(conn, who.user_id, item_id, at, field, person_id)
+
+        return change_open(request, who, item_id, sent, apply)
+
     return routes
+
+
+def _person_in(conn: psycopg.Connection, who: auth.Caller, sent: PersonInRole) -> tuple[uuid.UUID, str]:
+    """The person, seen by the key, and the field of the item they are in."""
+    lists.require_visible_entry_in(conn, who.user_id, "person", sent.person_id, see_private=who.see_private)
+    return sent.person_id, f"person_{sent.role}"
 
 
 def _change_in(

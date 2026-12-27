@@ -115,6 +115,20 @@ def remove_date(conn, admin, user):
     return on_dates(admin, create(conn, user, due=TODAY))
 
 
+def on_people(admin, item_id, person_id):
+    body = {"person_id": str(person_id), "role": "with", "version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/people", body, {"version": OTHER_INSTANT})
+
+
+def add_person(conn, admin, user):
+    return on_people(admin, create(conn, user), lists.add(conn, user, "person", "Ana"))
+
+
+def remove_person(conn, admin, user):
+    ana = lists.add(conn, user, "person", "Ana")
+    return on_people(admin, create(conn, user, people=[(ana, "with")]), ana)
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -142,6 +156,8 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/swap-turn"): swap_turn,
     ("POST", "/v1/items"): create_item,
     ("PATCH", "/v1/items/{item_id}"): change_item,
+    ("PUT", "/v1/items/{item_id}/people"): add_person,
+    ("DELETE", "/v1/items/{item_id}/people"): remove_person,
     ("PUT", "/v1/items/{item_id}/dates"): set_date,
     ("DELETE", "/v1/items/{item_id}/dates"): remove_date,
     ("POST", "/v1/capture"): capture_text,
@@ -228,6 +244,8 @@ def body_of(route, completion_id, version):
         ("POST", "/v1/items/{item_id}/snooze"): {"choice": "tomorrow"},
         ("POST", "/v1/items/{item_id}/reschedule"): {"day": LATER.isoformat()},
         ("PATCH", "/v1/items/{item_id}"): {"title": "Otro"},
+        ("PUT", "/v1/items/{item_id}/people"): {"person_id": str(uuid.uuid4()), "role": "with"},
+        ("DELETE", "/v1/items/{item_id}/people"): {"person_id": str(uuid.uuid4()), "role": "with"},
         ("PUT", "/v1/items/{item_id}/dates"): {"role": "due", "day": LATER.isoformat()},
         ("DELETE", "/v1/items/{item_id}/dates"): {"role": "due"},
     }
