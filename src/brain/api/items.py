@@ -115,6 +115,7 @@ def _full_item(conn: psycopg.Connection, who: auth.Caller, at: datetime, item_id
         "people": [shapes.person(contact, each) for contact, each in zip(contacts, links, strict=True)],
         "money": None if balance is None else shapes.money(balance),
         "links": [shapes.linked(other) for other in view.links],
+        "mentions": [str(other.id) for other in view.mentions],
         **shapes.rhythm(follow_up.rhythm_in(conn, user_id, item_id, see_private=see_private)),
         "moment": rules.moment,
         "needs_home": rules.needs_home,

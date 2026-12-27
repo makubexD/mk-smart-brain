@@ -139,6 +139,15 @@ def test_a_linked_and_an_awaited_private_item_are_left_out(conn, user, call):
     assert answered(call(f"items/{data.waiting}", see_private=True))["waits_for"] == str(data.hidden.item)
 
 
+def test_the_open_items_that_name_it_are_mentions(conn, user, call):
+    item_id = create(conn, user, "Renovar DNI")
+    public = create(conn, user, "Foto", note="Para renovar DNI")
+    private = create(conn, user, "Cita", note="Renovar DNI", is_private=True)
+
+    assert answered(call(f"items/{item_id}"))["mentions"] == [str(public)]
+    assert set(answered(call(f"items/{item_id}", see_private=True))["mentions"]) == {str(public), str(private)}
+
+
 @pytest.mark.parametrize("path", ["items/{}", "items/{}/history"])
 def test_an_item_the_key_cannot_see_is_not_found(admin, conn, user, call, path):
     other = uuid.uuid4()
