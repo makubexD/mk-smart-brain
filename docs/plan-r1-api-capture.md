@@ -14,7 +14,7 @@ moved, with every change safe to repeat.
 - An endpoint calls an operation; a rule lives in a plain module, never only in `api` or a Telegram module.
 - Logs never hold a key, a body, a query string, a title, an amount, a phone number or an `Idempotency-Key`.
 - `uv run ruff check` and `ruff format --check` pass on the changed files.
-- The Telegram tests pass unchanged.
+- The Telegram tests pass unchanged, except where a step names a change the bot sees (steps 5 and 9).
 
 ## Decisions made in this plan
 
@@ -187,6 +187,8 @@ Files: `src/brain/api/actions.py`, `src/brain/states.py`, `src/brain/follow_up_s
 - `states.drop_in` marks the messages of the released items with that of the dropped one, in one
   `outbox_store.mark_stale` call and before private ones are filtered out: nothing marks a waiter today. `release_in`
   then only voids the dropped item's pending rows and marks none, so `outbox` rows are still locked once, in id order.
+  The call is made with no released item too, so the dropped item is marked as today. The bot sees one change: after a
+  drop, the released items' messages are drawn again.
 - Answer: `state` (`dropped`, or `done` when forgiving closed it), `completion_id` when there is one, `released` (ids,
   private ones left out, also on a repeat).
 
@@ -246,7 +248,7 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_reschedule.py`.
 Files: `src/brain/capture.py`, `tests/test_private_capture.py`, `tests/test_capture_confirm.py`,
 `tests/test_capture_remove.py`.
 
-The bot sees one change: a tap on a time that is no longer either of the part's two shows «ya no está», not a silent
+The bot sees one change: a tap on a time that is no longer either of the part's two shows «Eso ya no aplica» (`gone`), not a silent
 redraw.
 
 - `Captured.not_recorded: tuple[str, ...] = ()`: the kinds `_apply_rest` refused, and `amount` when it went with its
