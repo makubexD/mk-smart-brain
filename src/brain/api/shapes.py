@@ -104,7 +104,8 @@ def _outstanding(found: Balance | OpenBalance | HeldBalance) -> str | None:
     return None if found.missing else amount(found.outstanding)
 
 
-def money(balance: Balance) -> dict[str, Any]:
+def money(balance: Balance, revision: int) -> dict[str, Any]:
+    """`revision` is what a change sends back as `seen`."""
     return {
         "direction": balance.direction,
         "currency": balance.currency,
@@ -113,6 +114,7 @@ def money(balance: Balance) -> dict[str, Any]:
         "agreed_total": amount(balance.agreed_total),
         "left_to_pay": amount(balance.left_to_pay),
         "usual_amount": amount(balance.usual_amount),
+        "revision": revision,
     }
 
 
