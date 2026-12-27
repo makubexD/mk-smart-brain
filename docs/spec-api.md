@@ -1,6 +1,6 @@
 # Spec: api
 
-Module `api`, phase 10 of `docs/plan-r1.md`, release R1. Status: **waiting for the owner's review**.
+Module `api`, phase 10 of `docs/plan-r1.md`, release R1. Status: **approved** by the owner on 2026-12-27.
 Builds on `accounts`, `operations`, ADR-10 and ADR-13.
 
 ## 1. Scope
