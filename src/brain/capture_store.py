@@ -68,26 +68,37 @@ def set_status_in(conn, user_id, part_id, status):
     conn.execute("UPDATE capture_part SET status = %s WHERE user_id = %s AND id = %s", [status, user_id, part_id])
 
 
-def _pay_items(conn, user_id):
+def _pay_items(conn, user_id, see_private):
     """The open repeating items whose title or other name has a pay word."""
     pay = words.any_of(words.load()["wait"]["item"])
     query = (
         "SELECT i.id, i.title, i.also_called FROM item AS i"
         " JOIN follow_up AS f ON f.user_id = i.user_id AND f.item_id = i.id"
-        " WHERE i.user_id = %s AND i.state = 'open' AND f.repeat_every IS NOT NULL ORDER BY i.created_at, i.id"
+        " WHERE i.user_id = %s AND i.state = 'open' AND f.repeat_every IS NOT NULL AND (%s OR NOT i.is_private)"
+        " ORDER BY i.created_at, i.id"
     )
     return [
         item_id
-        for item_id, title, also_called in conn.execute(query, [user_id])
+        for item_id, title, also_called in conn.execute(query, [user_id, see_private])
         if any(re.search(rf"(?<!\w){pay}(?!\w)", words.fold(name)) for name in (title, *also_called))
     ]
 
 
-def known_in(conn, user_id):
-    """The user's live people and projects, their categories, the pay item and the open `held` items."""
+def known_in(conn, user_id, *, see_private=True):
+    """The user's live people and projects, their categories, the pay item and the open `held` items.
 
-    def rows(query):
-        return conn.execute(query, [user_id]).fetchall()
+    Without `see_private`, private items and the names only they use are not known. The work words stay: they file
+    nothing under the category.
+    """
+
+    def rows(query, *params):
+        return conn.execute(query, [user_id, *params]).fetchall()
+
+    def offered(kind, found):
+        if see_private:
+            return found
+        visible = {entry.id for entry in lists.entries_in(conn, user_id, kind, archived=True, see_private=False)}
+        return [row for row in found if row[0] in visible]
 
     people = rows("SELECT id, name, also_called FROM person WHERE user_id = %s AND archived_at IS NULL ORDER BY name")
     projects = rows(
@@ -100,16 +111,21 @@ def known_in(conn, user_id):
         "SELECT i.id, p.person_id, m.currency FROM item AS i"
         " JOIN money AS m ON m.user_id = i.user_id AND m.item_id = i.id AND m.direction = 'held'"
         " JOIN item_person AS p ON p.user_id = i.user_id AND p.item_id = i.id AND p.role = 'counterparty'"
-        " WHERE i.user_id = %s AND i.state = 'open' ORDER BY i.created_at, i.id"
+        " WHERE i.user_id = %s AND i.state = 'open' AND (%s OR NOT i.is_private) ORDER BY i.created_at, i.id",
+        see_private,
     )
     return Known(
-        people=[(person_id, [name, *also_called]) for person_id, name, also_called in people],
-        projects=[(project_id, each) for project_id, name, also_called in projects for each in (name, *also_called)],
-        categories=[(category_id, also_called) for category_id, _, also_called in categories],
+        people=[(person_id, [name, *also_called]) for person_id, name, also_called in offered("person", people)],
+        projects=[
+            (project_id, each)
+            for project_id, name, also_called in offered("project", projects)
+            for each in (name, *also_called)
+        ],
+        categories=[(category_id, also_called) for category_id, _, also_called in offered("category", categories)],
         work_words=[
             word for _, name, also_called in categories if lists.normalise(name) == work for word in also_called
         ],
         currency=settings.registry.value(conn, user_id, "default_currency"),
-        pay_items=_pay_items(conn, user_id),
+        pay_items=_pay_items(conn, user_id, see_private),
         held=held,
     )

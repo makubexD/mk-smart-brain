@@ -109,14 +109,17 @@ def capture(
     message_id: int | str,
     position: int = 0,
     said_at: datetime | None = None,
+    *,
+    see_private: bool = True,
 ) -> Captured | Proposed | Answer:
     """Make the item of a message, or answer it when it is about what exists.
 
     The same channel, message and position give the first result again. Days and times are read from `said_at`,
-    for a message handled after it was sent; every write is made `at`.
+    for a message handled after it was sent; every write is made `at`. Without `see_private`, private items do not
+    exist: none is counted, offered or waited for, and no name that only they use is known.
     """
     with as_user(conn, user_id):
-        return capture_in(conn, user_id, at, message, channel, message_id, position, said_at)
+        return capture_in(conn, user_id, at, message, channel, message_id, position, said_at, see_private=see_private)
 
 
 def capture_in(
@@ -128,6 +131,8 @@ def capture_in(
     message_id: int | str,
     position: int = 0,
     said_at: datetime | None = None,
+    *,
+    see_private: bool = True,
 ) -> Captured | Proposed | Answer:
     require_aware(at)
     said_at = said_at or at
@@ -141,12 +146,14 @@ def capture_in(
         return earlier
     about = _read_about(text)
     if isinstance(about, read_about.Question):
-        return _answer(conn, user_id, about)
-    if about and (proposed := _propose(conn, user_id, at, said_at, key, about)):
+        return _answer(conn, user_id, about, see_private)
+    if about and (proposed := _propose(conn, user_id, at, said_at, key, about, see_private)):
         return proposed
 
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
-    reading, known, failure = _read(conn, user_id, said_at, text, calendar)
+    reading, known, failure = _read(conn, user_id, said_at, text, calendar, see_private)
+    if not see_private:
+        reading = _without_hidden_names(conn, user_id, reading)
     # A payment of a debt no open item matches: the message is an item that offers to record it as paid. A `held`
     # or `advance` payment offers nothing, as those never close by themselves.
     unmatched = isinstance(about, read_about.Payment) and about.direction in ("owe", "owed")
@@ -176,7 +183,8 @@ def capture_in(
     if deposit:
         offered = [(deposit.part, OFFERED)]
         saved += capture_store.add_in(conn, user_id, at, key, deposit.item_id, offered, len(saved))
-    if unmatched:
+    # Its confirming would take the name, which a hidden one refuses.
+    if unmatched and (see_private or not _is_hidden(conn, user_id, about.name)):
         offered = [(_new_payment(conn, user_id, about), OFFERED)]
         saved += capture_store.add_in(conn, user_id, at, key, created.item_id, offered, len(saved))
     return Captured(created.item_id, True, tuple(saved), bool(saved))
@@ -184,6 +192,21 @@ def capture_in(
 
 def _without_kinds(reading: Reading, *kinds: str) -> Reading:
     return Reading(tuple(part for part in reading.parts if part.kind not in kinds), reading.title)
+
+
+def _is_hidden(conn: Connection, user_id: uuid.UUID, name: str) -> bool:
+    """Whether the name is taken by people only private items use."""
+    if len(name) > MAX_NAME or lists.named_in(conn, user_id, "person", name, see_private=False):
+        return False
+    return bool(lists.named_in(conn, user_id, "person", name))
+
+
+def _without_hidden_names(conn: Connection, user_id: uuid.UUID, reading: Reading) -> Reading:
+    """No hidden name is offered as a new person: its words stay in the title."""
+    kept = tuple(
+        part for part in reading.parts if part.kind != "new_person" or not _is_hidden(conn, user_id, part.value["name"])
+    )
+    return Reading(kept, reading.title)
 
 
 def _new_payment(conn: Connection, user_id: uuid.UUID, payment: read_about.Payment) -> Part:
@@ -203,13 +226,13 @@ def _earlier(conn: Connection, user_id: uuid.UUID, key: str) -> Captured | Propo
 
 
 def _read(
-    conn: Connection, user_id: uuid.UUID, at: datetime, text: str, calendar: Calendar
+    conn: Connection, user_id: uuid.UUID, at: datetime, text: str, calendar: Calendar, see_private: bool
 ) -> tuple[Reading, Known, str | None]:
     """The reading of the message and what was known, or empty ones and the type of what was raised."""
     try:
         # A savepoint, so a failed query leaves the transaction usable for the item.
         with conn.transaction():
-            known = capture_store.known_in(conn, user_id)
+            known = capture_store.known_in(conn, user_id, see_private=see_private)
             return parse.read(text, at, calendar.zone, known, calendar.is_asleep), known, None
     except Exception as error:  # Whatever a rule raises, the message must not be lost.
         return Reading((), text), Known(), type(error).__name__
@@ -223,16 +246,16 @@ def _read_about(text: str) -> read_about.About | None:
         return None
 
 
-def _answer(conn: Connection, user_id: uuid.UUID, question: read_about.Question) -> Answer:
+def _answer(conn: Connection, user_id: uuid.UUID, question: read_about.Question, see_private: bool) -> Answer:
     person_id = None
     if question.name:
-        found = _people_named(conn, user_id, question.name)
+        found = _people_named(conn, user_id, question.name, see_private)
         if not found:
             return Answer("no_one")
         if len(found) > 1:
             return Answer("which_one", rows=tuple(Row(person_id=each) for each in found))
         [person_id] = found
-    totals = ledger.totals_in(conn, user_id, person_id)
+    totals = ledger.totals_in(conn, user_id, person_id, see_private=see_private)
     rows = [Row(code, amount) for (way, code), amount in sorted(totals.sums.items()) if way == question.direction]
     for item_id in totals.missing:
         balance = ledger.balance_in(conn, user_id, item_id)
@@ -241,17 +264,25 @@ def _answer(conn: Connection, user_id: uuid.UUID, question: read_about.Question)
     return Answer("balance" if person_id else "totals", person_id, tuple(rows))
 
 
-def _people_named(conn: Connection, user_id: uuid.UUID, name: str) -> list[uuid.UUID]:
+def _people_named(conn: Connection, user_id: uuid.UUID, name: str, see_private: bool) -> list[uuid.UUID]:
     """The people of that name. One too long to be stored is no one's."""
-    return lists.match_in(conn, user_id, "person", name) if len(name) <= MAX_NAME else []
+    if len(name) > MAX_NAME:
+        return []
+    return lists.match_in(conn, user_id, "person", name, see_private=see_private)
 
 
 def _propose(
-    conn: Connection, user_id: uuid.UUID, at: datetime, said_at: datetime, key: str, about: read_about.About
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    said_at: datetime,
+    key: str,
+    about: read_about.About,
+    see_private: bool,
 ) -> Proposed | None:
     """What a message that makes no item asks to do, or None when it turns out to be an item."""
     if isinstance(about, read_about.Payment):
-        return _offer_payment(conn, user_id, at, key, about)
+        return _offer_payment(conn, user_id, at, key, about, see_private)
     if isinstance(about, read_about.Zone):
         return _proposed(conn, user_id, at, key, Part("timezone", {"zone": about.zone}), OFFERED)
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
@@ -309,13 +340,15 @@ def _day_off(
 
 
 def _offer_payment(
-    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, payment: read_about.Payment
+    conn: Connection, user_id: uuid.UUID, at: datetime, key: str, payment: read_about.Payment, see_private: bool
 ) -> Proposed | None:
     """The payment on the open items it may be for, or None when there is none: then the message is an item."""
     offered = [
         {"item_id": str(item_id), "currency": ledger.balance_in(conn, user_id, item_id).currency}
-        for person_id in _people_named(conn, user_id, payment.name)
-        for item_id in ledger.open_with_in(conn, user_id, person_id, payment.direction, payment.currency)
+        for person_id in _people_named(conn, user_id, payment.name, see_private)
+        for item_id in ledger.open_with_in(
+            conn, user_id, person_id, payment.direction, payment.currency, see_private=see_private
+        )
     ]
     if not offered:
         return None
