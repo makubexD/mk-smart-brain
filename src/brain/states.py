@@ -83,6 +83,8 @@ def drop_in(conn, user_id, item_id, at, *, see_private=True):
         return None
     released = follow_up_store.release_in(conn, user_id, at, item_id)
     touch(conn, user_id, released, at)
+    # One call for all of them, so `outbox` rows are locked once, in id order.
+    outbox_store.mark_stale(conn, user_id, [item_id, *released], at)
     if not see_private:
         hidden = _private_of(conn, user_id, released)
         released = tuple(each for each in released if each not in hidden)

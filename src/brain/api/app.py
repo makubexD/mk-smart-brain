@@ -1,13 +1,14 @@
 """The HTTP application (spec-api.md sections 3, 4 and 8).
 
-An answer to a refused request is `{"error": <code>}` and nothing else, and no log holds what was sent: a request's
-one line has ids, the method, the route's pattern and the status. No cross-origin header is ever sent, so that a web
-page cannot use the API.
+An answer to a refused request is `{"error": <code>}` and nothing else, except that a `refused` one also says its
+`reason` and that reason's fields. No log holds what was sent: a request's one line has ids, the method, the route's
+pattern and the status. No cross-origin header is ever sent, so that a web page cannot use the API.
 """
 
 import logging
 import threading
 from collections.abc import Callable
+from typing import Any
 
 import psycopg
 import uvicorn
@@ -18,7 +19,7 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from brain import errors
-from brain.api import items, lists, money
+from brain.api import actions, capture, items, lists, money, shapes
 from brain.api.database import Busy
 from brain.api.settings import ApiSettings
 from brain.clock import Clock
@@ -45,10 +46,45 @@ _REFUSALS = {
     errors.HasBalance: (409, "refused"),
     errors.AboveBalance: (409, "refused"),
     errors.HeldOpen: (409, "refused"),
+    errors.SeveralPeople: (409, "refused"),
+    errors.Refused: (409, "refused"),
     ValueError: (422, "invalid"),
     Busy: (503, "busy"),
     # No connection, a lock or a statement that waited too long, a deadlock outside `database.run`.
     psycopg.OperationalError: (503, "busy"),
+}
+
+
+def _balance(reason: str) -> Callable[[errors.HasBalance | errors.AboveBalance], dict[str, Any]]:
+    return lambda error: {"reason": reason, "left": shapes.amount(error.left), "currency": error.currency}
+
+
+def _due(error: errors.NeedsConfirmation) -> dict[str, Any]:
+    first, last = error.due
+    return {"reason": "needs_confirmation", "due": {"first": first.isoformat(), "last": last.isoformat()}}
+
+
+# What a 409 `refused` says besides its code. A class is matched before its bases.
+_REASONS: dict[type[Exception], Callable[[Any], dict[str, Any]]] = {
+    errors.NotOpen: lambda error: {"reason": "not_open", "state": error.state},
+    errors.AlreadyDone: lambda _: {"reason": "already_done"},
+    errors.AlreadyReversed: lambda _: {"reason": "already_reversed"},
+    errors.NotReversible: lambda _: {"reason": "not_reversible"},
+    errors.NeedsAmount: lambda error: {
+        "reason": "needs_amount",
+        "usual_amount": shapes.amount(error.usual),
+        "currency": error.currency,
+    },
+    errors.NeedsConfirmation: _due,
+    errors.BalanceChanged: _balance("balance_changed"),
+    errors.HasBalance: _balance("has_balance"),
+    errors.AboveBalance: _balance("above_balance"),
+    errors.SeveralPeople: lambda error: {"reason": "several_people", "people": [str(each) for each in error.people]},
+    errors.HeldOpen: lambda error: {
+        "reason": "held_open",
+        "item_id": None if error.item_id is None else str(error.item_id),
+    },
+    errors.Refused: lambda error: {"reason": error.reason},
 }
 
 log = logging.getLogger(__name__)
@@ -75,7 +111,7 @@ def create_app(connect: Callable[[], psycopg.Connection], clock: Clock, settings
     def health() -> dict[str, str]:
         return {"status": "up"}
 
-    for module in (items, money, lists):
+    for module in (items, money, lists, actions, capture):
         app.include_router(module.router())
     return app
 
@@ -97,8 +133,13 @@ def server_config(app: FastAPI, host: str = "0.0.0.0", port: int = PORT) -> uvic
     )
 
 
-def _error(status: int, code: str) -> JSONResponse:
-    return JSONResponse({"error": code}, status)
+def _error(status: int, code: str, why: dict[str, Any] | None = None) -> JSONResponse:
+    return JSONResponse({"error": code} | (why or {}), status)
+
+
+def _why(error: Exception) -> dict[str, Any] | None:
+    reason = next((_REASONS[kind] for kind in type(error).__mro__ if kind in _REASONS), None)
+    return None if reason is None else reason(error)
 
 
 def _handler(status: int, code: str, *, logged: bool = False) -> Callable[[Request, Exception], JSONResponse]:
@@ -107,7 +148,7 @@ def _handler(status: int, code: str, *, logged: bool = False) -> Callable[[Reque
             # The type and the code only, as for an unexpected error; the text of `Busy` is ours.
             reason = str(error) if isinstance(error, Busy) else getattr(error, "sqlstate", None)
             log.warning("request refused, error=%s reason=%s", type(error).__name__, reason)
-        return _error(status, code)
+        return _error(status, code, _why(error))
 
     return answer
 

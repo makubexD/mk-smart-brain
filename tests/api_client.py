@@ -18,6 +18,7 @@ def settings(**changes) -> ApiSettings:
         "statement_timeout_seconds": 30,
         "lock_timeout_seconds": 10,
         "max_connections": 20,
+        "request_keep_days": 30,
         "docs": False,
     }
     return ApiSettings(**(values | changes))

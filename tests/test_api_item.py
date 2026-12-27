@@ -60,6 +60,7 @@ def test_money_is_given_as_decimal_strings(conn, user, call):
         "agreed_total": None,
         "left_to_pay": None,
         "usual_amount": None,
+        "revision": 1,
     }
     [entry] = history["items"]
     assert (entry["type"], entry["amount"], entry["currency"]) == ("principal", "100.5000", "PEN")

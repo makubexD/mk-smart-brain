@@ -1,0 +1,327 @@
+"""spec-api.md section 9, the writing half: R3-R8 over every `POST`."""
+
+import json
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import pytest
+from psycopg import sql
+
+import private_data
+from api_client import request
+from brain import callbacks, capture, follow_up, item_taps, ledger, lists
+from brain.api import shapes
+from brain.db.session import as_user
+from seed import SEEDS
+from test_api_done import (  # noqa: F401  fixtures
+    TODAY,
+    app,
+    assert_answer,
+    clock,
+    completions,
+    create,
+    headers,
+    refused,
+)
+from test_api_lists import make_key  # noqa: F401  fixture
+from test_api_reschedule import LATER, repeating, taking_turns
+from test_messages import LATER as REMINDED_AT
+from test_messages import NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
+
+MISSING = {"error": "not_found"}
+OTHER_INSTANT = "2000-01-01T00:00:00+00:00"
+
+
+@dataclass(frozen=True)
+class Call:
+    """One request that succeeds."""
+
+    path: str
+    body: dict = field(default_factory=dict)
+    changed: dict = field(default_factory=dict)  # makes it another body
+
+
+def version(admin, item_id):
+    return shapes.version(admin.execute("SELECT updated_at FROM item WHERE id = %s", [item_id]).fetchone()[0])
+
+
+def on_item(admin, action, item_id, **body):
+    body |= {"version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/{action}", body, {"version": OTHER_INSTANT})
+
+
+def done(conn, admin, user):
+    return on_item(admin, "done", create(conn, user))
+
+
+def drop(conn, admin, user):
+    return on_item(admin, "drop", create(conn, user))
+
+
+def undo_done(conn, admin, user):
+    item_id = create(conn, user)
+    completion_id = ledger.done(conn, user, item_id, "bot", NOW).completion_id
+    return on_item(admin, "undo-done", item_id, completion_id=str(completion_id))
+
+
+def undo_drop(conn, admin, user):
+    item_id = create(conn, user)
+    ledger.drop(conn, user, item_id, "bot", NOW)
+    return on_item(admin, "undo-drop", item_id)
+
+
+def snooze(conn, admin, user):
+    return on_item(admin, "snooze", create(conn, user), choice="tomorrow")
+
+
+def undo_snooze(conn, admin, user):
+    item_id = create(conn, user)
+    follow_up.snooze(conn, user, item_id, NOW, "tomorrow", 0)
+    return on_item(admin, "undo-snooze", item_id)
+
+
+def keep(conn, admin, user):
+    return on_item(admin, "keep", create(conn, user))
+
+
+def reschedule(conn, admin, user):
+    return on_item(admin, "reschedule", create(conn, user, due=TODAY), day=LATER.isoformat())
+
+
+def skip_once(conn, admin, user):
+    return on_item(admin, "skip-once", repeating(conn, user))
+
+
+def swap_turn(conn, admin, user):
+    return on_item(admin, "swap-turn", taking_turns(conn, user))
+
+
+def capture_text(conn, admin, user):
+    return Call("/v1/capture", {"text": "comprar arena"}, {"text": "comprar pan"})
+
+
+def change_part(conn, admin, user):
+    made = capture.capture(conn, user, NOW, "comprar arena urgente", "telegram", 1)
+    [part] = [each for each in made.parts if each.kind == "urgent"]
+    return Call(f"/v1/capture/parts/{part.id}", {"action": "remove"}, {"action": "confirm"})
+
+
+ROUTES: dict[str, Callable[..., Call]] = {
+    "/v1/items/{item_id}/done": done,
+    "/v1/items/{item_id}/drop": drop,
+    "/v1/items/{item_id}/undo-done": undo_done,
+    "/v1/items/{item_id}/undo-drop": undo_drop,
+    "/v1/items/{item_id}/snooze": snooze,
+    "/v1/items/{item_id}/undo-snooze": undo_snooze,
+    "/v1/items/{item_id}/keep": keep,
+    "/v1/items/{item_id}/reschedule": reschedule,
+    "/v1/items/{item_id}/skip-once": skip_once,
+    "/v1/items/{item_id}/swap-turn": swap_turn,
+    "/v1/capture": capture_text,
+    "/v1/capture/parts/{part_id}": change_part,
+}
+ITEM_ACTIONS = [route.rsplit("/", 1)[1] for route in ROUTES if route.startswith("/v1/items/")]
+
+
+@pytest.fixture
+def post(app, headers):
+    def post(path, body, key: str | None = "one"):
+        sent = headers() | {"content-type": "application/json"}
+        if key is not None:
+            sent["idempotency-key"] = key
+        return request(app, "POST", path, content=json.dumps(body), headers=sent)
+
+    return post
+
+
+def stored(admin, user):
+    """Every row of the user, but the keys."""
+    query = (
+        "SELECT table_schema, table_name FROM information_schema.columns"
+        " WHERE column_name = 'user_id' AND table_name <> 'api_key' ORDER BY 1, 2"
+    )
+    found = {}
+    for schema, table in admin.execute(query).fetchall():
+        rows = sql.SQL("SELECT t::text FROM {} AS t WHERE user_id = %s ORDER BY 1").format(
+            sql.Identifier(schema, table)
+        )
+        found[table] = admin.execute(rows, [user]).fetchall()
+    assert found["item"]
+    return found
+
+
+def leaked(response, data, held):
+    """What the answer holds of the private side of `private_data`."""
+    private = [
+        *map(str, (data.hidden.item, data.hidden.person, data.hidden.project, data.hidden.category, held)),
+        "Cita médica",
+        "Guardar para Rosa",
+        "Salud",
+        "Cuidado",
+        # Its debt and the money kept for it.
+        "30.0000",
+        "20.0000",
+    ]
+    return [each for each in private if each in response.text]
+
+
+def test_every_write_is_in_the_table(app):
+    paths = app.openapi()["paths"].items()
+    assert {path for path, methods in paths if path.startswith("/v1") and "post" in methods} == set(ROUTES)
+
+
+# R7
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_write_needs_its_key_and_keeps_to_one_body(conn, admin, user, post, route):
+    call = ROUTES[route](conn, admin, user)
+
+    assert_answer(post(call.path, call.body, key=None), 422, {"error": "invalid"})
+    first = post(call.path, call.body)
+    assert first.status_code == 200, first.json()
+    assert_answer(post(call.path, call.body | call.changed), 409, refused("key_reused"))
+
+
+# R3 and R5
+
+
+def body_of(action, completion_id, version):
+    extra = {
+        "undo-done": {"completion_id": str(completion_id)},
+        "snooze": {"choice": "tomorrow"},
+        "reschedule": {"day": LATER.isoformat()},
+    }
+    return {"version": version} | extra.get(action, {})
+
+
+def completed(conn, user, item_id):
+    return ledger.done(conn, user, item_id, f"bot:{item_id}", NOW, rest="paid", seen=1).completion_id
+
+
+def assert_not_found(post, admin, user, attempts):
+    before = stored(admin, user)
+    for number, (path, body) in enumerate(attempts):
+        assert_answer(post(path, body, key=f"attempt-{number}"), 404, MISSING)
+    assert stored(admin, user) == before
+
+
+def offered_part(conn, user, text, kind):
+    made = capture.capture(conn, user, NOW, text, "telegram", 1)
+    [part] = [each for each in made.parts if each.kind == kind]
+    return part
+
+
+@pytest.mark.parametrize("owner", ["private", "another"])
+def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post, owner):
+    other = user
+    if owner == "another":
+        other = uuid.uuid4()
+        SEEDS["app_user"](admin, other)
+    theirs = private_data.make(conn, other, NOW)
+    # Public but not the user's own, so only the owner hides it.
+    side = theirs.hidden if owner == "private" else theirs.shown
+    completion_id = completed(conn, other, side.item)
+    part = offered_part(conn, other, "almorzar con Carla", "new_person")
+    if owner == "private":
+        admin.execute("UPDATE item SET is_private = true WHERE id = %s", [part.item_id])
+    mine = create(conn, user)
+    my_completion = ledger.done(conn, user, mine, "bot:mine", NOW).completion_id
+    ana = lists.add(conn, user, "person", "Ana Luz")
+    debt = create(conn, user, people=[(ana, "counterparty")])
+    ledger.set_money(conn, user, debt, NOW, "owed", "PEN")
+    payment = capture.capture(conn, user, NOW, "Ana Luz me pagó 5", "telegram", 2)
+    [offer] = [each for each in payment.parts if each.kind == "payment"]
+
+    attempts = [
+        (f"/v1/items/{side.item}/{action}", body_of(action, completion_id, version(admin, side.item)))
+        for action in ITEM_ACTIONS
+    ]
+    attempts += [
+        (f"/v1/items/{mine}/undo-done", body_of("undo-done", completion_id, version(admin, mine))),
+        (f"/v1/capture/parts/{part.id}", {"action": "confirm"}),
+        (f"/v1/capture/parts/{part.id}", {"action": "remove"}),
+        (f"/v1/capture/parts/{offer.id}", {"action": "confirm", "choice": str(side.item)}),
+    ]
+
+    assert my_completion != completion_id
+    assert_not_found(post, admin, user, attempts)
+
+
+def test_no_answer_to_a_write_holds_a_private_thing(conn, admin, user, post):
+    data = private_data.make(conn, user, NOW)
+    _, held = private_data.add_held(conn, user, NOW, data)
+    number = 0
+    statuses = []
+    # Both name the private item: one is linked to it, the other waits for it.
+    for item_id in (data.shown.item, data.waiting):
+        for action in ITEM_ACTIONS:
+            number += 1
+            body = body_of(action, uuid.uuid4(), version(admin, item_id))
+            response = post(f"/v1/items/{item_id}/{action}", body, key=f"write-{number}")
+            statuses.append(response.status_code)
+            assert leaked(response, data, held) == [], (action, response.text)
+    # Else nothing was answered with content.
+    assert 200 in statuses
+
+
+# R4
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "¿cuánto me debe Rosa?",
+        "¿cuánto le guardo a Rosa?",
+        "¿cuánto debo?",
+        "le pagué 10 a Rosa",
+        "le pagué 10 a Ana",
+        "guardé 5 soles de Rosa",
+    ],
+)
+def test_capture_gives_and_offers_nothing_of_a_private_item(conn, user, post, text):
+    data = private_data.make(conn, user, NOW)
+    _, held = private_data.add_held(conn, user, NOW, data)
+
+    response = post("/v1/capture", {"text": text})
+
+    assert response.status_code == 200, response.json()
+    assert leaked(response, data, held) == []
+
+
+def test_a_person_only_private_items_use_is_asked_about_as_no_one(conn, user, post):
+    private_data.make(conn, user, NOW)
+
+    answered = post("/v1/capture", {"text": "¿cuánto me debe Rosa?"}).json()
+
+    assert (answered["answer"], answered["person_id"], answered["rows"]) == ("no_one", None, [])
+
+
+def test_no_wait_is_set_on_a_private_pay_item(conn, admin, user, post):
+    awaited = create(conn, user, is_private=True)
+    admin.execute("UPDATE item SET title = 'Cobrar sueldo' WHERE id = %s", [awaited])
+    follow_up.set_repeat(conn, user, awaited, NOW, 1, "month")
+
+    response = post("/v1/capture", {"text": "cuando me paguen comprar zapatos"})
+
+    assert response.status_code == 200, response.json()
+    assert str(awaited) not in response.text
+    with as_user(conn, user):
+        waits = conn.execute("SELECT count(*) FROM follow_up WHERE waits_for_item_id = %s", [awaited]).fetchone()
+    assert waits == (0,)
+
+
+# R8
+
+
+def test_an_item_done_in_the_bot_is_not_done_again_with_the_old_version(conn, admin, user, post):
+    item_id = repeating(conn, user)
+    seen = version(admin, item_id)
+    tapped = callbacks.unpack(callbacks.pack(callbacks.DONE, item_id, 0))
+    assert item_taps.tap(conn, user, REMINDED_AT, *tapped).toast is None
+
+    response = post(f"/v1/items/{item_id}/done", {"version": seen})
+
+    assert_answer(response, 409, {"error": "stale"})
+    assert len(completions(admin, item_id)) == 1

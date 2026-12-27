@@ -312,7 +312,7 @@ def _menu_keyboard(
             return view_edit_text.date_role_menu(item_id, role, place, removable=removable)
         case _:
             offered = follow_up.snooze_choices_in(conn, user_id, at)
-            revision = item_taps._revision(conn, user_id, item_id)
+            revision = follow_up.revision_in(conn, user_id, item_id)
             return view_edit_text.snooze_menu(item_id, offered, revision, place)
 
 
@@ -473,7 +473,7 @@ def _ask(tapped: _Tap) -> item_taps.Result:
     conn, user_id, item_id = tapped.conn, tapped.user_id, tapped.item_id
     revision, *day = tapped.values
     gone = item_taps.Result(layout.say("gone"))
-    if item_taps._revision(conn, user_id, item_id) != revision:
+    if follow_up.revision_in(conn, user_id, item_id) != revision:
         return gone
     kind, key = "snooze", "ask.snooze_date"
     if tapped.action == callbacks.ASK_NEW_DATE:
@@ -493,7 +493,7 @@ def _ask_date(tapped: _Tap, role: str) -> item_taps.Result:
     if role not in actions.offered_roles(conn, user_id, item_id):
         return item_taps.Result(layout.say("gone"))
     asked = prompts.say("ask.date", title=item_taps.item_title(conn, user_id, item_id))
-    revision = item_taps._revision(conn, user_id, item_id)
+    revision = follow_up.revision_in(conn, user_id, item_id)
     question = prompts.Question("date", asked, item_id=item_id, seen=revision, subject=role)
     return item_taps.Result(asks=(question,))
 
@@ -510,7 +510,7 @@ def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
         case callbacks.SNOOZE:
             choice, revision = tapped.values
             # The reminder's snooze takes a stale button for a repeat; a view refuses it.
-            if item_taps._revision(conn, user_id, item_id) != revision:
+            if follow_up.revision_in(conn, user_id, item_id) != revision:
                 return item_taps.Result(layout.say("gone"))
             return item_taps._snooze(conn, user_id, item_id, at, choice, revision)
         case callbacks.UNDO_SNOOZE:

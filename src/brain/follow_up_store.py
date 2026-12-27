@@ -203,7 +203,9 @@ def _standing_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.
 
 
 def release_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID) -> tuple[uuid.UUID, ...]:
-    """The item was dropped: end the waits on it and return the items that waited. The caller holds `lock_waits`."""
+    """The item was dropped: end the waits on it and return the items that waited. The caller holds `lock_waits`,
+    and marks the sent messages of them all.
+    """
     require_aware(at)
     require_user(conn, user_id)
     locked = lock_rows(conn, user_id, [item_id])
@@ -216,7 +218,7 @@ def release_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, item_
         "UPDATE follow_up SET last_response_at = %s WHERE user_id = %s AND item_id = %s", [at, user_id, item_id]
     )
     _write(conn, user_id, at, locked)
-    _silence(conn, user_id, at, [item_id])
+    outbox_store.void_pending(conn, user_id, [item_id])
     return tuple(sorted(row[0] for row in released))
 
 

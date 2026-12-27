@@ -99,8 +99,10 @@ def _full_item(conn: psycopg.Connection, who: auth.Caller, at: datetime, item_id
     view = views.get_in(conn, user_id, item_id, see_private=see_private)
     found = view.item
     zone = calendar_store.zone_of(conn, user_id)
-    balance = None
+    balance = revision = None
     if ledger.has_money_in(conn, user_id, item_id):
+        # Before the balance: read after it, an entry written in between would let `seen` accept a balance nobody saw.
+        revision = ledger.revision_in(conn, user_id, item_id)
         balance = ledger.balance_in(conn, user_id, item_id, see_private=see_private)
     rules = calendar_store.item_rules_in(conn, user_id, item_id)
     reminder, choices, unpaid = None, (), ()
@@ -113,7 +115,7 @@ def _full_item(conn: psycopg.Connection, who: auth.Caller, at: datetime, item_id
     return shapes.item(replace(found, overdue=views.is_overdue(found, zone.key, at))) | {
         "note": found.note,
         "people": [shapes.person(contact, each) for contact, each in zip(contacts, links, strict=True)],
-        "money": None if balance is None else shapes.money(balance),
+        "money": None if balance is None else shapes.money(balance, revision),
         "links": [shapes.linked(other) for other in view.links],
         "mentions": [str(other.id) for other in view.mentions],
         **shapes.rhythm(follow_up.rhythm_in(conn, user_id, item_id, see_private=see_private)),
