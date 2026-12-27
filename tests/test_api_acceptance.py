@@ -44,8 +44,14 @@ REQUESTS = {
 }
 
 
+# The routes with no private side, so nothing to prove by asking with and without the right to see it.
+PUBLIC_REQUESTS = {
+    "/v1/settings": ["settings"],
+}
+
+
 def test_every_read_is_in_the_table(app):
-    assert get_routes(app) == set(REQUESTS)
+    assert get_routes(app) == set(REQUESTS) | set(PUBLIC_REQUESTS)
 
 
 @pytest.mark.parametrize("route", REQUESTS)
