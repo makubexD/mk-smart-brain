@@ -13,6 +13,21 @@ class NotFound(Exception):
     """It does not exist, or it is not the user's: the two are not told apart."""
 
 
+class NotOpen(ValueError):
+    """The item is closed, so the change is refused. `state` is what it is now."""
+
+    def __init__(self, state):
+        super().__init__("the item is not open")
+        self.state = state
+
+
+class Stale(ValueError):
+    """The item changed since the version the caller read."""
+
+    def __init__(self):
+        super().__init__("the item has changed")
+
+
 class ArchivedName(ValueError):
     """The name is held by an archived entry, which can be restored."""
 

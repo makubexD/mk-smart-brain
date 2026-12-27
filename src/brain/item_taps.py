@@ -10,6 +10,7 @@ from zlib import crc32
 import psycopg
 
 from brain import (
+    actions,
     callbacks,
     follow_up,
     follow_up_store,
@@ -30,7 +31,7 @@ from brain import (
 from brain.calendar_store import zone_of
 from brain.channel import Line, Message
 from brain.db.session import as_user
-from brain.errors import BalanceChanged, HasBalance, HeldOpen, NotFound
+from brain.errors import BalanceChanged, HasBalance, HeldOpen, NotFound, NotOpen
 from brain.texts import texts
 
 _REST = {callbacks.DONE_PAID: "paid", callbacks.DONE_FORGIVEN: "forgive"}
@@ -290,13 +291,9 @@ def on_item(
     buttons itself. `other_id` is a second item `act` changes.
     """
     with as_user(conn, user_id):
-        if waits:
-            follow_up_store.lock_waits(conn, user_id)
         try:
             # Before anything is read of the item, and outside the savepoint of a refused call.
-            # Two items are locked in id order, so that the tapped one does not always go first.
-            for locked_id in sorted({item_id, other_id} - {None}):
-                states.lock_item(conn, user_id, locked_id)
+            actions.lock_for_change(conn, user_id, item_id, other_id=other_id, waits=waits)
             result = act()
         except HeldOpen as held:
             # Its «Volver» goes to `/guardado`, where the item that holds the money is listed.
@@ -322,14 +319,11 @@ def held_open_in(
 
 
 def _not_open(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Result | None:
-    state = _state(conn, user_id, item_id)
-    if state == "open":
-        return None
-    return Result(layout.say("already" if state == "done" else "gone"))
-
-
-def _state(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str:
-    return conn.execute("SELECT state FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone()[0]
+    try:
+        states.require_open(conn, user_id, item_id)
+    except NotOpen as refused:
+        return Result(layout.say("already" if refused.state == "done" else "gone"))
+    return None
 
 
 def closed_since(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, since: datetime) -> str | None:
@@ -450,7 +444,7 @@ def _done(
     # The buttons about money left are not of a bill: it has no balance.
     if bill and rest:
         return Result(layout.say("gone"))
-    if _state(conn, user_id, item_id) == "dropped":
+    if states.state_of(conn, user_id, item_id) == "dropped":
         return Result(layout.say("gone"))
     already = Result(layout.say("already"))
     if line_facts.done_count(conn, user_id, item_id) != count:
@@ -497,7 +491,7 @@ def _stale_bill(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, count: int, sent_at: datetime | None
 ) -> Result | None:
     """What refuses a button of «¿Cuánto fue?» sent at `sent_at`."""
-    if _state(conn, user_id, item_id) == "dropped" or not line_facts.is_bill(conn, user_id, item_id):
+    if states.state_of(conn, user_id, item_id) == "dropped" or not line_facts.is_bill(conn, user_id, item_id):
         return Result(layout.say("gone"))
     if line_facts.completion_count(conn, user_id, item_id) != count:
         return Result(layout.say("already"))
@@ -574,7 +568,7 @@ def _record_done(
         asked = _money_question(conn, user_id, item_id, parts, error)
         return Result(_changed_toast(error), follow_ups=(asked,))
     if done is None:
-        return already if _state(conn, user_id, item_id) == "done" else Result(layout.say("gone"))
+        return already if states.state_of(conn, user_id, item_id) == "done" else Result(layout.say("gone"))
     if not done.new:
         return already
     if not left:
@@ -605,14 +599,17 @@ def _tick(
             return gone
         if line_facts.ticked_completion(conn, user_id, outbox_id, item_id):
             return Result(layout.say("already"))
-        if _state(conn, user_id, item_id) != "open" or line_facts.closing_on(conn, user_id, item_id, of_check) != day:
+        if (
+            states.state_of(conn, user_id, item_id) != "open"
+            or line_facts.closing_on(conn, user_id, item_id, of_check) != day
+        ):
             return gone
         return _ask_amount(conn, user_id, item_id, day, outbox_id)
     # The count only makes the key: today's done changes it and must not refuse the tick.
     key = line_facts.tick_key(outbox_id, item_id, count)
     if line_facts.has_tick(conn, user_id, key):
         return Result(layout.say("already"))
-    if _state(conn, user_id, item_id) != "open":
+    if states.state_of(conn, user_id, item_id) != "open":
         return gone
     if day is not None and line_facts.closing_on(conn, user_id, item_id, of_check) != day:
         return gone

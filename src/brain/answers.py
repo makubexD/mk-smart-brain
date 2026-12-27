@@ -239,8 +239,7 @@ def _again(answer: _Answer) -> Outgoing:
 def _title_apply(answer: _Answer) -> Outgoing | str:
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     states.lock_item(conn, user_id, item_id)
-    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
-    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+    if states.state_of(conn, user_id, item_id) != "open":
         return "gone"
     items.edit_in(conn, user_id, item_id, answer.at, title=answer.text)
     # Last, as `outbox` rows are locked last.
@@ -258,8 +257,7 @@ def _title_said(answer: _Answer) -> Outgoing:
 def _note_apply(answer: _Answer) -> Outgoing | str:
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     states.lock_item(conn, user_id, item_id)
-    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
-    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+    if states.state_of(conn, user_id, item_id) != "open":
         return "gone"
     # A blank one would empty the note, which «Quitar» does.
     if not answer.text.strip():
@@ -278,8 +276,7 @@ def _name_apply(answer: _Answer) -> Outgoing | str:
     # Before the item lock, as `take_in` asks.
     lists.take_turns_adding(conn, user_id)
     states.lock_item(conn, user_id, item_id)
-    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
-    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+    if states.state_of(conn, user_id, item_id) != "open":
         return "gone"
     kind = "person" if field.startswith("person_") else field
     try:
@@ -583,9 +580,7 @@ def _amount_apply(answer: _Answer) -> Outgoing | str:
     """This time's payment of a repeating bill."""
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     states.lock_item(conn, user_id, item_id)
-    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
-    state = conn.execute(query, [user_id, item_id]).fetchone()[0]
-    if state == "dropped" or not line_facts.is_bill(conn, user_id, item_id):
+    if states.state_of(conn, user_id, item_id) == "dropped" or not line_facts.is_bill(conn, user_id, item_id):
         return "gone"
     payment = _payment_of(answer)
     if isinstance(payment, str):
@@ -604,8 +599,7 @@ def _money_apply(answer: _Answer) -> Outgoing | str:
     """An amount typed from the view: of an entry, on today, or of a field of the record."""
     conn, user_id, item_id, prompt = answer.conn, answer.user_id, answer.prompt.item_id, answer.prompt
     states.lock_item(conn, user_id, item_id)
-    query = "SELECT state FROM item WHERE user_id = %s AND id = %s"
-    if conn.execute(query, [user_id, item_id]).fetchone()[0] != "open":
+    if states.state_of(conn, user_id, item_id) != "open":
         return "gone"
     is_field = prompt.subject in callbacks.FIELDS
     # The record may have changed since the question: what it no longer takes would be asked again forever.
@@ -646,7 +640,7 @@ def _money_said(answer: _Answer) -> Outgoing:
     if offered and not ledger.keyed_entry_in(conn, user_id, _entry_key(prompt)):
         amount, _ = read_answers.amount(answer.text)
         record = ledger.balance_in(conn, user_id, item_id)
-        if item_taps._state(conn, user_id, item_id) == "open" and amount > record.outstanding:
+        if states.state_of(conn, user_id, item_id) == "open" and amount > record.outstanding:
             return _offer_above(answer, amount)
     return _view(answer)
 

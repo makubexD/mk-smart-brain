@@ -13,7 +13,7 @@ import psycopg
 from brain import follow_up_store, occurrences, outbox_store
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import NotFound, refusals
+from brain.errors import NotFound, NotOpen, refusals
 from brain.lists import MAX_NAME, check_text, clean_optional
 
 
@@ -123,6 +123,19 @@ def set_note_in(conn, user_id, completion_id, text):
 def _check_item(conn, user_id, item_id):
     if not conn.execute("SELECT 1 FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone():
         raise NotFound
+
+
+def state_of(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str:
+    row = conn.execute("SELECT state FROM item WHERE user_id = %s AND id = %s", [user_id, item_id]).fetchone()
+    if not row:
+        raise NotFound
+    return row[0]
+
+
+def require_open(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> None:
+    state = state_of(conn, user_id, item_id)
+    if state != "open":
+        raise NotOpen(state)
 
 
 def lock_item(conn, user_id, item_id):

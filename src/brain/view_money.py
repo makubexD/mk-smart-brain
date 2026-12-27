@@ -20,6 +20,7 @@ from brain import (
     prompts,
     screen_text,
     settings,
+    states,
     view_money_text,
     views,
     words,
@@ -341,7 +342,7 @@ def _pay_above(
         raised = ledger.keyed_entry_in(conn, user_id, f"{key}:up") is not None
         same = paid_type == entry_type and raised == raising and (not raising or paid_amount == amount)
         return item_taps.Result(layout.say("already") if same else changed)
-    if item_taps._state(conn, user_id, item_id) != "open":
+    if states.state_of(conn, user_id, item_id) != "open":
         return item_taps.Result(layout.say("gone"))
     left = ledger.balance_in(conn, user_id, item_id).outstanding
     if ledger.revision_in(conn, user_id, item_id) != revision:

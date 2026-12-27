@@ -175,7 +175,7 @@ def tap(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[
 
     def act() -> item_taps.Result:
         nonlocal undo, title
-        if action not in _UNDOS | view_money.ON_CLOSED and item_taps._state(conn, user_id, item_id) != "open":
+        if action not in _UNDOS | view_money.ON_CLOSED and states.state_of(conn, user_id, item_id) != "open":
             return item_taps.Result(layout.say("gone"))
         before = _completions(tapped)
         try:
@@ -185,7 +185,7 @@ def tap(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[
             said = item_taps.held_open_in(conn, user_id, held.item_id, _place(message))
             return item_taps.Result(notices=(said,), refused=True)
         # A done that leaves the item open, a repeating one, offers its undo on the view.
-        if action in _DONES and item_taps._state(conn, user_id, item_id) == "open":
+        if action in _DONES and states.state_of(conn, user_id, item_id) == "open":
             undo = next(iter(_completions(tapped) - before), None)
         if _question_of(result):
             title = item_taps.item_title(conn, user_id, item_id)
@@ -229,7 +229,7 @@ def _menu(
         with as_user(conn, user_id):
             # Another user's item is not found.
             states.lock_item(conn, user_id, item_id)
-            if item_taps._state(conn, user_id, item_id) != "open":
+            if states.state_of(conn, user_id, item_id) != "open":
                 return gone
             text, _ = screens.item_view_in(conn, user_id, at, item_id, place)
             keyboard = _menu_keyboard(conn, user_id, at, item_id, action, values, place)
