@@ -64,14 +64,15 @@ Every id in a body is checked: an item with `other_id` of `changing_item`, a cat
 ## Step 1: `POST /v1/items` `[inline: worker unavailable]`
 
 Files: `src/brain/api/edit.py` (new), `src/brain/api/writes.py`, `src/brain/api/actions.py`, `src/brain/api/app.py`,
-`tests/test_api_create.py` (new), `tests/test_api_writes.py`.
+`tests/test_api_create.py` (new), `tests/test_api_writes.py`,
+`tests/test_api_write_acceptance.py`.
 
 - `writes.body`: an empty body is read as `{}`, in the model and in the hash.
 - The helpers of `api/actions.py` that read the item and answer `id` and `version` move to `writes.py`, so that
   `edit.py` shares them.
 - `category_id` and `project_id` must be among `lists.entries_in(..., see_private=)`, as `actions.give_in` checks: an
   archived one is 404. `require_visible_entry_in` takes archived ones.
-- The route table of the acceptance test is keyed by method and path, and its helper no longer reads the last path
+- The route table of the acceptance test reads every `post`, `put`, `patch` and `delete`, is keyed by method and path, and its helper no longer reads the last path
   segment as the action.
 - Body: `title`, `note?`, `category_id?`, `project_id?`, `urgent?`, `private?`. `items.create_in` with the source key
   `items.source_key(api_requests.CHANNEL, api_requests.message_id(key_id, value), 0)`, which `used_in` finds.
@@ -281,7 +282,9 @@ Files: `src/brain/money_actions.py`, `src/brain/answers.py`, `src/brain/api/mone
 - A name: `lists.take_in` with `see_private`. An id: `lists.take_turns_adding`, `require_visible_entry_in`, then
   `restore_in`, as a tap in the bot (`answers.pick_held`).
 - The title (`money.held_title` with the person's name) moves from `answers._held_view` to a plain function of
-  `money_actions` that both call, so `api` imports no Telegram text module. Then `held_item_in` with the source key of
+  `money_actions` that both call, so `api` imports no Telegram text module. The `texts.declare` of
+  `money.held_title` moves with it from `view_money_text`, which `api` never imports (a test in one process would
+  not show it). Then `held_item_in` with the source key of
   step 1.
 - None from it: `Refused("not_open")`, and nothing that was added or restored stays.
 - Answer: `id`, `version`. No entry: the amount goes through step 12.
