@@ -1,4 +1,4 @@
-"""The rules of an item's money that the bot and the API share. It words nothing."""
+"""The rules of an item's money that the bot and the API share. It words only the title of the item it makes."""
 
 import uuid
 from collections.abc import Mapping
@@ -10,6 +10,9 @@ import psycopg
 
 from brain import callbacks, follow_up_store, items, ledger, lists, states, views
 from brain.errors import AlreadyReversed, BalanceChanged, HeldOpen, NotFound, NotReversible, Refused
+from brain.texts import texts
+
+texts.declare("money.held_title", "name")
 
 # The entries that can ask for more than there is.
 ABOVE_ENTRIES = ("repayment", "write_off", "adjustment_down")
@@ -135,6 +138,13 @@ def remove_record_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid
     if not ledger.changeable_in(conn, user_id, item_id).removable:
         raise Refused("has_entries")
     ledger.remove_money_in(conn, user_id, item_id, at)
+
+
+def held_title_in(conn: psycopg.Connection, user_id: uuid.UUID, person_id: uuid.UUID) -> str:
+    """The title of the item that keeps the person's money."""
+    people = lists.entries_in(conn, user_id, "person", archived=True)
+    [name] = [entry.name for entry in people if entry.id == person_id]
+    return texts.render("money.held_title", name=name)
 
 
 def held_item_in(

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import model_validator
 
-from brain import actions, api_requests, callbacks, ledger, money_actions
+from brain import actions, api_requests, callbacks, items, ledger, lists, money_actions
 from brain.api import auth, database, shapes, writes
 from brain.db.session import as_user
 from brain.errors import Refused
@@ -40,6 +40,22 @@ class NewEntry(writes.Versioned):
             raise ValueError("`above` and `seen` go together")
         if self.above is not None and (self.currency is not None or self.occurred_on is not None):
             raise ValueError("an entry above what is left is in the record's currency and of today")
+        return self
+
+
+class KeptFor(writes.Body):
+    """Whose money is kept: a person, or a name."""
+
+    person_id: uuid.UUID | None = None
+    person: str | None = None
+    choice: uuid.UUID | None = None  # which of the people of that name
+
+    @model_validator(mode="after")
+    def _names_one_person(self) -> KeptFor:
+        if (self.person_id is None) == (self.person is None):
+            raise ValueError("exactly one of `person_id` and `person`")
+        if self.choice is not None and self.person is None:
+            raise ValueError("`choice` goes with a name")
         return self
 
 
@@ -151,6 +167,36 @@ def router() -> APIRouter:
 
         def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
             return writes.versioned(writes.item_of(conn, who, result)) | {"entry_id": result["entry_id"]}
+
+        return writes.once(request, who, sent, work, render)
+
+    @routes.post("/money/held")
+    def keep_held(
+        request: Request, who: auth.Who, sent: Annotated[writes.Sent[KeptFor], writes.body(KeptFor)]
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, value: str) -> dict[str, Any]:
+            user_id, fields, see_private = who.user_id, sent.fields, who.see_private
+            # Before the item lock, as `take_in` asks.
+            lists.take_turns_adding(conn, user_id)
+            if fields.person_id is None:
+                person_id = lists.take_in(
+                    conn, user_id, "person", fields.person, fields.choice, see_private=see_private
+                )
+            else:
+                person_id = fields.person_id
+                lists.require_visible_entry_in(conn, user_id, "person", person_id, see_private=see_private)
+                lists.restore_in(conn, user_id, "person", person_id)
+            title = money_actions.held_title_in(conn, user_id, person_id)
+            source_key = items.source_key(api_requests.CHANNEL, api_requests.message_id(who.key_id, value), 0)
+            item_id = money_actions.held_item_in(
+                conn, user_id, at, person_id, source_key, title, see_private=see_private
+            )
+            if item_id is None:
+                raise Refused("not_open")
+            return {"item_id": str(item_id)}
+
+        def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
+            return writes.versioned(writes.item_of(conn, who, result))
 
         return writes.once(request, who, sent, work, render)
 

@@ -206,6 +206,10 @@ def reverse_entry(conn, admin, user):
     return Call(f"/v1/entries/{entry_id}/reverse", body, {"version": OTHER_INSTANT})
 
 
+def keep_held(conn, admin, user):
+    return Call("/v1/money/held", {"person": "Ana"}, {"person": "Beto"})
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -250,6 +254,7 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("DELETE", "/v1/items/{item_id}/money"): remove_money,
     ("POST", "/v1/items/{item_id}/entries"): add_entry,
     ("POST", "/v1/entries/{entry_id}/reverse"): reverse_entry,
+    ("POST", "/v1/money/held"): keep_held,
     ("POST", "/v1/capture"): capture_text,
     ("POST", "/v1/capture/parts/{part_id}"): change_part,
 }
@@ -401,6 +406,7 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
     [entry_id, *_] = [row[0] for row in admin.execute("SELECT id FROM ledger_entry WHERE item_id = %s", [side.item])]
     attempts += [
         ("POST", f"/v1/entries/{entry_id}/reverse", {"version": version(admin, side.item)}),
+        ("POST", "/v1/money/held", {"person_id": str(side.person)}),
         on(UNDO_DONE, mine, completion_id, version(admin, mine)),
         ("POST", f"/v1/capture/parts/{part.id}", {"action": "confirm"}),
         ("POST", f"/v1/capture/parts/{part.id}", {"action": "remove"}),

@@ -16,7 +16,6 @@ for _name in (
     texts.declare(f"money.{_name}")
 texts.declare("money.held_open", "name", "title")
 texts.declare("money.new_held")
-texts.declare("money.held_title", "name")
 texts.declare("money.usual_line", "sum")
 texts.declare("money.history_title", "title")
 texts.declare("money.history_line", "number", "day", "name", "amount")
