@@ -130,6 +130,25 @@ printf 'header = "Authorization: Bearer %s"\n' "$KEY" | curl -s --config - http:
 unset KEY
 ```
 
+To write, `POST` JSON with `Content-Type: application/json` and an `Idempotency-Key` header: any new value of 1 to 144
+visible ASCII characters for each change. Send the same value and body again to retry, and nothing is done twice. This
+captures a line as if you wrote it to the bot, then marks the item done:
+
+```sh
+read -rs KEY
+brain() { printf 'header = "Authorization: Bearer %s"\n' "$KEY" | curl -s --config - "$@"; }
+API=http://127.0.0.1:8765/v1
+brain -H 'Content-Type: application/json' -H 'Idempotency-Key: arena-1' -d '{"text": "comprar arena mañana"}' $API/capture
+ITEM=...      # the answer's item_id
+brain $API/items/$ITEM      # read its version first: a change made since then is refused
+brain -H 'Content-Type: application/json' -H 'Idempotency-Key: arena-hecho-1' -d '{"version": "..."}' $API/items/$ITEM/done
+unset KEY; unset -f brain
+```
+
+A part that capture offers or applies is confirmed or removed with `POST $API/capture/parts/<part id>` and
+`{"action": "confirm"}` or `{"action": "remove"}`. To swap the time of a captured item, `confirm` its `date` part with
+`choice` as `HHMM` in your time zone, such as `"2000"`.
+
 `list-api-keys` and `revoke-api-key --name casa` (also under `admin`) show and end them.
 
 To reach it from your home network, write one address of this machine, and if you want a port, in
