@@ -127,11 +127,11 @@ def on_people(admin, item_id, person_id):
 
 
 def add_person(conn, admin, user):
-    return on_people(admin, create(conn, user), lists.add(conn, user, "person", "Ana"))
+    return on_people(admin, create(conn, user), lists.add(conn, user, "person", "Eva"))
 
 
 def remove_person(conn, admin, user):
-    ana = lists.add(conn, user, "person", "Ana")
+    ana = lists.add(conn, user, "person", "Eva")
     return on_people(admin, create(conn, user, people=[(ana, "with")]), ana)
 
 
@@ -174,7 +174,7 @@ def set_on_ignore(conn, admin, user):
 
 
 def set_turns(conn, admin, user):
-    ana = lists.add(conn, user, "person", "Ana")
+    ana = lists.add(conn, user, "person", "Eva")
     return on_setting(admin, "turns", create(conn, user, people=[(ana, "with")]), days=7)
 
 
@@ -365,7 +365,7 @@ def test_a_write_needs_its_key_runs_once_and_keeps_to_one_body(conn, admin, user
 # R3 and R5
 
 
-def body_of(route, completion_id, version):
+def body_of(route, completion_id, version, other_id, person_id):
     extra = {
         UNDO_DONE: {"completion_id": str(completion_id)},
         ("POST", "/v1/items/{item_id}/snooze"): {"choice": "tomorrow"},
@@ -378,10 +378,10 @@ def body_of(route, completion_id, version):
         ("PUT", "/v1/items/{item_id}/on-ignore"): {"on_ignore": None},
         ("PUT", "/v1/items/{item_id}/turns"): {"days": 7},
         ("PUT", "/v1/items/{item_id}/waits-for"): {"item_id": None},
-        ("PUT", "/v1/items/{item_id}/links"): {"item_id": str(uuid.uuid4())},
-        ("DELETE", "/v1/items/{item_id}/links"): {"item_id": str(uuid.uuid4())},
-        ("PUT", "/v1/items/{item_id}/people"): {"person_id": str(uuid.uuid4()), "role": "with"},
-        ("DELETE", "/v1/items/{item_id}/people"): {"person_id": str(uuid.uuid4()), "role": "with"},
+        ("PUT", "/v1/items/{item_id}/links"): {"item_id": str(other_id)},
+        ("DELETE", "/v1/items/{item_id}/links"): {"item_id": str(other_id)},
+        ("PUT", "/v1/items/{item_id}/people"): {"person_id": str(person_id), "role": "with"},
+        ("DELETE", "/v1/items/{item_id}/people"): {"person_id": str(person_id), "role": "with"},
         ("PUT", "/v1/items/{item_id}/dates"): {"role": "due", "day": LATER.isoformat()},
         ("DELETE", "/v1/items/{item_id}/dates"): {"role": "due"},
         ("PUT", "/v1/items/{item_id}/money"): {"direction": "owe"},
@@ -390,10 +390,10 @@ def body_of(route, completion_id, version):
     return {"version": version} | extra.get(route, {})
 
 
-def on(route, item_id, completion_id, version):
+def on(route, item_id, completion_id, version, other_id, person_id):
     """The method, path and body of an item's route."""
     method, path = route
-    return method, path.format(item_id=item_id), body_of(route, completion_id, version)
+    return method, path.format(item_id=item_id), body_of(route, completion_id, version, other_id, person_id)
 
 
 def completed(conn, user, item_id):
@@ -430,12 +430,14 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
     mine = create(conn, user)
     my_completion = ledger.done(conn, user, mine, "bot:mine", NOW).completion_id
     ana = lists.add(conn, user, "person", "Ana Luz")
+    visible = create(conn, user)
     debt = create(conn, user, people=[(ana, "counterparty")])
     ledger.set_money(conn, user, debt, NOW, "owed", "PEN")
     payment = capture.capture(conn, user, NOW, "Ana Luz me pagó 5", "telegram", 2)
     [offer] = [each for each in payment.parts if each.kind == "payment"]
 
-    attempts = [on(route, side.item, completion_id, version(admin, side.item)) for route in ITEM_ROUTES]
+    # The other ids in these bodies are the user's own, so only the item in the path can be refused.
+    attempts = [on(route, side.item, completion_id, version(admin, side.item), visible, ana) for route in ITEM_ROUTES]
     [entry_id, *_] = [row[0] for row in admin.execute("SELECT id FROM ledger_entry WHERE item_id = %s", [side.item])]
     attempts += [
         ("POST", f"/v1/entries/{entry_id}/reverse", {"version": version(admin, side.item)}),
@@ -445,7 +447,7 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
         ("DELETE", f"/v1/people/{side.person}", {}),
         ("POST", f"/v1/projects/{side.project}/restore", {}),
         ("POST", f"/v1/people/{side.person}/restore", {}),
-        on(UNDO_DONE, mine, completion_id, version(admin, mine)),
+        on(UNDO_DONE, mine, completion_id, version(admin, mine), visible, ana),
         ("POST", f"/v1/capture/parts/{part.id}", {"action": "confirm"}),
         ("POST", f"/v1/capture/parts/{part.id}", {"action": "remove"}),
         ("POST", f"/v1/capture/parts/{offer.id}", {"action": "confirm", "choice": str(side.item)}),
@@ -472,22 +474,24 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
     assert_not_found(post, admin, user, attempts)
 
 
-def test_no_answer_to_a_write_holds_a_private_thing(conn, admin, user, post):
+@pytest.mark.parametrize("relation", ["linked", "waiting"])
+@pytest.mark.parametrize("route", ITEM_ROUTES, ids=" ".join)
+def test_no_answer_to_a_write_holds_a_private_thing(conn, admin, user, post, route, relation):
     data = private_data.make(conn, user, NOW)
     _, held = private_data.add_held(conn, user, NOW, data)
-    number = 0
-    statuses = []
-    # Both name the private item: one is linked to it, the other waits for it.
-    for item_id in (data.shown.item, data.waiting):
-        for route in ITEM_ROUTES:
-            number += 1
-            method, path, body = on(route, item_id, uuid.uuid4(), version(admin, item_id))
-            response = post(path, body, key=f"write-{number}", method=method)
-            statuses.append(response.status_code)
-            assert leaked(response, data, held) == [], (route, response.text)
-            assert "Rosa" not in response.text, route
-    # Else nothing was answered with content.
-    assert 200 in statuses
+    call = ROUTES[route](conn, admin, user)
+    item_id = uuid.UUID(call.path.split("/")[3])
+    if relation == "linked":
+        items.link(conn, user, item_id, NOW, data.hidden.item)
+    else:
+        follow_up.set_wait(conn, user, item_id, NOW, data.hidden.item)
+
+    response = post(call.path, call.body | {"version": version(admin, item_id)}, method=route[0])
+
+    # A refusal would hold nothing whatever the code does.
+    assert response.status_code == 200, response.json()
+    assert leaked(response, data, held) == []
+    assert "Rosa" not in response.text
 
 
 def test_no_answer_to_a_write_off_an_item_holds_a_private_thing(conn, admin, user, post):

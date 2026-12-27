@@ -1,4 +1,4 @@
-"""What every `POST` under `/v1` does around its operation (spec-api.md sections 4 and 5).
+"""What every write under `/v1` does around its operation (spec-api.md sections 4 and 5).
 
 A route takes its body from `body(Model)`, which runs after the key of the request is checked, and answers with
 `once`, so that a repeat of a request changes nothing.

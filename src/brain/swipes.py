@@ -5,7 +5,6 @@ The operation and the mark that the message was acted on are one transaction, so
 effect. A refusal or a question writes nothing and leaves no mark: a repeat is judged again.
 """
 
-import unicodedata
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -228,27 +227,19 @@ def _snooze(swipe: _Swipe, item_id: uuid.UUID, day: date, today: date) -> item_t
 
 def _note(swipe: _Swipe, item_id: uuid.UUID) -> item_taps.Result:
     conn, user_id = swipe.conn, swipe.user_id
-    query = "SELECT note FROM item WHERE user_id = %s AND id = %s"
-    (note,) = conn.execute(query, [user_id, item_id]).fetchone()
-    line = _one_line(swipe.text)
     try:
         # A savepoint: an operation that refuses expects its caller to roll back.
         with conn.transaction():
-            items.edit_in(conn, user_id, item_id, swipe.at, note=f"{note}\n{line}" if note else line)
+            items.add_note_in(conn, user_id, item_id, swipe.at, swipe.text)
     except ValueError:
         return item_taps.Result(prompts.say("answer.note_full"))
     mark_id = _claim(swipe, item_id)
     return item_taps.Result(follow_ups=(_noted_line(swipe, item_id, mark_id),))
 
 
-def _one_line(text: str) -> str:
-    """As the note stores it, so that the undo finds the same hash."""
-    return unicodedata.normalize("NFC", " ".join(text.splitlines()).strip())
-
-
 def _noted_line(swipe: _Swipe, item_id: uuid.UUID, mark_id: uuid.UUID) -> tuple[str, layout.Keyboard]:
     """What was added, cut if the message would not fit, with its undo."""
-    line = _one_line(swipe.text)
+    line = items.one_line(swipe.text)
     title = item_taps.item_title(swipe.conn, swipe.user_id, item_id)
     said = prompts.say("answer.noted", title=title, line=line)
     if not layout.fits(said):

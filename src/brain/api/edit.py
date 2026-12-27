@@ -14,6 +14,12 @@ from brain.api import auth, writes
 from brain.errors import NotFound, Refused
 
 
+def _check_note(note: str | None) -> None:
+    # A blank note would otherwise be dropped, or remove the one there is.
+    if note is not None and not note.strip():
+        raise ValueError("a note is blank")
+
+
 class NewItem(writes.Body):
     title: str
     note: str | None = None
@@ -21,6 +27,11 @@ class NewItem(writes.Body):
     project_id: uuid.UUID | None = None
     urgent: bool = False
     private: bool = False
+
+    @model_validator(mode="after")
+    def _note_is_not_blank(self) -> NewItem:
+        _check_note(self.note)
+        return self
 
 
 # What `null` takes away. No other field takes one.
@@ -47,9 +58,7 @@ class ItemChange(writes.Versioned):
             raise ValueError("a note is replaced or added to, not both")
         if any(getattr(self, name) is None for name in changed - _REMOVABLE):
             raise ValueError("only a note, a category and a project are taken away")
-        # A blank note would otherwise remove it.
-        if self.note is not None and not self.note.strip():
-            raise ValueError("a note is blank")
+        _check_note(self.note)
         return self
 
 

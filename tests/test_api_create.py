@@ -128,3 +128,8 @@ def test_a_forgotten_request_makes_no_second_item(create, admin, user):
 
     assert_answer(create({"title": "Comprar"}), 409, refused("key_reused"))
     assert rows(admin, user) == 1
+
+
+def test_a_blank_note_is_refused(create, admin, user):
+    assert_answer(create({"title": "Uno", "note": "  "}), 422, {"error": "invalid"})
+    assert rows(admin, user) == 0

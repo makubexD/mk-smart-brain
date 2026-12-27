@@ -110,8 +110,12 @@ def save_date(
 
 
 def shifted(dated: pacing.Dated, delta: timedelta, zone: ZoneInfo) -> pacing.Dated:
-    if dated.at:
-        # A clock time stays the same wall-clock time, also over a change of the zone's offset.
-        local = dated.at.astimezone(zone)
-        return pacing.Dated(at=datetime.combine(local.date() + delta, local.time(), zone))
-    return pacing.Dated(dated.first_day + delta, dated.last_day + delta)
+    try:
+        if dated.at:
+            # A clock time stays the same wall-clock time, also over a change of the zone's offset.
+            local = dated.at.astimezone(zone)
+            return pacing.Dated(at=datetime.combine(local.date() + delta, local.time(), zone))
+        return pacing.Dated(dated.first_day + delta, dated.last_day + delta)
+    except OverflowError as error:
+        # Dates far apart can move one of them off the calendar.
+        raise ValueError("a date is out of range") from error
