@@ -1,6 +1,7 @@
 """The JSON of the answers, and the paging of the lists (spec-api.md section 4)."""
 
 import re
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -10,6 +11,8 @@ from typing import Annotated, Any
 from fastapi import Depends, Query, Request
 from pydantic import BeforeValidator
 
+from brain.capture import Answer
+from brain.capture_store import Stored
 from brain.channel import Link
 from brain.follow_up import Rhythm
 from brain.items import At, Day
@@ -185,3 +188,32 @@ def named(found: Named) -> dict[str, Any]:
 
 def listed_person(found: Named) -> dict[str, Any]:
     return named(found) | {"phone": found.phone, "telegram_username": found.telegram_username, "note": found.note}
+
+
+def _id(value: uuid.UUID | None) -> str | None:
+    return None if value is None else str(value)
+
+
+def captured_part(found: Stored) -> dict[str, Any]:
+    """A part of a captured message, as a confirm or a removal names it."""
+    return {
+        "id": str(found.id),
+        "kind": found.kind,
+        "status": found.status,
+        "item_id": _id(found.item_id),
+        "value": found.value,
+    }
+
+
+def answer(found: Answer) -> dict[str, Any]:
+    """What a question gets."""
+    rows = [
+        {
+            "currency": row.currency,
+            "amount": amount(row.amount),
+            "item_id": _id(row.item_id),
+            "person_id": _id(row.person_id),
+        }
+        for row in found.rows
+    ]
+    return {"answer": found.kind, "person_id": _id(found.person_id), "rows": rows}
