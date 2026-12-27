@@ -96,8 +96,15 @@ def app_dsn(database, **changed):
 
 @pytest.mark.parametrize(
     "changed",
-    [{"dbname": "elsewhere"}, {"host": "elsewhere"}, {"hostaddr": "192.0.2.1"}, {"port": "1"}, {"port": None}],
-    ids=["database", "host", "hostaddr", "port", "port in one only"],
+    [
+        {"dbname": "elsewhere"},
+        {"service": "elsewhere"},
+        {"host": "elsewhere"},
+        {"hostaddr": "192.0.2.1"},
+        {"port": "1"},
+        {"port": None},
+    ],
+    ids=["database", "service", "host", "hostaddr", "port", "port in one only"],
 )
 def test_a_dsn_of_another_server_or_database_is_refused(database, tmp_path, capsys, changed):
     assert "port" in conninfo_to_dict(database)

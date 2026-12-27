@@ -391,7 +391,11 @@ def test_install_while_recovering_is_refused(machine: Machine) -> None:
     machine.initialise()
     (machine.home / "recovering").touch()
 
-    refused(machine, machine.deploy("install"), "recovery")
+    done = machine.deploy("install")
+
+    assert done.returncode != 0 and "recovery" in done.stderr
+    # It asks whose the project is first: the refusal offers to delete its volume.
+    assert machine.changes() == []
 
 
 def test_update_needs_the_app_installed(machine: Machine) -> None:
@@ -653,6 +657,8 @@ def test_another_installations_containers_are_left_alone(machine: Machine, name:
     assert done.returncode != 0
     assert OTHER_HOME in done.stderr and f"{machine.home}/config/db" in done.stderr
     assert "docker compose -p brain --profile admin down`" in done.stderr
+    # `restart` would find no container after `down`, and start nothing.
+    assert "bash scripts/deploy.sh update`" in done.stderr
     assert " -v" not in done.stderr
     assert all(said.startswith(READS) for said in machine.commands())
     assert not recovering(machine)
@@ -696,3 +702,13 @@ def test_a_project_named_like_a_drill_is_refused(machine: Machine, command: tupl
     (machine.directory / "key").touch()
 
     refused(machine, machine.deploy(*command, BRAIN_PROJECT="x-drill"), "ends in -drill")
+
+
+def test_another_installations_volume_is_never_offered_for_removal(machine: Machine) -> None:
+    machine.initialise()
+    (machine.home / "recovering").touch()
+
+    done = machine.deploy("install", FAKE_SOURCE=OTHER_HOME)
+
+    assert OTHER_HOME in done.stderr
+    assert "down -v" not in done.stderr

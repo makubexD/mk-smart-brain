@@ -100,6 +100,7 @@ require_installed() {
 }
 
 # Another BRAIN_HOME with the same project name would take over its containers and its database.
+# shortcut: a volume with no container is not checked, nor is another project building over the image `live`.
 refuse_another_home() {
     local id source project=${BRAIN_PROJECT:-brain} expected=$BRAIN_HOME/config/db
     id=$(compose ps -aq db) || die "could not see the containers of project $project"
@@ -110,7 +111,8 @@ refuse_another_home() {
   $source
 and not
   $expected
-If you moved the folder, run \`docker compose -p $project --profile admin down\`, then this again."
+If you moved the folder, run \`docker compose -p $project --profile admin down\`, then
+\`bash scripts/deploy.sh update\` (\`install\` if the app is not installed yet)."
 }
 
 run_admin() {
@@ -238,9 +240,10 @@ case $command in
         ;;
     install)
         [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed: use update"
+        # Before the next refusal, which gives the command that deletes this project's volume.
+        refuse_another_home
         [ ! -e "$BRAIN_HOME/recovering" ] || die "a recovery has not finished: run recover, not install. To start empty
 instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
-        refuse_another_home
         compose build
         compose up -d --wait db
         set_up_and_start
@@ -300,7 +303,8 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         [ "${BRAIN_OFFLINE:-}" != 1 ] || flags+=(--network none)
         # Outside Compose, which would make the database volume, and `recover` needs there to be none.
         docker run "${flags[@]}" --pull never --user "$BRAIN_UID:$BRAIN_GID" "${confinement[@]}" \
-            -v "$BRAIN_HOME/state:/state" -v "$BRAIN_HOME/download:/download" --entrypoint rclone "$image" --config /state/rclone.conf "$@"
+            -v "$BRAIN_HOME/state:/state" -v "$BRAIN_HOME/download:/download" --entrypoint rclone "$image" \
+            --config /state/rclone.conf "$@"
         ;;
     admin)
         require_installed

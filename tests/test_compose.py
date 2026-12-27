@@ -151,3 +151,12 @@ def test_offline_nothing_has_a_way_out() -> None:
     networks = parsed("-f", "scripts/compose.offline.yaml")["networks"]
 
     assert [networks[name]["internal"] for name in ("data", "outside")] == [True, True]
+
+
+def test_ci_and_the_image_use_one_uv() -> None:
+    # Dependabot updates the Dockerfile's, and not the version that the workflows ask for.
+    image = re.search(r"astral-sh/uv:([\d.]+)@", (REPOSITORY / "Dockerfile").read_text())[1]
+    workflows = (REPOSITORY / ".github" / "workflows").glob("*.yml")
+    asked = {version for path in workflows for version in re.findall(r'version: "([\d.]+)"', path.read_text())}
+
+    assert asked == {image}

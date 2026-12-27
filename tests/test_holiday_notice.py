@@ -158,3 +158,20 @@ def test_an_error_in_the_text_is_logged_and_the_poll_goes_on(owner, fake, start,
     assert sent_texts(fake) == []
     assert "RuntimeError" in caplog.text and "secret words" not in caplog.text
     assert loop.record.get("holidays_told") is None
+
+
+# Already the next year in UTC, still this one for the owner.
+NEW_YEARS_EVE = datetime(2026, 12, 31, 20, tzinfo=EVENING.tzinfo)
+
+
+def test_the_year_is_the_owners_not_the_one_of_utc(owner, fake, start, clock, caplog):
+    loop = start(2026, 2027)
+
+    poll(loop, clock, NEW_YEARS_EVE)
+    assert sent_texts(fake) == []
+    assert loop.record.get("holidays_told") is None
+    assert "missing holidays" not in caplog.text
+    loop.record.update(**{run_state.LAST_CYCLE: None})
+    poll(loop, clock, NEW_YEARS_EVE + timedelta(hours=14))
+
+    assert sent_texts(fake) == [f"No tengo los feriados de 2028{TAIL}"]

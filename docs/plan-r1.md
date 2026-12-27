@@ -155,7 +155,9 @@ integration needs.
   `rclone.conf`). Move the backup's files to a folder that only `jobs`, `bot` and `admin` mount; it costs least before
   the app is installed.
 - Waits for the owner, from 9e: `deploy.sh` does not check a volume with no container (after `down`), and another
-  project with no `BRAIN_TAG` still builds over the image `live`.
+  project with no `BRAIN_TAG` still builds over the image `live`. A `recovering` mark left behind can make `recover`
+  offer to remove a volume of that name that came later from elsewhere.
+- Waits for the owner, from the 9e review: Dependabot has no `cooldown`, so a release can be proposed the week it is out.
 
 ## Delivery
 

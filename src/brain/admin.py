@@ -58,7 +58,7 @@ def database_of(config: dict[str, str], key: str) -> str | None:
 def _place_of(config: dict[str, str], key: str) -> tuple[str | None, ...]:
     """The database and the server as written: one unset and one set differ."""
     parts = _dsn_parts(config, key)
-    return (database_of(config, key), *(parts.get(name) for name in ("host", "hostaddr", "port")))
+    return (database_of(config, key), *(parts.get(name) for name in ("service", "host", "hostaddr", "port")))
 
 
 def database_config():

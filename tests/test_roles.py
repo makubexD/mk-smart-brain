@@ -70,6 +70,14 @@ def test_an_unplanned_membership_stops_the_setup(database):
             ["GRANT resolver TO owner WITH ADMIN OPTION"],
             "owner is a member of resolver WITH ADMIN OPTION",
         ),
+        (
+            [
+                "CREATE ROLE intruder",
+                "GRANT resolver TO intruder WITH ADMIN OPTION",
+                "GRANT resolver TO owner WITH INHERIT TRUE GRANTED BY intruder",
+            ],
+            "owner is a member of resolver WITH INHERIT OPTION",
+        ),
     ],
 )
 def test_a_membership_of_one_of_the_roles_or_more_rights_in_the_planned_one_stops_the_setup(
