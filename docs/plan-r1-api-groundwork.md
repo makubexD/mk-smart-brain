@@ -252,11 +252,10 @@ with and without a leading date stores nothing.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_private_capture.py tests/test_capture_create.py tests/test_read_links.py`.
 
-## Step 15: private item ids in writes and capture parts `[inline: worker unavailable]`
+## Step 15: private item ids in item writes `[inline: worker unavailable]`
 
-Files: `src/brain/states.py`, `src/brain/actions.py`, `src/brain/money_actions.py`, `src/brain/capture.py`,
-`src/brain/capture_store.py`, `src/brain/ledger.py`, `src/brain/follow_up.py`, `src/brain/view_taps.py`,
-`src/brain/errors.py`, `tests/test_private_writes.py` (new).
+Files: `src/brain/errors.py`, `src/brain/states.py`, `src/brain/actions.py`, `src/brain/money_actions.py`,
+`src/brain/ledger.py`, `src/brain/follow_up.py`, `tests/test_private_writes.py` (new).
 
 - `states.require_visible_in(conn, user_id, item_id, see_private)`: `NotFound` for a private item when False.
 - `lock_for_change` and `changing_item` take `see_private=True`. After the locks, both ids are checked **before** the
@@ -264,29 +263,38 @@ Files: `src/brain/states.py`, `src/brain/actions.py`, `src/brain/money_actions.p
   entry (`reverse_shown_in`) are checked the same way.
 - No answer carries a private id:
   - `HeldOpen.item_id` may be None. One context manager, `states.hiding_holder(conn, user_id, see_private)`, raises it
-    again with None when the holder is private; `changing_item`, `confirm_part_in` and `held_item_in` use it.
-  - `held_item_in(..., see_private=True)`: with False, an item the same key made earlier that is private now is
-    `NotFound`.
+    again with None when the holder is private; `changing_item` uses it.
+  - `held_item_in(..., see_private=True)`: with False, a private holder is not returned: it raises `HeldOpen(None)`.
+    An item the same key made earlier that is private now is `NotFound`.
   - `states.drop_in` and `ledger.drop_in` take `see_private=True`: with False, private waiters are still released and
     versioned but left out of `released`.
-  - With False, every returned `Stored` goes through `capture_store.visible_parts_in`: it drops parts whose `item_id`
-    is private and a `wait` part whose `value['item_id']` is private, and removes private entries from
-    `value['items']` and hidden ids from `value['people']`. `_earlier` raises `NotFound` only when the item the message
-    made is private, or nothing is left.
-- With False, a chosen person goes through `require_visible_entry_in` (`_confirm_person`, and `give_in`, which takes
-  `see_private`).
+
+Cases: a private pay item as a wait; a private holder of held money (undo-drop, a repeated key); a private waiter
+released; both ids of a link; a private item with an old version (`NotFound`).
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_private_writes.py tests/test_actions.py tests/test_money_actions.py tests/test_ledger_close.py tests/test_states.py tests/test_follow_up_close.py`.
+
+## Step 16: private ids in capture parts `[inline: worker unavailable]`
+
+Files: `src/brain/capture.py`, `src/brain/capture_store.py`, `src/brain/actions.py`, `tests/test_private_writes.py`.
+
 - `confirm_part(_in)`, `remove_part(_in)` and `capture._earlier` take `see_private`. With False: `NotFound` when the
   part's item or the chosen item is private; `known_in` and `take_in` are filtered; removing a `lock` part of an item
-  that is no longer private is `PrivateRefused` (on a private item it is `NotFound`).
+  that is no longer private is `PrivateRefused` (on a private item it is `NotFound`). `confirm_part_in` uses
+  `states.hiding_holder`.
+- With False, every returned `Stored` goes through `capture_store.visible_parts_in`: it drops parts whose `item_id` is
+  private and a `wait` part whose `value['item_id']` is private, and removes private entries from `value['items']` and
+  hidden ids from `value['people']`. `_earlier` raises `NotFound` only when the item the message made is private, or
+  nothing is left.
+- With False, a chosen person goes through `require_visible_entry_in` (`_confirm_person`, and `actions.give_in`, which
+  takes `see_private`).
 
-Cases: one per path: a private pay item as a wait, a payment or a payment above the balance on a private item, a new
-payment or new person with a hidden name, a hidden person chosen by id, removing a lock part (both answers), a repeated
-message whose item was made private since, a payment offered on two items with one made private since (confirm and
-repeat), a wait whose pay item and a deposit whose held item were made private, a private holder of held money
-(undo-drop, a confirmed direction, a repeated key), a private waiter released, both ids of a link, and a private item
-with an old version (`NotFound`).
+Cases: a payment or a payment above the balance on a private item; a new payment or new person with a hidden name; a
+hidden person chosen by id; removing a lock part (both answers); a repeated message whose item was made private since;
+a payment offered on two items with one made private since (confirm and repeat); a wait whose pay item and a deposit
+whose held item were made private; a confirmed direction against a private holder.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_private_writes.py tests/test_private_capture.py tests/test_actions.py tests/test_money_actions.py tests/test_capture_confirm.py tests/test_capture_confirm_links.py tests/test_capture_remove.py tests/test_part_taps.py tests/test_ledger_close.py tests/test_states.py tests/test_follow_up_close.py`.
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_private_writes.py tests/test_private_capture.py tests/test_actions.py tests/test_capture_confirm.py tests/test_capture_confirm_links.py tests/test_capture_remove.py tests/test_part_taps.py`.
 
 ## Finish
 
