@@ -1,13 +1,15 @@
-"""`/v1/today` and `/v1/items` (spec-api.md section 6)."""
+"""`/v1/today`, `/v1/items` and one item with its money history (spec-api.md section 6)."""
 
 import uuid
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 import psycopg
 from fastapi import APIRouter, Query, Request
+from starlette.exceptions import HTTPException
 
-from brain import lists, views
+from brain import calendar_store, follow_up, ledger, lists, messages, occurrences, views
 from brain.api import auth, database, shapes
 from brain.db.session import as_user
 
@@ -64,4 +66,60 @@ def router() -> APIRouter:
 
         return database.run(request, read)
 
+    @routes.get("/items/{item_id}")
+    def item(request: Request, who: auth.Who, item_id: uuid.UUID) -> dict[str, Any]:
+        at = request.app.state.clock.now()
+
+        def read(conn: psycopg.Connection) -> dict[str, Any]:
+            with as_user(conn, who.user_id):
+                return _full_item(conn, who, at, item_id)
+
+        return database.run(request, read)
+
+    @routes.get("/items/{item_id}/history")
+    def history(request: Request, who: auth.Who, asked: shapes.Paging, item_id: uuid.UUID) -> dict[str, Any]:
+        def read(conn: psycopg.Connection) -> dict[str, Any]:
+            with as_user(conn, who.user_id):
+                # First: `has_money_in` checks no visibility.
+                views.item_in(conn, who.user_id, item_id, see_private=who.see_private)
+                if not ledger.has_money_in(conn, who.user_id, item_id):
+                    raise HTTPException(409)
+                entries = ledger.history_in(conn, who.user_id, item_id, see_private=who.see_private)
+            part = entries[asked.offset : asked.offset + asked.limit]
+            return shapes.listed([shapes.entry(each) for each in part], len(entries), asked)
+
+        return database.run(request, read)
+
     return routes
+
+
+def _full_item(conn: psycopg.Connection, who: auth.Caller, at: datetime, item_id: uuid.UUID) -> dict[str, Any]:
+    """An item with everything on it. The caller holds the user's transaction."""
+    user_id, see_private = who.user_id, who.see_private
+    # The item is read before the rest, so a later change is never taken for one the version covers.
+    view = views.get_in(conn, user_id, item_id, see_private=see_private)
+    found = view.item
+    zone = calendar_store.zone_of(conn, user_id)
+    balance = None
+    if ledger.has_money_in(conn, user_id, item_id):
+        balance = ledger.balance_in(conn, user_id, item_id, see_private=see_private)
+    rules = calendar_store.item_rules_in(conn, user_id, item_id)
+    reminder, choices, unpaid = None, (), ()
+    if found.state == "open":
+        reminder = follow_up.next_reminder_in(conn, user_id, item_id, see_private=see_private)
+        choices = follow_up.snooze_choices_in(conn, user_id, at)
+        unpaid = occurrences.unpaid_dates(conn, user_id, item_id, at)
+    contacts = messages.contacts_in(conn, user_id, item_id)
+    links = messages.links_of(conn, user_id, contacts, found.title, found.is_private)
+    return shapes.item(replace(found, overdue=views.is_overdue(found, zone.key, at))) | {
+        "note": found.note,
+        "people": [shapes.person(contact, each) for contact, each in zip(contacts, links, strict=True)],
+        "money": None if balance is None else shapes.money(balance),
+        "links": [shapes.linked(other) for other in view.links],
+        **shapes.rhythm(follow_up.rhythm_in(conn, user_id, item_id, see_private=see_private)),
+        "moment": rules.moment,
+        "needs_home": rules.needs_home,
+        "next_reminder": None if reminder is None else reminder.isoformat(),
+        "snooze_choices": list(choices),
+        "unpaid_dates": [day.isoformat() for day in unpaid],
+    }
