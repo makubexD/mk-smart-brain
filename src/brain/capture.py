@@ -655,7 +655,9 @@ def confirm_part_in(
     see_private: bool = True,
     toggles: bool = True,
 ) -> Stored:
-    """`confirm_part` inside a transaction. Without `toggles`, a swap of a time says which one with `choice`."""
+    """`confirm_part` inside a transaction. Without `toggles` the caller has no screen: a swap of a time says which one
+    with `choice`, and a `choice` that was not offered is refused.
+    """
     require_aware(at)
     require_user(conn, user_id)
     part, _ = _locked(conn, user_id, part_id)
@@ -683,6 +685,8 @@ def confirm_part_in(
         raise ValueError("this part takes no choice")
     if not see_private:
         _require_visible_choice(conn, user_id, part.kind, choice)
+    if choice is not None and not toggles:
+        _require_offered_choice(conn, user_id, part, choice, see_private)
     with states.hiding_holder(conn, user_id, see_private), conn.transaction():
         if above is None:
             chosen = confirm(conn, user_id, at, part, choice, see_private)
@@ -705,6 +709,22 @@ def _require_visible_choice(conn: Connection, user_id: uuid.UUID, kind: str, cho
         states.require_visible_in(conn, user_id, chosen_id, False)
     else:
         lists.require_visible_entry_in(conn, user_id, named, chosen_id)
+
+
+def _require_offered_choice(
+    conn: Connection, user_id: uuid.UUID, part: Stored, choice: Choice, see_private: bool
+) -> None:
+    """`ValueError` for a `choice` the confirm would drop or take although the bot never offers it."""
+    if part.kind in ("payment_new", "new_person"):
+        lists.take_turns_adding(conn, user_id)
+        found = lists.named_in(conn, user_id, "person", part.value["name"], see_private=see_private)
+        # Of several people, `take_in` asks which.
+        if len(found) <= 1 and str(choice) not in map(str, found):
+            raise ValueError("not the person named")
+    elif part.kind == "pay_item" and type(choice) is not int:
+        pay_items = capture_store.known_in(conn, user_id, see_private=see_private).pay_items
+        if str(choice) not in map(str, pay_items):
+            raise ValueError("not one of the pay items")
 
 
 def _lock_shown(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, see_private: bool) -> None:

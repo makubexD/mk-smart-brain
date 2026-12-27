@@ -365,3 +365,35 @@ def test_a_payment_of_a_new_debt_is_undone_with_the_answers_ids(captured, confir
     assert (paid["item_id"], state(admin, part.item_id)) == (str(part.item_id), "done")
     undone = post(part.item_id, "undo-done", "undo", completion_id=paid["completion_id"])
     assert (undone.status_code, state(admin, part.item_id)) == (200, "open")
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"), [("le pagué 50 a Carla", "payment_new"), ("almorzar con Carla", "new_person")]
+)
+@pytest.mark.parametrize("known", [False, True])
+def test_a_choice_of_someone_not_named_records_nothing(conn, user, captured, confirm, admin, text, kind, known):
+    part = captured(text, kind)
+    other = person(conn, user, "Luis")
+    carla = person(conn, user, "Carla") if known else None
+
+    wrong = confirm(part.id, choice=str(other))
+
+    assert_answer(wrong, 422, {"error": "invalid"})
+    assert entries(admin, part.item_id) == []
+    linked = "SELECT count(*) FROM item_person WHERE item_id = %s"
+    assert admin.execute(linked, [part.item_id]).fetchone()[0] == 0
+    right = {"choice": str(carla)} if known else {}
+    assert status(confirm(part.id, key="two", **right)) == (200, "confirmed")
+
+
+def test_only_a_pay_item_is_waited_for(conn, user, captured, confirm, admin):
+    first = captured("cuando me paguen comprar zapatos", "pay_item")
+    second = captured("cuando me paguen comprar medias", "pay_item")
+    other = items.create(conn, user, NOW, "Regar").item_id
+    waits = "SELECT waits_for_item_id FROM follow_up WHERE item_id = %s"
+
+    assert_answer(confirm(second.id, choice=str(other)), 422, {"error": "invalid"})
+    assert status(confirm(first.id, key="two", choice=30)) == (200, "confirmed")
+    pay = admin.execute(waits, [first.item_id]).fetchone()[0]
+    assert status(confirm(second.id, key="three", choice=str(pay))) == (200, "confirmed")
+    assert admin.execute(waits, [second.item_id]).fetchone()[0] == pay
