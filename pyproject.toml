@@ -7,9 +7,11 @@ name = "brain"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
+    "fastapi>=0.169.0",
     "httpx>=0.29.0",
     "psycopg[binary]",
     "tzdata",
+    "uvicorn>=0.58.0",
 ]
 
 [dependency-groups]

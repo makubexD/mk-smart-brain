@@ -17,6 +17,7 @@ FILES = {
     "config/ticker/ticker.toml",
     "config/sender/sender.toml",
     "config/jobs/jobs.toml",
+    "config/api/api.toml",
 }
 PASSWORD_FILE = "config/db/superuser_password"
 
@@ -44,7 +45,7 @@ def home(tmp_path: Path) -> Path:
 def test_the_tree_is_private(home: Path) -> None:
     assert files(home) == {*FILES, PASSWORD_FILE}
     directories = {path.relative_to(home).as_posix() for path in [home, *home.rglob("*")] if path.is_dir()}
-    processes = {f"config/{name}" for name in ("db", "admin", "bot", "ticker", "sender", "jobs")}
+    processes = {f"config/{name}" for name in ("db", "admin", "bot", "ticker", "sender", "jobs", "api")}
     assert directories == {".", "config", "state", "download", *processes}
     for path in [home, *home.rglob("*")]:
         assert stat.S_IMODE(path.stat().st_mode) == (0o700 if path.is_dir() else 0o600), path

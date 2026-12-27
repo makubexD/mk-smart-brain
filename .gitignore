@@ -6,6 +6,8 @@ ticker.toml
 sender.toml
 bot.toml
 jobs.toml
+api.toml
+network.env
 *.dump
 *.age
 *backup-key*.txt

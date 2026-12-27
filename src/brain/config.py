@@ -84,3 +84,13 @@ def load_numbers(defaults: Mapping[str, float], name: str) -> dict[str, float]:
         if type(value) not in (int, float) or not MIN_NUMBER <= value <= MAX_NUMBER:
             raise ConfigError(f"{key} is not a number from {MIN_NUMBER} to {MAX_NUMBER} in {name}")
     return numbers
+
+
+def load_flags(defaults: Mapping[str, bool], name: str) -> dict[str, bool]:
+    """The keys of `defaults` from the file `name`: each true or false, its default when not written."""
+    values = _read(name)
+    flags = {key: values.get(key, default) for key, default in defaults.items()}
+    for key, value in flags.items():
+        if type(value) is not bool:
+            raise ConfigError(f"{key} is not true or false in {name}")
+    return flags

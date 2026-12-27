@@ -10,7 +10,7 @@ from brain.config import ConfigError, is_in_repository
 
 _HOST, _DATABASE = "db", "brain"
 # The directory under `config/` of each example: each process mounts its own and nothing else.
-_DIRECTORIES = {"config": "admin", "bot": "bot", "ticker": "ticker", "sender": "sender", "jobs": "jobs"}
+_DIRECTORIES = {"config": "admin", "bot": "bot", "ticker": "ticker", "sender": "sender", "jobs": "jobs", "api": "api"}
 _DB_FILE = "config/db/superuser_password"
 # Written by the processes, so empty at the start.
 _EMPTY = ("state", "download")

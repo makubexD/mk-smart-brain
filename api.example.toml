@@ -1,0 +1,7 @@
+# Copy to a private directory outside the repository, as api.toml (chmod 700 the directory, 600 the file),
+# and set BRAIN_CONFIG_DIR to that directory. `api` reads this file only.
+# Optional, with their defaults: list_limit = 50, list_limit_max = 200, body_limit_bytes = 65536,
+# connect_timeout_seconds = 10, statement_timeout_seconds = 30, lock_timeout_seconds = 10,
+# docs = false (true serves /docs, /redoc and /openapi.json).
+
+app_dsn = ""
