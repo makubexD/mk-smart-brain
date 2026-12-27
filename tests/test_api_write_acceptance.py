@@ -13,6 +13,7 @@ import private_data
 from api_client import request
 from brain import callbacks, capture, follow_up, item_taps, items, ledger, lists
 from brain.api import shapes
+from brain.channel import Sent
 from brain.db.session import as_user
 from seed import SEEDS
 from test_api_done import (  # noqa: F401  fixtures
@@ -25,6 +26,7 @@ from test_api_done import (  # noqa: F401  fixtures
     headers,
     refused,
 )
+from test_api_drop import marked
 from test_api_lists import make_key  # noqa: F401  fixture
 from test_api_reschedule import LATER, repeating, taking_turns
 from test_delivery_edits import edit
@@ -483,6 +485,7 @@ def test_no_answer_to_a_write_holds_a_private_thing(conn, admin, user, post):
             response = post(path, body, key=f"write-{number}", method=method)
             statuses.append(response.status_code)
             assert leaked(response, data, held) == [], (route, response.text)
+            assert "Rosa" not in response.text, route
     # Else nothing was answered with content.
     assert 200 in statuses
 
@@ -513,6 +516,7 @@ def test_no_answer_to_a_write_off_an_item_holds_a_private_thing(conn, admin, use
         response = post(path, body, key=f"write-{number}", method=method)
         assert response.status_code == status, (method, path, response.text)
         assert leaked(response, data, held) == [], (path, response.text)
+        assert "Rosa" not in response.text, path
 
 
 # R4
@@ -586,6 +590,8 @@ def test_a_rename_after_the_reminder_was_sent_edits_the_message(conn, admin, use
     body = {"title": "Pagar agua", "version": version(admin, item_id)}
     assert post(f"/v1/items/{item_id}", body, method="PATCH").status_code == 200
 
-    assert edit(queue, channel, now=REMINDED_AT).answer is not None
+    assert marked(admin, item_id) == 1
+    assert isinstance(edit(queue, channel, now=REMINDED_AT).answer, Sent)
+    assert marked(admin, item_id) == 0
     [message] = [sent for what, _, _, sent in channel.calls if what == "edit"]
     assert [(line.item_id, line.title) for line in message.lines] == [(item_id, "Pagar agua")]
