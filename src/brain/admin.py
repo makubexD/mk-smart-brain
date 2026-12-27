@@ -43,22 +43,32 @@ def _password(config, role):
     return parts["password"]
 
 
-def database_of(config, key):
+def _dsn_parts(config: dict[str, str], key: str) -> dict[str, str]:
     try:
-        parts = conninfo_to_dict(config[key])
+        return conninfo_to_dict(config[key])
     except psycopg.Error, UnicodeError:
         raise ConfigError(f"{key} is not a valid DSN") from None
+
+
+def database_of(config: dict[str, str], key: str) -> str | None:
+    parts = _dsn_parts(config, key)
     return parts.get("dbname") or parts.get("user")
 
 
+def _place_of(config: dict[str, str], key: str) -> tuple[str | None, ...]:
+    """The database and the server as written: one unset and one set differ."""
+    parts = _dsn_parts(config, key)
+    return (database_of(config, key), *(parts.get(name) for name in ("host", "hostaddr", "port")))
+
+
 def database_config():
-    """The DSNs of `config.toml`, all naming one database, and the password of each login role."""
+    """The DSNs of `config.toml`, all naming one server and database, and the password of each login role."""
     config = load(["superuser_dsn", *(f"{role}_dsn" for role in _LOGIN_ROLES)])
     passwords = {role: _password(config, role) for role in _LOGIN_ROLES}
     for role in _LOGIN_ROLES:
         # Otherwise the wrong database would be prepared, and that looks like success.
-        if database_of(config, f"{role}_dsn") != database_of(config, "superuser_dsn"):
-            raise ConfigError(f"{role}_dsn and superuser_dsn name different databases")
+        if _place_of(config, f"{role}_dsn") != _place_of(config, "superuser_dsn"):
+            raise ConfigError(f"{role}_dsn and superuser_dsn name different servers or databases")
     return config, passwords
 
 
