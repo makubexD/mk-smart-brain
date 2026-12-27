@@ -11,6 +11,7 @@ from brain import (
     availability,
     calendar_store,
     callbacks,
+    follow_up_store,
     layout,
     prompts,
     read_answers,
@@ -149,6 +150,8 @@ def _save_hours(
         return Outgoing(toast=layout.say("gone"))
     try:
         with as_user(conn, user_id):
+            # Before the kept blocks are read, so that no other change is written over.
+            follow_up_store.schedule_lock(conn, user_id)
             kept = _without_days(_blocks_in(conn, user_id, at, holidays, kind), days)
             new = schedule.Block(kind, _weekdays(days), starts, ends)
             availability.set_blocks_in(conn, user_id, at, kind, [*kept, new])
@@ -222,5 +225,6 @@ def _drop_days(
     days: int,
 ) -> None:
     """Take the kind off the chosen weekdays; the other days keep their hours."""
+    follow_up_store.schedule_lock(conn, user_id)
     kept = _without_days(_blocks_in(conn, user_id, at, holidays, kind), days)
     availability.set_blocks_in(conn, user_id, at, kind, kept)

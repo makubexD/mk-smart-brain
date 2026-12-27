@@ -2,17 +2,20 @@
 
 import importlib
 import pkgutil
+import time as clock
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
 
 import psycopg
 import pytest
 
 import brain
-from brain import availability, bot, callbacks, follow_up_store, schedule, screen_text, settings
+from brain import availability, bot, callbacks, follow_up_store, schedule, screen_text, settings, week_taps
 from brain.clock import FixedClock
 from brain.db.session import as_user
 from brain.schedule import Block
+from conftest import connect
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import LATER, LIMA, NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
@@ -218,6 +221,34 @@ def test_a_week_tap_that_names_nothing_writes_nothing(tap, conn, user, parts) ->
     out = tap(callbacks.pack(callbacks.WEEK, *parts))
 
     assert (out.toast, out.calls, blocks_of(conn, user, "work")) == (GONE, (), before)
+
+
+@pytest.mark.parametrize(
+    "parts, weekdays_left",
+    [
+        (
+            (callbacks.SAVE_HOURS, "work", "1", "0800", "1700"),
+            [((1,), time(8), time(17)), ((2, 3, 4, 5), time(9), time(18))],
+        ),
+        ((callbacks.DROP_DAYS, "work", "1"), [((2, 3, 4, 5), time(9), time(18))]),
+    ],
+    ids=["save hours", "drop days"],
+)
+def test_a_tap_waits_for_a_change_before_it_reads_the_week(database, conn, admin, user, parts, weekdays_left) -> None:
+    saturday = block("work", (6,), (10,), (13,))
+    workweek = block("work", (1, 2, 3, 4, 5), (9,), (18,))
+    message = {"message_id": 7, "chat": {"id": 1}}
+    with connect(database, "app") as second, ThreadPoolExecutor() as pool:
+        with as_user(conn, user):
+            availability.set_blocks_in(conn, user, NOW, "work", [workweek, saturday])
+            other = pool.submit(week_taps.tap, second, user, LATER, {}, list(parts), message)
+            deadline = clock.monotonic() + 10
+            while not admin.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()[0]:
+                assert clock.monotonic() < deadline and not other.done(), "the tap did not wait"
+                clock.sleep(0.01)
+        other.result(timeout=10)
+
+    assert sorted(blocks_of(conn, user, "work")) == sorted([*weekdays_left, ((6,), time(10), time(13))])
 
 
 SET_HOURS, SAVE, CANCEL = "Poner hora", "Guardar", "Cancelar"
