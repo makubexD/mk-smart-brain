@@ -115,6 +115,8 @@ For a key without `can_see_private`, a private item does not exist:
   theirs. Capture then keeps the line without recording the money, and the client is told it was not recorded.
 - Capture offers neither to add nor to pick a person whom only private items use, which shows that the name exists;
   this is accepted.
+- Taking a person, project or category off a public item shows whether a private item uses it: if it does and no
+  public item still does, the entry leaves the lists and the key cannot put it back. This is accepted.
 - Creating a private item, making one private («🔒», «privado» or the field) or removing the mark: 403, nothing stored.
 
 This is one value passed through `views`, `ledger`, `capture`, `availability` and `follow_up`, none of which filters
