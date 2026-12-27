@@ -50,6 +50,12 @@ def _parser():
     disable.add_argument("--user", required=True)
     enable = commands.add_parser("enable", help="answer a disabled user again")
     enable.add_argument("--user", required=True)
+    key = commands.add_parser("create-api-key", help="make a key of the API, shown once")
+    key.add_argument("--name", required=True)
+    key.add_argument("--private", action="store_true", help="the key also reads private items")
+    commands.add_parser("list-api-keys", help="show the keys of the API, never a key itself")
+    revoke = commands.add_parser("revoke-api-key", help="stop a key of the API")
+    revoke.add_argument("--name", required=True)
     tick = commands.add_parser("ticker", help="queue the reminders that are due, until stopped")
     tick.add_argument("--once", action="store_true", help="one pass, then exit")
     send = commands.add_parser("sender", help="send what is queued, until stopped")
@@ -170,6 +176,12 @@ def _run(arguments, clock):
             return admin.disable(arguments.user)
         case "enable":
             return admin.enable(arguments.user)
+        case "create-api-key":
+            return admin.create_api_key(arguments.name, arguments.private, clock)
+        case "list-api-keys":
+            return admin.list_api_keys()
+        case "revoke-api-key":
+            return admin.revoke_api_key(arguments.name, clock)
         case "ticker":
             return _run_ticker(arguments.once, clock)
         case "sender":

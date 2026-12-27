@@ -8,7 +8,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from brain import accounts, admin, lists, schedule
+from brain import accounts, admin, api_keys, lists, schedule
 from brain.__main__ import main
 from brain.clock import FixedClock
 from brain.db.session import connect
@@ -26,7 +26,8 @@ def database(fresh_database, tmp_path, monkeypatch):
     directory.mkdir(mode=0o700)
     path = directory / "config.toml"
     dsn = make_conninfo(fresh_database, user="owner", password=PASSWORDS["owner"])
-    path.write_text(f"owner_dsn = '''{dsn}'''\n", encoding="utf-8")
+    app_dsn = make_conninfo(fresh_database, user="app", password=PASSWORDS["app"])
+    path.write_text(f"owner_dsn = '''{dsn}'''\napp_dsn = '''{app_dsn}'''\n", encoding="utf-8")
     path.chmod(0o600)
     monkeypatch.setenv("BRAIN_CONFIG_DIR", str(directory))
     return fresh_database
@@ -231,3 +232,95 @@ def test_an_unexpected_error_shows_only_its_type(database, capsys):
     error = capsys.readouterr().err
     assert "unexpected UnicodeEncodeError" in error and NAME not in error
     assert users(database) == []
+
+
+def output_of(capsys, arguments, status=0):
+    assert main(arguments) == status
+    captured = capsys.readouterr()
+    return captured.out if status == 0 else captured.err
+
+
+def made_key(capsys, *arguments):
+    [key] = [line for line in output_of(capsys, ["create-api-key", *arguments]).splitlines() if "brain_" in line]
+    return key
+
+
+def resolved(database, key):
+    with connect(make_conninfo(database, user="app", password=PASSWORDS["app"])) as conn:
+        return api_keys.resolve(conn, key)
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_create_api_key_prints_a_key_of_the_owner(database, capsys, caplog, private):
+    caplog.set_level(logging.DEBUG)
+    main(CREATE)
+    capsys.readouterr()
+
+    out = output_of(capsys, ["create-api-key", "--name", "casa", *(["--private"] if private else [])])
+
+    key = next(line for line in out.splitlines() if api_keys.well_formed(line))
+    holder = resolved(database, key)
+    assert (holder.user_id, holder.see_private) == (owner_id(database), private)
+    assert "not be shown again" in out
+    assert key not in caplog.text
+
+
+def test_list_api_keys_shows_each_live_key_and_never_the_key(database, capsys):
+    main(CREATE)
+    assert output_of(capsys, ["list-api-keys"]).endswith("no keys\n")
+    casa = made_key(capsys, "--name", "casa", "--private")
+    visa = made_key(capsys, "--name", "visa")
+    with psycopg.connect(database) as conn:
+        conn.execute("UPDATE api_key SET created_at = '2026-01-02 15:00Z', last_used_at = NULL")
+        conn.execute("UPDATE api_key SET last_used_at = '2026-01-03 13:15Z' WHERE name = 'casa'")
+
+    out = output_of(capsys, ["list-api-keys"])
+
+    # In the owner's time zone, America/Lima.
+    assert out.splitlines() == [
+        "casa · private · created 2026-01-02 10:00 · last used 2026-01-03 08:15",
+        "visa · no private · created 2026-01-02 10:00 · never used",
+    ]
+    assert casa not in out and visa not in out
+
+
+def test_revoke_api_key_stops_the_key(database, capsys):
+    main(CREATE)
+    key = made_key(capsys, "--name", "casa")
+
+    out = output_of(capsys, ["revoke-api-key", "--name", "casa"])
+
+    assert key not in out
+    assert resolved(database, key) is None
+    assert output_of(capsys, ["list-api-keys"]) == "no keys\n"
+
+
+def test_a_taken_or_bad_name_is_refused_without_echoing_it(database, capsys):
+    main(CREATE)
+    main(["create-api-key", "--name", "secreta"])
+    capsys.readouterr()
+
+    for name in ("secreta", "x" * 41):
+        error = output_of(capsys, ["create-api-key", "--name", name], status=1)
+        assert name not in error and "brain_" not in error
+    assert len(rows(database, "SELECT id FROM api_key")) == 1
+
+
+@pytest.mark.parametrize("name", ["otra", " "])
+def test_revoking_an_unknown_name_fails(database, capsys, name):
+    main(CREATE)
+    main(["create-api-key", "--name", "casa"])
+    capsys.readouterr()
+
+    error = output_of(capsys, ["revoke-api-key", "--name", name], status=1)
+
+    assert "otra" not in error
+    assert rows(database, "SELECT revoked_at FROM api_key") == [(None,)]
+
+
+@pytest.mark.parametrize(
+    "arguments", [["create-api-key", "--name", "casa"], ["list-api-keys"], ["revoke-api-key", "--name", "casa"]]
+)
+def test_the_key_commands_need_an_owner(database, capsys, arguments):
+    assert "no owner" in output_of(capsys, arguments, status=1)
+    assert rows(database, "SELECT id FROM api_key") == []

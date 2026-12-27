@@ -2,15 +2,19 @@
 
 import re
 import uuid
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
-from brain import availability, lists
+from brain import accounts, api_keys, availability, lists
+from brain.clock import Clock
 from brain.config import ConfigError, load
 from brain.db.migrate import migrate
 from brain.db.roles import create_roles, prepare_database
 from brain.db.session import as_user, connect
+from brain.errors import NotFound
 
 _LOGIN_ROLES = ("owner", "app", "ticker", "backup")
 
@@ -164,3 +168,54 @@ def _set_status(user: str, status: str) -> uuid.UUID:
         _existing_user(conn, user_id)
         conn.execute("UPDATE app_user SET status = %s WHERE id = %s", [status, user_id])
     return user_id
+
+
+def _owner(conn: psycopg.Connection) -> uuid.UUID:
+    user_id = accounts.owner_id(conn)
+    if user_id is None:
+        raise AdminError("there is no owner: run create-owner first")
+    return user_id
+
+
+def create_api_key(name: str, private: bool, clock: Clock) -> str:
+    with _connect("app_dsn") as conn:
+        user_id = _owner(conn)
+    # `app` cannot insert a key.
+    with _connect("owner_dsn") as conn:
+        try:
+            with as_user(conn, user_id):
+                key = api_keys.create_in(conn, user_id, clock.now(), name, private)
+        except ValueError as error:
+            # The messages of `api_keys` never quote the name.
+            raise AdminError(str(error)) from None
+    return f"{key}\nKeep it now: it will not be shown again."
+
+
+def _key_line(key: api_keys.ApiKey, zone: ZoneInfo) -> str:
+    def written(at: datetime) -> str:
+        return f"{at.astimezone(zone):%Y-%m-%d %H:%M}"
+
+    private = "private" if key.can_see_private else "no private"
+    used = "never used" if key.last_used_at is None else f"last used {written(key.last_used_at)}"
+    return f"{key.name} · {private} · created {written(key.created_at)} · {used}"
+
+
+def list_api_keys() -> str:
+    with _connect("app_dsn") as conn:
+        user_id = _owner(conn)
+        with as_user(conn, user_id):
+            keys = api_keys.list_in(conn, user_id)
+            zone = ZoneInfo(conn.execute("SELECT timezone FROM app_user WHERE id = %s", [user_id]).fetchone()[0])
+    return "\n".join(_key_line(key, zone) for key in keys) or "no keys"
+
+
+def revoke_api_key(name: str, clock: Clock) -> str:
+    with _connect("app_dsn") as conn:
+        user_id = _owner(conn)
+        try:
+            with as_user(conn, user_id):
+                key = api_keys.find_in(conn, user_id, name)
+                api_keys.revoke_in(conn, user_id, clock.now(), key.id)
+        except NotFound, ValueError:
+            raise AdminError("no such key") from None
+    return "key revoked"

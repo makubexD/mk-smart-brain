@@ -12,7 +12,8 @@ usage: bash scripts/deploy.sh <command>
   drill <copy> <key>                    a restore test, apart from the running app
   recover <copy> <key>                  the real restore, on a new machine
   rclone <arguments>                    rclone with the app's account file
-  admin <command ...>                   create-owner, relink, disable, enable, backup
+  admin <command ...>                   create-owner, relink, disable, enable, backup,
+                                        create-api-key, list-api-keys, revoke-api-key
   status, logs, restart, stop [service]
 END
     exit 2
