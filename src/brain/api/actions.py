@@ -5,6 +5,7 @@ item's `id` and its `version` after the change, read through the private filter,
 """
 
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -22,11 +23,19 @@ class Drop(writes.Versioned):
     seen: int | None = None
 
 
+class UndoDone(writes.Versioned):
+    completion_id: uuid.UUID
+
+
 class Done(writes.Versioned):
     done_on: writes.Day | None = None
     rest: Literal["paid", "forgive"] | None = None
     seen: int | None = None
     amount: writes.Amount | None = None
+
+
+# Takes the completion or the drop back, at an instant. Whether that changed anything.
+Reverse = Callable[[psycopg.Connection, datetime], bool]
 
 
 def router() -> APIRouter:
@@ -80,6 +89,45 @@ def router() -> APIRouter:
             return _versioned(item) | {"state": item.state, "released": released} | completion
 
         return writes.once(request, who, sent, work, render)
+
+    def undo(
+        request: Request, who: auth.Caller, item_id: uuid.UUID, sent: writes.Sent, reverse: Reverse
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
+            with actions.changing_item(
+                conn, who.user_id, at, item_id, version=sent.fields.version, see_private=who.see_private
+            ):
+                changed = reverse(conn, at)
+            return {"item_id": str(item_id), "changed": changed}
+
+        def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
+            return _versioned(_item(conn, who, result)) | {"changed": result["changed"]}
+
+        return writes.once(request, who, sent, work, render)
+
+    @routes.post("/items/{item_id}/undo-done")
+    def undo_done(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[UndoDone], writes.body(UndoDone)],
+    ) -> JSONResponse:
+        def reverse(conn: psycopg.Connection, at: datetime) -> bool:
+            return ledger.undo_done_in(conn, who.user_id, item_id, sent.fields.completion_id, at)
+
+        return undo(request, who, item_id, sent, reverse)
+
+    @routes.post("/items/{item_id}/undo-drop")
+    def undo_drop(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[writes.Versioned], writes.body(writes.Versioned)],
+    ) -> JSONResponse:
+        def reverse(conn: psycopg.Connection, at: datetime) -> bool:
+            return ledger.undo_drop_in(conn, who.user_id, item_id, at)
+
+        return undo(request, who, item_id, sent, reverse)
 
     return routes
 
