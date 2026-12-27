@@ -175,11 +175,16 @@ def entries_in(conn, user_id, kind, archived=False, *, see_private=True):
     return [Entry(**dict(zip(columns, row, strict=True))) for row in conn.execute(query, [user_id])]
 
 
-def require_visible_entry_in(conn: psycopg.Connection, user_id: uuid.UUID, kind: str, entry_id: uuid.UUID) -> None:
-    """`NotFound` when there is no such entry, or only private items use it."""
+def require_visible_entry_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, kind: str, entry_id: uuid.UUID, *, see_private: bool = False
+) -> None:
+    """`NotFound` when there is no such entry, or, without `see_private`, only private items use it."""
     _COLUMNS[kind]
     require_user(conn, user_id)
-    query = f"SELECT 1 FROM {kind} AS e WHERE user_id = %s AND id = %s AND {_visible(kind)}"  # noqa: S608  kind checked against _COLUMNS
+    where = "user_id = %s AND id = %s"
+    if not see_private:
+        where += f" AND {_visible(kind)}"
+    query = f"SELECT 1 FROM {kind} AS e WHERE {where}"  # noqa: S608  kind checked against _COLUMNS
     if not conn.execute(query, [user_id, entry_id]).fetchone():
         raise NotFound
 
