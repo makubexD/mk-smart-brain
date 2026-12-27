@@ -1,6 +1,7 @@
 """Making and editing items (spec-api.md section 6.3)."""
 
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -53,6 +54,25 @@ class ItemChange(writes.Versioned):
         return self
 
 
+class DateRole(writes.Versioned):
+    role: str
+
+    @model_validator(mode="after")
+    def _names_a_date(self) -> DateRole:
+        # Else removing an unknown role would answer as done.
+        if self.role not in items.DATE_ROLES:
+            raise ValueError("unknown date role")
+        return self
+
+
+class DateOn(DateRole):
+    day: writes.Day
+
+
+# A change to a locked open item, at an instant.
+Apply = Callable[[psycopg.Connection, datetime], object]
+
+
 def router() -> APIRouter:
     routes = auth.v1_router()
 
@@ -86,6 +106,22 @@ def router() -> APIRouter:
 
         return writes.once(request, who, sent, work, render)
 
+    def change_open(
+        request: Request, who: auth.Caller, item_id: uuid.UUID, sent: writes.Sent, apply: Apply
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
+            with actions.changing_item(
+                conn, who.user_id, at, item_id, version=sent.fields.version, see_private=who.see_private
+            ):
+                states.require_open(conn, who.user_id, item_id)
+                apply(conn, at)
+            return {"item_id": str(item_id)}
+
+        def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
+            return writes.versioned(writes.item_of(conn, who, result))
+
+        return writes.once(request, who, sent, work, render)
+
     @routes.patch("/items/{item_id}")
     def change(
         request: Request,
@@ -93,20 +129,33 @@ def router() -> APIRouter:
         item_id: uuid.UUID,
         sent: Annotated[writes.Sent[ItemChange], writes.body(ItemChange)],
     ) -> JSONResponse:
-        def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
-            fields = sent.fields
-            actions.check_private_change(who.see_private, ["is_private"] if fields.private is not None else [])
-            with actions.changing_item(
-                conn, who.user_id, at, item_id, version=fields.version, see_private=who.see_private
-            ):
-                states.require_open(conn, who.user_id, item_id)
-                _change_in(conn, who, at, item_id, fields)
-            return {"item_id": str(item_id)}
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            _change_in(conn, who, at, item_id, sent.fields)
 
-        def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
-            return writes.versioned(writes.item_of(conn, who, result))
+        # Before the item is looked at, so that the refusal tells nothing of it.
+        actions.check_private_change(who.see_private, ["is_private"] if sent.fields.private is not None else [])
+        return change_open(request, who, item_id, sent, apply)
 
-        return writes.once(request, who, sent, work, render)
+    @routes.put("/items/{item_id}/dates")
+    def set_date(
+        request: Request, who: auth.Who, item_id: uuid.UUID, sent: Annotated[writes.Sent[DateOn], writes.body(DateOn)]
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            actions.set_day_in(conn, who.user_id, item_id, at, sent.fields.role, sent.fields.day)
+
+        return change_open(request, who, item_id, sent, apply)
+
+    @routes.delete("/items/{item_id}/dates")
+    def remove_date(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[DateRole], writes.body(DateRole)],
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            actions.remove_day_in(conn, who.user_id, item_id, at, sent.fields.role)
+
+        return change_open(request, who, item_id, sent, apply)
 
     return routes
 

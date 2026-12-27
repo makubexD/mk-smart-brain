@@ -134,6 +134,14 @@ def set_day_in(
     items.set_date_in(conn, user_id, item_id, at, role, value)
 
 
+def remove_day_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, role: str) -> bool:
+    """Take away the date of `role`. False, with nothing written, when the item has none."""
+    if role not in occurrences.dates_of(conn, user_id, item_id):
+        return False
+    items.set_date_in(conn, user_id, item_id, at, role, None)
+    return True
+
+
 def kind_of(field: str) -> str:
     """The kind of entry that `field` holds: a category, a project or a person."""
     return "person" if field.startswith("person_") else field
