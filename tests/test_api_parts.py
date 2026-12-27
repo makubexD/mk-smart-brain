@@ -1,9 +1,10 @@
-"""spec-api.md section 6.2: `POST /v1/capture/parts/{id}` with the action `confirm` (R6)."""
+"""spec-api.md section 6.2: `POST /v1/capture/parts/{id}` with the actions `confirm` and `remove` (R6)."""
 
 import json
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -37,6 +38,11 @@ def confirm(app, headers):
         return request(app, "POST", f"/v1/capture/parts/{part_id}", content=content, headers=sent)
 
     return confirm
+
+
+@pytest.fixture
+def remove(confirm):
+    return partial(confirm, action="remove")
 
 
 @pytest.fixture
@@ -240,3 +246,70 @@ def test_a_confirm_out_of_form_changes_nothing(captured, confirm, admin, body):
 
 def test_a_missing_part_is_not_found(user, confirm):
     assert_answer(confirm(uuid.uuid4()), 404, {"error": "not_found"})
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "column", "value"),
+    [
+        ("escribir a mamá", "person", "SELECT count(*) FROM item_person WHERE item_id = %s", 0),
+        ("comprar arena", "category", "SELECT category_id FROM item WHERE id = %s", None),
+        ("pagarle 900 dólares a Ana", "money", "SELECT count(*) FROM money WHERE item_id = %s", 0),
+    ],
+)
+def test_an_applied_part_is_taken_back(conn, user, captured, remove, admin, text, kind, column, value):
+    lists.seed_categories(conn, user, NOW)
+    lists.add(conn, user, "person", "mamá")
+    lists.add(conn, user, "person", "Ana")
+    part = captured(text, kind)
+    assert part.status == capture.APPLIED
+
+    response = remove(part.id, see_private=True)
+    again = remove(part.id, see_private=True)
+
+    assert status(response) == (200, "removed")
+    assert_answer(again, 200, response.json())
+    assert admin.execute(column, [part.item_id]).fetchone()[0] == value
+
+
+def test_a_lock_is_not_removed_without_see_private(captured, remove, admin):
+    part = captured("🔒 comprar arena", "lock")
+
+    assert_answer(remove(part.id), 404, {"error": "not_found"})
+    admin.execute("UPDATE item SET is_private = false WHERE id = %s", [part.item_id])
+    assert_answer(remove(part.id), 403, {"error": "forbidden"})
+
+
+def test_a_removal_of_a_part_of_a_private_item_is_not_found(captured, remove, admin):
+    part = captured("comprar arena urgente", "urgent")
+    admin.execute("UPDATE item SET is_private = true WHERE id = %s", [part.item_id])
+
+    assert_answer(remove(part.id), 404, {"error": "not_found"})
+    assert admin.execute("SELECT urgent FROM item WHERE id = %s", [part.item_id]).fetchone()[0]
+
+
+def test_a_value_changed_since_stays(conn, user, captured, remove, admin):
+    part = captured("comprar arena urgente", "urgent")
+    items.edit(conn, user, part.item_id, NOW, urgent=False)
+
+    assert status(remove(part.id)) == (200, "applied")
+    assert admin.execute("SELECT urgent FROM item WHERE id = %s", [part.item_id]).fetchone()[0] is False
+
+
+def test_a_repeated_removal_does_not_show_what_became_hidden(conn, user, captured, remove, admin):
+    ana = person(conn, user)
+    part = captured("escribir a Ana", "person")
+
+    first = remove(part.id)
+    admin.execute("UPDATE item SET is_private = true WHERE user_id = %s AND id <> %s", [user, part.item_id])
+    again = remove(part.id)
+
+    assert first.json()["part"]["value"]["people"] == [str(ana)]
+    assert_answer(again, 200, {"part": {"id": str(part.id), "status": "removed"}})
+
+
+@pytest.mark.parametrize("body", [{"choice": "PEN"}, {"above": "rest", "seen": 1}, {"seen": 1}, {"choice": None}])
+def test_a_removal_takes_no_choice(captured, remove, admin, body):
+    part = captured("comprar arena urgente", "urgent")
+
+    assert_answer(remove(part.id, **body), 422, {"error": "invalid"})
+    assert admin.execute("SELECT status FROM capture_part WHERE id = %s", [part.id]).fetchone()[0] == "applied"

@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 import psycopg
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from pydantic import model_validator
 
 from brain import api_requests, capture, capture_store, ledger, states, views
 from brain.api import auth, shapes, writes
@@ -17,12 +18,18 @@ class Text(writes.Body):
     text: str
 
 
-class Confirm(writes.Body):
-    action: Literal["confirm"]
+class PartAction(writes.Body):
+    action: Literal["confirm", "remove"]
     # A currency, a direction, an id, a day of the month, a day of return or a time as `HHMM`.
     choice: str | int | None = None
     above: Literal["rest", "raise"] | None = None
     seen: int | None = None
+
+    @model_validator(mode="after")
+    def _removal_takes_no_choice(self) -> PartAction:
+        if self.action == "remove" and self.model_fields_set != {"action"}:
+            raise ValueError("a removal takes no choice")
+        return self
 
 
 def router() -> APIRouter:
@@ -58,14 +65,17 @@ def router() -> APIRouter:
         return writes.once(request, who, sent, work, render)
 
     @routes.post("/capture/parts/{part_id}")
-    def confirm_part(
+    def change_part(
         request: Request,
         who: auth.Who,
         part_id: uuid.UUID,
-        sent: Annotated[writes.Sent[Confirm], writes.body(Confirm)],
+        sent: Annotated[writes.Sent[PartAction], writes.body(PartAction)],
     ) -> JSONResponse:
         def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
-            _confirm_in(conn, who, at, part_id, sent.fields)
+            if sent.fields.action == "remove":
+                capture.remove_part_in(conn, who.user_id, part_id, at, see_private=who.see_private)
+            else:
+                _confirm_in(conn, who, at, part_id, sent.fields)
             return {}
 
         def render(conn: psycopg.Connection, _: dict[str, Any]) -> dict[str, Any]:
@@ -76,7 +86,7 @@ def router() -> APIRouter:
     return routes
 
 
-def _confirm_in(conn: psycopg.Connection, who: auth.Caller, at: datetime, part_id: uuid.UUID, sent: Confirm) -> None:
+def _confirm_in(conn: psycopg.Connection, who: auth.Caller, at: datetime, part_id: uuid.UUID, sent: PartAction) -> None:
     if sent.above is not None and sent.seen is None:
         raise ValueError("a choice above a balance says which balance was seen")
     part = capture_store.part_in(conn, who.user_id, part_id)
