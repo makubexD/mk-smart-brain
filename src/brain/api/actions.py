@@ -14,6 +14,12 @@ from fastapi.responses import JSONResponse
 
 from brain import actions, api_requests, ledger, line_facts, states, views
 from brain.api import auth, shapes, writes
+from brain.errors import NotFound, NotOpen
+
+
+class Drop(writes.Versioned):
+    balance: Literal["keep", "forgive"] | None = None
+    seen: int | None = None
 
 
 class Done(writes.Versioned):
@@ -38,7 +44,42 @@ def router() -> APIRouter:
                 completion_id = _complete_in(conn, user_id, at, item_id, key, fields)
             return {"item_id": str(item_id), "completion_id": None if completion_id is None else str(completion_id)}
 
-        return writes.once(request, who, sent, work, lambda conn, result: _answer(conn, who, result))
+        def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
+            return _versioned(_item(conn, who, result)) | {"completion_id": result["completion_id"]}
+
+        return writes.once(request, who, sent, work, render)
+
+    @routes.post("/items/{item_id}/drop")
+    def drop(
+        request: Request, who: auth.Who, item_id: uuid.UUID, sent: Annotated[writes.Sent[Drop], writes.body(Drop)]
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, value: str) -> dict[str, Any]:
+            user_id, fields = who.user_id, sent.fields
+            if fields.balance == "forgive" and fields.seen is None:
+                raise ValueError("a balance that was not seen is not forgiven")
+            key = api_requests.derived_key(who.key_id, value)
+            with actions.changing_item(
+                conn, user_id, at, item_id, waits=True, version=fields.version, see_private=who.see_private
+            ):
+                dropped = ledger.drop_in(
+                    conn, user_id, item_id, key, at, fields.balance, fields.seen, see_private=who.see_private
+                )
+                if dropped is None:
+                    raise NotOpen(states.state_of(conn, user_id, item_id))
+            completion_id = dropped.completion_id
+            return {
+                "item_id": str(item_id),
+                "completion_id": None if completion_id is None else str(completion_id),
+                "released": [str(each) for each in dropped.released],
+            }
+
+        def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
+            item = _item(conn, who, result)
+            completion = {} if result["completion_id"] is None else {"completion_id": result["completion_id"]}
+            released = [each for each in result["released"] if _is_shown(conn, who, uuid.UUID(each))]
+            return _versioned(item) | {"state": item.state, "released": released} | completion
+
+        return writes.once(request, who, sent, work, render)
 
     return routes
 
@@ -60,7 +101,18 @@ def _complete_in(
     return ledger.done_in(conn, user_id, item_id, key, at, sent.done_on, sent.rest, sent.seen).completion_id
 
 
-def _answer(conn: psycopg.Connection, who: auth.Caller, result: dict[str, Any]) -> dict[str, Any]:
-    item = views.get_in(conn, who.user_id, uuid.UUID(result["item_id"]), see_private=who.see_private).item
-    made = {name: value for name, value in result.items() if name != "item_id"}
-    return {"id": result["item_id"], "version": shapes.version(item.updated_at)} | made
+def _item(conn: psycopg.Connection, who: auth.Caller, result: dict[str, Any]) -> views.Item:
+    """The changed item as it is now. `NotFound` if the key can no longer see it."""
+    return views.get_in(conn, who.user_id, uuid.UUID(result["item_id"]), see_private=who.see_private).item
+
+
+def _versioned(item: views.Item) -> dict[str, Any]:
+    return {"id": str(item.id), "version": shapes.version(item.updated_at)}
+
+
+def _is_shown(conn: psycopg.Connection, who: auth.Caller, item_id: uuid.UUID) -> bool:
+    try:
+        states.require_visible_in(conn, who.user_id, item_id, who.see_private)
+    except NotFound:
+        return False
+    return True

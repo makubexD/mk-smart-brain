@@ -55,16 +55,23 @@ def read(app, headers):
 
 
 @pytest.fixture
-def done(app, clock, headers, read):
-    """`POST .../done` with the item's version of now, unless another is given; the clock then moves on."""
+def post(app, clock, headers, read):
+    """`POST /v1/items/{id}/{action}` with the item's version of now, unless another is given; the clock then moves
+    on.
+    """
 
-    def done(item_id, key="one", version=None, **body):
+    def post(item_id, action, key="one", version=None, **body):
         body["version"] = version or read(item_id)["version"]
         clock.advance(timedelta(seconds=1))
         sent = headers() | {"content-type": "application/json", "idempotency-key": key}
-        return request(app, "POST", f"/v1/items/{item_id}/done", content=json.dumps(body), headers=sent)
+        return request(app, "POST", f"/v1/items/{item_id}/{action}", content=json.dumps(body), headers=sent)
 
-    return done
+    return post
+
+
+@pytest.fixture
+def done(post):
+    return lambda item_id, key="one", version=None, **body: post(item_id, "done", key, version, **body)
 
 
 def create(conn, user, due=None, **fields):
