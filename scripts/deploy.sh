@@ -34,6 +34,9 @@ case $command in
     *) usage ;;
 esac
 
+# `drill` adds this ending to the project, then deletes what that project holds.
+[[ ${BRAIN_PROJECT:-} != *-drill ]] || die "BRAIN_PROJECT ends in -drill: that ending is for drills only"
+
 BRAIN_UID=$(id -u)
 BRAIN_GID=$(id -g)
 [ "$BRAIN_UID" != 0 ] || die "do not run this as root: the app runs as you"
@@ -94,6 +97,20 @@ require_configuration() {
 
 require_installed() {
     [ -e "$BRAIN_HOME/installed" ] || die "the app is not installed"
+}
+
+# Another BRAIN_HOME with the same project name would take over its containers and its database.
+refuse_another_home() {
+    local id source project=${BRAIN_PROJECT:-brain} expected=$BRAIN_HOME/config/db
+    id=$(compose ps -aq db) || die "could not see the containers of project $project"
+    [ -n "$id" ] || return 0
+    source=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}' \
+        "$id") || die "could not inspect the database container of project $project"
+    [ "$source" = "$expected" ] || die "project $project is another installation: its database mounts
+  $source
+and not
+  $expected
+If you moved the folder, run \`docker compose -p $project --profile admin down\`, then this again."
 }
 
 run_admin() {
@@ -209,6 +226,7 @@ case $command in
     init)
         # A build would replace the image of the running app.
         [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed in $BRAIN_HOME"
+        refuse_another_home
         # Before Docker can: it would make it as root.
         mkdir -p "$BRAIN_HOME"
         chmod 700 "$BRAIN_HOME"
@@ -222,6 +240,7 @@ case $command in
         [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed: use update"
         [ ! -e "$BRAIN_HOME/recovering" ] || die "a recovery has not finished: run recover, not install. To start empty
 instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
+        refuse_another_home
         compose build
         compose up -d --wait db
         set_up_and_start
@@ -230,6 +249,7 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         ;;
     update)
         require_installed
+        refuse_another_home
         compose build
         compose up -d --wait db
         compose run --rm jobs backup
@@ -257,6 +277,7 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         ;;
     recover)
         [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed: recover is for a new machine"
+        refuse_another_home
         refuse_existing_data
         compose build
         touch "$BRAIN_HOME/recovering"
@@ -283,6 +304,7 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         ;;
     admin)
         require_installed
+        refuse_another_home
         service="admin"
         # A backup uses the files of `jobs`.
         [ "$1" != backup ] || service="jobs"
@@ -290,5 +312,8 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         ;;
     status) compose ps -a "$@" ;;
     logs) compose logs --tail=200 -f "$@" ;;
-    restart | stop) compose "$command" "$@" ;;
+    restart | stop)
+        refuse_another_home
+        compose "$command" "$@"
+        ;;
 esac
