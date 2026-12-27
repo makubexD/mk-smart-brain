@@ -144,6 +144,12 @@ def remove_link(conn, admin, user):
     return on_links(admin, item_id, other_id)
 
 
+def set_wait(conn, admin, user):
+    item_id, awaited = create(conn, user), create(conn, user)
+    body = {"item_id": str(awaited), "version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/waits-for", body, {"version": OTHER_INSTANT})
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -171,6 +177,7 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/swap-turn"): swap_turn,
     ("POST", "/v1/items"): create_item,
     ("PATCH", "/v1/items/{item_id}"): change_item,
+    ("PUT", "/v1/items/{item_id}/waits-for"): set_wait,
     ("PUT", "/v1/items/{item_id}/links"): add_link,
     ("DELETE", "/v1/items/{item_id}/links"): remove_link,
     ("PUT", "/v1/items/{item_id}/people"): add_person,
@@ -261,6 +268,7 @@ def body_of(route, completion_id, version):
         ("POST", "/v1/items/{item_id}/snooze"): {"choice": "tomorrow"},
         ("POST", "/v1/items/{item_id}/reschedule"): {"day": LATER.isoformat()},
         ("PATCH", "/v1/items/{item_id}"): {"title": "Otro"},
+        ("PUT", "/v1/items/{item_id}/waits-for"): {"item_id": None},
         ("PUT", "/v1/items/{item_id}/links"): {"item_id": str(uuid.uuid4())},
         ("DELETE", "/v1/items/{item_id}/links"): {"item_id": str(uuid.uuid4())},
         ("PUT", "/v1/items/{item_id}/people"): {"person_id": str(uuid.uuid4()), "role": "with"},

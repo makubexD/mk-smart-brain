@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import model_validator
 
-from brain import actions, api_requests, items, lists, states
+from brain import actions, api_requests, follow_up, items, lists, states
 from brain.api import auth, writes
 from brain.errors import NotFound, Refused
 
@@ -84,6 +84,10 @@ class OtherItem(writes.Versioned):
     item_id: uuid.UUID
 
 
+class Awaited(writes.Versioned):
+    item_id: uuid.UUID | None  # None stops the wait
+
+
 # A change to a locked open item, at an instant.
 Apply = Callable[[psycopg.Connection, datetime], object]
 
@@ -128,6 +132,7 @@ def router() -> APIRouter:
         sent: writes.Sent,
         apply: Apply,
         other_id: uuid.UUID | None = None,
+        waits: bool = False,
     ) -> JSONResponse:
         def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
             with actions.changing_item(
@@ -136,6 +141,7 @@ def router() -> APIRouter:
                 at,
                 item_id,
                 other_id=other_id,
+                waits=waits,
                 version=sent.fields.version,
                 see_private=who.see_private,
             ):
@@ -240,6 +246,17 @@ def router() -> APIRouter:
             actions.unlink_in(conn, who.user_id, item_id, at, other_id)
 
         return change_open(request, who, item_id, sent, apply, other_id)
+
+    @routes.put("/items/{item_id}/waits-for")
+    def set_wait(
+        request: Request, who: auth.Who, item_id: uuid.UUID, sent: Annotated[writes.Sent[Awaited], writes.body(Awaited)]
+    ) -> JSONResponse:
+        awaited_id = sent.fields.item_id
+
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            follow_up.set_wait_in(conn, who.user_id, item_id, at, awaited_id)
+
+        return change_open(request, who, item_id, sent, apply, awaited_id, waits=True)
 
     return routes
 
