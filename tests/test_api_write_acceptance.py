@@ -41,6 +41,7 @@ class Call:
     path: str
     body: dict = field(default_factory=dict)
     changed: dict = field(default_factory=dict)  # makes it another body
+    other_path: str | None = None  # makes it another request, where there is no body to change
 
 
 def version(admin, item_id):
@@ -217,6 +218,14 @@ def add_name(path):
     return call
 
 
+def on_entry(path, kind, suffix=""):
+    def call(conn, admin, user):
+        first, second = (lists.add(conn, user, kind, name) for name in ("Uno", "Dos"))
+        return Call(f"{path}/{first}{suffix}", other_path=f"{path}/{second}{suffix}")
+
+    return call
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -265,6 +274,11 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/categories"): add_name("/v1/categories"),
     ("POST", "/v1/projects"): add_name("/v1/projects"),
     ("POST", "/v1/people"): add_name("/v1/people"),
+    ("DELETE", "/v1/categories/{entry_id}"): on_entry("/v1/categories", "category"),
+    ("DELETE", "/v1/projects/{entry_id}"): on_entry("/v1/projects", "project"),
+    ("DELETE", "/v1/people/{entry_id}"): on_entry("/v1/people", "person"),
+    ("POST", "/v1/projects/{entry_id}/restore"): on_entry("/v1/projects", "project", "/restore"),
+    ("POST", "/v1/people/{entry_id}/restore"): on_entry("/v1/people", "person", "/restore"),
     ("POST", "/v1/capture"): capture_text,
     ("POST", "/v1/capture/parts/{part_id}"): change_part,
 }
@@ -337,7 +351,9 @@ def test_a_write_needs_its_key_and_keeps_to_one_body(conn, admin, user, post, ro
     assert_answer(post(call.path, call.body, key=None, method=method), 422, {"error": "invalid"})
     first = post(call.path, call.body, method=method)
     assert first.status_code == 200, first.json()
-    assert_answer(post(call.path, call.body | call.changed, method=method), 409, refused("key_reused"))
+    assert_answer(
+        post(call.other_path or call.path, call.body | call.changed, method=method), 409, refused("key_reused")
+    )
 
 
 # R3 and R5
@@ -417,6 +433,11 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
     attempts += [
         ("POST", f"/v1/entries/{entry_id}/reverse", {"version": version(admin, side.item)}),
         ("POST", "/v1/money/held", {"person_id": str(side.person)}),
+        ("DELETE", f"/v1/categories/{side.category}", {}),
+        ("DELETE", f"/v1/projects/{side.project}", {}),
+        ("DELETE", f"/v1/people/{side.person}", {}),
+        ("POST", f"/v1/projects/{side.project}/restore", {}),
+        ("POST", f"/v1/people/{side.person}/restore", {}),
         on(UNDO_DONE, mine, completion_id, version(admin, mine)),
         ("POST", f"/v1/capture/parts/{part.id}", {"action": "confirm"}),
         ("POST", f"/v1/capture/parts/{part.id}", {"action": "remove"}),

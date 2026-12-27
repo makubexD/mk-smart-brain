@@ -13,6 +13,7 @@ from pathlib import Path
 
 import psycopg
 
+from brain import outbox_store
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
 from brain.errors import ArchivedName, NotFound, SeveralPeople
@@ -263,7 +264,7 @@ def remove_category(conn, user_id, category_id, at=None):
 
 
 def remove_category_in(conn, user_id, category_id, at=None):
-    """Its items stay, uncategorised. Without `at` their version does not move."""
+    """Its items stay, uncategorised. Without `at` their version does not move and their messages are not marked."""
     require_user(conn, user_id)
     if at is not None:
         require_aware(at)
@@ -271,10 +272,13 @@ def remove_category_in(conn, user_id, category_id, at=None):
         conn.execute("SELECT 1 FROM category WHERE user_id = %s AND id = %s FOR UPDATE", [user_id, category_id])
         # Locked in id order first, so two changes to the same items cannot deadlock.
         query = "SELECT id FROM item WHERE user_id = %s AND category_id = %s ORDER BY id FOR NO KEY UPDATE"
-        conn.execute(query, [user_id, category_id])
+        item_ids = [row[0] for row in conn.execute(query, [user_id, category_id])]
         query = "UPDATE item SET updated_at = %s WHERE user_id = %s AND category_id = %s"
         conn.execute(query, [at, user_id, category_id])
     _found(conn.execute("DELETE FROM category WHERE user_id = %s AND id = %s", [user_id, category_id]))
+    if at is not None:
+        # Last, as `outbox` rows are locked last.
+        outbox_store.mark_stale(conn, user_id, item_ids, at)
 
 
 def archive(conn, user_id, kind, entry_id, at):

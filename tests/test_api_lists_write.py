@@ -2,14 +2,16 @@
 
 import json
 import uuid
+from datetime import timedelta
 
 import pytest
 
 from api_client import request
-from brain import lists
+from brain import items, lists
 from test_api_done import app, assert_answer, clock, create, headers  # noqa: F401  fixtures
+from test_api_drop import marked
 from test_api_lists import make_key  # noqa: F401  fixture
-from test_messages import NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
+from test_messages import NOW, admin, conn, no_holidays, queue, user  # noqa: F401  fixtures
 
 KINDS = {"category": "categories", "project": "projects", "person": "people"}
 INVALID = {"error": "invalid"}
@@ -22,6 +24,20 @@ def add(app, headers):
         return request(app, "POST", f"/v1/{KINDS[kind]}", content=json.dumps(body), headers=sent)
 
     return add
+
+
+@pytest.fixture
+def send(app, headers):
+    def send(method, kind, entry_id, suffix="", key="one"):
+        sent = headers() | {"idempotency-key": key}
+        return request(app, method, f"/v1/{KINDS[kind]}/{entry_id}{suffix}", headers=sent)
+
+    return send
+
+
+def archived_at(admin, kind, entry_id):
+    query = f"SELECT archived_at FROM {kind} WHERE id = %s"  # noqa: S608  a kind of the test
+    return admin.execute(query, [entry_id]).fetchone()[0]
 
 
 def named(admin, user, kind):
@@ -107,3 +123,47 @@ def test_the_same_key_twice_adds_one(admin, user, add, kind):
 
     assert_answer(again, 200, first.json())
     assert len(named(admin, user, kind)) == 1
+
+
+@pytest.mark.parametrize("kind", ["project", "person"])
+def test_an_entry_is_archived_once_and_restored(conn, user, admin, send, clock, kind):
+    entry_id = lists.add(conn, user, kind, "Obra")
+
+    assert_answer(send("DELETE", kind, entry_id), 200, {"id": str(entry_id)})
+    first = archived_at(admin, kind, entry_id)
+    clock.advance(timedelta(days=1))
+    assert_answer(send("DELETE", kind, entry_id, key="two"), 200, {"id": str(entry_id)})
+    assert first is not None
+    assert archived_at(admin, kind, entry_id) == first
+
+    assert_answer(send("POST", kind, entry_id, "/restore", key="three"), 200, {"id": str(entry_id)})
+    assert archived_at(admin, kind, entry_id) is None
+
+
+def test_a_removed_category_leaves_its_items_marked_and_changed(conn, user, admin, queue, send, clock):
+    entry_id = lists.add(conn, user, "category", "Obra")
+    item_id = items.create(conn, user, NOW, "Pagar luz", category_id=entry_id).item_id
+    queue.send(queue.row(item_id))
+    admin.execute("UPDATE outbox SET stale_at = NULL")
+    clock.advance(timedelta(days=1))
+
+    assert_answer(send("DELETE", "category", entry_id), 200, {"id": str(entry_id)})
+
+    query = "SELECT category_id, updated_at FROM item WHERE id = %s"
+    assert admin.execute(query, [item_id]).fetchone() == (None, clock.now())
+    assert marked(admin, item_id) == 1
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_removal_is_repeated_with_the_same_key(conn, user, send, kind):
+    entry_id = lists.add(conn, user, kind, "Obra")
+    first = send("DELETE", kind, entry_id)
+
+    assert_answer(send("DELETE", kind, entry_id), 200, first.json())
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_hidden_entry_is_not_removed(conn, user, send, kind):
+    entry_id = used_by_a_private_item(conn, user, kind)
+
+    assert_answer(send("DELETE", kind, entry_id), 404, {"error": "not_found"})
