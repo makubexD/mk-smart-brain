@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from brain import availability, bot, callbacks, follow_up, items, ledger, lists, settings, states
+from brain import availability, bot, callbacks, follow_up, items, ledger, lists, settings, states, views
 from brain.clock import FixedClock
 from brain.screens import PAGE_SIZE_KEY
 from seed import SEEDS
@@ -17,6 +17,7 @@ DONE, DROP, UNDO, BACK, NOT_CLOSE = "✓ Hecho", "Dejar", "Deshacer", "‹ Volve
 CLOSE = "Cerrar"  # of held money
 SNOOZE, SKIP, SWAP = "Posponer", "Saltar esta vez", "Cambiar turno"
 EDIT, TITLE, NOTE, REMOVE = "Editar", "Título", "Nota", "Quitar"
+LINK = "Relacionar"
 DATE, REMIND, MONEY = "Fecha", "Avisos", "Dinero"
 PLACE = ["p", "", "", "1"]
 
@@ -830,3 +831,32 @@ def test_a_menu_does_not_open_on_a_closed_item(open_view, conn, admin, user):
     out = view.send(callbacks.pack(callbacks.VIEW_ACT, view.item_id, callbacks.EDIT_MENU))
 
     assert (out.toast, out.calls) == (GONE, ())
+
+
+def test_a_menu_tap_looks_for_mentions_once(open_view, conn, user, monkeypatch):
+    """Only the view that is redrawn looks: a second look is a second read of every open item."""
+    create(conn, user, "Maleta")
+    for kind, name in (("person", "Ana"), ("category", "Casa"), ("project", "Auto")):
+        add(conn, user, kind, name)
+    view = open_view(create(conn, user))
+    scans = []
+    mentions = views._mentions
+    monkeypatch.setattr(views, "_mentions", lambda *args: scans.append(args) or mentions(*args))
+
+    def once(tap, label):
+        scans.clear()
+        tap(label)
+        assert len(scans) == 1, label
+
+    view.press(EDIT)
+    once(view.press, LINK)
+    once(view.press, "Maleta")
+    view.press(EDIT)
+    once(view.press, LINK)
+    once(view.press, "✓ Maleta · Quitar")
+    for button, role, name in ((CATEGORY, None, "Casa"), (PROJECT, None, "Auto"), (PEOPLE, WITH, "Ana")):
+        view.press(EDIT)
+        once(view.press, button)
+        if role:
+            once(view.press, role)
+        once(view.press, name)

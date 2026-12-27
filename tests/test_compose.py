@@ -113,10 +113,26 @@ def test_what_runs_for_good_restarts_and_keeps_its_logs_small(project: dict) -> 
         assert service["logging"] == {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}}, name
 
 
-def test_the_database_image_is_the_tests_one(project: dict) -> None:
-    image = project["services"]["db"]["image"]
+def test_the_database_image_is_the_tests_one(project: dict, tmp_path: Path) -> None:
+    script = REPOSITORY / "scripts" / "pg.sh"
+    started = tmp_path / "started"
+    fake = tmp_path / "docker"
+    # Says what `run` was given, and answers `port`; the other calls just pass.
+    fake.write_text(f"""#!/bin/sh
+case $1 in
+    run) printf '%s\\n' "$@" >'{started}'; echo id ;;
+    port) echo 127.0.0.1:1 ;;
+esac
+""")
+    fake.chmod(0o755)
+    environment = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
 
-    assert re.search(r"postgres:17-alpine@sha256:[0-9a-f]{64}", (REPOSITORY / "scripts/pg.sh").read_text())[0] == image
+    done = subprocess.run(["bash", str(script), "true"], env=environment, capture_output=True, text=True)
+
+    assert done.returncode == 0, done.stderr
+    assert started.read_text().splitlines()[-1] == project["services"]["db"]["image"]
+    # An image named here is one that Dependabot would leave behind.
+    assert not re.search(r"postgres:\d", script.read_text())
 
 
 def test_another_project_gets_its_own_volume() -> None:
@@ -135,3 +151,12 @@ def test_offline_nothing_has_a_way_out() -> None:
     networks = parsed("-f", "scripts/compose.offline.yaml")["networks"]
 
     assert [networks[name]["internal"] for name in ("data", "outside")] == [True, True]
+
+
+def test_ci_and_the_image_use_one_uv() -> None:
+    # Dependabot updates the Dockerfile's, and not the version that the workflows ask for.
+    image = re.search(r"astral-sh/uv:([\d.]+)@", (REPOSITORY / "Dockerfile").read_text())[1]
+    workflows = (REPOSITORY / ".github" / "workflows").glob("*.yml")
+    asked = {version for path in workflows for version in re.findall(r'version: "([\d.]+)"', path.read_text())}
+
+    assert asked == {image}

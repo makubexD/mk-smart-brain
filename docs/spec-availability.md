@@ -63,6 +63,8 @@ hours of the nearest earlier day that has one.
   same for everyone and public. The user overrides one with a `day_change` of `work`.
 - Each year's rows are added before the year starts and checked against the official gazette, El Peruano. R1 does not
   ship without the current and the next year. A year with no rows is reported to the owner, not silently treated as having no holidays.
+  `bot` tells it once for each missing year, as soon as the owner is not asleep:
+  «No tengo los feriados de {years}: esos días los trato como normales. Agrégalos en PE.csv y actualiza la app.»
 - Days the government declares non-working are not in the file; the user marks them as a day off.
 - **Leave, PTO and holiday modes** are one thing: a `day_change` of `off` over one day or a range. Such a day behaves
   like a weekend. It pauses nothing but work.

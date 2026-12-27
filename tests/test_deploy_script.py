@@ -19,6 +19,7 @@ CONFIGURATION = (
     "config/jobs/jobs.toml",
 )
 FOLDERS = ("state", "download")
+CONFINEMENT = ("--cap-drop", "ALL", "--security-opt", "no-new-privileges")
 # Records its arguments, fails when they hold what the test says, and answers for one container a service.
 FAKE_DOCKER = f"""#!{sys.executable}
 import json, os, sys
@@ -37,6 +38,8 @@ containers = json.loads(os.environ.get("FAKE_CONTAINERS", "{{}}"))
 if "-aq" in arguments:
     if containers.get(arguments[-1], {{}}) is not None:
         print("id-" + arguments[-1])
+elif arguments[0] == "inspect" and ".Mounts" in arguments[2]:
+    print(os.environ.get("FAKE_SOURCE", os.environ["BRAIN_HOME"] + "/config/db"))
 elif arguments[0] == "inspect":
     said = {{"running": "true", "restarts": 0, "started": "2020-01-01T00:00:00Z"}}
     container = containers.get(arguments[-1].removeprefix("id-"), {{}})
@@ -50,6 +53,10 @@ elif arguments[0] == "inspect":
         line = line.replace("{{{{." + field + "}}}}", str(said[key]))
     print(line)
 """
+
+
+# The calls that only ask about containers.
+READS = ("ps -aq", "inspect")
 
 
 def fake(directory: Path, name: str, content: str) -> None:
@@ -97,7 +104,7 @@ class Machine:
 
     def changes(self) -> list[str]:
         """The commands, without the questions about containers."""
-        return [command for command in self.commands() if not command.startswith(("ps -aq", "inspect", "logs"))]
+        return [command for command in self.commands() if not command.startswith((*READS, "logs"))]
 
     def initialise(self) -> None:
         for name in CONFIGURATION:
@@ -131,8 +138,9 @@ def refused(machine: Machine, done: subprocess.CompletedProcess, said: str) -> N
 def test_init_builds_then_writes_the_configuration_as_you(machine: Machine) -> None:
     succeeds(machine.deploy("init"))
 
-    run = f"run --rm --pull never --network none --user {os.getuid()}:{os.getgid()} -v {machine.home}:/home-dir"
-    assert machine.commands() == ["build", f"{run} brain-app:live init-config /home-dir --examples /app/examples"]
+    run = f"run --rm --pull never --network none --user {os.getuid()}:{os.getgid()} {' '.join(CONFINEMENT)}"
+    init = f"-v {machine.home}:/home-dir brain-app:live init-config /home-dir --examples /app/examples"
+    assert machine.changes() == ["build", f"{run} {init}"]
     assert machine.home.stat().st_mode & 0o777 == 0o700
 
 
@@ -145,7 +153,7 @@ def test_init_does_not_run_on_an_installed_app(machine: Machine) -> None:
 def test_a_failed_build_writes_nothing(machine: Machine) -> None:
     assert machine.deploy("init", FAKE_FAIL="build").returncode != 0
 
-    assert machine.commands() == ["build"]
+    assert machine.changes() == ["build"]
 
 
 @pytest.mark.parametrize(
@@ -160,9 +168,9 @@ def test_admin_runs_in_the_service_that_has_the_files(machine: Machine, command:
 
     succeeds(machine.deploy("admin", *command))
 
-    (call,) = machine.calls()
-    assert " ".join(call).startswith(f"compose -p brain -f compose.yaml {called}")
-    assert call[-len(command) :] == list(command)
+    (change,) = machine.changes()
+    assert change.startswith(called)
+    assert machine.calls()[-1][-len(command) :] == list(command)
 
 
 def test_admin_needs_the_app_installed(machine: Machine) -> None:
@@ -181,11 +189,46 @@ def test_a_missing_file_is_named(machine: Machine, command: tuple, missing: str)
 
 
 @pytest.mark.parametrize("missing", FOLDERS)
-def test_a_missing_folder_is_named(machine: Machine, missing: str) -> None:
+def test_rclone_needs_each_folder_that_it_mounts(machine: Machine, missing: str) -> None:
     machine.initialise()
     (machine.home / missing).rmdir()
 
     refused(machine, machine.deploy("rclone", "lsf"), f"{machine.home / missing} is missing")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("install",),
+        ("update",),
+        ("status",),
+        ("logs",),
+        ("restart",),
+        ("stop",),
+        ("admin", "backup"),
+        ("drill", "copy", "key"),
+        ("recover", "copy", "key"),
+    ],
+    ids=lambda command: command[0],
+)
+def test_every_command_but_init_needs_state(machine: Machine, command: tuple) -> None:
+    machine.initialise()
+    (machine.directory / "copy").touch()
+    (machine.directory / "key").touch()
+    (machine.home / "state").rmdir()
+
+    refused(machine, machine.deploy(*command), f"{machine.home / 'state'} is missing")
+
+
+@pytest.mark.parametrize(
+    ("command", "installed_first"),
+    [("install", False), ("update", True), ("status", True), ("logs", True), ("restart", True), ("stop", True)],
+)
+def test_only_rclone_needs_download(machine: Machine, command: str, installed_first: bool) -> None:
+    machine.install() if installed_first else machine.initialise()
+    (machine.home / "download").rmdir()
+
+    succeeds(machine.deploy(command))
 
 
 @pytest.mark.parametrize(
@@ -204,7 +247,7 @@ def test_the_service_commands_need_no_install(machine: Machine, command: tuple, 
 
     succeeds(machine.deploy(*command))
 
-    assert machine.commands() == [called]
+    assert [said for said in machine.commands() if not said.startswith(READS)] == [called]
 
 
 def test_the_shell_does_not_choose_the_project(machine: Machine) -> None:
@@ -279,7 +322,8 @@ def test_every_service_is_checked_after_the_start(machine: Machine) -> None:
 
     commands = machine.commands()
     checked = [command.removeprefix("ps -aq ") for command in commands if command.startswith("ps -aq ")]
-    assert checked == ["db", "bot", "ticker", "sender", "jobs", "db"]
+    # The first `db` asks whose installation the containers are.
+    assert checked == ["db", "db", "bot", "ticker", "sender", "jobs", "db"]
     assert commands.index("ps -aq db") < commands.index(START) < commands.index("ps -aq bot")
 
 
@@ -347,7 +391,11 @@ def test_install_while_recovering_is_refused(machine: Machine) -> None:
     machine.initialise()
     (machine.home / "recovering").touch()
 
-    refused(machine, machine.deploy("install"), "recovery")
+    done = machine.deploy("install")
+
+    assert done.returncode != 0 and "recovery" in done.stderr
+    # It asks whose the project is first: the refusal offers to delete its volume.
+    assert machine.changes() == []
 
 
 def test_update_needs_the_app_installed(machine: Machine) -> None:
@@ -508,7 +556,7 @@ def test_recover_needs_an_empty_volume(machine: Machine, files: tuple, marked: b
     done = machine.deploy("recover", *map(str, files), FAKE_VOLUMES="other\nbrain_pgdata")
 
     assert done.returncode != 0
-    assert machine.commands() == ["volume ls -q"]
+    assert machine.changes() == ["volume ls -q"]
     assert (REMOVE_BY_HAND in done.stderr) is marked
     assert recovering(machine) is marked and not installed(machine)
 
@@ -527,7 +575,7 @@ def test_recover_stops_when_the_volumes_cannot_be_listed(machine: Machine, files
     done = machine.deploy("recover", *map(str, files), FAKE_FAIL="volume ls")
 
     assert done.returncode != 0
-    assert machine.commands() == ["volume ls -q"]
+    assert machine.changes() == ["volume ls -q"]
     assert not recovering(machine)
 
 
@@ -564,7 +612,7 @@ def rclone_call(machine: Machine, *flags: str) -> list[str]:
     mounts = ["-v", f"{machine.home}/state:/state", "-v", f"{machine.home}/download:/download"]
     start = ["run", "--rm", *flags, "--pull", "never", "--user", f"{os.getuid()}:{os.getgid()}"]
     image = ["--entrypoint", "rclone", "brain-app:live", "--config", "/state/rclone.conf"]
-    return [*start, *mounts, *image]
+    return [*start, *CONFINEMENT, *mounts, *image]
 
 
 @pytest.mark.parametrize(("offline", "flags"), [("", ()), ("1", ("--network", "none"))], ids=["online", "offline"])
@@ -578,3 +626,91 @@ def test_rclone_runs_outside_compose(machine: Machine, offline: str, flags: tupl
 
 def test_rclone_needs_init(machine: Machine) -> None:
     refused(machine, machine.deploy("rclone", "lsf"), "run init first")
+
+
+OTHER_HOME = "/elsewhere/brain/config/db"
+# Each command that checks whose the containers are, and how the machine must be for it to get there.
+CHECKED = {
+    "init": (("init",), None),
+    "install": (("install",), Machine.initialise),
+    "update": (("update",), Machine.install),
+    "recover": (("recover", "copy", "key"), Machine.initialise),
+    "admin": (("admin", "backup"), Machine.install),
+    "restart": (("restart",), Machine.initialise),
+    "stop": (("stop",), Machine.initialise),
+}
+
+
+def prepared(machine: Machine, name: str) -> tuple[str, ...]:
+    command, prepare = CHECKED[name]
+    if prepare:
+        prepare(machine)
+    (machine.directory / "copy").touch()
+    (machine.directory / "key").touch()
+    return command
+
+
+@pytest.mark.parametrize("name", CHECKED)
+def test_another_installations_containers_are_left_alone(machine: Machine, name: str) -> None:
+    done = machine.deploy(*prepared(machine, name), FAKE_SOURCE=OTHER_HOME)
+
+    assert done.returncode != 0
+    assert OTHER_HOME in done.stderr and f"{machine.home}/config/db" in done.stderr
+    assert "docker compose -p brain --profile admin down`" in done.stderr
+    # `restart` would find no container after `down`, and start nothing.
+    assert "bash scripts/deploy.sh update`" in done.stderr
+    # With no backup account linked, `update` stops before it starts the app.
+    assert f"delete {machine.home}/installed and run `install`" in done.stderr
+    assert " -v" not in done.stderr
+    assert all(said.startswith(READS) for said in machine.commands())
+    assert not recovering(machine)
+    assert name != "init" or not machine.home.exists()
+
+
+@pytest.mark.parametrize("failing", ["ps -aq db", "inspect"])
+@pytest.mark.parametrize("name", CHECKED)
+def test_a_check_that_cannot_be_made_stops_the_command(machine: Machine, name: str, failing: str) -> None:
+    done = machine.deploy(*prepared(machine, name), FAKE_FAIL=failing)
+
+    assert done.returncode != 0
+    assert "could not" in done.stderr
+    assert all(said.startswith(READS) for said in machine.commands())
+
+
+@pytest.mark.parametrize("name", ["init", "admin", "restart", "stop"])
+def test_with_no_container_there_is_nothing_to_compare(machine: Machine, name: str) -> None:
+    containers = json.dumps({"db": None})
+
+    succeeds(machine.deploy(*prepared(machine, name), FAKE_CONTAINERS=containers, FAKE_SOURCE=OTHER_HOME))
+
+    assert not [said for said in machine.commands() if said.startswith("inspect")]
+
+
+@pytest.mark.parametrize("command", [("status",), ("logs",), ("drill", "copy", "key")], ids=lambda command: command[0])
+def test_what_changes_no_installation_is_not_checked(machine: Machine, command: tuple) -> None:
+    machine.install()
+    (machine.directory / "copy").touch()
+    (machine.directory / "key").touch()
+
+    succeeds(machine.deploy(*command, FAKE_SOURCE=OTHER_HOME))
+
+    assert not [said for said in machine.commands() if said.startswith("inspect")]
+
+
+@pytest.mark.parametrize("command", [("install",), ("drill", "copy", "key")], ids=lambda command: command[0])
+def test_a_project_named_like_a_drill_is_refused(machine: Machine, command: tuple) -> None:
+    machine.initialise()
+    (machine.directory / "copy").touch()
+    (machine.directory / "key").touch()
+
+    refused(machine, machine.deploy(*command, BRAIN_PROJECT="x-drill"), "ends in -drill")
+
+
+def test_another_installations_volume_is_never_offered_for_removal(machine: Machine) -> None:
+    machine.initialise()
+    (machine.home / "recovering").touch()
+
+    done = machine.deploy("install", FAKE_SOURCE=OTHER_HOME)
+
+    assert OTHER_HOME in done.stderr
+    assert "down -v" not in done.stderr

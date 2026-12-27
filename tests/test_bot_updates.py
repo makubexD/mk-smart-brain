@@ -3,6 +3,7 @@
 import logging
 import uuid
 from collections.abc import Callable
+from datetime import date
 
 import httpx
 import psycopg
@@ -55,6 +56,10 @@ def handlers():
     return Handlers()
 
 
+# This year and the next, so that no notice of missing holidays is sent.
+LISTED = {date(year, 1, 1): "invented" for year in (2026, 2027)}
+
+
 @pytest.fixture
 def make(fake, handlers, database):
     with fake.client() as client:
@@ -62,7 +67,7 @@ def make(fake, handlers, database):
         def make(open_conn=lambda: connect(database, "app")):
             config = bot.Config(long_poll_seconds=30, update_tries=3, send_timeout_seconds=10)
             api = BotApi("123:invented-token", client)
-            return bot.Bot(api, open_conn, FixedClock(EVENING), None, {}, config, handlers)
+            return bot.Bot(api, open_conn, FixedClock(EVENING), None, LISTED, config, handlers)
 
         yield make
 

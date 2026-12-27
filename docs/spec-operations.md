@@ -49,7 +49,8 @@ Docker Compose, one application image, so the same files run on a VPS (roadmap Q
 ```
 
 - Each service mounts only its own `config/<name>/`, read only. `db`, `ticker` and `admin` have no way out of the machine. The
-  app's Compose services run with no capabilities and can gain no privileges. A key file inside `BRAIN_HOME` is refused.
+  app's Compose services run with no capabilities and can gain no privileges, and so do the script's two plain
+  `docker run` calls (`init-config` and `rclone`). A key file inside `BRAIN_HOME` is refused.
 - `state/` is mounted whole, read and write, in every process, so each can read the Google token and, during a backup,
   the plain dump, and could change `rclone.conf`, which `rclone` obeys (open: splitting `state/`, not decided).
 - Everything is run with `scripts/deploy.sh`: `init` (never over an existing configuration), `install`, `admin`,
@@ -63,6 +64,14 @@ Docker Compose, one application image, so the same files run on a VPS (roadmap Q
 - After a start the script checks that each process is running and has not restarted, so a missing value is shown.
 - A `recover` that failed to restore is not cleaned up by the script, which never deletes live data: it prints the
   command that removes the half-made database.
+- The script does not take over another installation (phase 9e). `init`, `install`, `update`, `recover`, `admin`,
+  `restart` and `stop` stop when the project's database container mounts the files of another `BRAIN_HOME`. A
+  `BRAIN_PROJECT` ending in `-drill` is refused: `drill` adds that ending itself, then deletes what the project holds.
+  Not checked: a volume with no container (after `down`), and another project with no `BRAIN_TAG` still builds over the
+  image `live`.
+- Every command but `init` needs `state/`; only `rclone` needs `download/`.
+- The images and actions are pinned by digest. Dependabot proposes their updates weekly, except a new major
+  `postgres` and a new major or minor `python`. Python packages are watched by the audit workflow.
 
 ## 3. Backups
 

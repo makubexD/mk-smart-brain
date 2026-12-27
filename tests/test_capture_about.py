@@ -1,11 +1,11 @@
 import uuid
-from datetime import date
+from datetime import date, time
 from decimal import Decimal
 
 import pytest
 from psycopg import Connection
 
-from brain import capture, follow_up, items, ledger, lists
+from brain import capture, follow_up, items, ledger, lists, read_about
 from conftest import USER_A
 from test_capture_confirm import confirm, debt, entries, part_of
 from test_capture_create import AT, app, count, send, stored  # noqa: F401  `app` is a fixture
@@ -169,3 +169,20 @@ def test_the_same_update_gives_the_same_parts(app: Connection) -> None:
     debt(app)
 
     assert send(app, "le pagué 200 a Ana") == send(app, "le pagué 200 a Ana")
+
+
+@pytest.mark.parametrize(
+    ("message", "starts", "ends"),
+    [
+        ("ahora trabajo de 9 a 0", time(9), time(0)),
+        ("ahora trabajo de 9 a 00", time(9), time(0)),
+        ("ahora trabajo de 8 a 5", time(8), time(17)),
+    ],
+)
+def test_hours_that_end_at_midnight_are_as_written(message: str, starts: time, ends: time) -> None:
+    assert read_about.read(message) == read_about.Week(starts, ends)
+
+
+@pytest.mark.parametrize("message", ["ahora trabajo de 0 a 0", "ahora trabajo de 13 a 13"])
+def test_an_empty_span_of_hours_is_not_offered(message: str) -> None:
+    assert read_about.read(message) is None

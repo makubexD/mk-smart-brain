@@ -14,7 +14,7 @@ repository (`BRAIN_HOME` changes where).
 |---|---|
 | `init` | builds, makes `~/brain` with generated passwords, never over an existing one |
 | `install` | first start: database, roles, migrations, processes |
-| `admin <command>` | `create-owner`, `relink`, `disable`, `backup` and the like |
+| `admin <command>` | `create-owner`, `relink`, `disable`, `enable`, `backup` and the like |
 | `update` | after `git pull`: build, back up, migrate, restart |
 | `status`, `logs`, `restart [service]`, `stop [service]` | the running services |
 | `drill <copy> <key>` | a restore test, apart from the running app |
@@ -81,7 +81,12 @@ after a reboot, until you restart it.
 After editing a file, `restart` the service that reads it. To move to new code: `git pull`, then
 `bash scripts/deploy.sh update`. It backs up first, so it needs a linked backup account (step 5). If a migration fails,
 the app stays stopped and the script says what to do. Each update leaves the old image on disk;
-`docker image prune` removes it.
+`docker image prune` removes it. Dependabot proposes new versions of the pinned images: merge, then update as above.
+
+The script refuses to act on a project whose database uses another `BRAIN_HOME`. If you moved the folder, run
+`docker compose -p brain --profile admin down` (no `-v`, so the data stays), then `bash scripts/deploy.sh update`,
+which starts the app again (`install` if it was never installed). `update` needs a linked backup account (step 5): with
+none yet, delete `installed` in the app's folder and run `install`.
 
 Stopping `jobs` during a backup can leave the unencrypted dump in `~/brain/state/work/` until it starts again. If you
 stop it for good, delete that directory.

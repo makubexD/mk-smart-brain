@@ -12,7 +12,7 @@ usage: bash scripts/deploy.sh <command>
   drill <copy> <key>                    a restore test, apart from the running app
   recover <copy> <key>                  the real restore, on a new machine
   rclone <arguments>                    rclone with the app's account file
-  admin <command ...>                   create-owner, relink, disable, backup and the like
+  admin <command ...>                   create-owner, relink, disable, enable, backup
   status, logs, restart, stop [service]
 END
     exit 2
@@ -33,6 +33,9 @@ case $command in
     rclone) [ $# -gt 0 ] || usage ;;
     *) usage ;;
 esac
+
+# `drill` adds this ending to the project, then deletes what that project holds.
+[[ ${BRAIN_PROJECT:-} != *-drill ]] || die "BRAIN_PROJECT ends in -drill: that ending is for drills only"
 
 BRAIN_UID=$(id -u)
 BRAIN_GID=$(id -g)
@@ -68,6 +71,8 @@ cd "$(dirname "$(realpath "$0")")/.."
 image=brain-app:${BRAIN_TAG:-live}
 # The services that run the app's image for good.
 apps=(bot ticker sender jobs)
+# What a plain `docker run` needs too: `compose.yaml` gives the services the same.
+confinement=(--cap-drop ALL --security-opt no-new-privileges)
 
 # The project is always named, so that COMPOSE_PROJECT_NAME in the shell cannot change it.
 compose() {
@@ -76,21 +81,39 @@ compose() {
     docker compose -p "${BRAIN_PROJECT:-brain}" "${files[@]}" "$@"
 }
 
-# Every file and folder that `init-config` writes.
+# Every file that `init-config` writes, and the folders that the command mounts.
 require_configuration() {
-    local file directory
+    local file directory directories=(state)
     for file in db/superuser_password admin/config.toml bot/bot.toml ticker/ticker.toml sender/sender.toml \
         jobs/jobs.toml; do
         [ -f "$BRAIN_HOME/config/$file" ] || die "$BRAIN_HOME/config/$file is missing: run init first"
     done
     # A plain `docker run` would make a missing one as root.
-    for directory in state download; do
+    [ "$command" != rclone ] || directories+=(download)
+    for directory in "${directories[@]}"; do
         [ -d "$BRAIN_HOME/$directory" ] || die "$BRAIN_HOME/$directory is missing: make it (mkdir -m 700)"
     done
 }
 
 require_installed() {
     [ -e "$BRAIN_HOME/installed" ] || die "the app is not installed"
+}
+
+# Another BRAIN_HOME with the same project name would take over its containers and its database.
+# shortcut: a volume with no container is not checked, nor is another project building over the image `live`.
+refuse_another_home() {
+    local id source project=${BRAIN_PROJECT:-brain} expected=$BRAIN_HOME/config/db
+    id=$(compose ps -aq db) || die "could not see the containers of project $project"
+    [ -n "$id" ] || return 0
+    source=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}' \
+        "$id") || die "could not inspect the database container of project $project"
+    [ "$source" = "$expected" ] || die "project $project is another installation: its database mounts
+  $source
+and not
+  $expected
+If you moved the folder, run \`docker compose -p $project --profile admin down\`, then
+\`bash scripts/deploy.sh update\` (\`install\` if the app is not installed yet).
+\`update\` needs a linked backup account: without one, delete $BRAIN_HOME/installed and run \`install\`."
 }
 
 run_admin() {
@@ -206,17 +229,20 @@ case $command in
     init)
         # A build would replace the image of the running app.
         [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed in $BRAIN_HOME"
+        refuse_another_home
         # Before Docker can: it would make it as root.
         mkdir -p "$BRAIN_HOME"
         chmod 700 "$BRAIN_HOME"
         compose build
         # Plain `docker run`: `compose run` would make the folders that it mounts.
-        docker run --rm --pull never --network none --user "$BRAIN_UID:$BRAIN_GID" -v "$BRAIN_HOME:/home-dir" "$image" \
-            init-config /home-dir --examples /app/examples
+        docker run --rm --pull never --network none --user "$BRAIN_UID:$BRAIN_GID" "${confinement[@]}" \
+            -v "$BRAIN_HOME:/home-dir" "$image" init-config /home-dir --examples /app/examples
         echo "/home-dir above is $BRAIN_HOME on this machine"
         ;;
     install)
         [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed: use update"
+        # Before the next refusal, which gives the command that deletes this project's volume.
+        refuse_another_home
         [ ! -e "$BRAIN_HOME/recovering" ] || die "a recovery has not finished: run recover, not install. To start empty
 instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         compose build
@@ -227,6 +253,7 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         ;;
     update)
         require_installed
+        refuse_another_home
         compose build
         compose up -d --wait db
         compose run --rm jobs backup
@@ -254,6 +281,7 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         ;;
     recover)
         [ ! -e "$BRAIN_HOME/installed" ] || die "the app is already installed: recover is for a new machine"
+        refuse_another_home
         refuse_existing_data
         compose build
         touch "$BRAIN_HOME/recovering"
@@ -275,11 +303,13 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         [ ! -t 0 ] || [ ! -t 1 ] || flags+=(-it)
         [ "${BRAIN_OFFLINE:-}" != 1 ] || flags+=(--network none)
         # Outside Compose, which would make the database volume, and `recover` needs there to be none.
-        docker run "${flags[@]}" --pull never --user "$BRAIN_UID:$BRAIN_GID" -v "$BRAIN_HOME/state:/state" \
-            -v "$BRAIN_HOME/download:/download" --entrypoint rclone "$image" --config /state/rclone.conf "$@"
+        docker run "${flags[@]}" --pull never --user "$BRAIN_UID:$BRAIN_GID" "${confinement[@]}" \
+            -v "$BRAIN_HOME/state:/state" -v "$BRAIN_HOME/download:/download" --entrypoint rclone "$image" \
+            --config /state/rclone.conf "$@"
         ;;
     admin)
         require_installed
+        refuse_another_home
         service="admin"
         # A backup uses the files of `jobs`.
         [ "$1" != backup ] || service="jobs"
@@ -287,5 +317,8 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         ;;
     status) compose ps -a "$@" ;;
     logs) compose logs --tail=200 -f "$@" ;;
-    restart | stop) compose "$command" "$@" ;;
+    restart | stop)
+        refuse_another_home
+        compose "$command" "$@"
+        ;;
 esac

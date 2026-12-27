@@ -17,6 +17,7 @@ from brain import (
     layout,
     ledger,
     line_facts,
+    lists,
     messages,
     outbox_store,
     prompts,
@@ -314,9 +315,10 @@ def held_open_in(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, place: Sequence[str]
 ) -> tuple[str, layout.Keyboard]:
     """That `item_id` already keeps the person's money, with the way to its view."""
-    view = views.get_in(conn, user_id, item_id)
-    [name] = [person.name for person, role in view.people if role == "counterparty"]
-    return view_money_text.held_open(item_id, name, view.item.title, place)
+    item = views.item_in(conn, user_id, item_id)
+    names = {person.id: person.name for person in lists.entries_in(conn, user_id, "person", archived=True)}
+    [name] = [names[person_id] for person_id, role in item.people if role == "counterparty"]
+    return view_money_text.held_open(item_id, name, item.title, place)
 
 
 def _not_open(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Result | None:

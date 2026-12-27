@@ -116,18 +116,19 @@ def get(conn, user_id, item_id):
         return get_in(conn, user_id, item_id)
 
 
-def get_in(conn, user_id, item_id):
+def item_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Item:
+    """The item alone, without the rest of its view."""
     require_user(conn, user_id)
     found = _items(conn, user_id, " WHERE i.user_id = %(user)s AND i.id = %(item)s", {"item": item_id})
     if not found:
         raise NotFound
-    item = found[0]
+    return found[0]
 
-    def entries(kind):
-        return {entry.id: entry for entry in lists.entries_in(conn, user_id, kind, archived=True)}
 
-    people = entries("person")
-    linked = _items(
+def linked_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> list[Item]:
+    """The items linked to this one, whatever their state."""
+    require_user(conn, user_id)
+    return _items(
         conn,
         user_id,
         " JOIN item_link AS l ON l.user_id = i.user_id"
@@ -135,6 +136,16 @@ def get_in(conn, user_id, item_id):
         " WHERE i.user_id = %(user)s ORDER BY i.created_at, i.id",
         {"item": item_id},
     )
+
+
+def get_in(conn, user_id, item_id):
+    item = item_in(conn, user_id, item_id)
+
+    def entries(kind):
+        return {entry.id: entry for entry in lists.entries_in(conn, user_id, kind, archived=True)}
+
+    people = entries("person")
+    linked = linked_in(conn, user_id, item_id)
     completions = conn.execute(
         "SELECT id, done_on, note, recorded_at, undone_at FROM completion"
         " WHERE user_id = %s AND item_id = %s ORDER BY recorded_at, id",

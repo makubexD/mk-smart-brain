@@ -86,6 +86,9 @@ state is closed: `spec-items.md` section 4.
 
 Bot text is Spanish. Only private chats are answered; groups are ignored.
 
+**Setting up.** `setup-database` creates the roles and grants. It refuses DSNs that name different servers or databases
+(`dbname`, `service`, `host`, `hostaddr` and `port` as written), and any role membership it did not plan, in either direction.
+
 **The user.** A command on the server, `create-owner --telegram-id <id> --name <name>`. It refuses if a user exists.
 There is no signup in the bot.
 
@@ -106,7 +109,7 @@ user, linking fails. Accounts are never merged.
 **Lost chat account.** A server command, `relink --user <id> --telegram-id <id>`, run by the owner.
 
 **Disable.** A server command. A disabled user's messages get no answer and they receive no reminders. Their
-data stays.
+data stays. `enable --user <id>` undoes it.
 
 ## 5. How the bots and the API reach data (P3)
 

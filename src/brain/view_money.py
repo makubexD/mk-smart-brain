@@ -147,12 +147,12 @@ def held_item_in(
 
 def _keeps_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, person_id: uuid.UUID) -> bool:
     """Whether the item is open `held` money of the person."""
-    view = views.get_in(conn, user_id, item_id)
+    item = views.item_in(conn, user_id, item_id)
     return (
-        view.item.state == "open"
+        item.state == "open"
         and ledger.has_money_in(conn, user_id, item_id)
         and ledger.balance_in(conn, user_id, item_id).direction == "held"
-        and any(person.id == person_id for person, role in view.people if role == "counterparty")
+        and (person_id, "counterparty") in item.people
     )
 
 

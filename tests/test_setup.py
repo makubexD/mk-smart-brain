@@ -71,19 +71,50 @@ def test_the_two_commands_set_up_a_database(database, capsys, caplog):
         ({"app_dsn": "host=x user=ticker password=new-app-secret"}, "app_dsn"),
         ({"app_dsn": "postgresql://app:new-app-secret%zz@x/db"}, "app_dsn"),
         ({"app_dsn": "postgresql://app:new-app-secret%FF@x/db"}, "app_dsn"),
-        ({"app_dsn": "host=x user=app password=new-app-secret dbname=elsewhere"}, "app_dsn"),
-        ({"superuser_dsn": "host=127.0.0.1 port=1 password=new-app-secret"}, "superuser_dsn"),
     ],
-    ids=["empty", "no password", "other user", "unparsable", "bad bytes", "other database", "unreachable"],
+    ids=["empty", "no password", "other user", "unparsable", "bad bytes"],
 )
 def test_a_bad_dsn_is_named_and_not_shown(database, tmp_path, capsys, changed, named):
-    name = conninfo_to_dict(database)["dbname"]
-    if "port=1" in changed.get("superuser_dsn", ""):
-        changed = {"superuser_dsn": f"{changed['superuser_dsn']} dbname={name}"}
     write_config(tmp_path / "config", database, **changed)
 
+    refused_setup(capsys, named)
+
+
+def refused_setup(capsys, *said):
     assert main(["setup-database"]) == 1
 
     output = capsys.readouterr()
-    assert named in output.err
+    assert all(words in output.err for words in said)
     assert no_secrets(output.out + output.err)
+
+
+def app_dsn(database, **changed):
+    """The app's DSN as `write_config` makes it, with parts replaced; None takes one out."""
+    parts = conninfo_to_dict(database, user="app", password=NEW["app"]) | changed
+    return make_conninfo(**{key: value for key, value in parts.items() if value is not None})
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"dbname": "elsewhere"},
+        {"service": "elsewhere"},
+        {"host": "elsewhere"},
+        {"hostaddr": "192.0.2.1"},
+        {"port": "1"},
+        {"port": None},
+    ],
+    ids=["database", "service", "host", "hostaddr", "port", "port in one only"],
+)
+def test_a_dsn_of_another_server_or_database_is_refused(database, tmp_path, capsys, changed):
+    assert "port" in conninfo_to_dict(database)
+    write_config(tmp_path / "config", database, app_dsn=app_dsn(database, **changed))
+
+    refused_setup(capsys, "app_dsn", "different servers or databases")
+
+
+def test_an_unreachable_server_is_named(database, tmp_path, capsys):
+    unreachable = make_conninfo(database, port="1")
+    write_config(tmp_path / "config", unreachable)
+
+    refused_setup(capsys, "superuser_dsn", "could not connect")

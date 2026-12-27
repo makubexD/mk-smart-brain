@@ -26,6 +26,7 @@ from brain import (
     channel,
     config,
     delivery,
+    holiday_notice,
     item_taps,
     layout,
     lost_updates,
@@ -352,6 +353,7 @@ class Bot:
             timeout = self._settings.send_timeout_seconds
             lost_updates.send_notice(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
             backup_notices.send(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
+            holiday_notice.send(self.record, conn, self.api, self.clock.now(), self.holidays, timeout)
             # After the notices: the result of an earlier copy goes before a new one is asked for.
             if self.sign_in:
                 self.sign_in.step(conn, self.api, self.clock.now(), self.holidays, timeout)
