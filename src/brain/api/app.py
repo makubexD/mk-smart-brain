@@ -30,7 +30,7 @@ _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"
 _STATUSES = {400: (422, "invalid"), 401: (401, "unauthorized"), 403: (403, "forbidden"), 405: (404, "not_found")}
 _CODES = {404: "not_found", 409: "refused", 413: "too_large", 422: "invalid", 503: "busy"}
 # Refusals that our own fault can cause too, so their type is logged.
-_LOGGED = (ValueError, psycopg.OperationalError)
+_LOGGED = (ValueError, Busy, psycopg.OperationalError)
 # A class is matched before its bases.
 _REFUSALS = {
     errors.NotFound: (404, "not_found"),
@@ -66,7 +66,7 @@ def create_app(connect: Callable[[], psycopg.Connection], clock: Clock, settings
     app.state.connect, app.state.clock, app.state.settings = connect, clock, settings
     app.state.slots = threading.BoundedSemaphore(settings.max_connections)
     for kind, (status, code) in _REFUSALS.items():
-        app.add_exception_handler(kind, _handler(status, code))
+        app.add_exception_handler(kind, _handler(status, code, logged=kind in _LOGGED))
     app.add_exception_handler(RequestValidationError, _handler(422, "invalid"))
     app.add_exception_handler(HTTPException, _refused_by_status)
     app.add_middleware(_Guard, body_limit=settings.body_limit_bytes, slots=app.state.slots)
@@ -101,11 +101,12 @@ def _error(status: int, code: str) -> JSONResponse:
     return JSONResponse({"error": code}, status)
 
 
-def _handler(status: int, code: str) -> Callable[[Request, Exception], JSONResponse]:
+def _handler(status: int, code: str, *, logged: bool = False) -> Callable[[Request, Exception], JSONResponse]:
     def answer(request: Request, error: Exception) -> JSONResponse:
-        if isinstance(error, _LOGGED):
-            # The type and the code only, as for an unexpected error.
-            log.warning("request refused, error=%s code=%s", type(error).__name__, getattr(error, "sqlstate", None))
+        if logged:
+            # The type and the code only, as for an unexpected error; the text of `Busy` is ours.
+            reason = str(error) if isinstance(error, Busy) else getattr(error, "sqlstate", None)
+            log.warning("request refused, error=%s reason=%s", type(error).__name__, reason)
         return _error(status, code)
 
     return answer

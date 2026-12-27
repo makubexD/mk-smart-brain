@@ -155,6 +155,9 @@ def test_limit_and_offset_page_the_list_and_total_counts_it(conn, user, call):
         ("items", {"from": "2026-03-01"}),
         ("items", {"to": "2026-03-01"}),
         ("items", {"from": "2026-03-02", "to": "2026-03-01"}),
+        # Both bounds, so that only the way they are written is wrong.
+        ("items", {"from": "1700000000", "to": "1700000000"}),
+        ("items", {"from": "2026-03-01T00:00:00", "to": "2026-03-02"}),
         ("items", {"state": "closed"}),
         ("items", {"state": "todo"}),
         ("items", {"category_id": "casa"}),

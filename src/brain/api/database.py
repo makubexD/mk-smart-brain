@@ -10,7 +10,7 @@ from brain.db.session import connect_as
 
 
 class Busy(Exception):
-    """The database did not get to it: try again."""
+    """The database did not get to it: try again. Its text is the reason, which is logged."""
 
 
 def opener(settings: ApiSettings) -> Callable[[], psycopg.Connection]:
@@ -37,7 +37,7 @@ def connection(request: Request) -> psycopg.Connection:
     if conn is None:
         # Never waits: waiters would hold the worker threads that the holders of a slot need to finish.
         if not request.app.state.slots.acquire(blocking=False):
-            raise Busy
+            raise Busy("no free connection slot")
         try:
             conn = request.state.conn = request.app.state.connect()
         except BaseException:
@@ -55,4 +55,4 @@ def run[T](request: Request, work: Callable[[psycopg.Connection], T]) -> T:
         try:
             return work(conn)
         except psycopg.errors.DeadlockDetected:
-            raise Busy from None
+            raise Busy("deadlock twice") from None

@@ -85,7 +85,7 @@ read_network() {
     private='^(10|127|192\.168|172\.(1[6-9]|2[0-9]|3[01])|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.'
     # The second test keeps a last line that has no newline.
     while IFS= read -r line || [ -n "$line" ]; do
-        [[ -n $line && $line != "#"* ]] || continue
+        [[ ! $line =~ ^[[:space:]]*(#|$) ]] || continue
         [[ $seen != *" ${line%%=*} "* ]] || die "$file sets ${line%%=*} twice"
         seen+=" ${line%%=*} "
         if [[ $line =~ ^BRAIN_API_ADDRESS=($octet(\.$octet){3})$ ]] && [[ ${BASH_REMATCH[1]} =~ $private ]]; then

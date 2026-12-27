@@ -792,7 +792,7 @@ def test_with_no_network_file_api_is_on_this_machine_only(machine: Machine) -> N
         ("BRAIN_API_ADDRESS=192.168.1.20\nBRAIN_API_PORT=9000\n", "192.168.1.20", "9000"),
         ("\nBRAIN_API_PORT=65535", "127.0.0.1", "65535"),
         ("BRAIN_API_ADDRESS=10.0.0.5", "10.0.0.5", "8765"),
-        ("# casa\nBRAIN_API_ADDRESS=172.31.0.2", "172.31.0.2", "8765"),
+        ("# casa\n  # otra\n   \nBRAIN_API_ADDRESS=172.31.0.2", "172.31.0.2", "8765"),
         ("BRAIN_API_ADDRESS=100.100.1.1", "100.100.1.1", "8765"),
     ],
     ids=["both", "port, no last newline", "address", "a comment", "a VPN"],

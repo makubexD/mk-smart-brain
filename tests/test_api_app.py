@@ -289,6 +289,7 @@ def test_a_request_above_the_connections_allowed_is_busy(connect, logged):
     thread.join(10)
 
     assert_refused(refused, 503, "busy", logged)
+    assert "error=Busy reason=no free connection slot" in logged()
     assert (first[0].status_code, health.status_code) == (200, 200)
     # The slot is free again.
     assert get(app, "/probe/hold").status_code == 200
@@ -341,3 +342,13 @@ def test_a_body_cut_short_is_not_run(app, logged):
 
     assert not ran
     assert "status=0" in logged()
+
+
+def test_an_ordinary_refusal_logs_no_warning(app, logged):
+    @app.get("/probe/refused")
+    def refused() -> None:
+        raise errors.Stale()
+
+    get(app, "/probe/refused")
+
+    assert "request refused" not in logged()
