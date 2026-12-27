@@ -1,5 +1,6 @@
 """One function per table that writes a row for a user, as superuser. A new table adds its own here."""
 
+import hashlib
 import uuid
 from datetime import UTC, date, datetime, time
 
@@ -190,6 +191,14 @@ def _bot_prompt(conn, user_id):
     )
 
 
+def _api_key(conn, user_id):
+    conn.execute(
+        "INSERT INTO api_key (id, user_id, name, key_hash, can_see_private, created_at)"
+        " VALUES (%s, %s, 'casa', %s, false, %s)",
+        [row_id(user_id, "api_key"), user_id, hashlib.sha256(user_id.bytes).digest(), AT],
+    )
+
+
 # In dependency order.
 SEEDS = {
     "app_user": _app_user,
@@ -216,6 +225,7 @@ SEEDS = {
     "outbox": _outbox,
     "capture_part": _capture_part,
     "bot_prompt": _bot_prompt,
+    "api_key": _api_key,
 }
 
 
