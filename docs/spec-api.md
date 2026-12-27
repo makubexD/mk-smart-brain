@@ -162,7 +162,7 @@ Today, the lists and totals leave out held money, as the bot does.
 | Request | Does |
 |---|---|
 | `POST /capture` | a text in plain Spanish, as if written to the bot; returns what was made, answered or proposed |
-| `POST /capture/parts/{id}` | answers or removes what capture asked, with its `choice`, `above`, `seen`; a date needs `choice`, and one changed since is 409 `changed` |
+| `POST /capture/parts/{id}` | answers or removes what capture asked, with its `choice`, `above`, `seen`; a date needs `choice`, and one changed since is 409 `changed`; a `choice` that was not offered is 422, or 409 with the people when several share the name |
 | `POST /items/{id}/done`, `/drop` | with `done_on` for «ayer», and the balance choice for money items |
 | `POST /items/{id}/undo-done`, `/undo-drop` | |
 | `POST /items/{id}/snooze`, `/undo-snooze`, `/keep`, `/reschedule`, `/skip-once`, `/swap-turn` | |

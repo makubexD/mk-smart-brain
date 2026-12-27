@@ -371,19 +371,22 @@ def test_a_payment_of_a_new_debt_is_undone_with_the_answers_ids(captured, confir
     ("text", "kind"), [("le pagué 50 a Carla", "payment_new"), ("almorzar con Carla", "new_person")]
 )
 @pytest.mark.parametrize("known", [False, True])
-def test_a_choice_of_someone_not_named_records_nothing(conn, user, captured, confirm, admin, text, kind, known):
+@pytest.mark.parametrize("see_private", [False, True])
+def test_a_choice_of_someone_not_named_records_nothing(
+    conn, user, captured, confirm, admin, text, kind, known, see_private
+):
     part = captured(text, kind)
     other = person(conn, user, "Luis")
     carla = person(conn, user, "Carla") if known else None
 
-    wrong = confirm(part.id, choice=str(other))
+    wrong = confirm(part.id, see_private=see_private, choice=str(other))
 
     assert_answer(wrong, 422, {"error": "invalid"})
     assert entries(admin, part.item_id) == []
     linked = "SELECT count(*) FROM item_person WHERE item_id = %s"
     assert admin.execute(linked, [part.item_id]).fetchone()[0] == 0
     right = {"choice": str(carla)} if known else {}
-    assert status(confirm(part.id, key="two", **right)) == (200, "confirmed")
+    assert status(confirm(part.id, key="two", see_private=see_private, **right)) == (200, "confirmed")
 
 
 def test_only_a_pay_item_is_waited_for(conn, user, captured, confirm, admin):
