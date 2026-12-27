@@ -48,7 +48,7 @@ IDs pass. `items` and `operations` both use B numbers, so they are named with th
 | 9b Operations: backups and restore (done 2026-12-25) | `plan-r1-operations-backups.md` | `spec-operations.md` | operations B1-B3, B5, B13-B16; B6 `copia` |
 | 9c Operations: the backup screen (done 2026-12-26) | `plan-r1-operations-account.md` | `spec-operations.md` | operations B17, B18 |
 | 9d Operations: deployment (done 2026-12-26) | `plan-r1-operations-deploy.md` | `spec-operations.md` | section 2, and the notes below that touch deployment |
-| 9e Operations: open notes | `plan-r1-operations-notes.md` | | the other notes below left for phase 9 |
+| 9e Operations: open notes (done 2026-12-26) | `plan-r1-operations-notes.md` | | the other notes below left for phase 9 |
 | 10 API | `plan-r1-api.md` | `spec-api.md`, written first | defined by that spec |
 
 Not in R1: accounts A8 and A9 (R2), operations B9-B11 (export).
@@ -71,7 +71,7 @@ Left by phase 6:
 - Phase 8's adapter sets `send_timeout` on its calls (rows are locked meanwhile) and returns short codes only, never
   provider text. The `sender` command silences the `psycopg` logger, as `ticker`'s does.
 - A changed phone or username does not update the links already sent.
-- `failed` lists the oldest 100, and nothing removes a failed row of a done item (phase 9 or 10).
+- `failed` lists the oldest 100 and leaves out those of closed items (9e); nothing removes their rows (phase 10).
 - The gaps of this phase around «ticking yesterday» on a repeating item are closed in 8d: the morning check keeps an
   item whose message was about a later date than the one ticked, and a pending question about that later date goes as a
   reminder. `skip_once` voiding the following date's messages has no real sequence: a skip moves past today and the
@@ -98,9 +98,6 @@ integration needs.
 
 - The phase 7 capture limits below stay unfixed unless the owner says otherwise.
 
-- Phase 9, from the 8d audit: `views.get_in` reads every open item for unlinked mentions, and the view's menus and
-  pickers call it only for people, category, project and links, so one tap scans twice (3.5 s with 1,000 items of long
-  notes). Query those directly, or cap the scan.
 - Phases 3, 5 and 7, from phase 2: `complete_item` and `reopen_item` are replaced in place (same signature), and a
   request key starting `ledger:` must be refused from anywhere but `ledger`. «Any edit is a response» hooks into
   `items.changing`; write `follow_up` rows and move dates only when `Created.new` or `Done.new` is true. `capture`
@@ -112,7 +109,6 @@ integration needs.
   skips the moment check only, so the trip pause still applies to it). Tell the user when `next_allowed` is None.
   Recompute in `availability.changing_schedule`, on `set_moment` and `set_needs_home`, and on `lunch_is_personal` and
   `urgent_at_lunch`.
-- Phase 9, from phase 4: report `holidays.missing_years` to the owner; `load_calendar` only logs it.
 - Phase 5, from the phase 4 audit: `load_calendar` reads every past day change and trip, and logs a missing year on each
   call. Load only what can still matter, look at the cost of `next_allowed` per item, and keep one user's failure from
   stopping the pass.
@@ -121,11 +117,11 @@ integration needs.
 - Phase 5: N4 and N5 need `delivered_at`, which only phase 6 writes; the tests set it directly.
 - Phase 6: E1, E17 and E19 need buttons; define a channel-neutral message structure that phase 8 words and lays out.
 - Phase 7: P25 is the time zone phrase.
-- Phase 9, from phase 7, what the rules do not read (each is an item): questions and payments other than the phrases
+- Waits for the owner, from phase 7, what the rules do not read (each is an item): questions and payments other than the phrases
   under `[about]` (so not «¿cuánto le debo a Ana?»), a day off other than «hoy no trabajo» and «vacaciones …» (not
   «mañana no trabajo»), working hours other than «ahora trabajo de 8 a 5», and cities not listed there.
 
-- Phase 9, from the phase 7 re-review, not fixed (owner, 2026-12-24):
+- Waits for the owner, from the phase 7 re-review, not fixed (owner, 2026-12-24):
   - A time before a capitalised word or a word ending in -as or -os is lost («a las 3 Carlos va», «a las 9 mientras
     cocino»), «a las 3 mujeres» is read as a time, and «antes de las 3 hermanas» still gives a `due`.
   - `_swap_time` does nothing on «regar cada 2 o 3 días a las 8».
@@ -155,15 +151,11 @@ integration needs.
 - Before a second user exists, from the 9a audit: `telegram` fails on any user's blocked bot or stuck rows, so a guest
   could mute the owner's alert. Limit both to the owner.
 
-- Phase 9e, from the 9d review and audit, not fixed:
-  - Owner to decide: every process gets all of `state/` (Google token, plain dump, `rclone.conf`). Move the backup's
-    files to a folder that only `jobs` and `bot` mount.
-  - Nothing tells the owner to update the pinned images: add Dependabot for `docker` and `github-actions`.
-  - `init` or `install` with another `BRAIN_HOME` acts on the live project `brain`; a `BRAIN_PROJECT` ending in `-drill`
-    is not refused, and a later drill would delete its volume.
-  - A missing `download/` also refuses `stop`, `status`, `logs` and `restart`; only `rclone` needs it.
-  - The two plain `docker run` calls of `deploy.sh` (`init-config`, `rclone`) lack `--cap-drop ALL` and
-    `no-new-privileges`.
+- Waits for the owner, from the 9d review and audit: every process gets all of `state/` (Google token, plain dump,
+  `rclone.conf`). Move the backup's files to a folder that only `jobs`, `bot` and `admin` mount; it costs least before
+  the app is installed.
+- Waits for the owner, from 9e: `deploy.sh` does not check a volume with no container (after `down`), and another
+  project with no `BRAIN_TAG` still builds over the image `live`.
 
 ## Delivery
 
@@ -179,15 +171,10 @@ Each phase is one branch, `feat/r1-<phase>`, and one pull request; 8a to 8f are 
 - Phase 5: `Registry.value` refuses a transaction not set to that user; choose there how `ticker` reads many users.
 - Before the first long-running process (phase 5): `config.toml` holds all five DSNs. Give each process its own file, so
   `superuser_dsn` and `owner_dsn` never reach `bot`, `ticker`, `sender` or `jobs`.
-- Phase 9, left open by the phase 1 re-review: `create_roles` checks what the five roles are members of, not who is a
-  member of them (nor `ADMIN OPTION`); `setup-database` compares database names, not host and port; no `enable` command
-  undoes `disable`.
-- Phase 9, from phase 6: `skip_once` voiding the following date's messages is not handled. It has no real sequence
+- Waits for the owner, from phase 6: `skip_once` voiding the following date's messages is not handled. It has no real sequence
   today: a skip moves past today and the ticker queues only instants that have arrived.
 - Phase 10, from the 8f review (latent while the bot is the only writer): `week_taps` reads the kept blocks before
   `set_blocks_in` takes the schedule lock, so two writers could lose a change; and an answer to «Cambiar fechas…» locks
   its `bot_prompt` row before the schedule lock, the reverse of `remove_trip_in` with its cascade (a possible deadlock).
-- Owner to decide (8f review): «Día libre» and «Viajes» show the first `list_page_size` entries with no paging, so a
+- Waits for the owner (8f review): «Día libre» and «Viajes» show the first `list_page_size` entries with no paging, so a
   later day or trip cannot be seen or removed until an earlier one passes.
-- Phase 9, from the 8f re-review: the typed message «ahora trabajo de 9 a 0» still proposes 9:00 to 12:00
-  (`read_about._hours` calls `afternoon_end`; only the typed answer of `/horario` keeps midnight).

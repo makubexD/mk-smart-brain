@@ -179,7 +179,8 @@ Preguntar el resultado del estudio
 
 ## 6. Operations and settings
 
-Operations (command, button, API, tool): list what is pending and what failed, and retry a failed one.
+Operations (command, button, API, tool): list what is pending and what failed, and retry a failed one. A failure of
+an item that is done or dropped is not listed; it is listed again if the item is reopened.
 
 | Per-user setting | Default |
 |---|---|
