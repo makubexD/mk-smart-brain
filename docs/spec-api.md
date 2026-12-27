@@ -5,8 +5,8 @@ Builds on `accounts`, `operations`, ADR-10 and ADR-13.
 
 ## 1. Scope
 
-An HTTP API over the operations the bot calls, so other programs of the owner can read and change the same data.
-No integration is fixed yet; it is tried with Home Assistant and with a script of the owner's own.
+An HTTP API over what the bot does, so other programs of the owner can read and change the same data. No integration
+is fixed yet; it is tried with Home Assistant and with a script of the owner's own.
 
 Decided by the owner on 2026-12-27:
 
@@ -18,73 +18,114 @@ Decided by the owner on 2026-12-27:
 | Q4 | Reach | This machine only; the home network is a switch the owner turns on |
 | Q5 | Keys | Created in the terminal; listed and cancelled in the terminal or Telegram |
 
-Not here: a public address (R2), a web app (`screens`), an MCP server (after R1), webhooks, several users' keys managed
-by someone else, API keys made by the API, the backup account, the Google sign-in and the backup screen.
+Not here: a public address (R2), a web app (`screens`), an MCP server (after R1), webhooks, API keys made by the API,
+the backup account and schedule, the Google sign-in and the backup screen.
 
 ## 2. Data
 
+Both tables follow the isolation contract of `accounts` section 3.
+
 | Table | Field | Rule |
 |---|---|---|
-| `api_key` | `id`, `user_id` | follows the isolation contract of `accounts` section 3 |
-| | `name` | unique among the user's keys that are not revoked: «casa», «visa» |
+| `api_key` | `name` | unique among the user's keys that are not revoked: «casa», «visa» |
 | | `key_hash` | SHA-256 of the key, unique. The key itself is never stored |
 | | `can_see_private` | set at creation, never changed |
 | | `created_at`, `last_used_at`, `revoked_at` | |
+| `api_request` | `key_id`, `idempotency_key` | unique together; the value has a length and character limit |
+| | `request_hash`, `status`, `result` | hash of method, route and body; the ids the answer is rebuilt from |
+| | `created_at` | rows are kept for a named number of days |
 
-- A key is `brain_` and 32 random bytes in base64url. It is printed once, when created. Losing it means making another.
-- `app` can read and insert, and update only `last_used_at` and `revoked_at`. It cannot delete.
+- A key is `brain_` and 32 random bytes in base64url. It is printed once. Losing it means making another.
+- Only `owner` inserts keys, from the `admin` container; `create-api-key` finds the owner through the `app` connection.
+- `app` reads every column of `api_key` except `key_hash`, and updates only `last_used_at` and `revoked_at`. A policy
+  or trigger makes revoking one-way.
+- `items` gain a **version**: `updated_at`, set by every change to the item or to anything shown with it.
 - New pre-login function, **which needs the owner's approval** (`accounts` section 8):
-  `resolve_api_key(hash)` returns `user_id`, key id and `can_see_private` of a key that is not revoked, of an active
+  `resolve_api_key(hash)` returns user id, key id and `can_see_private` of a key that is not revoked, of an active
   user. `SECURITY DEFINER`, owned by `resolver`, executable by `app` only.
 
 ## 3. Running
 
-- A new Compose service `api`, the same image, database role `app`. Its `config/api/` holds its own file. It mounts no
-  `state/` folder that holds backup files; the plan mounts only what its health report needs.
-- The `data` network is internal and publishes no port, so `api` is also on a second network.
-- It listens on `127.0.0.1:8765`. A value in `BRAIN_HOME` changes the address to the home network and the port; it takes
-  effect when `deploy.sh` recreates the service. **On the home network the key travels as plain HTTP**: anyone on that
-  Wi-Fi who can capture traffic can read it. The README says so beside the switch.
-- `deploy.sh status`, `logs`, `restart`, `stop` and the `vivo` check cover `api`.
+- A new Compose service `api`, the same image, database role `app`, with its own `config/api/`. It mounts no `state/`.
+- It is on `data` and on a network of its own that publishes its port; it needs no other way out.
+- The published address is `127.0.0.1:8765` (inside the container it listens on all addresses). The home network is
+  turned on in `$BRAIN_HOME/network.env`, with **one** address of the machine and a port, and a `deploy.sh` command
+  that recreates only `api`. `0.0.0.0` and `::` are refused. If that address is gone, only `api` fails to start, and an
+  update still succeeds.
+- **On the home network the key travels as plain HTTP**, and Docker's published ports are not filtered by `ufw`. The
+  README says both beside the switch.
+- `deploy.sh status`, `logs`, `restart` and `stop` cover `api`. `jobs` calls `/health` over `data` for `vivo`.
 
 ## 4. Rules for every request
 
-- `Authorization: Bearer <key>`. Missing, wrong or revoked: 401, with no difference between them.
+- `Authorization: Bearer <key>`. Missing, malformed, wrong or revoked: 401, with no difference between them. A
+  malformed key is refused without asking the database. `last_used_at` is written apart, at most once a minute.
 - The user comes from the key, never from the request. It is set through the one function of `accounts`.
 - JSON in and out, under `/v1`. Dates are `YYYY-MM-DD`; instants carry an offset. Money is a decimal string with its
   currency, never a float.
-- Ids are parsed to UUIDs before any query, so a database error cannot quote the input.
-- A request that changes something needs `Idempotency-Key`. Where the operation takes a `request_key` it is
-  `api:<key id>:<value>`, so a client can never write a `ledger:` key; `capture` builds its source key from it. Sending
-  the same request again has one effect.
-- Where an operation checks what the caller last saw (`seen`, `seen_revision`, `seen_day`, `seen_anchor`), the read
-  returns that value and the client sends it back. The API never fills it in itself.
+- Ids are parsed to UUIDs before any query. A body has a size limit, applied before it is read.
+- **One effect.** A request that changes something needs `Idempotency-Key`. The `api_request` row is written in the
+  operation's own transaction, after a lock on the key. A repeat returns the first result; the same key with another
+  body is 409. A `request_key` given to `ledger` is `api:<key id>:<value>`, never `ledger:`.
+- **Nothing changes unseen.** Every change to an existing item sends the item's version, read before the rest of the
+  item; it is compared under the item's lock, otherwise 409. The week has a version of its own. `seen` is required with
+  «forgive», «the rest» and a payment above the balance.
+- **Telegram stays right.** Every change to an item marks its sent messages to be edited, in one shared place.
+- One database connection per request, with lock and statement timeouts. A deadlock is retried once, then 503.
 - Lists take `limit` and `offset`; the default and the maximum are named settings.
-- Errors are `{"error": "<code>"}`, with no database text and no titles:
+- Errors are `{"error": "<code>"}`, with named fields where the client needs them (the balance left, the people to
+  choose from, the day to confirm), and no database text, input or titles:
 
 | Status | When |
 |---|---|
 | 401 | no usable key |
 | 403 | the key may not do this (private items) |
 | 404 | it does not exist, is not the user's, or is private and the key may not see it |
-| 409 | something changed since it was read, or the request conflicts with the item's state |
+| 409 | stale version, reused `Idempotency-Key`, or the item's state refuses it |
 | 422 | a value cannot be accepted |
+| 503 | busy; try again |
+
+The framework's own answers for a bad body and an unexpected error are replaced, its access log is off, and tracebacks
+are not logged.
 
 ## 5. Private items
 
 For a key without `can_see_private`, a private item does not exist:
 
-- It is left out of every list, of today, of every count, of the money totals, open balances, money held and each
-  item's linked items and mentions.
-- Reading or changing it, its money, its history or its captured parts by id: 404.
-- Creating a private item, making an item private («🔒», «privado», or the field) or removing the mark: 403.
+- It is left out of every list, of today, of every count, of money totals, open balances and money held, of each
+  item's links, mentions and «waits for», and of what a trip would pause.
+- An answer to a capture question («¿cuánto me debe Ana?») does not count it, and capture never offers a payment or a
+  deposit on it, nor makes another item wait for it.
+- Every item id in a request (path, body, part choice, the item of an entry) is checked in the same transaction:
+  404 if private. No answer carries its id, a refusal included.
+- People, projects and categories used only by private items are left out, as in the export of `operations`.
+- Creating a private item, making one private («🔒», «privado» or the field) or removing the mark: 403, nothing stored.
 
-The totals and balances have no private filter today, so this needs new code in `ledger` and `views`, not only in `api`.
-With such a key, totals can differ from the bot's.
+This is one value passed through `views`, `ledger`, `capture`, `availability` and `follow_up`, none of which filters
+today. It is not a database policy: that would stop private items' reminders. With such a key, totals can differ from
+the bot's.
 
 ## 6. Endpoints
 
-In four groups; each becomes its own phase and pull request. Paths are under `/v1`.
+Five phases, each its own pull request, in this order. Paths are under `/v1`.
+
+### 6.0 Groundwork, no endpoint
+
+Many rules live in the Telegram modules, so calling the plain operations would skip them. They move to plain modules,
+the bot calls them, and its tests do not change. Then the item version and the private filter.
+
+| Rule | Now in |
+|---|---|
+| Only an open item is edited, paid or rescheduled | `view_taps`, `answers` |
+| Only a reversible entry is reversed | `view_money` |
+| «✓» on a bill asks the amount and records the payment of that date | `item_taps` |
+| A repeating item cannot be done twice from one old view | `item_taps` |
+| Changing a date keeps its hour or range; which roles are allowed | `view_taps` |
+| Replacing the other side of money; removing the last «with» person ends turns | `view_taps` |
+| The same turn length does not restart turns; a trip choice keeps a confirmed pause | `view_taps` |
+| Changing direction or currency keeps an advance's total | `view_money` |
+| Undoing a snooze works out the earlier state itself | `item_taps` |
+| Two trips never share days | `trip_taps` |
 
 ### 6.1 Keys, process and reading
 
@@ -93,49 +134,48 @@ In four groups; each becomes its own phase and pull request. Paths are under `/v
 | `GET /health` | says it is up; needs no key and tells nothing else | |
 | `GET /today` | what «Hoy» shows | `views.today`, `views.count_today` |
 | `GET /items` | open, done or dropped; by category, project, person, dates | `views.listing`, `views.count` |
-| `GET /items/{id}` | one item: dates, people with their contact links, money, links, repeat, next reminder | `views.get`, `ledger.balance`, `follow_up.next_reminder`, `follow_up.rhythm` |
+| `GET /items/{id}` | version, dates, people with contact links, money, links, repeat, next reminder, unpaid dates, snooze choices | `views.get`, `ledger.balance`, `follow_up.next_reminder`, `rhythm`, `owed` |
 | `GET /items/{id}/history` | money entries | `ledger.history` |
-| `GET /money` | totals and open balances | `ledger.totals`, `ledger.open_balances` |
+| `GET /money`, `/money/held` | totals and open balances; money kept for others | `ledger.totals`, `open_balances` |
 | `GET /categories`, `/projects`, `/people` | the lists | `lists.entries` |
+
+Today, the lists and totals leave out held money, as the bot does.
 
 ### 6.2 Capture, done and snooze
 
-| Request | Does | Operations |
-|---|---|---|
-| `POST /capture` | a text in plain Spanish, as if written to the bot; returns what was made and what it asks | `capture.capture` |
-| `POST /capture/parts/{id}` | answers or removes what capture asked | `capture.confirm_part`, `capture.remove_part` |
-| `POST /items/{id}/done`, `/drop` | with the balance choice for money items | `ledger.done`, `ledger.drop` |
-| `POST /items/{id}/undo-done`, `/undo-drop` | | `ledger.undo_done`, `ledger.undo_drop` |
-| `GET /items/{id}/snooze-choices`, `POST /items/{id}/snooze`, `/undo-snooze` | | `follow_up.snooze_choices`, `snooze`, `undo_snooze` |
-| `POST /items/{id}/keep`, `/reschedule`, `/skip-once`, `/swap-turn` | | `follow_up.*` |
+| Request | Does |
+|---|---|
+| `POST /capture` | a text in plain Spanish, as if written to the bot; returns what was made, answered or proposed |
+| `POST /capture/parts/{id}` | answers or removes what capture asked, with its `choice`, `above`, `seen`; a date needs `choice` |
+| `POST /items/{id}/done`, `/drop` | with `done_on` for «ayer», and the balance choice for money items |
+| `POST /items/{id}/undo-done`, `/undo-drop` | |
+| `POST /items/{id}/snooze`, `/undo-snooze`, `/keep`, `/reschedule`, `/skip-once`, `/swap-turn` | |
 
 ### 6.3 Editing and money
 
-| Request | Does | Operations |
-|---|---|---|
-| `POST /items`, `PATCH /items/{id}` | title, note, category, project, urgent, private | `items.create`, `items.edit` |
-| `PUT`/`DELETE /items/{id}/dates`, `/people`, `/links` | | `items.set_date`, `add_person`, `remove_person`, `link`, `unlink` |
-| `PUT /items/{id}/pace`, `/repeat`, `/turns`, `/waits-for`, `/on-ignore`, `/moment`, `/needs-home` | | `follow_up.set_*`, `availability.set_moment`, `set_needs_home` |
-| `PUT`/`DELETE /items/{id}/money` | direction, currency, total, usual amount | `ledger.set_money`, `remove_money`, `set_usual_amount` |
-| `POST /items/{id}/entries`, `POST /entries/{id}/reverse` | | `ledger.record`, `reverse` |
-| `POST`/`PATCH /categories`, `/projects`, `/people`; `DELETE`, `/restore` | a delete is what the bot does: a category is removed, the others archived | `lists.*` |
-
-Where the bot joins several operations in one tap (held money, a payment above the balance), the API calls the same
-function; if it lives in a Telegram screen module, it moves to a plain one first.
+| Request | Does |
+|---|---|
+| `POST /items`, `PATCH /items/{id}` | title, note (replaced, or a line added), category, project, urgent, private |
+| `PUT`/`DELETE /items/{id}/dates`, `/people`, `/links` | |
+| `PUT /items/{id}/pace`, `/repeat`, `/turns`, `/waits-for`, `/on-ignore`, `/moment`, `/needs-home` | |
+| `PUT`/`DELETE /items/{id}/money` | direction, currency, total, usual amount |
+| `POST /money/held` | money kept for someone |
+| `POST /items/{id}/entries`, `POST /entries/{id}/reverse` | |
+| `POST /categories`, `/projects`, `/people`; `DELETE`, `/restore` | a new name is checked as the bot checks it; a delete removes a category and archives the others |
 
 ### 6.4 Settings, week and trips
 
-| Request | Does | Operations |
-|---|---|---|
-| `GET /settings`, `PUT`/`DELETE /settings/{key}` | every setting; delete restores the default | `Registry` |
-| `PUT /timezone` | | `accounts.set_timezone` |
-| `GET /week`, `PUT /week/{kind}` | the whole set of blocks of one kind | `availability.week`, `set_blocks` |
-| `POST /days-off`, `DELETE /days-off/{id}` | | `availability.add_day`, `remove_day` |
-| `GET`/`POST /trips`, `PATCH`/`DELETE /trips/{id}` | with the review of what a trip pauses | `availability.add_trip`, `edit_trip`, `remove_trip`, `review` |
+| Request | Does |
+|---|---|
+| `GET /settings`, `PUT`/`DELETE /settings/{key}` | the settings the bot shows, without the backup ones; delete restores the default |
+| `PUT /timezone` | |
+| `GET /week`, `PUT /week/{kind}` | the whole set of blocks of one kind, with the week's version |
+| `POST /days-off`, `DELETE /days-off/{id}` | |
+| `GET`/`POST /trips`, `PATCH`/`DELETE /trips/{id}` | with the review of what a trip pauses |
 
-Before this group lands, two faults that are harmless while the bot is the only writer are fixed (`plan-r1.md`):
-the week buttons read the blocks before taking the schedule lock, and «Cambiar fechas…» locks in the reverse order of
-removing a trip.
+Before this phase, two faults that are harmless while the bot is the only writer are fixed (`plan-r1.md`): the week
+buttons read the blocks before taking the schedule lock, and «Cambiar fechas…» locks in the reverse order of removing a
+trip.
 
 ## 7. Keys
 
@@ -150,11 +190,10 @@ A revoked key stops working on its next request. A key is never shown or sent in
 
 - Logs carry `user_id`, the key id, method, route pattern and status. Never the key, a body, a query string, a title,
   an amount or a phone number.
-- A request body has a size limit, a named value.
 - No cross-origin headers: a web page cannot use the API from a browser.
 - **A key is as powerful as the owner in the bot.** It can change money records, settings and items. Without
-  `--private` it still reads money, people and their phone numbers of items that are not private.
-- The tables of an API test include a private item with money, a person, a link and a mention, so a new read cannot
+  `--private` it still reads the money, people and phone numbers of items that are not private.
+- The data of the API tests includes a private item with money, a person, a link and a mention, so a new read cannot
   forget the filter unnoticed.
 
 ## 9. Acceptance
@@ -163,23 +202,25 @@ Each is an automated test against a real PostgreSQL.
 
 | # | Given | Then |
 |---|---|---|
-| R1 | no key, a wrong one, a revoked one | 401, the same body |
+| R1 | no key, a malformed, wrong or revoked one | 401, the same body |
 | R2 | a disabled user's key | 401 |
 | R3 | two users with data | a key reads and changes only its user's rows |
-| R4 | a key without `--private` and a private item | absent from every read in section 5, totals included; 404 by id |
+| R4 | a key without `--private` and a private item | absent from every read in section 5, a capture question, a payment, a trip review, «waits for» and `/people` included; 404 by id |
 | R5 | that key, «🔒 cita médica el viernes» | 403, nothing stored |
-| R6 | the same request twice with one `Idempotency-Key` | one effect |
-| R7 | a change without `Idempotency-Key` | 422 |
-| R8 | an entry written after the item was read, then `done` with the old `seen` | 409 |
+| R6 | the same request twice with one `Idempotency-Key`, a new person or a snooze included | one effect, the same answer |
+| R7 | a change without `Idempotency-Key`, or the same key with another body | 422; 409 |
+| R8 | a repeating item done in Telegram, then `done` with the old version | 409, one completion |
 | R9 | «pagar la luz mañana» to `/capture` | the item the bot would make |
-| R10 | a request that fails in the database | no input or database text in the answer or the log |
-| R11 | the default configuration | the port is published on `127.0.0.1` only |
-| R12 | `app`, as any user | changing `can_see_private` or `key_hash` fails |
+| R10 | a bad body, and a request that fails in the database | no input or database text in the answer or the log |
+| R11 | the default configuration; `0.0.0.0` in `network.env` | published on `127.0.0.1` only; refused |
+| R12 | `app`, as any user | inserting a key, reading `key_hash`, changing `can_see_private` or undoing a revocation fails |
 | R13 | «Revocar» in Telegram | the next request with that key gets 401 |
+| R14 | an item renamed through the API after its reminder was sent | the message is edited |
 
 ## 10. Boundaries
 
-- **Always:** an endpoint calls an operation; rules live in the module that owns them, never only in `api`.
+- **Always:** an endpoint calls an operation; rules live in the module that owns them, never only in `api` or in a
+  Telegram module.
 - **Ask first:** a new dependency, role, pre-login function or grant; an endpoint outside section 6.
 - **Never:** store or log a key; answer anything but `/health` without one; publish a public address.
 
@@ -188,11 +229,12 @@ Each is an automated test against a real PostgreSQL.
 | # | Choice |
 |---|---|
 | D1 | FastAPI with `uvicorn` (two new dependencies): it checks input and writes the API's description from the code |
-| D2 | Its `/docs` page is off by default; a value turns it on |
-| D3 | No rate limit: the keys are too long to guess, and only this machine reaches the API |
+| D2 | `/docs` and `/openapi.json` are off; a value turns them on |
+| D3 | No rate limit: keys cannot be guessed, and by default only this machine reaches the API |
 | D4 | Keys do not expire; revoke them |
-| D5 | Old `failed` outbox rows stay, and `delivery.failed` and `retry` get no endpoint: the bot has no screen for them |
+| D5 | Old `failed` outbox rows stay, with no endpoint: the bot has no screen for them |
 | D6 | Home Assistant uses its own REST sensor and command; no add-on is written |
+| D7 | Archiving people and projects and removing a category have no bot screen; the API offers them, with restore, as additions. No rename |
 
 Trying it with Home Assistant needs the app installed on this machine (the postponed install), or a disposable copy
 started for development with no real data.
