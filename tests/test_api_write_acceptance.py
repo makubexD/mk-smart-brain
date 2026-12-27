@@ -244,6 +244,14 @@ def change_part(conn, admin, user):
     return Call(f"/v1/capture/parts/{part.id}", {"action": "remove"}, {"action": "confirm"})
 
 
+def set_setting(conn, admin, user):
+    return Call("/v1/settings/snooze_limit", {"value": 5}, {"value": 6})
+
+
+def reset_setting(conn, admin, user):
+    return Call("/v1/settings/snooze_limit", other_path="/v1/settings/due_lead_days")
+
+
 ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/done"): done,
     ("POST", "/v1/items/{item_id}/drop"): drop,
@@ -285,6 +293,8 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/people/{entry_id}/restore"): on_entry("/v1/people", "person", "/restore"),
     ("POST", "/v1/capture"): capture_text,
     ("POST", "/v1/capture/parts/{part_id}"): change_part,
+    ("PUT", "/v1/settings/{key}"): set_setting,
+    ("DELETE", "/v1/settings/{key}"): reset_setting,
 }
 ITEM_ROUTES = [route for route in ROUTES if route[1].startswith("/v1/items/{item_id}")]
 UNDO_DONE = ("POST", "/v1/items/{item_id}/undo-done")
