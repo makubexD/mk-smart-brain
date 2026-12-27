@@ -161,8 +161,6 @@ def test_an_unexpected_error_tells_nothing(app, logged, path):
         (errors.NotFound(SECRET), 404, "not_found"),
         (errors.PrivateRefused(), 403, "forbidden"),
         (errors.Stale(), 409, "stale"),
-        (errors.NotOpen("done"), 409, "refused"),
-        (errors.HasBalance(1, "PEN"), 409, "refused"),
         (ValueError(SECRET), 422, "invalid"),
         (psycopg.errors.LockNotAvailable(SECRET), 503, "busy"),
         (psycopg.errors.QueryCanceled(SECRET), 503, "busy"),

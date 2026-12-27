@@ -116,6 +116,14 @@ class NeedsConfirmation(ValueError):
         self.due = due
 
 
+class Refused(ValueError):
+    """A refusal that is only its reason. `reason` is the word the API answers."""
+
+    def __init__(self, reason):
+        super().__init__("the request is refused")
+        self.reason = reason
+
+
 # The codes of the ledger functions that mean the request cannot be accepted.
 _REFUSED = {
     "LG003": "the entry that closed the item is live",
