@@ -464,12 +464,13 @@ class Rhythm:
     awaited_id: uuid.UUID | None  # the item it still waits for
 
 
-def rhythm(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Rhythm:
+def rhythm(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, *, see_private: bool = True) -> Rhythm:
     with as_user(conn, user_id):
-        return rhythm_in(conn, user_id, item_id)
+        return rhythm_in(conn, user_id, item_id, see_private=see_private)
 
 
-def rhythm_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Rhythm:
+def rhythm_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, *, see_private: bool = True) -> Rhythm:
+    """Without `see_private`, a wait for a private item is not told."""
     require_user(conn, user_id)
     row = conn.execute(
         "SELECT f.pace_every, f.pace_unit, f.repeat_every, f.repeat_unit, f.repeat_up_to,"
@@ -478,10 +479,13 @@ def rhythm_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) 
         " CASE WHEN NOT EXISTS (SELECT FROM completion AS c WHERE c.user_id = i.user_id"
         " AND c.item_id = f.waits_for_item_id AND c.undone_at IS NULL AND c.recorded_at > greatest(f.waits_since,"
         " (SELECT max(o.recorded_at) FROM completion AS o WHERE o.user_id = i.user_id AND o.item_id = i.id"
-        " AND o.undone_at IS NULL))) THEN f.waits_for_item_id END FROM item AS i"
+        " AND o.undone_at IS NULL)))"
+        " AND (%s OR NOT EXISTS (SELECT FROM item AS w WHERE w.user_id = i.user_id"
+        " AND w.id = f.waits_for_item_id AND w.is_private))"
+        " THEN f.waits_for_item_id END FROM item AS i"
         " LEFT JOIN follow_up AS f ON f.user_id = i.user_id AND f.item_id = i.id"
         " WHERE i.user_id = %s AND i.id = %s",
-        [user_id, item_id],
+        [see_private, user_id, item_id],
     ).fetchone()
     if row is None:
         raise NotFound

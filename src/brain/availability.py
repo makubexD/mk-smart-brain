@@ -392,13 +392,17 @@ def load_calendar(
         return load_calendar_in(conn, user_id, at, holidays)
 
 
-def review(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID) -> Review:
+def review(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID, *, see_private: bool = True
+) -> Review:
     """The open items in three lists: what the trip pauses, what falls due in it, and what goes on."""
     with as_user(conn, user_id):
-        return review_in(conn, user_id, at, trip_id)
+        return review_in(conn, user_id, at, trip_id, see_private=see_private)
 
 
-def review_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID) -> Review:
+def review_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID, *, see_private: bool = True
+) -> Review:
     require_aware(at)
     require_user(conn, user_id)
     query = "SELECT first_day, last_day FROM trip WHERE user_id = %s AND id = %s"
@@ -412,8 +416,8 @@ def review_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_i
         " d.first_day, d.last_day, d.at FROM item AS i"
         " LEFT JOIN item_availability AS a ON a.user_id = i.user_id AND a.item_id = i.id"
         " LEFT JOIN item_date AS d ON d.user_id = i.user_id AND d.item_id = i.id AND d.role = 'due'"
-        " WHERE i.user_id = %s AND i.state = 'open' ORDER BY i.created_at, i.id",
-        [user_id],
+        " WHERE i.user_id = %s AND i.state = 'open' AND (%s OR NOT i.is_private) ORDER BY i.created_at, i.id",
+        [user_id, see_private],
     )
     found = Review([], [], [])
     for item_id, title, moment, needs_home, confirmed_trip_id, confirmed_due, *date_columns in rows:

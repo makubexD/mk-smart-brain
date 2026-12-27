@@ -1,11 +1,12 @@
 """Reads that leave private items out (spec-api.md section 5)."""
 
 from datetime import timedelta
+from decimal import Decimal
 
 import pytest
 
 import private_data
-from brain import views
+from brain import availability, follow_up, items, ledger, views
 from brain.db.session import as_user
 from brain.errors import NotFound
 from test_messages import NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
@@ -68,3 +69,68 @@ def test_links_leave_the_private_item_out(conn, user, data):
 def test_mentions_leave_the_private_item_out(conn, user, data):
     assert ids(views.get(conn, user, data.waiting).mentions) == {data.shown.item, data.hidden.item}
     assert ids(views.get(conn, user, data.waiting, see_private=False).mentions) == {data.shown.item}
+
+
+def held(conn, user_id, title, amount, person_id, **fields):
+    item_id = items.create(conn, user_id, NOW, title, people=[(person_id, "counterparty")], **fields).item_id
+    ledger.set_money(conn, user_id, item_id, NOW, "held", "PEN")
+    ledger.record(conn, user_id, item_id, NOW, "principal", Decimal(amount), f"test:{item_id}")
+    return item_id
+
+
+def test_totals_leave_the_private_money_out(conn, user, data):
+    assert ledger.totals(conn, user).sums == {("owe", "PEN"): 130}
+    assert ledger.totals(conn, user, see_private=False).sums == {("owe", "PEN"): 100}
+    assert ledger.totals(conn, user, project_id=data.hidden.project).sums == {("owe", "PEN"): 30}
+    assert ledger.totals(conn, user, project_id=data.hidden.project, see_private=False).sums == {}
+    assert ledger.totals(conn, user, person_id=data.hidden.person, see_private=False).sums == {}
+
+
+def test_a_private_item_of_unknown_amount_is_not_named(conn, user, data):
+    item_id = items.create(conn, user, NOW, "Deuda", is_private=True).item_id
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+
+    assert ledger.totals(conn, user).missing == [item_id]
+    assert ledger.totals(conn, user, see_private=False).missing == []
+
+
+def test_open_and_held_money_leave_the_private_item_out(conn, user, data):
+    shown = held(conn, user, "Caja", "5", data.shown.person)
+    hidden = held(conn, user, "Sobre", "7", data.hidden.person, is_private=True)
+    everything = {row.item_id for row in ledger.open_balances(conn, user)}
+
+    assert everything == {data.shown.item, data.hidden.item, shown, hidden}
+    assert {row.item_id for row in ledger.open_balances(conn, user, see_private=False)} == {data.shown.item, shown}
+    assert ledger.open_with(conn, user, data.hidden.person, "held") == [hidden]
+    assert ledger.open_with(conn, user, data.hidden.person, "held", see_private=False) == []
+    assert ledger.open_with(conn, user, data.shown.person, "held", see_private=False) == [shown]
+
+
+@pytest.mark.parametrize("read", [ledger.balance, ledger.history])
+def test_the_money_of_a_private_item_is_not_found(conn, user, data, read):
+    assert read(conn, user, data.hidden.item)
+    with pytest.raises(NotFound):
+        read(conn, user, data.hidden.item, see_private=False)
+    assert read(conn, user, data.shown.item, see_private=False) == read(conn, user, data.shown.item)
+
+
+def test_a_wait_for_a_private_item_is_not_told(conn, user, data):
+    assert follow_up.rhythm(conn, user, data.waiting).awaited_id == data.hidden.item
+    assert follow_up.rhythm(conn, user, data.waiting, see_private=False).awaited_id is None
+
+    follow_up.set_wait(conn, user, data.waiting, NOW, data.shown.item)
+
+    assert follow_up.rhythm(conn, user, data.waiting, see_private=False).awaited_id == data.shown.item
+
+
+def test_a_trip_review_leaves_the_private_item_out(conn, user, data):
+    day = NOW.date() + timedelta(days=30)
+    trip_id = availability.add_trip(conn, user, NOW, day, day).id
+
+    def reviewed(**options):
+        found = availability.review(conn, user, NOW, trip_id, **options)
+        return {entry.item_id for part in (found.paused, found.due_inside, found.continues) for entry in part}
+
+    everything = {data.shown.item, data.hidden.item, data.waiting}
+    assert reviewed() == everything
+    assert reviewed(see_private=False) == everything - {data.hidden.item}

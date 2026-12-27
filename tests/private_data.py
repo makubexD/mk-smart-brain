@@ -43,7 +43,7 @@ def make(conn, user_id, at: datetime) -> Data:
             note="Antes de Llamar",
             project_id=ids["project"],
             category_id=ids["category"],
-            people=[(ids["person"], "with")],
+            people=[(ids["person"], "counterparty")],
             dates=due,
             **fields,
         ).item_id
