@@ -8,6 +8,7 @@ from datetime import date, datetime
 import psycopg
 
 from brain import (
+    availability,
     calendar_store,
     follow_up,
     follow_up_store,
@@ -181,3 +182,32 @@ def take_away_in(
     if role == "with" and turns and not held_entries(conn, user_id, item_id, field):
         follow_up.set_turn_in(conn, user_id, item_id, at, None)
     return True
+
+
+def set_turn_days_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, days: int | None
+) -> None:
+    turns = follow_up.rhythm_in(conn, user_id, item_id).turns
+    # The same length again would start the turns over, and lose whose turn it is.
+    if days != (turns[0] if turns else None):
+        follow_up.set_turn_in(conn, user_id, item_id, at, days)
+
+
+def set_pause_choice_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, needs_home: bool | None
+) -> None:
+    """The choice outside a trip review."""
+    # A write with no trip would clear a confirmed pause.
+    if calendar_store.item_rules_in(conn, user_id, item_id).needs_home is not needs_home:
+        availability.set_needs_home_in(conn, user_id, at, item_id, needs_home)
+
+
+def undo_snooze_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, revision: int
+) -> bool:
+    """False, with nothing written, if a later snooze or undo came first."""
+    query = "SELECT snooze_count FROM follow_up WHERE user_id = %s AND item_id = %s"
+    row = conn.execute(query, [user_id, item_id]).fetchone()
+    # The pause before is not kept: undoing a second snooze leaves the item not snoozed.
+    before = follow_up.Snoozed(None, max((row[0] if row else 0) - 1, 0), revision, False)
+    return bool(follow_up.undo_snooze_in(conn, user_id, item_id, at, before))

@@ -343,10 +343,7 @@ def _set_turn(tapped: _Tap, preset: str) -> item_taps.Result:
     offered = {str(days): days for days in _listed_presets("turns")} | {"": None}
     if preset not in offered:
         return item_taps.Result(layout.say("gone"))
-    turns = follow_up.rhythm_in(conn, user_id, item_id).turns
-    # The same length again would start the turns over, and lose whose turn it is.
-    if offered[preset] != (turns[0] if turns else None):
-        follow_up.set_turn_in(conn, user_id, item_id, tapped.at, offered[preset])
+    actions.set_turn_days_in(conn, user_id, item_id, tapped.at, offered[preset])
     return item_taps.Result()
 
 
@@ -537,9 +534,7 @@ def _apply(tapped: _Tap, place: list[str]) -> item_taps.Result:
             availability.set_moment_in(conn, user_id, at, item_id, tapped.values[0])
             return item_taps.Result()
         case callbacks.SET_TRIP:
-            # A write with no trip would clear a confirmed pause.
-            if calendar_store.item_rules_in(conn, user_id, item_id).needs_home is not tapped.values[0]:
-                availability.set_needs_home_in(conn, user_id, at, item_id, tapped.values[0])
+            actions.set_pause_choice_in(conn, user_id, item_id, at, tapped.values[0])
             return item_taps.Result()
         case callbacks.SET_ENTRY:
             actions.give_in(conn, user_id, item_id, at, *tapped.values)

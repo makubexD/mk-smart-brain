@@ -6,7 +6,7 @@ from datetime import timedelta
 import psycopg
 import pytest
 
-from brain import actions, follow_up, items, ledger, lists, occurrences, states
+from brain import actions, availability, follow_up, items, ledger, lists, occurrences, states
 from brain.db.session import as_user
 from brain.errors import HeldOpen, NotFound, NotOpen, Stale
 from seed import seed
@@ -249,3 +249,51 @@ def test_an_archived_entry_is_not_found(conn, user):
 
     with pytest.raises(NotFound):
         give(conn, user, item_id, "person_with", ana)
+
+
+def set_turn_days(conn, user, item_id, when, days):
+    with as_user(conn, user):
+        actions.set_turn_days_in(conn, user, item_id, when, days)
+
+
+def test_the_same_turn_length_keeps_whose_turn_it_is(conn, admin, user):
+    item_id = repeating(conn, user)
+    give(conn, user, item_id, "person_with", person(conn, user, "Ana"))
+    set_turn_days(conn, user, item_id, NOW, 7)
+    query = "SELECT turn_anchor FROM follow_up WHERE item_id = %s"
+    before = admin.execute(query, [item_id]).fetchone()[0]
+
+    set_turn_days(conn, user, item_id, NOW + timedelta(days=3), 7)
+
+    assert admin.execute(query, [item_id]).fetchone()[0] == before
+
+    set_turn_days(conn, user, item_id, NOW + timedelta(days=3), 14)
+
+    assert admin.execute(query, [item_id]).fetchone()[0] == before + timedelta(days=3)
+
+
+def test_the_same_trip_choice_keeps_the_confirmed_pause(conn, admin, user):
+    item_id = items.create(conn, user, NOW, "Foco", dates={"due": items.Day(FRIDAY, FRIDAY)}).item_id
+    trip_id = availability.add_trip(conn, user, NOW, FRIDAY, FRIDAY).id
+    availability.set_needs_home(conn, user, NOW, item_id, True, trip_id, confirm=True)
+
+    with as_user(conn, user):
+        actions.set_pause_choice_in(conn, user, item_id, NOW, True)
+
+    query = "SELECT confirmed_trip_id FROM item_availability WHERE item_id = %s"
+    assert admin.execute(query, [item_id]).fetchone()[0] == trip_id
+
+
+def test_an_undo_of_a_snooze(conn, admin, user):
+    item_id = create(conn, user)
+    query = "SELECT paused_until, snooze_count, snooze_revision FROM follow_up WHERE item_id = %s"
+    snoozed = follow_up.snooze(conn, user, item_id, NOW, "tomorrow", 0)
+    after_snooze = admin.execute(query, [item_id]).fetchone()
+
+    with as_user(conn, user):
+        assert actions.undo_snooze_in(conn, user, item_id, NOW, snoozed.revision - 1) is False
+    assert admin.execute(query, [item_id]).fetchone() == after_snooze
+
+    with as_user(conn, user):
+        assert actions.undo_snooze_in(conn, user, item_id, NOW, snoozed.revision) is True
+    assert admin.execute(query, [item_id]).fetchone() == (None, 0, snoozed.revision + 1)

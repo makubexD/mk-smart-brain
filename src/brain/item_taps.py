@@ -670,11 +670,7 @@ def _snooze(
 def _undo_snooze(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, revision: int
 ) -> Result:
-    query = "SELECT snooze_count FROM follow_up WHERE user_id = %s AND item_id = %s"
-    row = conn.execute(query, [user_id, item_id]).fetchone()
-    # The pause before is not kept: undoing a second snooze leaves the item not snoozed.
-    before = follow_up.Snoozed(None, max((row[0] if row else 0) - 1, 0), revision, False)
-    if not follow_up.undo_snooze_in(conn, user_id, item_id, at, before):
+    if not actions.undo_snooze_in(conn, user_id, item_id, at, revision):
         return Result(layout.say("gone"))
     return Result()
 
