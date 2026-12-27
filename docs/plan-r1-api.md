@@ -11,7 +11,7 @@ the API. An ID that names reads or changes of several phases is checked again by
 | Phase | Plan file | Spec section 6 | Acceptance | Branch |
 |---|---|---|---|---|
 | 10a Groundwork (done 2026-12-27) | `plan-r1-api-groundwork.md` | the first group | none of its own: the bot's tests pass unchanged, with those of the new plain modules | `feat/r1-api` |
-| 10b Keys, process, reading | `plan-r1-api-reading.md` | the second | R1-R3, R4 (reads), R10, R11, R12, R13 | `feat/r1-api-reading` |
+| 10b Keys, process, reading (done 2026-12-27) | `plan-r1-api-reading.md` | the second | R1-R3, R4 (reads), R10, R11, R12, R13 | `feat/r1-api-reading` |
 | 10c Capture, done, snooze | `plan-r1-api-capture.md` | the third | R4 (capture), R5-R9 | `feat/r1-api-capture` |
 | 10d Editing and money | `plan-r1-api-editing.md` | the fourth | R4 (writes), R14 | `feat/r1-api-editing` |
 | 10e Settings, week, trips | `plan-r1-api-settings.md` | the fifth | R4 (trip review) | `feat/r1-api-settings` |
