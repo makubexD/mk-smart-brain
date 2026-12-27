@@ -132,8 +132,7 @@ def hours(text: str, kind: str) -> tuple[time, time] | None:
     starts, ends = clock(match[1]), clock(match[2])
     if kind == "lunch" and starts.hour < _EARLIEST_LUNCH_HOUR:
         starts = starts.replace(hour=starts.hour + 12)
-    # An end of midnight is as written: «9 a 0».
-    if kind != "sleep" and ends.hour:
+    if kind != "sleep":
         ends = afternoon_end(starts, ends)
     return (starts, ends) if starts != ends else None
 
@@ -145,8 +144,10 @@ def clock(said: str) -> time:
 
 
 def afternoon_end(starts: time, ends: time) -> time:
-    """The end, taken as of the afternoon when it is not after the start and that puts it after: «de 8 a 5»."""
-    if ends <= starts and ends.hour < 12 and ends.replace(hour=ends.hour + 12) > starts:
+    """The end, taken as of the afternoon when it is not after the start and that puts it after: «de 8 a 5».
+    An end of midnight is as written: «9 a 0».
+    """
+    if ends.hour and ends <= starts and ends.hour < 12 and ends.replace(hour=ends.hour + 12) > starts:
         return ends.replace(hour=ends.hour + 12)
     return ends
 

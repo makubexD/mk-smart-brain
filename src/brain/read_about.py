@@ -75,10 +75,11 @@ def _whole(template, folded, spanish):
     return re.fullmatch(rf"[\s¿¡]*{body}[\s?!.]*", folded)
 
 
-def _hours(start, end):
-    """The hours said, an end being of the afternoon as `afternoon_end` takes it."""
+def _hours(start: str, end: str) -> Week | None:
+    """The hours said, an end being of the afternoon as `afternoon_end` takes it. None for an empty span."""
     starts = clock(start)
-    return Week(starts, afternoon_end(starts, clock(end)))
+    ends = afternoon_end(starts, clock(end))
+    return Week(starts, ends) if starts != ends else None
 
 
 def _schedule(message, folded, spanish):
