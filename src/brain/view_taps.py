@@ -378,7 +378,7 @@ def _link_menu(
     place: list[str],
 ) -> layout.Keyboard:
     """The pages run over the linked items, whatever their state, and then the open ones."""
-    linked = views.get_in(conn, user_id, item_id).links
+    linked = views.linked_in(conn, user_id, item_id)
     size = settings.registry.value(conn, user_id, screens.PAGE_SIZE_KEY)
     filters = {"without_held": True, "exclude": {item_id, *(other.id for other in linked)}}
     page = screen_text.page_of(requested, len(linked) + views.count_in(conn, user_id, **filters), size)
@@ -398,7 +398,7 @@ def _link_menu(
 def _link(tapped: _Tap, other_id: uuid.UUID) -> item_taps.Result:
     """A link already made or already removed writes nothing."""
     conn, user_id, item_id, at = tapped.conn, tapped.user_id, tapped.item_id, tapped.at
-    linked = other_id in {other.id for other in views.get_in(conn, user_id, item_id).links}
+    linked = other_id in {other.id for other in views.linked_in(conn, user_id, item_id)}
     if tapped.action == callbacks.UNLINK:
         if not linked:
             return item_taps.Result(layout.say("gone"))
@@ -527,11 +527,11 @@ def _kind(field: str) -> str:
 
 def _held(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, field: str) -> set[uuid.UUID]:
     """What the item has in `field` now."""
-    view = views.get_in(conn, user_id, item_id)
+    item = views.item_in(conn, user_id, item_id)
     if _kind(field) == "person":
-        return {person.id for person, role in view.people if f"person_{role}" == field}
-    entry = view.category if field == "category" else view.project
-    return {entry.id} if entry else set()
+        return {person_id for person_id, role in item.people if f"person_{role}" == field}
+    entry_id = item.category_id if field == "category" else item.project_id
+    return {entry_id} if entry_id else set()
 
 
 def _direction(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str | None:
