@@ -10,7 +10,7 @@ from psycopg import sql
 
 import private_data
 from api_client import request
-from brain import callbacks, capture, follow_up, item_taps, ledger, lists
+from brain import callbacks, capture, follow_up, item_taps, items, ledger, lists
 from brain.api import shapes
 from brain.db.session import as_user
 from seed import SEEDS
@@ -129,6 +129,21 @@ def remove_person(conn, admin, user):
     return on_people(admin, create(conn, user, people=[(ana, "with")]), ana)
 
 
+def on_links(admin, item_id, other_id):
+    body = {"item_id": str(other_id), "version": version(admin, item_id)}
+    return Call(f"/v1/items/{item_id}/links", body, {"version": OTHER_INSTANT})
+
+
+def add_link(conn, admin, user):
+    return on_links(admin, create(conn, user), create(conn, user))
+
+
+def remove_link(conn, admin, user):
+    item_id, other_id = create(conn, user), create(conn, user)
+    items.link(conn, user, item_id, NOW, other_id)
+    return on_links(admin, item_id, other_id)
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -156,6 +171,8 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/swap-turn"): swap_turn,
     ("POST", "/v1/items"): create_item,
     ("PATCH", "/v1/items/{item_id}"): change_item,
+    ("PUT", "/v1/items/{item_id}/links"): add_link,
+    ("DELETE", "/v1/items/{item_id}/links"): remove_link,
     ("PUT", "/v1/items/{item_id}/people"): add_person,
     ("DELETE", "/v1/items/{item_id}/people"): remove_person,
     ("PUT", "/v1/items/{item_id}/dates"): set_date,
@@ -244,6 +261,8 @@ def body_of(route, completion_id, version):
         ("POST", "/v1/items/{item_id}/snooze"): {"choice": "tomorrow"},
         ("POST", "/v1/items/{item_id}/reschedule"): {"day": LATER.isoformat()},
         ("PATCH", "/v1/items/{item_id}"): {"title": "Otro"},
+        ("PUT", "/v1/items/{item_id}/links"): {"item_id": str(uuid.uuid4())},
+        ("DELETE", "/v1/items/{item_id}/links"): {"item_id": str(uuid.uuid4())},
         ("PUT", "/v1/items/{item_id}/people"): {"person_id": str(uuid.uuid4()), "role": "with"},
         ("DELETE", "/v1/items/{item_id}/people"): {"person_id": str(uuid.uuid4()), "role": "with"},
         ("PUT", "/v1/items/{item_id}/dates"): {"role": "due", "day": LATER.isoformat()},

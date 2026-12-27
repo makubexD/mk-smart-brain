@@ -80,6 +80,10 @@ class PersonInRole(writes.Versioned):
         return self
 
 
+class OtherItem(writes.Versioned):
+    item_id: uuid.UUID
+
+
 # A change to a locked open item, at an instant.
 Apply = Callable[[psycopg.Connection, datetime], object]
 
@@ -118,11 +122,22 @@ def router() -> APIRouter:
         return writes.once(request, who, sent, work, render)
 
     def change_open(
-        request: Request, who: auth.Caller, item_id: uuid.UUID, sent: writes.Sent, apply: Apply
+        request: Request,
+        who: auth.Caller,
+        item_id: uuid.UUID,
+        sent: writes.Sent,
+        apply: Apply,
+        other_id: uuid.UUID | None = None,
     ) -> JSONResponse:
         def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
             with actions.changing_item(
-                conn, who.user_id, at, item_id, version=sent.fields.version, see_private=who.see_private
+                conn,
+                who.user_id,
+                at,
+                item_id,
+                other_id=other_id,
+                version=sent.fields.version,
+                see_private=who.see_private,
             ):
                 states.require_open(conn, who.user_id, item_id)
                 apply(conn, at)
@@ -197,6 +212,34 @@ def router() -> APIRouter:
             actions.take_away_in(conn, who.user_id, item_id, at, field, person_id)
 
         return change_open(request, who, item_id, sent, apply)
+
+    @routes.put("/items/{item_id}/links")
+    def add_link(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[OtherItem], writes.body(OtherItem)],
+    ) -> JSONResponse:
+        other_id = sent.fields.item_id
+
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            actions.link_in(conn, who.user_id, item_id, at, other_id)
+
+        return change_open(request, who, item_id, sent, apply, other_id)
+
+    @routes.delete("/items/{item_id}/links")
+    def remove_link(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[OtherItem], writes.body(OtherItem)],
+    ) -> JSONResponse:
+        other_id = sent.fields.item_id
+
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            actions.unlink_in(conn, who.user_id, item_id, at, other_id)
+
+        return change_open(request, who, item_id, sent, apply, other_id)
 
     return routes
 

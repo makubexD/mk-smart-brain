@@ -411,3 +411,15 @@ def test_only_a_date_the_item_has_is_removed(conn, admin, user, role, removed):
         assert actions.remove_day_in(conn, user, item_id, NOW, role) is removed
 
     assert (date_of(admin, item_id, "due") is None) is removed
+
+
+def test_a_link_and_its_removal_are_told_apart_from_nothing(conn, user):
+    first, second = (items.create(conn, user, NOW, title).item_id for title in ("Uno", "Dos"))
+
+    with as_user(conn, user):
+        missing = actions.unlink_in(conn, user, first, NOW, second)
+        actions.link_in(conn, user, first, NOW, second)
+        actions.link_in(conn, user, first, NOW, second)
+        removed = actions.unlink_in(conn, user, second, NOW, first)
+
+    assert (missing, removed) == (False, True)

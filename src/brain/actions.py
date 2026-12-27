@@ -76,7 +76,7 @@ def changing_item(
     version: datetime | None = None,
     see_private: bool = True,
 ) -> Iterator[None]:
-    """`lock_for_change`, then the body in a savepoint, then the item's sent message marked for editing."""
+    """`lock_for_change`, then the body in a savepoint, then the sent messages of both items marked for editing."""
     require_aware(at)
     lock_for_change(
         conn,
@@ -92,7 +92,7 @@ def changing_item(
     with states.hiding_holder(conn, user_id, see_private), conn.transaction():
         yield
         # Last, as `outbox` rows are locked last.
-        outbox_store.mark_stale(conn, user_id, [item_id], at)
+        outbox_store.mark_stale(conn, user_id, {item_id, other_id} - {None}, at)
 
 
 def check_private_change(see_private: bool, fields: Collection[str]) -> None:
@@ -140,6 +140,35 @@ def remove_day_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UU
         return False
     items.set_date_in(conn, user_id, item_id, at, role, None)
     return True
+
+
+def link_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, other_id: uuid.UUID
+) -> None:
+    """Relate two items. An existing link writes nothing. ValueError for a new one to an item the bot's menu does not
+    offer: a closed one or held money.
+    """
+    if _is_linked(conn, user_id, item_id, other_id):
+        return
+    if states.state_of(conn, user_id, other_id) != "open":
+        raise ValueError("only an open item is linked")
+    if ledger.has_money_in(conn, user_id, other_id) and ledger.balance_in(conn, user_id, other_id).direction == "held":
+        raise ValueError("held money is not linked")
+    items.link_in(conn, user_id, item_id, at, other_id)
+
+
+def unlink_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime, other_id: uuid.UUID
+) -> bool:
+    """False, with nothing written, when the items are not linked."""
+    if not _is_linked(conn, user_id, item_id, other_id):
+        return False
+    items.unlink_in(conn, user_id, item_id, at, other_id)
+    return True
+
+
+def _is_linked(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, other_id: uuid.UUID) -> bool:
+    return other_id in {other.id for other in views.linked_in(conn, user_id, item_id)}
 
 
 def kind_of(field: str) -> str:
