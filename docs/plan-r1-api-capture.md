@@ -36,7 +36,7 @@ moved, with every change safe to repeat.
 | `POST /capture/parts/{id}` | `action` is `confirm` or `remove` |
 | What capture could not record | `not_recorded`: the kinds of the parts it refused; their words stay in the title |
 | A key reused after its request was forgotten | 409 `key_reused` when something was already made with it |
-| The latest day a request takes | 9000-12-31; later is 422 |
+| The days a request takes | 1900-01-01 to 9000-12-31, a trip's `choice` too; else 422 |
 | Request bodies in `/openapi.json` | not described: a body is read after the key is checked |
 
 The row about hidden things answers the roadmap's question on a repeated removal: the promise of spec section 4 (same
@@ -138,13 +138,15 @@ Files: `src/brain/api/writes.py` (new), `src/brain/api/app.py`, `src/brain/error
 - The base body model: `extra="forbid"`, strict. A route declares no body parameter: `writes.body(Model)` is a
   dependency that runs after the key is checked and reads the request with `Model.model_validate_json`.
 - `Versioned` adds `version`. It, a day and an amount have their own before-validators, which take a string of the
-  right form and return the typed value: an instant with an offset; `YYYY-MM-DD` up to `LAST_DAY` (9000-12-31); a
-  finite decimal. Strict mode alone refuses a valid string, and `shapes.Date` raises `TypeError` on a number.
+  right form and return the typed value: an instant with an offset; `YYYY-MM-DD` from `FIRST_DAY` (1900-01-01) to `LAST_DAY`
+  (9000-12-31); a
+  finite decimal. Strict mode alone takes a JSON number as a decimal and any offset or year,
+  and `shapes.Date` raises `TypeError` on a number.
 - `errors.Refused(reason)` (a `ValueError`); the handlers give the reasons and fields of "Refusals".
 - Step 1 of "The write path", `used_in` included (step 4 of it).
 
 Cases, with probe routes: no key header or a bad one, 422 and nothing run; a body that is not JSON without a key of
-the API, 401; a number for a day, `"abc"` and `"NaN"` for an amount and a day after `LAST_DAY`, 422; a pruned row
+the API, 401; a number for a day, `"abc"` and `"NaN"` for an amount a day before `FIRST_DAY` or after `LAST_DAY`, and an amount sent as a JSON number, 422; a pruned row
 and its value used again, 409; the same key twice runs once and gives the
 same status; another body or path, 409 `key_reused`; a work that raises stores nothing and the key runs again; two
 threads with one key run once; each refusal's body; an unknown field, `"1"` for a number, a naive `version`, 422; the
@@ -177,19 +179,21 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_done.py tests/test_api
 
 ## Step 5: drop `[inline: worker unavailable]`
 
-Files: `src/brain/api/actions.py`, `tests/test_api_drop.py` (new).
+Files: `src/brain/api/actions.py`, `src/brain/states.py`, `src/brain/follow_up_store.py`, `tests/test_api_drop.py`
+(new), `tests/test_states.py`.
 
 - `POST /v1/items/{id}/drop`: `version`, `balance?` (`keep`, `forgive`), `seen?` (required with `forgive`).
 - `changing_item(waits=True)`, then `ledger.drop_in` with `see_private`. None: 409 `not_open`.
 - `states.drop_in` marks the messages of the released items with that of the dropped one, in one
-  `outbox_store.mark_stale` call and before private ones are filtered out: nothing marks a waiter today.
+  `outbox_store.mark_stale` call and before private ones are filtered out: nothing marks a waiter today. `release_in`
+  then only voids the dropped item's pending rows and marks none, so `outbox` rows are still locked once, in id order.
 - Answer: `state` (`dropped`, or `done` when forgiving closed it), `completion_id` when there is one, `released` (ids,
   private ones left out, also on a repeat).
 
 Cases: plain; a balance, 409 then each choice; waiters released and their message marked; a private waiter released and
 not named; a retried `forgive` writes one entry.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_drop.py tests/test_states.py`.
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_drop.py tests/test_states.py tests/test_tap_more.py tests/test_view_taps.py`.
 
 ## Step 6: the two undos `[inline: worker unavailable]`
 
@@ -205,7 +209,8 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_undo.py`.
 
 ## Step 7: snooze, undo it, keep `[inline: worker unavailable]`
 
-Files: `src/brain/api/actions.py`, `src/brain/follow_up.py`, `tests/test_api_snooze.py` (new).
+Files: `src/brain/api/actions.py`, `src/brain/follow_up.py`, `src/brain/item_taps.py`, `src/brain/view_taps.py`,
+`tests/test_api_snooze.py` (new).
 
 - `follow_up.revision_in(conn, user_id, item_id)`: the snooze revision, 0 with no row. It takes the place of
   `item_taps._revision`.
@@ -219,7 +224,7 @@ Files: `src/brain/api/actions.py`, `src/brain/follow_up.py`, `tests/test_api_sno
 Cases: each choice; `later` at the end of the day; `date` without `day`; a done item, 409; undo gives back the next
 reminder; the same snooze key twice counts once (R6); private, 404.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_snooze.py tests/test_follow_up_snooze.py tests/test_tap_snooze.py`.
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_snooze.py tests/test_follow_up_snooze.py tests/test_tap_snooze.py tests/test_tap_more.py tests/test_view_taps.py`.
 
 ## Step 8: reschedule, skip once, swap the turn `[inline: worker unavailable]`
 
@@ -241,6 +246,9 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_reschedule.py`.
 Files: `src/brain/capture.py`, `tests/test_private_capture.py`, `tests/test_capture_confirm.py`,
 `tests/test_capture_remove.py`.
 
+The bot sees one change: a tap on a time that is no longer either of the part's two shows «ya no está», not a silent
+redraw.
+
 - `Captured.not_recorded: tuple[str, ...] = ()`: the kinds `_apply_rest` refused, and `amount` when it went with its
   money record. The bot does not read it.
 - `confirm_part_in` and `remove_part_in` end a change by marking the sent messages of the part's item and, for a
@@ -248,16 +256,18 @@ Files: `src/brain/capture.py`, `tests/test_private_capture.py`, `tests/test_capt
   them today.
 - `confirm_part_in` gains `toggles: bool = True`. After `_shown`: with False, a swap of a `date` part with no `choice`
   is a `ValueError`; a `choice` that is neither of the part's two times is one for every caller.
-- `confirm_part_in` without `see_private`: a `choice` that is the id of a private item or of a hidden person is
-  `NotFound`, before the confirm looks at what was offered.
+- `confirm_part_in` without `see_private`: a `choice` that is an id the caller cannot see (missing, another
+  user's, private or hidden) is `NotFound`, before the confirm looks at what was offered. The part's kind says whether
+  it is an item (`states.require_visible_in`) or a person (`lists.require_visible_entry_in`). A visible id that was not
+  offered stays a `ValueError`.
 
 Cases: money held for a person a private item already holds, without `see_private`: `money` and `amount` listed, the
 words in the title, nothing recorded; an ordinary message: empty. A sent message is marked by a removal that changes
 the title, a time swap, an added person and a payment on a chosen item. A date part without `choice` and `toggles`
-False, refused; a private part of any kind is `NotFound` first. A private item id and a hidden person id as `choice`
-for a payment, a person, a new person and a pay item: `NotFound`.
+False, refused; a private part of any kind is `NotFound` first. A private, a missing and another user's id as
+`choice` for a payment, a person, a new person and a pay item: `NotFound`.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_private_capture.py tests/test_capture_create.py tests/test_capture_money.py tests/test_capture_confirm.py tests/test_capture_confirm_links.py tests/test_capture_remove.py tests/test_replies.py tests/test_bot_messages.py`.
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_private_capture.py tests/test_capture_create.py tests/test_capture_money.py tests/test_capture_confirm.py tests/test_capture_confirm_links.py tests/test_capture_remove.py tests/test_replies.py tests/test_bot_messages.py tests/test_part_taps.py tests/test_answers_parts.py`.
 
 ## Step 10: `POST /v1/capture` `[inline: worker unavailable]`
 
@@ -285,17 +295,19 @@ Files: `src/brain/api/capture.py`, `tests/test_api_parts.py` (new).
 
 - `POST /v1/capture/parts/{id}` with `action: "confirm"`, `choice?` (a string or a whole number, never a boolean),
   `above?` (`rest`, `raise`), `seen?`.
-- `above` without `seen` is 422.
-- `capture.confirm_part_in` with `toggles=False`: a toggle is not repeatable. Answer: `part`, and when a payment
-  closed the item, `item_id` and `completion_id` (its completion has the key `ledger:capture:<part id>`), which
-  `undo-done` needs. A part neither offered nor swappable is answered as it stands.
+- `above` without `seen` is 422. A `choice` that is a day (a trip's return) is checked as any day of a request.
+- `capture.confirm_part_in` with `toggles=False`: a toggle is not repeatable. Answer: `part`, and when a payment made a completion, `item_id` and
+  `completion_id`, which `undo-done` needs. The completion is looked up by its key alone (`ledger:capture:<part id>`),
+  whatever the item's state and even if undone, so a repeat gives the same ids; a bill's payment is included. Both ids
+  are left out when the completion's item is private and the key may not see it.
+- A time swap's `choice` is `HHMM` in the user's zone, not the instant the part's `value` shows. A part neither offered nor swappable is answered as it stands.
 - The answer: the part's item private and not seen, 404; else the part through
   `visible_parts_in`, and when that drops it, `id` and `status` only.
 
 Cases: a currency, a payment on one of two items, above the balance (409 `above_balance`, then each way), several
 people (409 `several_people`), a new person confirmed twice with one key: one person, one link (R6), a payment that
-closes its item and is undone with the answer's ids, a second held record (409 `held_open`, `item_id` null when private), a time swap; a
-private item chosen, 404; the same key twice records once.
+closes its item and is undone with the answer's ids, the same key again after
+that undo (same ids) and after the paid item was made private (no `item_id` or `completion_id`), a second held record (409 `held_open`, `item_id` null when private), a time swap; a private item chosen, 404; a trip's return before `FIRST_DAY`, 422; the same key twice records once.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_parts.py`.
 
@@ -318,7 +330,7 @@ Files: `tests/test_api_write_acceptance.py` (new).
 - A table of every `POST` under `/v1` (from `app.openapi()`); a route not in it fails. For each, without `see_private`:
   a private id in the path or the body gives 404 and writes nothing, and no answer or refusal holds a private id or
   word of `private_data`.
-- R3 for writes: another user's item and part ids, 404.
+- R3 for writes: another user's item and part ids, in the path or as `choice`, 404.
 - R4 for capture: a question about a person only private items use; no payment, deposit or wait offered on a private
   item.
 - R7: each route without `Idempotency-Key`, 422; one key with another body, 409.
@@ -331,7 +343,7 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_api_write_acceptance.py te
 Files: `README.md`.
 
 - Beside the reading example: a capture and a «done» with `curl`, the `Idempotency-Key` header (the same value to
-  retry), `Content-Type: application/json`, and reading the item for its `version` first.
+  retry), `Content-Type: application/json`, a time swap's `choice` as `HHMM`, and reading the item for its `version` first.
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_deploy_script.py`.
 
