@@ -98,6 +98,13 @@ def lock_waits(conn: psycopg.Connection, user_id: uuid.UUID) -> None:
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"wait:{user_id}"])
 
 
+def waiting_on(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> list[uuid.UUID]:
+    """The items that wait for this one. The caller holds `lock_waits`, which freezes the set."""
+    require_user(conn, user_id)
+    query = "SELECT item_id FROM follow_up WHERE user_id = %s AND waits_for_item_id = %s"
+    return [row for (row,) in conn.execute(query, [user_id, item_id]).fetchall()]
+
+
 def schedule_lock(conn: psycopg.Connection, user_id: uuid.UUID) -> None:
     """Changes of one user's schedule take turns: held to the end of the transaction."""
     require_user(conn, user_id)

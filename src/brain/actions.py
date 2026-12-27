@@ -50,11 +50,8 @@ def lock_for_change(
     waiting: list[uuid.UUID] = []
     if waits:
         follow_up_store.lock_waits(conn, user_id)
-        query = "SELECT item_id FROM follow_up WHERE user_id = %s AND waits_for_item_id = %s"
-        waiting = [row for (row,) in conn.execute(query, [user_id, item_id]).fetchall()]
-    # In id order, so two changes to the same items cannot deadlock.
-    for locked_id in sorted({item_id, other_id, *waiting} - {None}):
-        states.lock_item(conn, user_id, locked_id)
+        waiting = follow_up_store.waiting_on(conn, user_id, item_id)
+    states.lock_items(conn, user_id, {item_id, other_id, *waiting} - {None})
     if version is not None:
         query = "SELECT updated_at FROM item WHERE user_id = %s AND id = %s"
         if conn.execute(query, [user_id, item_id]).fetchone()[0] != version:

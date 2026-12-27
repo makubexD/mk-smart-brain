@@ -218,14 +218,21 @@ def take_in(
     return entry_id
 
 
-def remove_category(conn, user_id, category_id):
+def remove_category(conn, user_id, category_id, at=None):
     with as_user(conn, user_id):
-        remove_category_in(conn, user_id, category_id)
+        remove_category_in(conn, user_id, category_id, at)
 
 
-def remove_category_in(conn, user_id, category_id):
-    """Its items stay, uncategorised."""
+def remove_category_in(conn, user_id, category_id, at=None):
+    """Its items stay, uncategorised. Without `at` their version does not move."""
     require_user(conn, user_id)
+    if at is not None:
+        require_aware(at)
+        # Locked in id order first, so two changes to the same items cannot deadlock.
+        query = "SELECT id FROM item WHERE user_id = %s AND category_id = %s ORDER BY id FOR NO KEY UPDATE"
+        conn.execute(query, [user_id, category_id])
+        query = "UPDATE item SET updated_at = %s WHERE user_id = %s AND category_id = %s"
+        conn.execute(query, [at, user_id, category_id])
     _found(conn.execute("DELETE FROM category WHERE user_id = %s AND id = %s", [user_id, category_id]))
 
 

@@ -337,7 +337,7 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen: int | N
     require_user(conn, user_id)
     with conn.transaction():
         follow_up_store.lock_waits(conn, user_id)
-        states.lock_item(conn, user_id, item_id)
+        states.lock_items(conn, user_id, [item_id, *follow_up_store.waiting_on(conn, user_id, item_id)])
         key = f"rest:{request_key}"
         entry = _entry_by_key(conn, user_id, key)
         if entry:
@@ -401,6 +401,7 @@ def undo_done_in(conn, user_id, item_id, completion_id, at):
             if entry and not entry[3]:
                 # Reversing it reopens the item.
                 _reverse(conn, user_id, item_id, entry[0], at, f"undo:{completion_id}", _today(conn, user_id, at))
+                states.touch(conn, user_id, [item_id], at)
                 follow_up_store.respond_in(conn, user_id, at, [item_id])
                 outbox_store.mark_stale(conn, user_id, [item_id], at)
                 return True
