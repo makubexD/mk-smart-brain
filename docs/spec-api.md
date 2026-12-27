@@ -108,6 +108,9 @@ For a key without `can_see_private`, a private item does not exist:
 - People, projects and categories used only by private items are left out, as in the export of `operations`: no list,
   answer or choice offers them, and their id is 404. Creating the same name is refused as taken without saying more,
   which does show that the name exists; this is accepted.
+- Two refusals also show that something private exists, without naming it, and are accepted: a wait refused as a
+  cycle that goes through a private item, and money kept for a person refused because a private item already holds
+  theirs. Capture then keeps the line without recording the money, and the client is told it was not recorded.
 - Creating a private item, making one private («🔒», «privado» or the field) or removing the mark: 403, nothing stored.
 
 This is one value passed through `views`, `ledger`, `capture`, `availability` and `follow_up`, none of which filters

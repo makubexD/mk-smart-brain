@@ -1,5 +1,6 @@
 """Writes by a key that may not see private items: their ids are not found and no answer carries one."""
 
+import threading
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
@@ -9,7 +10,7 @@ import psycopg
 import pytest
 from psycopg import Connection
 
-from brain import actions, capture, follow_up, items, ledger, lists, money_actions, states
+from brain import actions, capture, capture_store, follow_up, items, ledger, lists, money_actions, states
 from brain.db.session import as_user
 from brain.errors import HeldOpen, NotFound, PrivateRefused, Stale
 from conftest import USER_A, connect
@@ -120,7 +121,7 @@ def keep(conn: Connection, person_id: uuid.UUID, key: str, **options: object) ->
 
 
 def test_a_private_holder_is_not_returned(app: Connection) -> None:
-    ana = lists.add(app, USER_A, "person", "Ana")
+    ana = person(app, "Ana")
     holder = held(app, ana, is_private=True)
 
     with pytest.raises(HeldOpen) as refused:
@@ -128,7 +129,7 @@ def test_a_private_holder_is_not_returned(app: Connection) -> None:
 
     assert refused.value.item_id is None
     assert keep(app, ana, "k1") == holder
-    assert len(rows(app, "SELECT 1 FROM item")) == 1
+    assert len(rows(app, "SELECT 1 FROM item")) == 2  # the holder and the public one that shows her
 
 
 def test_a_repeated_key_of_an_item_made_private_is_not_found(app: Connection) -> None:
@@ -376,3 +377,89 @@ def test_a_confirmed_direction_does_not_name_a_private_holder(app: Connection) -
     assert refused.value.item_id is None
     assert status(app, part) == "offered"
     assert title(app, result.item_id)
+
+
+@pytest.mark.parametrize("drop", ["states", "ledger"])
+def test_a_private_item_is_not_dropped(app: Connection, drop: str) -> None:
+    item_id = debt(app, person(app, "Ana"))
+    make_private(app, item_id)
+
+    with pytest.raises(NotFound):
+        if drop == "states":
+            states.drop(app, USER_A, item_id, AT, see_private=False)
+        else:
+            ledger.drop(app, USER_A, item_id, "k1", AT, see_private=False)
+    with pytest.raises(NotFound):
+        ledger.drop(app, USER_A, item_id, "k2", AT, "keep", see_private=False)
+
+    assert rows(app, "SELECT state FROM item WHERE id = %s", item_id) == [("open",)]
+
+
+def test_a_hidden_person_gets_no_held_item(app: Connection) -> None:
+    rosa = hidden_person(app, "Rosa")
+
+    with pytest.raises(NotFound):
+        keep(app, rosa, "k1", see_private=False)
+
+    assert len(rows(app, "SELECT 1 FROM item")) == 1
+
+
+def test_a_reversal_asks_after_the_item_lock(app: Connection, fresh_database: str) -> None:
+    item_id = debt(app, person(app, "Ana"))
+    [entry] = ledger.history(app, USER_A, item_id)
+    raised: list[Exception] = []
+
+    def reverse() -> None:
+        try:
+            with as_user(app, USER_A):
+                money_actions.reverse_shown_in(app, USER_A, item_id, entry.id, AT, "k2", see_private=False)
+        except NotFound as error:
+            raised.append(error)
+
+    with connect(fresh_database, "app") as other:
+        with as_user(other, USER_A):
+            other.execute("UPDATE item SET is_private = true WHERE id = %s", [item_id])
+            thread = threading.Thread(target=reverse)
+            thread.start()
+            thread.join(0.5)
+            assert thread.is_alive()  # it waits for the item
+        thread.join(10)
+
+    assert len(raised) == 1
+    assert entries(app, item_id) == 1
+
+
+def test_capture_does_not_wait_for_an_item_made_private_meanwhile(app: Connection, monkeypatch) -> None:
+    hidden = pay_item(app)
+    make_private(app, hidden)
+    # As read just before the item was made private.
+    monkeypatch.setattr(capture_store, "_pay_items", lambda *args: [hidden])
+
+    made = send(app, "cuando me paguen comprar zapatos")
+
+    assert [part for part in made.parts if part.kind == "wait"] == []
+    assert follow_up.rhythm(app, USER_A, made.item_id).awaited_id is None
+    assert title(app, made.item_id) == "cuando me paguen comprar zapatos"
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "words", "message"),
+    [
+        ("project", "azotea", [], "limpiar la azotea"),
+        ("category", "Cuidado", ["ortodoncista"], "llamar al ortodoncista"),
+    ],
+    ids=["project", "category"],
+)
+def test_an_entry_only_private_items_use_now_leaves_the_parts(
+    app: Connection, kind: str, name: str, words: list[str], message: str
+) -> None:
+    entry_id = lists.add(app, USER_A, kind, name, words)
+    made = send(app, message)
+    part = part_of(made, kind)
+    items.edit(app, USER_A, made.item_id, AT, **{f"{kind}_id": None})
+    add(app, "Secreto", is_private=True, **{f"{kind}_id": entry_id})
+
+    assert kind not in {each.kind for each in send(app, message).parts}
+    with pytest.raises(NotFound):
+        remove(app, part)
+    assert kind in {each.kind for each in send(app, message, see_private=True).parts}

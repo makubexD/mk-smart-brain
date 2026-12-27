@@ -262,6 +262,8 @@ def remove_category_in(conn, user_id, category_id, at=None):
     require_user(conn, user_id)
     if at is not None:
         require_aware(at)
+        # The category first: an item being filed under it is waited for, and then found.
+        conn.execute("SELECT 1 FROM category WHERE user_id = %s AND id = %s FOR UPDATE", [user_id, category_id])
         # Locked in id order first, so two changes to the same items cannot deadlock.
         query = "SELECT id FROM item WHERE user_id = %s AND category_id = %s ORDER BY id FOR NO KEY UPDATE"
         conn.execute(query, [user_id, category_id])

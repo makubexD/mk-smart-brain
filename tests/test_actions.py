@@ -7,7 +7,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
-from brain import actions, availability, follow_up, items, ledger, lists, occurrences, states
+from brain import actions, availability, follow_up, follow_up_store, items, ledger, lists, occurrences, states
 from brain.db.session import as_user
 from brain.errors import AlreadyDone, HeldOpen, NeedsAmount, NotFound, NotOpen, Stale
 from seed import seed
@@ -378,3 +378,25 @@ def test_a_payment_is_refused_when_dropped_or_not_a_bill(conn, user):
         pay(conn, user, dropped)
     with pytest.raises(ValueError, match="not a bill"):
         pay(conn, user, plain, "other")
+
+
+@pytest.mark.parametrize(
+    ("option", "module", "taken"),
+    [("adding", lists, "take_turns_adding"), ("schedule", follow_up_store, "schedule_lock")],
+)
+def test_the_locks_that_come_before_any_item_lock(conn, user, monkeypatch, option, module, taken):
+    item_id = create(conn, user)
+    order = []
+    for owner, name in ((module, taken), (states, "lock_items")):
+        real = getattr(owner, name)
+
+        def noted(*args, name=name, real=real):
+            order.append(name)
+            return real(*args)
+
+        monkeypatch.setattr(owner, name, noted)
+
+    with as_user(conn, user), actions.changing_item(conn, user, NOW, item_id, **{option: True}):
+        pass
+
+    assert order == [taken, "lock_items"]

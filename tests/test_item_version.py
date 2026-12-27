@@ -1,5 +1,6 @@
 """Every change to an item moves `item.updated_at`, the version a caller reads it with (spec-api.md section 2)."""
 
+import threading
 from decimal import Decimal
 
 import pytest
@@ -347,3 +348,18 @@ def test_a_drop_takes_the_waiters_before_any_follow_up_row(conn, database, user)
         with pytest.raises(Exception, match="lock timeout"):
             states.drop(conn, user, awaited, LATER)
         other.execute("SELECT 1 FROM follow_up WHERE item_id = %s FOR UPDATE NOWAIT", [waiter])
+
+
+def test_removing_a_category_moves_an_item_filed_under_it_meanwhile(conn, admin, database, user):
+    item_id = create(conn, user)
+    category_id = lists.add(conn, user, "category", "Casa")
+    with connect(database, "app") as other:
+        with as_user(other, user):
+            items.edit_in(other, user, item_id, NOW, category_id=category_id)
+            thread = threading.Thread(target=lambda: lists.remove_category(conn, user, category_id, LATER))
+            thread.start()
+            thread.join(0.5)
+            assert thread.is_alive()  # it waits for the edit
+        thread.join(10)
+
+    assert version(admin, item_id) == LATER

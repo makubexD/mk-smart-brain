@@ -70,14 +70,15 @@ def drop(conn, user_id, item_id, at, *, see_private=True):
 
 
 def drop_in(conn, user_id, item_id, at, *, see_private=True):
-    """None if nothing changed: only an open item is dropped. Without `see_private`, private waiters are released
-    all the same and left out of the answer.
+    """None if nothing changed: only an open item is dropped. Without `see_private`, a private item is `NotFound`,
+    and private waiters are released all the same and left out of the answer.
     """
     require_aware(at)
     require_user(conn, user_id)
     follow_up_store.lock_waits(conn, user_id)
     # Before any `follow_up` row: an edit of a waiter holds its item and then asks for that row.
     lock_items(conn, user_id, [item_id, *follow_up_store.waiting_on(conn, user_id, item_id)])
+    require_visible_in(conn, user_id, item_id, see_private)
     if not conn.execute("SELECT drop_item(%s, %s)", [item_id, at]).fetchone()[0]:
         return None
     released = follow_up_store.release_in(conn, user_id, at, item_id)

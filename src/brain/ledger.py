@@ -338,6 +338,7 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen: int | N
     with conn.transaction():
         follow_up_store.lock_waits(conn, user_id)
         states.lock_items(conn, user_id, [item_id, *follow_up_store.waiting_on(conn, user_id, item_id)])
+        states.require_visible_in(conn, user_id, item_id, see_private)
         key = f"rest:{request_key}"
         entry = _entry_by_key(conn, user_id, key)
         if entry:

@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import psycopg
 
-from brain import callbacks, follow_up_store, items, ledger, states, views
+from brain import callbacks, follow_up_store, items, ledger, lists, states, views
 from brain.errors import AlreadyReversed, HeldOpen, NotFound, NotReversible
 
 
@@ -65,8 +65,11 @@ def held_item_in(
     """The item that keeps the person's money in the default currency: the open one, or a new one.
 
     The same `request_key` gives the same item. None when the item it made no longer keeps their money. Without
-    `see_private`, a private holder is `HeldOpen(None)`, and a private item of the key is `NotFound`.
+    `see_private`, a private holder is `HeldOpen(None)`, and a private item of the key, or a person only private
+    items use, is `NotFound`.
     """
+    if not see_private:
+        lists.require_visible_entry_in(conn, user_id, "person", person_id)
     try:
         # The ledger's pair check says who already holds it: the item made for that is rolled back.
         with states.hiding_holder(conn, user_id, see_private), conn.transaction():
@@ -125,6 +128,8 @@ def reverse_shown_in(
     see_private: bool = True,
 ) -> None:
     """Reverse an entry the item's history shows. AboveBalance passes through."""
+    if not see_private:
+        states.lock_item(conn, user_id, item_id)
     states.require_visible_in(conn, user_id, item_id, see_private)
     entry = next((each for each in ledger.history_in(conn, user_id, item_id) if each.id == entry_id), None)
     if entry is None or entry.entry_type == "reversal":

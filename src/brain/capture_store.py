@@ -72,8 +72,8 @@ def set_status_in(conn, user_id, part_id, status):
 def visible_parts_in(conn: Connection, user_id: uuid.UUID, parts: list[Stored]) -> list[Stored]:
     """The parts as one who may not see private items gets them.
 
-    A part on a private item, or waiting for one, is left out. Private items and the people only they use leave its
-    lists, and a part with an emptied list is left out too.
+    A part on a private item, waiting for one, or filing under a project or category only private items use, is left
+    out. Private items and the people only they use leave its lists, and a part with an emptied list is left out too.
     """
     named = set()
     for part in parts:
@@ -83,7 +83,10 @@ def visible_parts_in(conn: Connection, user_id: uuid.UUID, parts: list[Stored]) 
             named.add(uuid.UUID(part.value["item_id"]))
     query = "SELECT id FROM item WHERE user_id = %s AND id = ANY(%s) AND is_private"
     private = {str(row[0]) for row in conn.execute(query, [user_id, list(named)])}
-    people = {str(each.id) for each in lists.entries_in(conn, user_id, "person", archived=True, see_private=False)}
+    visible = {
+        kind: {str(each.id) for each in lists.entries_in(conn, user_id, kind, archived=True, see_private=False)}
+        for kind in ("person", "project", "category")
+    }
 
     shown = []
     for part in parts:
@@ -91,8 +94,10 @@ def visible_parts_in(conn: Connection, user_id: uuid.UUID, parts: list[Stored]) 
         if "items" in value:
             value["items"] = [each for each in value["items"] if each["item_id"] not in private]
         if "people" in value:
-            value["people"] = [each for each in value["people"] if each in people]
+            value["people"] = [each for each in value["people"] if each in visible["person"]]
         hidden = str(part.item_id) in private or (part.kind == "wait" and value["item_id"] in private)
+        if part.kind in ("project", "category"):
+            hidden = hidden or value[part.kind] not in visible[part.kind]
         if not hidden and value.get("items", True) and value.get("people", True):
             shown.append(replace(part, value=value))
     return shown

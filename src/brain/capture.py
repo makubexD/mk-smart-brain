@@ -183,7 +183,7 @@ def capture_in(
     if failure:
         log.warning("the rules failed on item %s: %s", created.item_id, failure)
 
-    followed = _apply_rest(conn, user_id, at, created.item_id, kept)
+    followed = _apply_rest(conn, user_id, at, created.item_id, kept, see_private)
     if len(followed) < len(kept):
         # The words of a refused part go back into the title.
         items.edit_in(conn, user_id, created.item_id, at, title=_title(text, followed))
@@ -455,7 +455,12 @@ def _date_value(value: dict) -> items.Day | items.At:
 
 
 def _apply_rest(
-    conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, kept: list[tuple[Part, str]]
+    conn: Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    item_id: uuid.UUID,
+    kept: list[tuple[Part, str]],
+    see_private: bool,
 ) -> list[tuple[Part, str]]:
     """Set what needs the item to exist, and drop the parts that were refused."""
     refused, done = [], {}
@@ -464,7 +469,7 @@ def _apply_rest(
         try:
             # A savepoint of its own: a refused part is undone alone.
             with conn.transaction():
-                done[part.kind] = _apply(conn, user_id, at, item_id, part)
+                done[part.kind] = _apply(conn, user_id, at, item_id, part, see_private)
         except ValueError:
             refused.append(part)
     # With no record there is nothing to offer the amount for.
@@ -476,7 +481,9 @@ def _apply_rest(
     ]
 
 
-def _apply(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, part: Part) -> Part:
+def _apply(
+    conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, part: Part, see_private: bool
+) -> Part:
     """Set what the part says, and return the part as it is to be saved."""
     value = part.value
     if part.kind == "repeat":
@@ -491,10 +498,23 @@ def _apply(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUI
     elif part.kind == "money":
         ledger.set_money_in(conn, user_id, item_id, at, value["direction"], value["currency"])
     elif part.kind == "wait":
-        follow_up.set_wait_in(conn, user_id, item_id, at, uuid.UUID(value["item_id"]))
+        _set_wait(conn, user_id, at, item_id, uuid.UUID(value["item_id"]), see_private)
     else:
         availability.set_moment_in(conn, user_id, at, item_id, value["moment"])
     return part
+
+
+def _set_wait(
+    conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, awaited_id: uuid.UUID, see_private: bool
+) -> None:
+    """The caller holds the waits lock. An awaited item made private since it was read is refused."""
+    if not see_private:
+        states.lock_items(conn, user_id, {item_id, awaited_id})
+        try:
+            states.require_visible_in(conn, user_id, awaited_id, see_private)
+        except NotFound as error:
+            raise ValueError("there is no such item to wait for") from error
+    follow_up.set_wait_in(conn, user_id, item_id, at, awaited_id)
 
 
 def _apply_repeat(conn: Connection, user_id: uuid.UUID, at: datetime, item_id: uuid.UUID, part: Part) -> Part:
