@@ -75,8 +75,8 @@ def router() -> APIRouter:
     ) -> JSONResponse:
         def work(conn: psycopg.Connection, at: datetime, value: str) -> dict[str, Any]:
             user_id, fields = who.user_id, sent.fields
-            if fields.balance == "forgive" and fields.seen is None:
-                raise ValueError("a balance that was not seen is not forgiven")
+            if (fields.balance == "forgive") != (fields.seen is not None):
+                raise ValueError("a balance that was not seen is not forgiven, and no other choice names one")
             key = api_requests.derived_key(who.key_id, value)
             with actions.changing_item(
                 conn, user_id, at, item_id, waits=True, version=fields.version, see_private=who.see_private
@@ -278,8 +278,8 @@ def _complete_in(
         return actions.pay_bill_in(conn, user_id, item_id, at, sent.amount, key, paid_on=sent.done_on).completion_id
     if sent.amount is not None:
         raise ValueError("only a bill is done with an amount")
-    if sent.rest is not None and sent.seen is None:
-        raise ValueError("a rest is recorded of the balance that was seen")
+    if (sent.rest is None) != (sent.seen is None):
+        raise ValueError("a rest is recorded of the balance that was seen, and nothing else names one")
     return ledger.done_in(conn, user_id, item_id, key, at, sent.done_on, sent.rest, sent.seen).completion_id
 
 

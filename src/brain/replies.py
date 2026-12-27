@@ -284,7 +284,7 @@ def _settled(conn: Connection, user_id: uuid.UUID, part: Stored) -> tuple[str, K
         " WHERE c.user_id = %s AND c.request_key = %s AND c.undone_at IS NULL"
     )
     with as_user(conn, user_id):
-        row = conn.execute(query, [user_id, f"ledger:capture:{part.id}"]).fetchone()
+        row = conn.execute(query, [user_id, f"ledger:{capture.entry_key(part.id)}"]).fetchone()
         if not row:
             return None
         completion_id, item_id = row

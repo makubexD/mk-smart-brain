@@ -1,4 +1,4 @@
-"""spec-api.md section 5: remembering a write, so that a repeat of it changes nothing."""
+"""spec-api.md sections 2 and 4: remembering a write, so that a repeat of it changes nothing."""
 
 import uuid
 from datetime import timedelta

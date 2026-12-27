@@ -269,3 +269,11 @@ def test_a_forgotten_request_does_not_run_again(conn, user, admin, done, read, k
 
     assert_answer(done(item_id, version=version, **body), 409, refused("key_reused"))
     assert len(completions(admin, item_id)) == 1
+
+
+@pytest.mark.parametrize("body", [{"seen": 1}, {"amount": "1." + "0" * 17_000}])
+def test_a_done_out_of_form_changes_nothing(conn, user, admin, done, body):
+    item_id = bill(conn, user) if "amount" in body else create(conn, user)
+
+    assert_answer(done(item_id, **body), 422, {"error": "invalid"})
+    assert completions(admin, item_id) == []

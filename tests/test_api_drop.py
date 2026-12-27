@@ -80,7 +80,9 @@ def test_a_forgiven_balance_closes_the_item_once(conn, user, admin, drop, read):
     assert [entry[0] for entry in entries(admin, item_id)] == ["principal", "write_off"]
 
 
-@pytest.mark.parametrize("body", [{"balance": "forgive"}, {"balance": "burn"}])
+@pytest.mark.parametrize(
+    "body", [{"balance": "forgive"}, {"balance": "burn"}, {"seen": 1}, {"balance": "keep", "seen": 1}]
+)
 def test_a_drop_out_of_form_changes_nothing(conn, user, admin, drop, read, body):
     item_id = with_money(conn, user)
 

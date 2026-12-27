@@ -1,4 +1,4 @@
-"""The writes of the API that already ran (spec-api.md section 5), so that a repeat changes nothing.
+"""The writes of the API that already ran (spec-api.md sections 2 and 4), so that a repeat changes nothing.
 
 The functions work inside the user's transaction.
 """
@@ -40,6 +40,11 @@ def well_formed(value: str) -> bool:
 def derived_key(key_id: uuid.UUID, value: str) -> str:
     """The key of whatever a request with this `Idempotency-Key` makes."""
     return f"{CHANNEL}:{key_id}:{value}"
+
+
+def message_id(key_id: uuid.UUID, value: str) -> str:
+    """The id of the message a captured text is, which its source keys hold."""
+    return f"{key_id}:{value}"
 
 
 def lock_in(conn: psycopg.Connection, user_id: uuid.UUID, key_id: uuid.UUID, value: str) -> None:
@@ -87,7 +92,7 @@ def used_in(conn: psycopg.Connection, user_id: uuid.UUID, key_id: uuid.UUID, val
     require_user(conn, user_id)
     key = derived_key(key_id, value)
     # What `capture` makes from the first position of a message.
-    source_key = items.source_key(CHANNEL, f"{key_id}:{value}", 0)
+    source_key = items.source_key(CHANNEL, message_id(key_id, value), 0)
     row = conn.execute(
         "SELECT EXISTS (SELECT FROM completion WHERE user_id = %(user)s AND request_key = ANY(%(completion)s))"
         " OR EXISTS (SELECT FROM ledger_entry WHERE user_id = %(user)s AND request_key = ANY(%(entry)s))"

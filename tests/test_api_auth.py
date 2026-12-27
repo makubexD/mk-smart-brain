@@ -1,6 +1,7 @@
 """spec-api.md section 4: who a request is (R1, R2)."""
 
 import logging
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -8,7 +9,7 @@ import pytest
 from fastapi import Depends, Request
 from psycopg.conninfo import make_conninfo
 
-from api_client import get, settings
+from api_client import get, request, settings
 from brain import api_keys
 from brain.api import auth, database
 from brain.api.app import create_app
@@ -144,11 +145,17 @@ def test_the_use_is_written_once_a_minute(app, admin, clock):
 
 
 def test_every_v1_route_needs_a_key(app):
-    paths = [path for path in app.openapi()["paths"] if path.startswith("/v1")]
+    routes = [
+        (method.upper(), path)
+        for path, methods in app.openapi()["paths"].items()
+        if path.startswith("/v1")
+        for method in methods
+    ]
 
-    assert paths
-    for path in paths:
-        assert_unauthorized(get(app, path.replace("{item_id}", str(row_id(USER_A, "item")))))
+    assert routes
+    for method, path in routes:
+        filled = path.replace("{item_id}", str(row_id(USER_A, "item"))).replace("{part_id}", str(uuid.uuid4()))
+        assert_unauthorized(request(app, method, filled))
 
 
 def test_the_logs_name_the_user_and_the_key_and_never_hold_the_key(app, admin, caplog):

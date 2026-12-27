@@ -1,4 +1,4 @@
-"""spec-api.md section 7, the writing half: R3-R8 over every `POST`."""
+"""spec-api.md section 9, the writing half: R3-R8 over every `POST`."""
 
 import json
 import uuid

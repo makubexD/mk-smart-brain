@@ -38,7 +38,7 @@ from brain.calendar_store import load_calendar_in, zone_of
 from brain.capture_store import Stored
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import BalanceChanged, NotFound, PrivateRefused
+from brain.errors import BalanceChanged, NotFound, PrivateRefused, Refused
 from brain.lists import MAX_NAME, check_text
 from brain.pacing import Dated
 from brain.parse import Known, Part, Reading
@@ -667,7 +667,11 @@ def confirm_part_in(
             raise ValueError("say which of the two times")
         if choice is not None and choice not in _clocks(conn, user_id, part):
             raise ValueError("not one of the two times")
-        if _swap_time(conn, user_id, at, part, choice, see_private):
+        swapped = _swap_time(conn, user_id, at, part, choice, see_private)
+        # The bot redraws from the item; one who does not toggle would take the answer for a swap.
+        if swapped is None and not toggles:
+            raise Refused("changed")
+        if swapped:
             outbox_store.mark_stale(conn, user_id, [part.item_id], at)
         return shown
     if part.status != OFFERED:
@@ -675,6 +679,8 @@ def confirm_part_in(
     confirm = _CONFIRM.get(part.kind)
     if not confirm:
         raise ValueError("this part is not confirmed with a tap")
+    if choice is not None and part.kind in _NO_CHOICE:
+        raise ValueError("this part takes no choice")
     if not see_private:
         _require_visible_choice(conn, user_id, part.kind, choice)
     with states.hiding_holder(conn, user_id, see_private), conn.transaction():
@@ -735,7 +741,7 @@ def _confirm_amount(
     conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, currency: str | None, see_private: bool
 ) -> None:
     _lock_shown(conn, user_id, part.item_id, see_private)
-    if currency:
+    if currency is not None:
         record = _row(conn, user_id, part.item_id, "money", "direction, agreed_total")
         _require(record is not None)
         direction, agreed_total = record
@@ -931,17 +937,17 @@ def _clocks(conn: Connection, user_id: uuid.UUID, part: Stored) -> set[str]:
 
 def _swap_time(
     conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, wanted: str | None, see_private: bool
-) -> bool:
+) -> bool | None:
     """Give the date whichever of the part's two times it does not have, when that one is `wanted` or none is.
 
-    With neither time, it was changed since. Whether the date changed.
+    Whether the date changed, or None when it has neither time: it was changed since.
     """
     _lock_shown(conn, user_id, part.item_id, see_private)
     role = part.value["role"]
     first, other = (items.At(datetime.fromisoformat(part.value[key])) for key in ("at", "other"))
     current = _current_date(conn, user_id, part.item_id, role)
     if current not in (first, other):
-        return False
+        return None
     swapped = other if current == first else first
     if wanted and f"{swapped.instant.astimezone(zone_of(conn, user_id)):%H%M}" != wanted:
         return False
@@ -1022,6 +1028,7 @@ _CONFIRM = {
     "payment": _confirm_payment,
     "payment_new": _confirm_payment_new,
 }
+_NO_CHOICE = ("deposit", "day_off", "week", "timezone")
 
 
 def _retitle(

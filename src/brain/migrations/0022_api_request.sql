@@ -1,4 +1,4 @@
--- spec-api.md section 5: what a write of the API leaves behind, so that a repeat changes nothing.
+-- spec-api.md sections 2 and 4: what a write of the API leaves behind, so that a repeat changes nothing.
 
 CREATE TABLE api_request (
     user_id uuid NOT NULL,

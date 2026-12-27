@@ -313,3 +313,55 @@ def test_a_removal_takes_no_choice(captured, remove, admin, body):
 
     assert_answer(remove(part.id, **body), 422, {"error": "invalid"})
     assert admin.execute("SELECT status FROM capture_part WHERE id = %s", [part.id]).fetchone()[0] == "applied"
+
+
+def test_a_swap_of_a_time_changed_since_is_refused(conn, user, captured, confirm, admin):
+    part = captured("llamar a Ana a las 8", "date")
+    wanted = datetime.fromisoformat(part.value["other"]).astimezone(LIMA)
+    items.set_date(conn, user, part.item_id, NOW, part.value["role"], items.At(wanted + timedelta(days=1)))
+
+    assert_answer(confirm(part.id, choice=f"{wanted:%H%M}"), 409, refused("changed"))
+
+
+def test_a_balance_seen_without_a_choice_above_it_is_refused(conn, user, captured, confirm, admin):
+    item_id = debt(conn, user, person(conn, user))
+    part = captured("Ana me pagó 50", "payment")
+
+    assert_answer(confirm(part.id, choice=str(item_id), seen=1), 422, {"error": "invalid"})
+    assert entries(admin, item_id) == [("principal", 80)]
+
+
+@pytest.mark.parametrize("choice", ["", 0])
+def test_an_empty_currency_records_nothing(captured, confirm, admin, choice):
+    part = captured("pagarle 900 dólares a Ana", "amount")
+
+    assert_answer(confirm(part.id, choice=choice), 422, {"error": "invalid"})
+    assert entries(admin, part.item_id) == []
+
+
+def test_a_part_that_takes_no_choice_refuses_one(conn, user, confirm):
+    item_id = items.create(conn, user, NOW, "Viaje").item_id
+    with as_user(conn, user):
+        offered = [(Part("timezone", {"zone": "America/Bogota"}), capture.OFFERED)]
+        [part] = capture_store.add_in(conn, user, NOW, "telegram:9:0", item_id, offered)
+
+    assert_answer(confirm(part.id, choice="PEN"), 422, {"error": "invalid"})
+    assert status(confirm(part.id, key="two")) == (200, "confirmed")
+
+
+def test_the_pay_item_is_made_from_a_day_of_the_month(captured, confirm, admin):
+    part = captured("cuando me paguen comprar zapatos", "pay_item")
+
+    assert status(confirm(part.id, choice=30)) == (200, "confirmed")
+    query = "SELECT waits_for_item_id FROM follow_up WHERE item_id = %s"
+    assert admin.execute(query, [part.item_id]).fetchone()[0] is not None
+
+
+def test_a_payment_of_a_new_debt_is_undone_with_the_answers_ids(captured, confirm, post, admin):
+    part = captured("le pagué 50 a Carla", "payment_new")
+
+    paid = confirm(part.id).json()
+
+    assert (paid["item_id"], state(admin, part.item_id)) == (str(part.item_id), "done")
+    undone = post(part.item_id, "undo-done", "undo", completion_id=paid["completion_id"])
+    assert (undone.status_code, state(admin, part.item_id)) == (200, "open")

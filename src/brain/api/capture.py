@@ -43,7 +43,7 @@ def router() -> APIRouter:
 
         def captured(conn: psycopg.Connection) -> capture.Captured | capture.Proposed | capture.Answer:
             """What the text makes. Asked again, it gives what it made and makes nothing."""
-            message_id = f"{who.key_id}:{sent.key}"
+            message_id = api_requests.message_id(who.key_id, sent.key)
             return capture.capture_in(
                 conn,
                 who.user_id,
@@ -87,8 +87,8 @@ def router() -> APIRouter:
 
 
 def _confirm_in(conn: psycopg.Connection, who: auth.Caller, at: datetime, part_id: uuid.UUID, sent: PartAction) -> None:
-    if sent.above is not None and sent.seen is None:
-        raise ValueError("a choice above a balance says which balance was seen")
+    if (sent.above is None) != (sent.seen is None):
+        raise ValueError("a choice above a balance says which balance was seen, and no other does")
     part = capture_store.part_in(conn, who.user_id, part_id)
     # Before the choice is read, so that a part on a private item is told apart from no other.
     if part.item_id:

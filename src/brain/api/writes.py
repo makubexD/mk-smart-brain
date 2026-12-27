@@ -24,7 +24,7 @@ from brain.api import auth, database
 from brain.db.session import as_user
 
 FIRST_DAY, LAST_DAY = date(1900, 1, 1), date(9000, 12, 31)
-_AMOUNT = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+_AMOUNT = re.compile(r"-?[0-9]{1,15}(\.[0-9]{1,4})?")
 _DONE = 200  # every write that succeeds
 
 
