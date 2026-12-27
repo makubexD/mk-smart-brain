@@ -93,6 +93,13 @@ class SeveralPeople(ValueError):
         self.people = people
 
 
+class PrivateRefused(ValueError):
+    """Without seeing private items, none is made and no mark is put on or taken off."""
+
+    def __init__(self):
+        super().__init__("private items cannot be made or changed")
+
+
 class HeldOpen(ValueError):
     """Another `held` item is open for the person and currency."""
 

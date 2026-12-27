@@ -8,10 +8,11 @@ import psycopg
 import pytest
 from psycopg import Connection
 
-from brain import capture, follow_up, items, ledger, lists
+from brain import actions, capture, follow_up, items, ledger, lists, parse
+from brain.errors import PrivateRefused
 from conftest import USER_A, connect
 from seed import SEEDS
-from test_capture_money import AT, pay_item, title
+from test_capture_money import AT, pay_item, rows, title
 
 
 @pytest.fixture
@@ -132,3 +133,54 @@ def test_a_private_project_and_category_file_nothing(app: Connection) -> None:
 
     assert not kinds(blind) & {"project", "category"}
     assert kinds(seeing) >= {"project", "category"}
+
+
+def nothing_stored(conn: Connection) -> bool:
+    return not rows(conn, "SELECT 1 FROM item") and not rows(conn, "SELECT 1 FROM capture_part")
+
+
+LOCKED = [
+    "🔒 cita médica el viernes",
+    "privado: cita médica el viernes",
+    "mañana 🔒 cita médica",
+    "el viernes privado cita médica",
+]
+
+
+@pytest.mark.parametrize("message", LOCKED)
+def test_a_private_item_is_not_made(app: Connection, message: str) -> None:
+    with pytest.raises(PrivateRefused):
+        send(app, message)
+
+    assert nothing_stored(app)
+    made = send(app, message, see_private=True)
+    assert rows(app, "SELECT is_private FROM item WHERE id = %s", made.item_id) == [(True,)]
+
+
+def test_a_plain_line_is_made(app: Connection) -> None:
+    made = send(app, "cita médica el viernes")
+
+    assert rows(app, "SELECT is_private FROM item WHERE id = %s", made.item_id) == [(False,)]
+
+
+@pytest.mark.parametrize("message", [*LOCKED, "cita médica 🔒"])
+def test_a_failing_rule_stores_no_lock_line(app: Connection, message: str, monkeypatch) -> None:
+    def fail(*args: object) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(parse, "read", fail)
+
+    with pytest.raises(PrivateRefused):
+        send(app, message)
+
+    assert nothing_stored(app)
+    assert send(app, "cita médica", message_id=2).understood is False
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_the_private_mark_is_not_changed_without_seeing(value: bool) -> None:
+    with pytest.raises(PrivateRefused):
+        actions.check_private_change(False, {"is_private": value})
+
+    actions.check_private_change(False, {"title": "x"})
+    actions.check_private_change(True, {"is_private": value})

@@ -1,7 +1,7 @@
 """The rules of a change to an item that the bot and the API share. It words nothing."""
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
@@ -24,7 +24,7 @@ from brain import (
     views,
 )  # fmt: skip
 from brain.clock import require_aware
-from brain.errors import AlreadyDone, NeedsAmount, NotFound, NotOpen, Stale
+from brain.errors import AlreadyDone, NeedsAmount, NotFound, NotOpen, PrivateRefused, Stale
 
 
 def lock_for_change(
@@ -87,6 +87,12 @@ def changing_item(
         yield
         # Last, as `outbox` rows are locked last.
         outbox_store.mark_stale(conn, user_id, [item_id], at)
+
+
+def check_private_change(see_private: bool, fields: Collection[str]) -> None:
+    """`PrivateRefused` when the private mark is among the fields to change and private items are not seen."""
+    if not see_private and "is_private" in fields:
+        raise PrivateRefused
 
 
 def repeating_role(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> str | None:

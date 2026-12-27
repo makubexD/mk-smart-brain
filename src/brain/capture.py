@@ -27,6 +27,7 @@ from brain import (
     parse,
     read_about,
     read_dates,
+    read_links,
     schedule,
     settings,
     states,
@@ -36,7 +37,7 @@ from brain.calendar_store import load_calendar_in, zone_of
 from brain.capture_store import Stored
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import BalanceChanged
+from brain.errors import BalanceChanged, PrivateRefused
 from brain.lists import MAX_NAME, check_text
 from brain.pacing import Dated
 from brain.parse import Known, Part, Reading
@@ -116,7 +117,8 @@ def capture(
 
     The same channel, message and position give the first result again. Days and times are read from `said_at`,
     for a message handled after it was sent; every write is made `at`. Without `see_private`, private items do not
-    exist: none is counted, offered or waited for, and no name that only they use is known.
+    exist: none is counted, offered or waited for, no name that only they use is known, and a message that would
+    make one raises `PrivateRefused` with nothing written.
     """
     with as_user(conn, user_id):
         return capture_in(conn, user_id, at, message, channel, message_id, position, said_at, see_private=see_private)
@@ -144,6 +146,8 @@ def capture_in(
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"capture:{user_id}:{key}"])
     if earlier := _earlier(conn, user_id, key):
         return earlier
+    if not see_private and read_links.is_locked(text):
+        raise PrivateRefused
     about = _read_about(text)
     if isinstance(about, read_about.Question):
         return _answer(conn, user_id, about, see_private)
@@ -153,6 +157,10 @@ def capture_in(
     calendar = load_calendar_in(conn, user_id, at, holidays.load())
     reading, known, failure = _read(conn, user_id, said_at, text, calendar, see_private)
     if not see_private:
+        # A date before the lock is blanked, so the lock can start the line only for the parser. With no reading
+        # there is no telling what the line is.
+        if any(part.kind == "lock" for part in reading.parts) or (failure and read_links.names_lock(text)):
+            raise PrivateRefused
         reading = _without_hidden_names(conn, user_id, reading)
     # A payment of a debt no open item matches: the message is an item that offers to record it as paid. A `held`
     # or `advance` payment offers nothing, as those never close by themselves.
