@@ -242,6 +242,14 @@ def keyed_entry_in(conn: psycopg.Connection, user_id: uuid.UUID, request_key: st
     return conn.execute(query, [user_id, request_key]).fetchone()
 
 
+def keyed_completion_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, entry_key: str
+) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """(id, item) of the completion the user's entry with this request key made, undone or not."""
+    require_user(conn, user_id)
+    return _completion_by_key(conn, user_id, f"ledger:{entry_key}")
+
+
 def reverse(conn, user_id, entry_id, at, request_key):
     with as_user(conn, user_id):
         return reverse_in(conn, user_id, entry_id, at, request_key)

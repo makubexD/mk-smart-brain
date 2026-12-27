@@ -42,7 +42,7 @@ def _instant(value: object) -> datetime:
     return instant
 
 
-def _day(value: object) -> date:
+def read_day(value: object) -> date:
     text = _text(value)
     day = date.fromisoformat(text)
     # `fromisoformat` takes other forms too.
@@ -58,7 +58,7 @@ def _amount(value: object) -> Decimal:
     return Decimal(text)
 
 
-Day = Annotated[date, BeforeValidator(_day)]
+Day = Annotated[date, BeforeValidator(read_day)]
 Amount = Annotated[Decimal, BeforeValidator(_amount)]
 
 

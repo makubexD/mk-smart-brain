@@ -706,6 +706,11 @@ def _lock_shown(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, see_pr
     states.require_visible_in(conn, user_id, item_id, see_private)
 
 
+def entry_key(part_id: uuid.UUID) -> str:
+    """The request key of the ledger entry a confirm of the part writes."""
+    return f"capture:{part_id}"
+
+
 def _record(
     conn: Connection,
     user_id: uuid.UUID,
@@ -717,7 +722,7 @@ def _record(
 ) -> None:
     """Write the part's amount in the ledger, once however often it is asked."""
     amount = Decimal(part.value["amount"])
-    ledger.record_in(conn, user_id, item_id, at, entry_type, amount, f"capture:{part.id}", currency)
+    ledger.record_in(conn, user_id, item_id, at, entry_type, amount, entry_key(part.id), currency)
 
 
 def _require_direction(conn: Connection, user_id: uuid.UUID, item_id: uuid.UUID, direction: str) -> None:
@@ -808,7 +813,7 @@ def _confirm_payment_new(
     items.add_person_in(conn, user_id, item_id, at, person_id, "counterparty")
     ledger.set_money_in(conn, user_id, item_id, at, value["direction"], value["currency"])
     amount = Decimal(value["amount"])
-    ledger.record_in(conn, user_id, item_id, at, "principal", amount, f"capture:{part.id}:principal")
+    ledger.record_in(conn, user_id, item_id, at, "principal", amount, f"{entry_key(part.id)}:principal")
     _record(conn, user_id, at, part, item_id, "repayment")
     _settle_person_offers(conn, user_id, part.source_key, value["name"], person_id)
 
@@ -845,7 +850,7 @@ def _confirm_above(
     _require(record.currency == currency)
     if ledger.revision_in(conn, user_id, item_id) != seen:
         raise BalanceChanged(record.outstanding, currency)
-    amount, key = Decimal(part.value["amount"]), f"capture:{part.id}"
+    amount, key = Decimal(part.value["amount"]), entry_key(part.id)
     if above == ABOVE_RAISE:
         ledger.pay_above_in(conn, user_id, item_id, at, amount, key)
     else:
