@@ -27,6 +27,7 @@ from brain import (
     line_facts,
     lists,
     messages,
+    money_actions,
     occurrences,
     outbox_store,
     pacing,
@@ -141,7 +142,10 @@ def _held_view(
     view = None
     with conn.transaction():
         person_id = take_person()
-        item_id = view_money.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}:{person_id}")
+        people = lists.entries_in(conn, user_id, "person", archived=True)
+        [name] = [entry.name for entry in people if entry.id == person_id]
+        title = view_money_text.say("held_title", name=name)
+        item_id = money_actions.held_item_in(conn, user_id, at, person_id, f"tg:held:{prompt_id}:{person_id}", title)
         if item_id is None:
             raise psycopg.Rollback
         view = screens.item_view_in(conn, user_id, at, item_id, [callbacks.HELD_LIST, "", "", "1"])
@@ -603,7 +607,7 @@ def _money_apply(answer: _Answer) -> Outgoing | str:
         return "gone"
     is_field = prompt.subject in callbacks.FIELDS
     # The record may have changed since the question: what it no longer takes would be asked again forever.
-    takes_in = view_money.fields_in if is_field else ledger.entry_types_in
+    takes_in = money_actions.fields_in if is_field else ledger.entry_types_in
     takes = takes_in(conn, user_id, item_id)
     if prompt.subject not in takes or prompt.seen != view_money.asked_as_in(conn, user_id, item_id):
         return "gone"
@@ -613,7 +617,7 @@ def _money_apply(answer: _Answer) -> Outgoing | str:
     value, currency = found
     try:
         if is_field:
-            view_money.set_field_in(conn, user_id, item_id, answer.at, prompt.subject, value, currency)
+            money_actions.set_field_in(conn, user_id, item_id, answer.at, prompt.subject, value, currency)
         else:
             key = _entry_key(prompt)
             ledger.record_in(conn, user_id, item_id, answer.at, prompt.subject, value, key, currency)
