@@ -14,7 +14,7 @@ repository (`BRAIN_HOME` changes where).
 |---|---|
 | `init` | builds, makes `~/brain` with generated passwords, never over an existing one |
 | `install` | first start: database, roles, migrations, processes |
-| `admin <command>` | `create-owner`, `relink`, `disable`, `backup` and the like |
+| `admin <command>` | `create-owner`, `relink`, `disable`, `enable`, `backup` and the like |
 | `update` | after `git pull`: build, back up, migrate, restart |
 | `status`, `logs`, `restart [service]`, `stop [service]` | the running services |
 | `drill <copy> <key>` | a restore test, apart from the running app |

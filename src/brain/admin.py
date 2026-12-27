@@ -150,9 +150,17 @@ def relink(user, telegram_id, clock):
     return f"relinked user {user_id}"
 
 
-def disable(user):
+def disable(user: str) -> str:
+    return f"disabled user {_set_status(user, 'disabled')}"
+
+
+def enable(user: str) -> str:
+    return f"enabled user {_set_status(user, 'active')}"
+
+
+def _set_status(user: str, status: str) -> uuid.UUID:
     user_id = _user_id(user)
     with _connect("owner_dsn") as conn, as_user(conn, user_id):
         _existing_user(conn, user_id)
-        conn.execute("UPDATE app_user SET status = 'disabled' WHERE id = %s", [user_id])
-    return f"disabled user {user_id}"
+        conn.execute("UPDATE app_user SET status = %s WHERE id = %s", [status, user_id])
+    return user_id

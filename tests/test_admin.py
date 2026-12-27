@@ -178,8 +178,22 @@ def test_a_disabled_user_is_not_resolved(database):
         assert accounts.resolve_identity(conn, "telegram", TELEGRAM) is None
 
 
+@pytest.mark.parametrize("disabled_first", [True, False])
+def test_enable_resolves_the_user_again(database, capsys, disabled_first):
+    main(CREATE)
+    user = str(owner_id(database))
+    if disabled_first:
+        main(["disable", "--user", user])
+
+    assert main(["enable", "--user", user]) == 0
+
+    assert f"enabled user {user}" in capsys.readouterr().out
+    with connect(make_conninfo(database, user="app", password=PASSWORDS["app"])) as conn:
+        assert accounts.resolve_identity(conn, "telegram", TELEGRAM) is not None
+
+
 @pytest.mark.parametrize("user", [str(uuid.UUID(int=9)), "not-an-id"])
-@pytest.mark.parametrize("command", [["disable"], ["relink", "--telegram-id", OTHER_TELEGRAM]])
+@pytest.mark.parametrize("command", [["disable"], ["enable"], ["relink", "--telegram-id", OTHER_TELEGRAM]])
 def test_an_unknown_user_fails(database, capsys, command, user):
     main(CREATE)
     before = users(database), identities(database)

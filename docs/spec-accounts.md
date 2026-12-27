@@ -109,7 +109,7 @@ user, linking fails. Accounts are never merged.
 **Lost chat account.** A server command, `relink --user <id> --telegram-id <id>`, run by the owner.
 
 **Disable.** A server command. A disabled user's messages get no answer and they receive no reminders. Their
-data stays.
+data stays. `enable --user <id>` undoes it.
 
 ## 5. How the bots and the API reach data (P3)
 

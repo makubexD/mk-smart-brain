@@ -48,6 +48,8 @@ def _parser():
     relink.add_argument("--telegram-id", required=True)
     disable = commands.add_parser("disable", help="stop answering a user")
     disable.add_argument("--user", required=True)
+    enable = commands.add_parser("enable", help="answer a disabled user again")
+    enable.add_argument("--user", required=True)
     tick = commands.add_parser("ticker", help="queue the reminders that are due, until stopped")
     tick.add_argument("--once", action="store_true", help="one pass, then exit")
     send = commands.add_parser("sender", help="send what is queued, until stopped")
@@ -166,6 +168,8 @@ def _run(arguments, clock):
             return admin.relink(arguments.user, arguments.telegram_id, clock)
         case "disable":
             return admin.disable(arguments.user)
+        case "enable":
+            return admin.enable(arguments.user)
         case "ticker":
             return _run_ticker(arguments.once, clock)
         case "sender":
