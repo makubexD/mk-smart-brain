@@ -97,6 +97,9 @@ deploy install
 
 step "the owner, an update and a backup"
 deploy admin create-owner --telegram-id 123456 --name "Smoke Test"
+# `admin` logs nowhere, and the key still has to reach the terminal.
+said=$(deploy admin create-api-key --name smoke) || die "no key was made"
+grep -q brain_ <<<"$said" || die "the new key was not shown"
 # It would start the due backup itself, and `update` would find one running.
 deploy stop jobs
 deploy update

@@ -1,4 +1,4 @@
-"""`compose.yaml` as Docker Compose reads it: who reaches what, and who sees which file."""
+"""`compose.yaml` as Docker Compose reads it: who reaches what, and who sees which file (spec-api.md R11)."""
 
 import json
 import os
@@ -12,7 +12,7 @@ REPOSITORY = Path(__file__).parents[1]
 HOME = "/invented/brain"
 VALUES = {"BRAIN_HOME": HOME, "BRAIN_UID": "1234", "BRAIN_GID": "1235"}
 APPS = {"bot", "ticker", "sender", "jobs"}
-ALWAYS_ON = {"db", *APPS}
+ALWAYS_ON = {"db", *APPS, "api"}
 SERVICES = {*ALWAYS_ON, "admin"}
 
 
@@ -63,17 +63,35 @@ def test_no_directory_is_made_by_docker(project: dict, tmp_path: Path) -> None:
                 assert volume.get("bind", {}) == refusing, (name, volume["target"])
 
 
-def test_no_service_publishes_a_port(project: dict) -> None:
+def published(project: dict) -> dict[str, list[tuple[str, str, int]]]:
+    return {
+        name: [(port["host_ip"], port["published"], port["target"]) for port in service["ports"]]
+        for name, service in project["services"].items()
+        if service.get("ports")
+    }
+
+
+def test_only_the_api_publishes_a_port_and_on_this_machine_only(project: dict) -> None:
     assert set(project["services"]) == SERVICES
-    assert not [name for name, service in project["services"].items() if service.get("ports")]
+    assert published(project) == {"api": [("127.0.0.1", "8765", 8765)]}
+
+
+def test_the_home_network_is_one_address_and_port() -> None:
+    done = read(values={**VALUES, "BRAIN_API_ADDRESS": "192.168.1.20", "BRAIN_API_PORT": "9000"})
+
+    assert done.returncode == 0, done.stderr
+    assert published(json.loads(done.stdout)) == {"api": [("192.168.1.20", "9000", 8765)]}
 
 
 def test_only_what_talks_to_the_world_has_a_way_out(project: dict) -> None:
     for name in SERVICES:
         expected = {"data"} if name in ("db", "ticker", "admin") else {"data", "outside"}
+        if name == "api":
+            expected = {"data", "api"}
         assert set(project["services"][name]["networks"]) == expected, name
     assert project["networks"]["data"]["internal"] is True
     assert not project["networks"]["outside"].get("internal")
+    assert not project["networks"]["api"].get("internal")
 
 
 def test_each_service_mounts_its_own_configuration_only(project: dict) -> None:
@@ -81,6 +99,7 @@ def test_each_service_mounts_its_own_configuration_only(project: dict) -> None:
     assert mounts(services["db"]) == {"/var/lib/postgresql/data": "pgdata", "/config": "config/db"}
     for name in APPS | {"admin"}:
         assert mounts(services[name]) == {"/config": f"config/{name}", "/state": "state"}, name
+    assert mounts(services["api"]) == {"/config": "config/api"}
     for name, service in services.items():
         for volume in service["volumes"]:
             if volume["type"] == "bind":
@@ -93,15 +112,18 @@ def test_the_administrator_runs_only_when_asked(project: dict) -> None:
     assert admin["profiles"] == ["admin"]
     assert "restart" not in admin
     assert admin["tmpfs"] == ["/tmp"]
+    assert admin["logging"] == {"driver": "none"}
 
 
 def test_the_processes_run_as_you_from_the_local_image(project: dict) -> None:
-    for name in APPS | {"admin"}:
+    for name in APPS | {"api", "admin"}:
         service = project["services"][name]
         assert (service["user"], service["image"]) == ("1234:1235", "brain-app:live"), name
         assert (service["pull_policy"], service["init"]) == ("never", True), name
         assert (service["cap_drop"], service["security_opt"]) == (["ALL"], ["no-new-privileges:true"]), name
-        assert service["environment"] == {"BRAIN_CONFIG_DIR": "/config", "BRAIN_STATE_DIR": "/state"}, name
+        # `api` has no `state`, so it names none.
+        state = {} if name == "api" else {"BRAIN_STATE_DIR": "/state"}
+        assert service["environment"] == {"BRAIN_CONFIG_DIR": "/config", **state}, name
         assert service["depends_on"]["db"]["condition"] == "service_healthy", name
     assert [name for name, service in project["services"].items() if "build" in service] == ["jobs"]
 
@@ -150,7 +172,7 @@ def test_a_missing_value_refuses_the_file(missing: str) -> None:
 def test_offline_nothing_has_a_way_out() -> None:
     networks = parsed("-f", "scripts/compose.offline.yaml")["networks"]
 
-    assert [networks[name]["internal"] for name in ("data", "outside")] == [True, True]
+    assert [networks[name]["internal"] for name in ("data", "outside", "api")] == [True, True, True]
 
 
 def test_ci_and_the_image_use_one_uv() -> None:
