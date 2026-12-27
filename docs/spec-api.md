@@ -39,7 +39,10 @@ Both tables follow the isolation contract of `accounts` section 3.
 - Only `owner` inserts keys, from the `admin` container; `create-api-key` finds the owner through the `app` connection.
 - `app` reads every column of `api_key` except `key_hash`, and updates only `last_used_at` and `revoked_at`. A policy
   or trigger makes revoking one-way.
-- `items` gain a **version**: `updated_at`, set by every change to the item or to anything shown with it.
+- `items` gain a **version**: `updated_at`, set by a change to the item's own fields, dates, people, links, money and
+  entries, repeat, turns, wait, pace, availability, snooze or state. Computed values (next reminder, unpaid dates, snooze
+  choices) and the names of other records do not change it. It is compared for equality only.
+- `app` can read, insert and delete its `api_request` rows, and deletes the old ones during a later write.
 - New pre-login function, **which needs the owner's approval** (`accounts` section 8):
   `resolve_api_key(hash)` returns user id, key id and `can_see_private` of a key that is not revoked, of an active
   user. `SECURITY DEFINER`, owned by `resolver`, executable by `app` only.
@@ -54,7 +57,10 @@ Both tables follow the isolation contract of `accounts` section 3.
   update still succeeds.
 - **On the home network the key travels as plain HTTP**, and Docker's published ports are not filtered by `ufw`. The
   README says both beside the switch.
-- `deploy.sh status`, `logs`, `restart` and `stop` cover `api`. `jobs` calls `/health` over `data` for `vivo`.
+- `deploy.sh status`, `logs`, `restart` and `stop` cover `api`. It is started apart from the other services, so
+  `update` only warns if it did not start.
+- `api` is not part of `vivo`, whose alarm means reminders stopped. `jobs` calls `/health` over `data` and pings an
+  optional `ping_api` check (`operations` section 5 gains the row).
 
 ## 4. Rules for every request
 
@@ -65,10 +71,11 @@ Both tables follow the isolation contract of `accounts` section 3.
   currency, never a float.
 - Ids are parsed to UUIDs before any query. A body has a size limit, applied before it is read.
 - **One effect.** A request that changes something needs `Idempotency-Key`. The `api_request` row is written in the
-  operation's own transaction, after a lock on the key. A repeat returns the first result; the same key with another
-  body is 409. A `request_key` given to `ledger` is `api:<key id>:<value>`, never `ledger:`.
+  operation's own transaction, after a lock on the key. A repeat returns the same status and ids, with their current content and
+  through the private filter again; the same key with another body is 409. A `request_key` given to `ledger` and the
+  source key of `capture` hold both the key id and the value (`api:<key id>:<value>`), never `ledger:`.
 - **Nothing changes unseen.** Every change to an existing item sends the item's version, read before the rest of the
-  item; it is compared under the item's lock, otherwise 409. The week has a version of its own. `seen` is required with
+  item. The operation compares it after taking its locks, in its usual order (waits, then items by id); otherwise 409. The week has a version of its own. `seen` is required with
   «forgive», «the rest» and a payment above the balance.
 - **Telegram stays right.** Every change to an item marks its sent messages to be edited, in one shared place.
 - One database connection per request, with lock and statement timeouts. A deadlock is retried once, then 503.
@@ -98,7 +105,9 @@ For a key without `can_see_private`, a private item does not exist:
   deposit on it, nor makes another item wait for it.
 - Every item id in a request (path, body, part choice, the item of an entry) is checked in the same transaction:
   404 if private. No answer carries its id, a refusal included.
-- People, projects and categories used only by private items are left out, as in the export of `operations`.
+- People, projects and categories used only by private items are left out, as in the export of `operations`: no list,
+  answer or choice offers them, and their id is 404. Creating the same name is refused as taken without saying more,
+  which does show that the name exists; this is accepted.
 - Creating a private item, making one private («🔒», «privado» or the field) or removing the mark: 403, nothing stored.
 
 This is one value passed through `views`, `ledger`, `capture`, `availability` and `follow_up`, none of which filters
@@ -205,9 +214,9 @@ Each is an automated test against a real PostgreSQL.
 | R1 | no key, a malformed, wrong or revoked one | 401, the same body |
 | R2 | a disabled user's key | 401 |
 | R3 | two users with data | a key reads and changes only its user's rows |
-| R4 | a key without `--private` and a private item | absent from every read in section 5, a capture question, a payment, a trip review, «waits for» and `/people` included; 404 by id |
+| R4 | a key without `--private` and a private item | absent from every read in section 5, a capture question, a payment, a trip review, «waits for», `/people` and a question about a person only private items use included; 404 by id |
 | R5 | that key, «🔒 cita médica el viernes» | 403, nothing stored |
-| R6 | the same request twice with one `Idempotency-Key`, a new person or a snooze included | one effect, the same answer |
+| R6 | the same request twice with one `Idempotency-Key`, a new person or a snooze included | one effect, the same status and ids |
 | R7 | a change without `Idempotency-Key`, or the same key with another body | 422; 409 |
 | R8 | a repeating item done in Telegram, then `done` with the old version | 409, one completion |
 | R9 | «pagar la luz mañana» to `/capture` | the item the bot would make |
