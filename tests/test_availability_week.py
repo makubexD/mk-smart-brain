@@ -2,13 +2,14 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as StillWaiting
-from datetime import UTC, time
+from datetime import UTC, date, time
 
 import psycopg
 import pytest
 
 from brain import availability, settings
 from brain.db.session import as_user
+from brain.errors import NotFound, Stale
 from brain.schedule import PRESET, Block
 from conftest import USER_A, USER_B, connect
 from seed import AT, SEEDS
@@ -151,3 +152,79 @@ def test_the_settings_and_their_defaults(conn, key, default):
     settings.registry.set_value(conn, USER_A, key, not default, AT)
 
     assert settings.registry.get(conn, USER_A, key) is not default
+
+
+# `AT` is midnight UTC, so the user's day, in Lima, is the one before.
+TODAY, YESTERDAY = date(2025, 12, 31), date(2025, 12, 30)
+
+
+def test_days_that_end_today_are_to_come(conn):
+    with as_user(conn, USER_A):
+        availability.require_to_come(conn, USER_A, AT, TODAY)
+
+        with pytest.raises(ValueError):
+            availability.require_to_come(conn, USER_A, AT, YESTERDAY)
+
+
+def test_only_a_trip_not_over_is_coming(conn):
+    coming = availability.add_trip(conn, USER_A, AT, YESTERDAY, TODAY).id
+    over = availability.add_trip(conn, USER_A, AT, YESTERDAY, YESTERDAY).id
+
+    with as_user(conn, USER_A):
+        assert availability.coming_trip_in(conn, USER_A, AT, coming).id == coming
+        for missing in (over, USER_B):
+            with pytest.raises(NotFound):
+                availability.coming_trip_in(conn, USER_A, AT, missing)
+
+
+def test_only_a_day_change_not_over_is_removed(conn, database):
+    coming = availability.add_day(conn, USER_A, AT, "off", TODAY).id
+    over = availability.add_day(conn, USER_A, AT, "off", YESTERDAY).id
+
+    with as_user(conn, USER_A):
+        availability.remove_coming_day_in(conn, USER_A, AT, coming)
+        for missing in (coming, over):
+            with pytest.raises(NotFound):
+                availability.remove_coming_day_in(conn, USER_A, AT, missing)
+
+    with psycopg.connect(database) as admin:
+        assert admin.execute("SELECT id FROM day_change").fetchall() == [(over,)]
+
+
+def test_the_version_is_of_the_blocks_in_any_order():
+    version = availability.week_version(PRESET)
+
+    assert availability.week_version(reversed(PRESET)) == version
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [block("lunch", (1, 2), (9,), (18,)), block("work", (1,), (9,), (18,)), block("work", (1, 2), (9,), (17,))],
+    ids=["kind", "weekdays", "hour"],
+)
+def test_the_version_follows_a_change_and_returns_when_it_is_undone(changed):
+    before = [block("work", (1, 2), (9,), (18,))]
+    version = availability.week_version(before)
+
+    assert availability.week_version([changed]) != version
+    assert availability.week_version([block("work", (2, 1), (9,), (18,))]) == version
+
+
+def test_an_empty_week_and_a_full_one_have_their_own_versions():
+    assert availability.week_version(()) != availability.week_version(PRESET)
+
+
+def test_a_replacement_needs_the_version_of_the_week(conn, database):
+    new = [block("work", (1,), (8,), (12,))]
+    with as_user(conn, USER_A):
+        availability.seed_week_in(conn, USER_A, AT)
+
+        with pytest.raises(Stale):
+            availability.replace_blocks_in(conn, USER_A, AT, "work", new, availability.week_version(()))
+    assert stored(database) == by_kind(PRESET)
+
+    with as_user(conn, USER_A):
+        version = availability.week_version(availability.week_in(conn, USER_A, AT, {}).blocks)
+        availability.replace_blocks_in(conn, USER_A, AT, "work", new, version)
+
+    assert stored(database) == by_kind([*(b for b in PRESET if b.kind != "work"), *new])

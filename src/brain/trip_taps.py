@@ -10,6 +10,7 @@ from brain import (
     availability,
     calendar_store,
     callbacks,
+    follow_up_store,
     layout,
     prompts,
     read_answers,
@@ -19,7 +20,7 @@ from brain import (
     trip_text,
 )  # fmt: skip
 from brain.db.session import as_user
-from brain.errors import NeedsConfirmation
+from brain.errors import NeedsConfirmation, NotFound
 from brain.outgoing import Outgoing, edit
 
 # A page in a button has so many digits at most, so «Pausar» fits.
@@ -76,9 +77,11 @@ def answer_in(
     """Add the typed trip, or with `trip_id` move that one. Raises ValueError for no date and for one that is over,
     NotFound for a trip that ended since the question. Moving a trip to the days of another raises ValueError too.
     """
+    follow_up_store.schedule_lock(conn, user_id)
     days = _typed_days(conn, user_id, text, said_at)
-    if days is None or days[1] < _today(conn, user_id, at):
-        raise ValueError("not a day to come")
+    if days is None:
+        raise ValueError("not a date")
+    availability.require_to_come(conn, user_id, at, days[1])
     if trip_id is None:
         availability.add_trip_in(conn, user_id, at, *days)
         return
@@ -130,7 +133,10 @@ def _named(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, packed: s
         trip_id = callbacks.to_id(packed)
     except ValueError:
         return None
-    return _coming(conn, user_id, at).get(trip_id)
+    try:
+        return availability.coming_trip_in(conn, user_id, at, trip_id)
+    except NotFound:
+        return None
 
 
 def _list_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> tuple[str, layout.Keyboard]:

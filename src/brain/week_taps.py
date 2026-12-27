@@ -43,10 +43,11 @@ def days_answer_in(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, kind: str, text: str, said_at: datetime
 ) -> None:
     """Save the typed day or range as days off or worked. Raises ValueError for no date and for one that is over."""
-    zone = calendar_store.zone_of(conn, user_id)
-    days = read_answers.days(text, said_at, zone)
-    if days is None or days[1] < at.astimezone(zone).date():
-        raise ValueError("not a day to come")
+    follow_up_store.schedule_lock(conn, user_id)
+    days = read_answers.days(text, said_at, calendar_store.zone_of(conn, user_id))
+    if days is None:
+        raise ValueError("not a date")
+    availability.require_to_come(conn, user_id, at, days[1])
     availability.add_day_in(conn, user_id, at, kind, *days)
 
 

@@ -78,6 +78,11 @@ def _holidays() -> Mapping[date, str]:
     return holidays.load()
 
 
+def holidays_listed() -> Mapping[date, str]:
+    """The holidays of the file, for whoever shows them."""
+    return _holidays()
+
+
 def calendar_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> schedule.Calendar:
     """The user's calendar, with the holidays listed."""
     return load_calendar_in(conn, user_id, at, _holidays())

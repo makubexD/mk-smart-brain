@@ -126,6 +126,9 @@ INSIDE = {
     "availability.set_needs_home_in": lambda c: availability.set_needs_home_in(c, USER_A, AT, ITEM, True),
     "availability.item_rules_in": lambda c: availability.item_rules_in(c, USER_A, ITEM),
     "availability.week_in": lambda c: availability.week_in(c, USER_A, AT, {}),
+    "availability.coming_trip_in": lambda c: availability.coming_trip_in(c, USER_A, AT, TRIP),
+    "availability.remove_coming_day_in": lambda c: availability.remove_coming_day_in(c, USER_A, AT, ITEM),
+    "availability.replace_blocks_in": lambda c: availability.replace_blocks_in(c, USER_A, AT, "work", [], ""),
     "availability.review_in": lambda c: availability.review_in(c, USER_A, AT, TRIP),
     "availability.load_calendar_in": lambda c: availability.load_calendar_in(c, USER_A, AT, {}),
 }
