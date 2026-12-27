@@ -19,7 +19,7 @@ from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, BeforeValidator, ConfigDict
 
-from brain import api_requests, errors, states, views
+from brain import actions, api_requests, errors, states, views
 from brain.api import auth, database, shapes
 from brain.db.session import as_user
 
@@ -139,6 +139,38 @@ def once[T: Body](
         return database.run(request, write)
     except errors.HeldOpen as error:
         raise errors.HeldOpen(_shown(request, who, error.item_id)) from None
+
+
+def change_open[T: Versioned](
+    request: Request,
+    who: auth.Caller,
+    item_id: uuid.UUID,
+    sent: Sent[T],
+    apply: Callable[[psycopg.Connection, datetime], object],
+    other_id: uuid.UUID | None = None,
+    waits: bool = False,
+) -> JSONResponse:
+    """`apply` a change to the open item, locked and checked against its version, and answer its new version."""
+
+    def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
+        with actions.changing_item(
+            conn,
+            who.user_id,
+            at,
+            item_id,
+            other_id=other_id,
+            waits=waits,
+            version=sent.fields.version,
+            see_private=who.see_private,
+        ):
+            states.require_open(conn, who.user_id, item_id)
+            apply(conn, at)
+        return {"item_id": str(item_id)}
+
+    def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
+        return versioned(item_of(conn, who, result))
+
+    return once(request, who, sent, work, render)
 
 
 def item_of(conn: psycopg.Connection, who: auth.Caller, result: dict[str, Any]) -> views.Item:

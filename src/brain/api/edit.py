@@ -1,7 +1,6 @@
 """Making and editing items (spec-api.md section 6.3)."""
 
 import uuid
-from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -10,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field, model_validator
 
-from brain import actions, api_requests, availability, follow_up, items, lists, states
+from brain import actions, api_requests, availability, follow_up, items, lists
 from brain.api import auth, writes
 from brain.errors import NotFound, Refused
 
@@ -125,10 +124,6 @@ class NeedsHome(writes.Versioned):
     needs_home: bool | None
 
 
-# A change to a locked open item, at an instant.
-Apply = Callable[[psycopg.Connection, datetime], object]
-
-
 def router() -> APIRouter:
     routes = auth.v1_router()
 
@@ -162,35 +157,6 @@ def router() -> APIRouter:
 
         return writes.once(request, who, sent, work, render)
 
-    def change_open(
-        request: Request,
-        who: auth.Caller,
-        item_id: uuid.UUID,
-        sent: writes.Sent,
-        apply: Apply,
-        other_id: uuid.UUID | None = None,
-        waits: bool = False,
-    ) -> JSONResponse:
-        def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
-            with actions.changing_item(
-                conn,
-                who.user_id,
-                at,
-                item_id,
-                other_id=other_id,
-                waits=waits,
-                version=sent.fields.version,
-                see_private=who.see_private,
-            ):
-                states.require_open(conn, who.user_id, item_id)
-                apply(conn, at)
-            return {"item_id": str(item_id)}
-
-        def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
-            return writes.versioned(writes.item_of(conn, who, result))
-
-        return writes.once(request, who, sent, work, render)
-
     @routes.patch("/items/{item_id}")
     def change(
         request: Request,
@@ -203,7 +169,7 @@ def router() -> APIRouter:
 
         # Before the item is looked at, so that the refusal tells nothing of it.
         actions.check_private_change(who.see_private, ["is_private"] if sent.fields.private is not None else [])
-        return change_open(request, who, item_id, sent, apply)
+        return writes.change_open(request, who, item_id, sent, apply)
 
     @routes.put("/items/{item_id}/dates")
     def set_date(
@@ -212,7 +178,7 @@ def router() -> APIRouter:
         def apply(conn: psycopg.Connection, at: datetime) -> None:
             actions.set_day_in(conn, who.user_id, item_id, at, sent.fields.role, sent.fields.day)
 
-        return change_open(request, who, item_id, sent, apply)
+        return writes.change_open(request, who, item_id, sent, apply)
 
     @routes.delete("/items/{item_id}/dates")
     def remove_date(
@@ -224,7 +190,7 @@ def router() -> APIRouter:
         def apply(conn: psycopg.Connection, at: datetime) -> None:
             actions.remove_day_in(conn, who.user_id, item_id, at, sent.fields.role)
 
-        return change_open(request, who, item_id, sent, apply)
+        return writes.change_open(request, who, item_id, sent, apply)
 
     @routes.put("/items/{item_id}/people")
     def add_person(
@@ -237,7 +203,7 @@ def router() -> APIRouter:
             person_id, field = _person_in(conn, who, sent.fields)
             actions.give_in(conn, who.user_id, item_id, at, field, person_id, see_private=who.see_private)
 
-        return change_open(request, who, item_id, sent, apply)
+        return writes.change_open(request, who, item_id, sent, apply)
 
     @routes.delete("/items/{item_id}/people")
     def remove_person(
@@ -254,7 +220,7 @@ def router() -> APIRouter:
                 raise Refused("fixed")
             actions.take_away_in(conn, who.user_id, item_id, at, field, person_id)
 
-        return change_open(request, who, item_id, sent, apply)
+        return writes.change_open(request, who, item_id, sent, apply)
 
     @routes.put("/items/{item_id}/links")
     def add_link(
@@ -268,7 +234,7 @@ def router() -> APIRouter:
         def apply(conn: psycopg.Connection, at: datetime) -> None:
             actions.link_in(conn, who.user_id, item_id, at, other_id)
 
-        return change_open(request, who, item_id, sent, apply, other_id)
+        return writes.change_open(request, who, item_id, sent, apply, other_id)
 
     @routes.delete("/items/{item_id}/links")
     def remove_link(
@@ -282,7 +248,7 @@ def router() -> APIRouter:
         def apply(conn: psycopg.Connection, at: datetime) -> None:
             actions.unlink_in(conn, who.user_id, item_id, at, other_id)
 
-        return change_open(request, who, item_id, sent, apply, other_id)
+        return writes.change_open(request, who, item_id, sent, apply, other_id)
 
     @routes.put("/items/{item_id}/waits-for")
     def set_wait(
@@ -293,7 +259,7 @@ def router() -> APIRouter:
         def apply(conn: psycopg.Connection, at: datetime) -> None:
             follow_up.set_wait_in(conn, who.user_id, item_id, at, awaited_id)
 
-        return change_open(request, who, item_id, sent, apply, awaited_id, waits=True)
+        return writes.change_open(request, who, item_id, sent, apply, awaited_id, waits=True)
 
     @routes.put("/items/{item_id}/pace")
     def set_pace(
@@ -302,7 +268,7 @@ def router() -> APIRouter:
         def apply(conn: psycopg.Connection, at: datetime) -> None:
             follow_up.set_pace_in(conn, who.user_id, item_id, at, sent.fields.every, sent.fields.unit)
 
-        return change_open(request, who, item_id, sent, apply)
+        return writes.change_open(request, who, item_id, sent, apply)
 
     @routes.put("/items/{item_id}/repeat")
     def set_repeat(
@@ -322,7 +288,7 @@ def router() -> APIRouter:
                 fields.up_to,
             )
 
-        return change_open(request, who, item_id, sent, apply)
+        return writes.change_open(request, who, item_id, sent, apply)
 
     @routes.put("/items/{item_id}/on-ignore")
     def set_on_ignore(
@@ -334,7 +300,7 @@ def router() -> APIRouter:
         def apply(conn: psycopg.Connection, at: datetime) -> None:
             follow_up.set_on_ignore_in(conn, who.user_id, item_id, at, sent.fields.on_ignore)
 
-        return change_open(request, who, item_id, sent, apply)
+        return writes.change_open(request, who, item_id, sent, apply)
 
     @routes.put("/items/{item_id}/turns")
     def set_turns(
@@ -343,7 +309,7 @@ def router() -> APIRouter:
         def apply(conn: psycopg.Connection, at: datetime) -> None:
             actions.set_turn_days_in(conn, who.user_id, item_id, at, sent.fields.days)
 
-        return change_open(request, who, item_id, sent, apply)
+        return writes.change_open(request, who, item_id, sent, apply)
 
     @routes.put("/items/{item_id}/moment")
     def set_moment(
@@ -352,7 +318,7 @@ def router() -> APIRouter:
         def apply(conn: psycopg.Connection, at: datetime) -> None:
             availability.set_moment_in(conn, who.user_id, at, item_id, sent.fields.moment)
 
-        return change_open(request, who, item_id, sent, apply)
+        return writes.change_open(request, who, item_id, sent, apply)
 
     @routes.put("/items/{item_id}/needs-home")
     def set_needs_home(
@@ -364,7 +330,7 @@ def router() -> APIRouter:
         def apply(conn: psycopg.Connection, at: datetime) -> None:
             actions.set_pause_choice_in(conn, who.user_id, item_id, at, sent.fields.needs_home)
 
-        return change_open(request, who, item_id, sent, apply)
+        return writes.change_open(request, who, item_id, sent, apply)
 
     return routes
 

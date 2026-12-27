@@ -1,6 +1,7 @@
 """The rules of an item's money that the bot and the API share. It words nothing."""
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -8,7 +9,7 @@ from decimal import Decimal
 import psycopg
 
 from brain import callbacks, follow_up_store, items, ledger, lists, states, views
-from brain.errors import AlreadyReversed, HeldOpen, NotFound, NotReversible
+from brain.errors import AlreadyReversed, HeldOpen, NotFound, NotReversible, Refused
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,45 @@ def set_field_in(
         ledger.set_money_in(conn, user_id, item_id, at, record.direction, agreed_total=amount)
     else:
         ledger.set_usual_amount_in(conn, user_id, item_id, at, amount)
+
+
+def put_record_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    direction: str,
+    currency: str | None,
+    amounts: Mapping[str, Decimal | None],
+) -> None:
+    """Add the item's money record or change it, then set `amounts`, by field. With no currency a record keeps its
+    own, and a new one takes the default.
+    """
+    if not ledger.has_money_in(conn, user_id, item_id):
+        ledger.set_money_in(conn, user_id, item_id, at, direction, currency)
+    else:
+        record = ledger.balance_in(conn, user_id, item_id)
+        currency = currency or record.currency
+        if direction != record.direction and currency != record.currency:
+            # In two steps, the pair the person holds would be checked in the old currency.
+            ledger.set_money_in(conn, user_id, item_id, at, direction, currency)
+        else:
+            change_direction_in(conn, user_id, item_id, at, direction)
+            change_currency_in(conn, user_id, item_id, at, currency)
+    taken = fields_in(conn, user_id, item_id)
+    for name, amount in amounts.items():
+        if name not in taken:
+            raise Refused("field_not_taken")
+        set_field_in(conn, user_id, item_id, at, name, amount)
+
+
+def remove_record_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> None:
+    """Remove the item's money record. An item with any entry, reversed ones included, keeps it."""
+    if not ledger.has_money_in(conn, user_id, item_id):
+        raise Refused("no_money")
+    if not ledger.changeable_in(conn, user_id, item_id).removable:
+        raise Refused("has_entries")
+    ledger.remove_money_in(conn, user_id, item_id, at)
 
 
 def held_item_in(

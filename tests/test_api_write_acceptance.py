@@ -180,6 +180,16 @@ def set_needs_home(conn, admin, user):
     return on_setting(admin, "needs-home", create(conn, user), needs_home=True)
 
 
+def put_money(conn, admin, user):
+    return on_setting(admin, "money", create(conn, user), direction="owed")
+
+
+def remove_money(conn, admin, user):
+    item_id = create(conn, user)
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+    return on_setting(admin, "money", item_id)
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -220,6 +230,8 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("DELETE", "/v1/items/{item_id}/people"): remove_person,
     ("PUT", "/v1/items/{item_id}/dates"): set_date,
     ("DELETE", "/v1/items/{item_id}/dates"): remove_date,
+    ("PUT", "/v1/items/{item_id}/money"): put_money,
+    ("DELETE", "/v1/items/{item_id}/money"): remove_money,
     ("POST", "/v1/capture"): capture_text,
     ("POST", "/v1/capture/parts/{part_id}"): change_part,
 }
@@ -317,6 +329,7 @@ def body_of(route, completion_id, version):
         ("DELETE", "/v1/items/{item_id}/people"): {"person_id": str(uuid.uuid4()), "role": "with"},
         ("PUT", "/v1/items/{item_id}/dates"): {"role": "due", "day": LATER.isoformat()},
         ("DELETE", "/v1/items/{item_id}/dates"): {"role": "due"},
+        ("PUT", "/v1/items/{item_id}/money"): {"direction": "owe"},
     }
     return {"version": version} | extra.get(route, {})
 
