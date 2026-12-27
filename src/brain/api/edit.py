@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field, model_validator
 
-from brain import actions, api_requests, follow_up, items, lists, states
+from brain import actions, api_requests, availability, follow_up, items, lists, states
 from brain.api import auth, writes
 from brain.errors import NotFound, Refused
 
@@ -115,6 +115,14 @@ class OnIgnore(writes.Versioned):
 
 class Turns(writes.Versioned):
     days: int | None  # null ends the turns
+
+
+class Moment(writes.Versioned):
+    moment: str | None  # null clears it
+
+
+class NeedsHome(writes.Versioned):
+    needs_home: bool | None
 
 
 # A change to a locked open item, at an instant.
@@ -334,6 +342,27 @@ def router() -> APIRouter:
     ) -> JSONResponse:
         def apply(conn: psycopg.Connection, at: datetime) -> None:
             actions.set_turn_days_in(conn, who.user_id, item_id, at, sent.fields.days)
+
+        return change_open(request, who, item_id, sent, apply)
+
+    @routes.put("/items/{item_id}/moment")
+    def set_moment(
+        request: Request, who: auth.Who, item_id: uuid.UUID, sent: Annotated[writes.Sent[Moment], writes.body(Moment)]
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            availability.set_moment_in(conn, who.user_id, at, item_id, sent.fields.moment)
+
+        return change_open(request, who, item_id, sent, apply)
+
+    @routes.put("/items/{item_id}/needs-home")
+    def set_needs_home(
+        request: Request,
+        who: auth.Who,
+        item_id: uuid.UUID,
+        sent: Annotated[writes.Sent[NeedsHome], writes.body(NeedsHome)],
+    ) -> JSONResponse:
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            actions.set_pause_choice_in(conn, who.user_id, item_id, at, sent.fields.needs_home)
 
         return change_open(request, who, item_id, sent, apply)
 

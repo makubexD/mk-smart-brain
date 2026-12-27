@@ -172,6 +172,14 @@ def set_turns(conn, admin, user):
     return on_setting(admin, "turns", create(conn, user, people=[(ana, "with")]), days=7)
 
 
+def set_moment(conn, admin, user):
+    return on_setting(admin, "moment", create(conn, user), moment="free")
+
+
+def set_needs_home(conn, admin, user):
+    return on_setting(admin, "needs-home", create(conn, user), needs_home=True)
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -199,6 +207,8 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/swap-turn"): swap_turn,
     ("POST", "/v1/items"): create_item,
     ("PATCH", "/v1/items/{item_id}"): change_item,
+    ("PUT", "/v1/items/{item_id}/moment"): set_moment,
+    ("PUT", "/v1/items/{item_id}/needs-home"): set_needs_home,
     ("PUT", "/v1/items/{item_id}/pace"): set_pace,
     ("PUT", "/v1/items/{item_id}/repeat"): set_repeat,
     ("PUT", "/v1/items/{item_id}/on-ignore"): set_on_ignore,
@@ -294,6 +304,8 @@ def body_of(route, completion_id, version):
         ("POST", "/v1/items/{item_id}/snooze"): {"choice": "tomorrow"},
         ("POST", "/v1/items/{item_id}/reschedule"): {"day": LATER.isoformat()},
         ("PATCH", "/v1/items/{item_id}"): {"title": "Otro"},
+        ("PUT", "/v1/items/{item_id}/moment"): {"moment": "free"},
+        ("PUT", "/v1/items/{item_id}/needs-home"): {"needs_home": True},
         ("PUT", "/v1/items/{item_id}/pace"): {"every": 3, "unit": "day"},
         ("PUT", "/v1/items/{item_id}/repeat"): {"every": None, "unit": None},
         ("PUT", "/v1/items/{item_id}/on-ignore"): {"on_ignore": None},
