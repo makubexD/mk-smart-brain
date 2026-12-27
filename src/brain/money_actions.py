@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import psycopg
 
-from brain import callbacks, follow_up_store, items, ledger, views
+from brain import callbacks, follow_up_store, items, ledger, states, views
 from brain.errors import AlreadyReversed, HeldOpen, NotFound, NotReversible
 
 
@@ -59,21 +59,28 @@ def held_item_in(
     person_id: uuid.UUID,
     request_key: str,
     title: str,
+    *,
+    see_private: bool = True,
 ) -> uuid.UUID | None:
     """The item that keeps the person's money in the default currency: the open one, or a new one.
 
-    The same `request_key` gives the same item. None when the item it made no longer keeps their money.
+    The same `request_key` gives the same item. None when the item it made no longer keeps their money. Without
+    `see_private`, a private holder is `HeldOpen(None)`, and a private item of the key is `NotFound`.
     """
     try:
         # The ledger's pair check says who already holds it: the item made for that is rolled back.
-        with conn.transaction():
+        with states.hiding_holder(conn, user_id, see_private), conn.transaction():
             people = [(person_id, "counterparty")]
             created = items.create_in(conn, user_id, at, title, people=people, source_key=request_key)
             if created.new:
                 ledger.set_money_in(conn, user_id, created.item_id, at, "held")
-            elif not _keeps_in(conn, user_id, created.item_id, person_id):
-                return None
+            else:
+                states.require_visible_in(conn, user_id, created.item_id, see_private)
+                if not _keeps_in(conn, user_id, created.item_id, person_id):
+                    return None
     except HeldOpen as held:
+        if held.item_id is None:
+            raise
         return held.item_id
     return created.item_id
 
@@ -114,8 +121,11 @@ def reverse_shown_in(
     entry_id: uuid.UUID,
     at: datetime,
     request_key: str,
+    *,
+    see_private: bool = True,
 ) -> None:
     """Reverse an entry the item's history shows. AboveBalance passes through."""
+    states.require_visible_in(conn, user_id, item_id, see_private)
     entry = next((each for each in ledger.history_in(conn, user_id, item_id) if each.id == entry_id), None)
     if entry is None or entry.entry_type == "reversal":
         raise NotFound

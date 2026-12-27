@@ -323,12 +323,12 @@ def done_in(conn, user_id, item_id, request_key, at, done_on=None, rest=None, se
         return states.done_in(conn, user_id, item_id, request_key, at, done_on)
 
 
-def drop(conn, user_id, item_id, request_key, at, balance=None, seen: int | None = None):
+def drop(conn, user_id, item_id, request_key, at, balance=None, seen: int | None = None, *, see_private=True):
     with as_user(conn, user_id):
-        return drop_in(conn, user_id, item_id, request_key, at, balance, seen)
+        return drop_in(conn, user_id, item_id, request_key, at, balance, seen, see_private=see_private)
 
 
-def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen: int | None = None):
+def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen: int | None = None, *, see_private=True):
     """`states.drop_in`, asking first what happens to a balance: `balance` is "keep" or "forgive". `seen` is as
     in `done_in`, for "forgive".
     """
@@ -368,7 +368,7 @@ def drop_in(conn, user_id, item_id, request_key, at, balance=None, seen: int | N
             if recorded.completion_id:
                 follow_up_store.respond_in(conn, user_id, at, [item_id])
                 return Dropped("done", recorded.completion_id)
-        dropped = states.drop_in(conn, user_id, item_id, at)
+        dropped = states.drop_in(conn, user_id, item_id, at, see_private=see_private)
         return Dropped("dropped", None, dropped.released)
 
 

@@ -37,11 +37,13 @@ def lock_for_change(
     adding: bool = False,
     schedule: bool = False,
     version: datetime | None = None,
+    see_private: bool = True,
 ) -> None:
     """Take every lock of a change, held to the end of the caller's `as_user` transaction.
 
     `waits` also locks the items that wait for this one, `adding` is for a body that calls `take_in` and `schedule`
     for one that sets a trip choice: those two locks come before any item lock, or the bot can deadlock with us.
+    Without `see_private`, a private `item_id` or `other_id` is `NotFound`, whatever `version` says.
     """
     if adding:
         lists.take_turns_adding(conn, user_id)
@@ -52,6 +54,8 @@ def lock_for_change(
         follow_up_store.lock_waits(conn, user_id)
         waiting = follow_up_store.waiting_on(conn, user_id, item_id)
     states.lock_items(conn, user_id, {item_id, other_id, *waiting} - {None})
+    for named in {item_id, other_id} - {None}:
+        states.require_visible_in(conn, user_id, named, see_private)
     if version is not None:
         query = "SELECT updated_at FROM item WHERE user_id = %s AND id = %s"
         if conn.execute(query, [user_id, item_id]).fetchone()[0] != version:
@@ -70,6 +74,7 @@ def changing_item(
     adding: bool = False,
     schedule: bool = False,
     version: datetime | None = None,
+    see_private: bool = True,
 ) -> Iterator[None]:
     """`lock_for_change`, then the body in a savepoint, then the item's sent message marked for editing."""
     require_aware(at)
@@ -82,8 +87,9 @@ def changing_item(
         adding=adding,
         schedule=schedule,
         version=version,
+        see_private=see_private,
     )
-    with conn.transaction():
+    with states.hiding_holder(conn, user_id, see_private), conn.transaction():
         yield
         # Last, as `outbox` rows are locked last.
         outbox_store.mark_stale(conn, user_id, [item_id], at)
