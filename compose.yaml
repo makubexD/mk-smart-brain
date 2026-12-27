@@ -95,6 +95,21 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  api:
+    <<: *app
+    command: [api]
+    # No state: it mounts none.
+    environment:
+      BRAIN_CONFIG_DIR: /config
+    volumes:
+      - { <<: *bind, source: "${BRAIN_HOME:?}/config/api", target: /config, read_only: true }
+    # This machine only, unless the owner turns on the home network.
+    ports: ["${BRAIN_API_ADDRESS:-127.0.0.1}:${BRAIN_API_PORT:-8765}:8765"]
+    restart: unless-stopped
+    logging: *logging
+    # `api` only publishes the port: it needs no other way out.
+    networks: [data, api]
+
   # One command at a time, with the administrator's passwords: `compose run --rm admin <command>`.
   admin:
     <<: *app
@@ -103,6 +118,8 @@ services:
       - { <<: *bind, source: "${BRAIN_HOME:?}/config/admin", target: /config, read_only: true }
       - *state
     tmpfs: [/tmp]
+    # `create-api-key` prints the key here: Docker must not keep it.
+    logging: { driver: none }
     # It holds the most: every password, and the private key during a restore.
     networks: [data]
 
@@ -114,3 +131,7 @@ networks:
   data:
     internal: true
   outside:
+  # To publish the port of `api`. With no masquerade, nothing from outside can answer a connection that `api` opens.
+  api:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"

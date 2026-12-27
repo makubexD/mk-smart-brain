@@ -6,7 +6,8 @@ Rows are read from `outbox` whole, with their columns by name. Nothing here lock
 import re
 import uuid
 from collections.abc import Sequence
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 import psycopg
 from psycopg.rows import namedtuple_row
@@ -19,6 +20,15 @@ from brain.db.session import require_user
 
 # The row of an item that is sent: the first of these, then the newest.
 _KINDS = ("ask", "reminder", "turn")
+
+
+@dataclass(frozen=True)
+class Contact:
+    person_id: uuid.UUID
+    role: str
+    name: str = field(repr=False)  # names, phones and usernames stay out of logs
+    phone: str | None = field(repr=False)
+    telegram_username: str | None = field(repr=False)
 
 
 def _declare(key: str, kind: str, default: object, validate) -> None:
@@ -116,41 +126,40 @@ def _line(
         state,
         oldest if sent_at - oldest > late_after else None,
         len(rows) + sum(each.skipped for each in rows),
-        _owed(conn, user_id, item_id, now),
+        occurrences.unpaid_dates(conn, user_id, item_id, now),
         _links(conn, user_id, item_id, title, private),
     )
 
 
-def _owed(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, now: datetime) -> tuple[date, ...]:
-    """The unpaid dates of a repeating bill. Not `follow_up.owed_in`, which locks the item."""
-    if not conn.execute("SELECT 1 FROM money WHERE user_id = %s AND item_id = %s", [user_id, item_id]).fetchone():
-        return ()
-    occurrence = occurrences.occurrence_of(conn, user_id, item_id)
-    # A repeat counted from the day it was done has no dates to owe.
-    if not occurrence or occurrence.repeat.repeat_from != "date":
-        return ()
-    today = now.astimezone(occurrence.zone).date()
-    return tuple(occurrence.repeat.owed(occurrence.day, today, follow_up_store.closed_of(conn, user_id, item_id)))
+def contacts_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> list[Contact]:
+    """The people of an item and how to reach them, by role."""
+    require_user(conn, user_id)
+    rows = conn.execute(
+        "SELECT l.person_id, l.role, p.name, p.phone, p.telegram_username FROM item_person AS l"
+        " JOIN person AS p ON p.user_id = l.user_id AND p.id = l.person_id"
+        " WHERE l.user_id = %s AND l.item_id = %s ORDER BY l.role, l.person_id",
+        [user_id, item_id],
+    ).fetchall()
+    return [Contact(*row) for row in rows]
+
+
+def links_of(
+    conn: psycopg.Connection, user_id: uuid.UUID, contacts: Sequence[Contact], title: str, private: bool
+) -> list[tuple[Link, ...]]:
+    """The links of each contact, in their order."""
+    if not contacts:
+        return []
+    code = settings.registry.value(conn, user_id, "default_country_code")
+    return [
+        contact_links.links(each.role, title, each.phone, each.telegram_username, code, private) for each in contacts
+    ]
 
 
 def _links(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, title: str, private: bool
 ) -> tuple[Link, ...]:
-    people = conn.execute(
-        "SELECT l.role, p.phone, p.telegram_username FROM item_person AS l"
-        " JOIN person AS p ON p.user_id = l.user_id AND p.id = l.person_id"
-        " WHERE l.user_id = %s AND l.item_id = %s ORDER BY l.role, l.person_id",
-        [user_id, item_id],
-    ).fetchall()
-    if not people:
-        return ()
-    code = settings.registry.value(conn, user_id, "default_country_code")
-    found = [
-        link
-        for role, phone, username in people
-        for link in contact_links.links(role, title, phone, username, code, private)
-    ]
-    return tuple(dict.fromkeys(found))
+    found = links_of(conn, user_id, contacts_in(conn, user_id, item_id), title, private)
+    return tuple(dict.fromkeys(link for each in found for link in each))
 
 
 def _state(conn: psycopg.Connection, user_id: uuid.UUID, row, now: datetime) -> str:

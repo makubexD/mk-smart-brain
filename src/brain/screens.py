@@ -96,15 +96,10 @@ def tap(
 
 def _money(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
     with as_user(conn, user_id):
-        totals = ledger.totals_in(conn, user_id)
-        # Held money is not the user's: it has its own screen.
-        held = {row.item_id for row in ledger.open_balances_in(conn, user_id) if row.direction == "held"}
-        unknown = [item_id for item_id in totals.missing if item_id not in held]
+        summary = money_actions.summary_in(conn, user_id)
         query = "SELECT title FROM item WHERE user_id = %s AND id = ANY(%s) ORDER BY created_at, id"
-        titles = [title for (title,) in conn.execute(query, [user_id, unknown])]
-    # An advance returned in full stays open at zero; it is not money pending.
-    sums = {key: amount for key, amount in totals.sums.items() if key[0] != "held" and amount}
-    return screen_text.money_screen(sums, titles)
+        titles = [title for (title,) in conn.execute(query, [user_id, summary.missing])]
+    return screen_text.money_screen(summary.sums, titles)
 
 
 _MONEY_SCREENS = {"dinero": _money}
@@ -172,21 +167,11 @@ def _held(conn: psycopg.Connection, user_id: uuid.UUID, requested: int) -> tuple
     """One page of the money kept for others, an item a row: one person has one open `held` item per currency."""
     with as_user(conn, user_id):
         size = settings.registry.value(conn, user_id, PAGE_SIZE_KEY)
-        balances = [row for row in ledger.open_balances_in(conn, user_id) if row.direction == "held"]
-        page = screen_text.page_of(requested, len(balances), size)
-        shown = balances[page.offset : page.offset + size]
-        # A money item has one counterparty at most.
-        query = (
-            "SELECT i.id, coalesce(p.name, i.title) FROM item AS i"
-            " LEFT JOIN item_person AS ip"
-            " ON ip.user_id = i.user_id AND ip.item_id = i.id AND ip.role = 'counterparty'"
-            " LEFT JOIN person AS p ON p.user_id = ip.user_id AND p.id = ip.person_id"
-            " WHERE i.user_id = %s AND i.id = ANY(%s)"
-        )
-        names = dict(conn.execute(query, [user_id, [row.item_id for row in shown]]).fetchall())
+        balances = money_actions.held_in(conn, user_id)
+    page = screen_text.page_of(requested, len(balances), size)
     rows = [
-        screen_text.Held(row.item_id, names[row.item_id], row.currency, None if row.missing else row.outstanding)
-        for row in shown
+        screen_text.Held(row.item_id, row.name, row.currency, None if row.missing else row.outstanding)
+        for row in balances[page.offset : page.offset + size]
     ]
     return screen_text.held_screen(rows, page)
 

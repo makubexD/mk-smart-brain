@@ -108,6 +108,7 @@ def test_resolver_has_only_the_grants_its_functions_need(database):
             ("app_user", "SELECT"),
             ("user_identity", "SELECT"),
             ("user_identity", "DELETE"),
+            ("api_key", "SELECT"),
         }
         assert conn.execute(columns).fetchone()[0] == 0
         assert not conn.execute("SELECT has_schema_privilege('resolver', 'public', 'CREATE')").fetchone()[0]

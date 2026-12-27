@@ -17,6 +17,7 @@ CONFIGURATION = (
     "config/ticker/ticker.toml",
     "config/sender/sender.toml",
     "config/jobs/jobs.toml",
+    "config/api/api.toml",
 )
 FOLDERS = ("state", "download")
 CONFINEMENT = ("--cap-drop", "ALL", "--security-opt", "no-new-privileges")
@@ -29,6 +30,8 @@ with open(log, "a") as file:
     file.write(json.dumps(arguments) + "\\n")
 with open(log + ".env", "a") as file:
     file.write(json.dumps([os.environ.get("BRAIN_DB"), os.environ.get("BRAIN_RESTART")]) + "\\n")
+with open(log + ".api", "a") as file:
+    file.write(json.dumps([os.environ.get("BRAIN_API_ADDRESS"), os.environ.get("BRAIN_API_PORT")]) + "\\n")
 failing = os.environ.get("FAKE_FAIL")
 if failing and failing in " ".join(arguments):
     sys.exit(1)
@@ -96,6 +99,10 @@ class Machine:
     def settings(self) -> list[list[str | None]]:
         """`BRAIN_DB` and `BRAIN_RESTART` of each call."""
         return [json.loads(line) for line in (self.directory / "docker.log.env").read_text().splitlines()]
+
+    def published(self) -> set[tuple[str, str]]:
+        """The address and port that each call was given for `api`."""
+        return {tuple(json.loads(line)) for line in (self.directory / "docker.log.api").read_text().splitlines()}
 
     def commands(self) -> list[str]:
         """Each call, without what every `compose` call starts with."""
@@ -295,9 +302,10 @@ def test_root_is_refused(machine: Machine) -> None:
 
 
 START = "up -d --force-recreate --no-deps bot ticker sender jobs"
-STOP = "stop bot ticker sender jobs"
+START_API = "up -d --force-recreate --no-deps api"
+STOP = "stop bot ticker sender jobs api"
 SET_UP = ["run --rm admin setup-database", "run --rm admin migrate"]
-UPDATE = ["build", "up -d --wait db", "run --rm jobs backup", STOP, *SET_UP, START]
+UPDATE = ["build", "up -d --wait db", "run --rm jobs backup", STOP, *SET_UP, START, START_API]
 
 
 def installed(machine: Machine) -> bool:
@@ -310,7 +318,7 @@ def test_install_sets_up_starts_and_says_what_is_next(machine: Machine) -> None:
     done = machine.deploy("install")
 
     succeeds(done)
-    assert machine.changes() == ["build", "up -d --wait db", *SET_UP, START]
+    assert machine.changes() == ["build", "up -d --wait db", *SET_UP, START, START_API]
     assert installed(machine)
     assert "admin create-owner" in done.stdout
 
@@ -323,7 +331,7 @@ def test_every_service_is_checked_after_the_start(machine: Machine) -> None:
     commands = machine.commands()
     checked = [command.removeprefix("ps -aq ") for command in commands if command.startswith("ps -aq ")]
     # The first `db` asks whose installation the containers are.
-    assert checked == ["db", "db", "bot", "ticker", "sender", "jobs", "db"]
+    assert checked == ["db", "db", "bot", "ticker", "sender", "jobs", "db", "api"]
     assert commands.index("ps -aq db") < commands.index(START) < commands.index("ps -aq bot")
 
 
@@ -540,9 +548,10 @@ def test_recover_restores_then_sets_up_and_starts(machine: Machine, files: tuple
     succeeds(done)
     said = [command.removeprefix(LIVE) for command in machine.changes()]
     restore = restores(*files, "brain", "--recovery").removeprefix(LIVE)
-    assert said == ["volume ls -q", "build", "up -d --wait db", restore, *SET_UP, START]
+    assert said == ["volume ls -q", "build", "up -d --wait db", restore, *SET_UP, START, START_API]
     database = [setting[0] for call, setting in zip(machine.calls(), machine.settings(), strict=True) if "up" in call]
-    assert database == ["postgres", None]
+    # `db` for the restore, then the app and `api`.
+    assert database == ["postgres", None, None]
     assert installed(machine) and not recovering(machine)
     assert "old machine must be off" in done.stdout
     assert "create-owner" not in done.stdout
@@ -638,6 +647,7 @@ CHECKED = {
     "admin": (("admin", "backup"), Machine.install),
     "restart": (("restart",), Machine.initialise),
     "stop": (("stop",), Machine.initialise),
+    "network": (("network",), Machine.install),
 }
 
 
@@ -714,3 +724,111 @@ def test_another_installations_volume_is_never_offered_for_removal(machine: Mach
 
     assert OTHER_HOME in done.stderr
     assert "down -v" not in done.stderr
+
+
+@pytest.mark.parametrize("failing", ["admin migrate", "setup-database"])
+def test_api_is_stopped_before_a_migration_and_stays_so_if_it_fails(machine: Machine, failing: str) -> None:
+    machine.install()
+
+    done = machine.deploy("update", FAKE_FAIL=failing)
+
+    assert done.returncode != 0
+    commands = machine.changes()
+    assert commands.index(STOP) < commands.index("run --rm admin setup-database")
+    assert START_API not in commands
+    assert commands[-1] == STOP
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [{"FAKE_FAIL": "--no-deps api"}, {"FAKE_CONTAINERS": json.dumps({"api": {"restarts": 1}})}],
+    ids=["up fails", "restarts"],
+)
+@pytest.mark.parametrize("command", ["install", "update"])
+def test_a_failed_api_only_warns(machine: Machine, command: str, environment: dict) -> None:
+    machine.install() if command == "update" else machine.initialise()
+
+    done = machine.deploy(command, **environment)
+
+    succeeds(done)
+    assert "warning: api did not stay up" in done.stderr
+    assert "logs --tail=20 api" in machine.commands()
+    assert "the app is stopped" not in done.stderr
+    assert installed(machine)
+
+
+def test_recover_starts_api(machine: Machine, files: tuple) -> None:
+    succeeds(machine.deploy("recover", *map(str, files)))
+
+    assert START_API in machine.changes()
+
+
+def test_network_recreates_only_api(machine: Machine) -> None:
+    machine.install()
+
+    succeeds(machine.deploy("network"))
+
+    assert machine.changes() == [START_API]
+
+
+def test_network_needs_the_app_installed(machine: Machine) -> None:
+    machine.initialise()
+
+    refused(machine, machine.deploy("network"), "not installed")
+
+
+def test_with_no_network_file_api_is_on_this_machine_only(machine: Machine) -> None:
+    machine.install()
+
+    # Compose lets the shell win over a `.env`, so what is exported here is what counts.
+    succeeds(machine.deploy("network", BRAIN_API_ADDRESS="0.0.0.0", BRAIN_API_PORT="1"))
+
+    assert machine.published() == {("127.0.0.1", "8765")}
+
+
+@pytest.mark.parametrize(
+    ("content", "address", "port"),
+    [
+        ("BRAIN_API_ADDRESS=192.168.1.20\nBRAIN_API_PORT=9000\n", "192.168.1.20", "9000"),
+        ("\nBRAIN_API_PORT=65535", "127.0.0.1", "65535"),
+        ("BRAIN_API_ADDRESS=10.0.0.5", "10.0.0.5", "8765"),
+        ("# casa\n  # otra\n   \nBRAIN_API_ADDRESS=172.31.0.2", "172.31.0.2", "8765"),
+        ("BRAIN_API_ADDRESS=100.100.1.1", "100.100.1.1", "8765"),
+    ],
+    ids=["both", "port, no last newline", "address", "a comment", "a VPN"],
+)
+def test_the_network_file_chooses_the_address(machine: Machine, content: str, address: str, port: str) -> None:
+    machine.install()
+    (machine.home / "network.env").write_text(content)
+
+    succeeds(machine.deploy("network", BRAIN_API_ADDRESS="0.0.0.0"))
+
+    assert machine.published() == {(address, port)}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "BRAIN_API_ADDRESS=0.0.0.0",
+        "BRAIN_API_ADDRESS=8.8.8.8",
+        "BRAIN_API_ADDRESS=172.32.0.1",
+        "BRAIN_API_ADDRESS=100.128.0.1",
+        "BRAIN_API_ADDRESS=::",
+        "BRAIN_API_ADDRESS=myhost",
+        "BRAIN_API_ADDRESS=256.1.1.1",
+        "BRAIN_API_ADDRESS=$(touch marker)",
+        "BRAIN_API_ADDRESS=10.0.0.5; touch marker",
+        'BRAIN_API_ADDRESS="10.0.0.5"',
+        "BRAIN_API_PORT=0",
+        "BRAIN_API_PORT=08",
+        "BRAIN_API_PORT=65536",
+        "BRAIN_TAG=other",
+        "BRAIN_API_PORT=9000\nBRAIN_API_PORT=9001",
+    ],
+)
+def test_a_network_file_with_anything_else_is_refused(machine: Machine, line: str) -> None:
+    machine.install()
+    (machine.home / "network.env").write_text(line + "\n")
+
+    refused(machine, machine.deploy("network"), "network.env")
+    assert not (machine.directory / "marker").exists()

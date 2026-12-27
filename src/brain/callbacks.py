@@ -154,6 +154,12 @@ BACKUP_SET_HOUR = "t"  # hour, 0 to 23
 BACKUP_NOW = "n"
 BACKUP_ACCOUNT = "a"
 
+# «Llaves de la API», of the owner only: the code, then one of these actions and its value.
+API_KEYS = "ak"
+KEYS_SHOW = "s"
+KEYS_ASK_REVOKE = "x"  # key
+KEYS_REVOKE = "y"  # key
+
 # The lists of a screen.
 TODAY_LIST = "t"
 PENDING_LIST = "p"

@@ -7,6 +7,7 @@ import psycopg
 
 from brain import (
     accounts,
+    api_keys,
     backup_schedule,
     backup_text,
     calendar_store,
@@ -18,6 +19,7 @@ from brain import (
     words,
 )  # fmt: skip
 from brain.db.session import as_user
+from brain.errors import NotFound
 from brain.outgoing import Outgoing, edit
 from brain.screen_text import SETTING_KEYS
 
@@ -43,6 +45,38 @@ def tap(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[
     if screen is None:
         return Outgoing(toast=layout.say("gone"))
     return Outgoing((edit(message, *screen),))
+
+
+def keys_tap(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[str], message: dict) -> Outgoing:
+    """What a tap of «Llaves de la API» turns the message into. Only the owner's taps read or write anything."""
+    if user_id != accounts.owner_id(conn):
+        return Outgoing(toast=layout.say("gone"))
+    with as_user(conn, user_id):
+        screen = _keys_screen_in(conn, user_id, at, parts)
+    if screen is None:
+        return Outgoing(toast=layout.say("gone"))
+    return Outgoing((edit(message, *screen),))
+
+
+def _keys_screen_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, parts: list[str]
+) -> tuple[str, layout.Keyboard] | None:
+    match parts:
+        case [callbacks.KEYS_SHOW]:
+            pass
+        case [callbacks.KEYS_ASK_REVOKE | callbacks.KEYS_REVOKE as action, text]:
+            try:
+                key_id = callbacks.to_id(text)
+                if action == callbacks.KEYS_REVOKE:
+                    api_keys.revoke_in(conn, user_id, at, key_id)
+                else:
+                    [key] = [key for key in api_keys.list_in(conn, user_id) if key.id == key_id]
+                    return settings_text.confirm_revoke(key)
+            except ValueError, NotFound:
+                return None
+        case _:
+            return None
+    return settings_text.keys_screen(api_keys.list_in(conn, user_id), at, calendar_store.zone_of(conn, user_id))
 
 
 def _screen_in(
@@ -119,6 +153,7 @@ def _list_in(conn: psycopg.Connection, user_id: uuid.UUID) -> tuple[str, layout.
     text, keyboard = settings_text.list_screen(calendar_store.zone_of(conn, user_id).key, values)
     if accounts.owner_id(conn) == user_id:
         keyboard.append([backup_text.entry_button()])
+        keyboard.append([settings_text.keys_entry_button()])
     return text, keyboard
 
 

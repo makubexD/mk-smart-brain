@@ -2,3 +2,5 @@
 networks:
   outside:
     internal: true
+  api:
+    internal: true

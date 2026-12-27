@@ -57,3 +57,18 @@ def make(conn, user_id, at: datetime) -> Data:
     waiting = items.create(conn, user_id, at, "Llamar").item_id
     follow_up.set_wait(conn, user_id, waiting, at, hidden.item)
     return Data(shown, hidden, waiting)
+
+
+def add_held(conn, user_id, at: datetime, data: Data) -> tuple[uuid.UUID, uuid.UUID]:
+    """Money kept for the person of each side, the hidden one's on a private item. The shown id comes first."""
+
+    def held(title, person, amount, **fields):
+        item_id = items.create(conn, user_id, at, title, people=[(person, "counterparty")], **fields).item_id
+        ledger.set_money(conn, user_id, item_id, at, "held", "PEN")
+        ledger.record(conn, user_id, item_id, at, "principal", Decimal(amount), f"test:{item_id}")
+        return item_id
+
+    return (
+        held("Guardar para Ana", data.shown.person, "50"),
+        held("Guardar para Rosa", data.hidden.person, "20", is_private=True),
+    )

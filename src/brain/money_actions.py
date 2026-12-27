@@ -1,6 +1,7 @@
 """The rules of an item's money that the bot and the API share. It words nothing."""
 
 import uuid
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
@@ -8,6 +9,47 @@ import psycopg
 
 from brain import callbacks, follow_up_store, items, ledger, lists, states, views
 from brain.errors import AlreadyReversed, HeldOpen, NotFound, NotReversible
+
+
+@dataclass(frozen=True)
+class Summary:
+    sums: dict[tuple[str, str], Decimal] = field(repr=False)  # by direction and currency
+    missing: list[uuid.UUID]  # the items with no amount, the oldest first
+
+
+@dataclass(frozen=True)
+class HeldBalance:
+    item_id: uuid.UUID
+    name: str = field(repr=False)  # the person's, else the item's title
+    currency: str
+    outstanding: Decimal = field(repr=False)
+    missing: bool  # as in `ledger.Balance`
+
+
+def summary_in(conn: psycopg.Connection, user_id: uuid.UUID, *, see_private: bool = True) -> Summary:
+    """What the user owes, is owed and has advanced. Held money is not the user's, so it is not in it."""
+    totals = ledger.totals_in(conn, user_id, see_private=see_private)
+    balances = ledger.open_balances_in(conn, user_id, see_private=see_private)
+    held = {row.item_id for row in balances if row.direction == "held"}
+    # An advance returned in full stays open at zero; it is not money pending.
+    sums = {key: amount for key, amount in totals.sums.items() if key[0] != "held" and amount}
+    return Summary(sums, [item_id for item_id in totals.missing if item_id not in held])
+
+
+def held_in(conn: psycopg.Connection, user_id: uuid.UUID, *, see_private: bool = True) -> list[HeldBalance]:
+    """The money kept for others, an item a row, the oldest first."""
+    balances = ledger.open_balances_in(conn, user_id, see_private=see_private)
+    held = [row for row in balances if row.direction == "held"]
+    # A money item has one counterparty at most.
+    query = (
+        "SELECT i.id, coalesce(p.name, i.title) FROM item AS i"
+        " LEFT JOIN item_person AS ip"
+        " ON ip.user_id = i.user_id AND ip.item_id = i.id AND ip.role = 'counterparty'"
+        " LEFT JOIN person AS p ON p.user_id = ip.user_id AND p.id = ip.person_id"
+        " WHERE i.user_id = %s AND i.id = ANY(%s)"
+    )
+    names = dict(conn.execute(query, [user_id, [row.item_id for row in held]]).fetchall())
+    return [HeldBalance(row.item_id, names[row.item_id], row.currency, row.outstanding, row.missing) for row in held]
 
 
 def offered_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:

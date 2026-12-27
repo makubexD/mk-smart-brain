@@ -1,6 +1,6 @@
 """The current occurrence of a repeating item: its dates as stored (spec-follow-up.md section 6).
 
-The caller holds the item's lock and the user's transaction.
+The caller holds the item's lock and the user's transaction. `unpaid_dates` only reads, and takes no lock.
 """
 
 import uuid
@@ -51,6 +51,20 @@ def occurrence_of(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UU
     # A repeating item always has a date: `set_repeat` gives it one, and `set_date` cannot take it.
     role = next(role for role in ROLES if role in dates)
     return Occurrence(repeat, role, dates, zone_of(conn, user_id))
+
+
+def unpaid_dates(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, at: datetime) -> tuple[date, ...]:
+    """The unpaid dates of a repeating bill, none for anything else. It locks nothing, unlike `follow_up.owed_in`,
+    and checks no visibility.
+    """
+    if not conn.execute("SELECT 1 FROM money WHERE user_id = %s AND item_id = %s", [user_id, item_id]).fetchone():
+        return ()
+    occurrence = occurrence_of(conn, user_id, item_id)
+    # A repeat counted from the day it was done has no dates to owe.
+    if not occurrence or occurrence.repeat.repeat_from != "date":
+        return ()
+    today = at.astimezone(occurrence.zone).date()
+    return tuple(occurrence.repeat.owed(occurrence.day, today, follow_up_store.closed_of(conn, user_id, item_id)))
 
 
 def move_all(

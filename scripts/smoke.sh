@@ -59,8 +59,19 @@ set_value() {
     grep -qxF "$2 = \"$3\"" "$BRAIN_HOME/config/$1" || die "$2 was not written to $1"
 }
 
-# What the owner types after `init`, all invented.
+# `api` is up, has never restarted, and answers another container. Offline, no port is published.
+check_api() {
+    local id
+    id=$(compose ps -aq api) && [ -n "$id" ] || die "there is no api container"
+    [ "$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' "$id")" = "true 0" ] || die "api did not stay up"
+    compose exec -T jobs python -c \
+        'import urllib.request; urllib.request.urlopen("http://api:8765/health", timeout=10)' ||
+        die "jobs got no answer from api"
+}
+
+# What the owner types after `init`, all invented. $1: the port of this home's `api`.
 fill() {
+    echo "BRAIN_API_PORT=$1" >"$BRAIN_HOME/network.env"
     set_value bot/bot.toml bot_token "123456:invented-token"
     set_value sender/sender.toml bot_token "123456:invented-token"
     set_value jobs/jobs.toml backup_folder "drive:/state/remote"
@@ -84,7 +95,7 @@ mkdir -m 700 "$temporary/keys"
 key=$temporary/keys/key.txt
 (umask 077 && docker run --rm --network none --entrypoint age-keygen "$image" >"$key")
 public_key=$(sed -n 's/^# public key: //p' "$key")
-fill
+fill 18765
 
 step "an install that fails, then one that passes"
 cp "$BRAIN_HOME/config/bot/bot.toml" "$temporary/bot.toml"
@@ -94,9 +105,13 @@ grep -q "bot did not stay up" <<<"$said" && grep -q app_dsn <<<"$said" || die "i
 [ ! -e "$BRAIN_HOME/installed" ] || die "a failed install was marked as installed"
 cp "$temporary/bot.toml" "$BRAIN_HOME/config/bot/bot.toml"
 deploy install
+check_api
 
 step "the owner, an update and a backup"
 deploy admin create-owner --telegram-id 123456 --name "Smoke Test"
+# `admin` logs nowhere, and the key still has to reach the terminal.
+said=$(deploy admin create-api-key --name smoke) || die "no key was made"
+grep -q brain_ <<<"$said" || die "the new key was not shown"
 # It would start the due backup itself, and `update` would find one running.
 deploy stop jobs
 deploy update
@@ -118,11 +133,12 @@ echo "$drill"
 step "a recovery on another machine"
 export BRAIN_PROJECT=$second BRAIN_HOME=$temporary/second
 deploy init
-fill
+fill 18766
 mkdir -m 700 "$BRAIN_HOME/state/remote"
 cp "$copy" "$BRAIN_HOME/state/remote/"
 deploy rclone copy drive:/state/remote /download
 deploy recover "$BRAIN_HOME/download/$(basename "$copy")" "$key"
+check_api
 owners=$(compose exec -T db psql -U postgres -d brain -tAc "SELECT count(*) FROM app_user WHERE is_owner")
 [ "$owners" = 1 ] || die "the owner's row is not there"
 # Offline, `bot` cannot tell the owner, so the mark stays.

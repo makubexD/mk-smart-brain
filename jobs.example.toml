@@ -13,3 +13,5 @@ backup_public_key = ""
 ping_vivo = ""
 ping_telegram = ""
 ping_copia = ""
+# Told when `api` does not answer.
+ping_api = ""

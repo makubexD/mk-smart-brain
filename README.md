@@ -16,6 +16,7 @@ repository (`BRAIN_HOME` changes where).
 | `install` | first start: database, roles, migrations, processes |
 | `admin <command>` | `create-owner`, `relink`, `disable`, `enable`, `backup` and the like |
 | `update` | after `git pull`: build, back up, migrate, restart |
+| `network` | restart `api` with the address in `~/brain/network.env` |
 | `status`, `logs`, `restart [service]`, `stop [service]` | the running services |
 | `drill <copy> <key>` | a restore test, apart from the running app |
 | `recover <copy> <key>` | the real restore, on a new machine |
@@ -59,12 +60,12 @@ It makes `~/brain` and writes the database passwords for you. Then fill these, u
 |---|---|
 | `bot/bot.toml` | `bot_token` |
 | `sender/sender.toml` | `bot_token`, the same |
-| `jobs/jobs.toml` | `backup_folder`, `backup_public_key` (step 5); `ping_vivo`, `ping_telegram` and `ping_copia` to be told when something stops |
+| `jobs/jobs.toml` | `backup_folder`, `backup_public_key` (step 5); `ping_vivo`, `ping_telegram`, `ping_copia` and `ping_api` to be told when something stops |
 
 `jobs` will not start without the two backup values, so make the key pair of step 5 now.
 
-To be told by mail when something stops, create three checks in [healthchecks.io](https://healthchecks.io), one for the
-processes (`ping_vivo`), one for Telegram (`ping_telegram`) and one for the backups (`ping_copia`). Set each check's
+To be told by mail when something stops, create these checks in [healthchecks.io](https://healthchecks.io), one for the
+processes (`ping_vivo`), one for Telegram (`ping_telegram`), one for the backups (`ping_copia`) and, if you use the API, one for it (`ping_api`). Set each check's
 Period to `health_every_minutes` and its Grace Time to 5 minutes.
 
 ### 4. Install
@@ -108,7 +109,7 @@ Without the steps below no backup is made and the `copia` check fails.
 4. In Telegram, open `/ajustes`, «Copia de seguridad», «Cambiar cuenta», open the address it gives and type the code.
    Leave the Drive permission ticked. It then makes a first copy and tells you.
    To link without the chat instead, run `bash scripts/deploy.sh rclone config`, with the Desktop client and the scope
-   of step 6. If you linked from the chat before, delete `~/brain/state/account.json` too, or the screen shows the old
+   of step 7. If you linked from the chat before, delete `~/brain/state/account.json` too, or the screen shows the old
    address.
 
 5. To make a backup by hand and see how many bytes it copied:
@@ -117,7 +118,33 @@ Without the steps below no backup is made and the `copia` check fails.
    bash scripts/deploy.sh admin backup
    ```
 
-### 6. Restore
+### 6. Use the API
+
+`api` answers programs of yours at `http://127.0.0.1:8765`, from this machine only. Each program sends a key, which can
+read and change what you can in the bot:
+
+```sh
+bash scripts/deploy.sh admin create-api-key --name casa   # shown once; --private lets it see private items
+read -rs KEY   # paste the key; it is not shown or kept in the history
+printf 'header = "Authorization: Bearer %s"\n' "$KEY" | curl -s --config - http://127.0.0.1:8765/v1/today
+unset KEY
+```
+
+`list-api-keys` and `revoke-api-key --name casa` (also under `admin`) show and end them.
+
+To reach it from your home network, write one address of this machine, and if you want a port, in
+`~/brain/network.env`, then run `bash scripts/deploy.sh network` (a `restart` does not apply it):
+
+```sh
+BRAIN_API_ADDRESS=192.168.1.20
+BRAIN_API_PORT=8765
+```
+
+**On the home network the key travels as plain HTTP, and `ufw` does not filter the ports that Docker publishes:** turn it
+on only if you trust every device there. Only a private address is taken: `0.0.0.0` and public ones are refused. To go back, delete the file and run `network` again. If
+the address is gone, only `api` stops working.
+
+### 7. Restore
 
 A restore needs the private key, in a file outside any repository and outside `~/brain` (`BRAIN_HOME`). Delete that
 file afterwards.
