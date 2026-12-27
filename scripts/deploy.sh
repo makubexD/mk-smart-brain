@@ -14,6 +14,7 @@ usage: bash scripts/deploy.sh <command>
   rclone <arguments>                    rclone with the app's account file
   admin <command ...>                   create-owner, relink, disable, enable, backup,
                                         create-api-key, list-api-keys, revoke-api-key
+  network                               restart `api` with the address in network.env
   status, logs, restart, stop [service]
 END
     exit 2
@@ -28,7 +29,7 @@ die() {
 command=$1
 shift
 case $command in
-    init | install | update | status | logs | restart | stop) ;;
+    init | install | update | network | status | logs | restart | stop) ;;
     admin) [ $# -gt 0 ] || usage ;;
     drill | recover) [ $# -eq 2 ] || usage ;;
     rclone) [ $# -gt 0 ] || usage ;;
@@ -68,10 +69,39 @@ if [ "$command" = drill ] || [ "$command" = recover ]; then
     done
 fi
 export BRAIN_HOME BRAIN_UID BRAIN_GID
+
+# Where `api` is published: this machine only, unless `network.env` says otherwise. The file is read, never sourced.
+read_network() {
+    local file=$BRAIN_HOME/network.env line seen="" octet port
+    BRAIN_API_ADDRESS=127.0.0.1
+    BRAIN_API_PORT=8765
+    # Both always exported, so that neither the shell nor a `.env` in the checkout can set them.
+    export BRAIN_API_ADDRESS BRAIN_API_PORT
+    [ -e "$file" ] || return 0
+    [ -f "$file" ] && [ -r "$file" ] || die "$file cannot be read"
+    octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+    port='([1-9][0-9]{0,4})'
+    # The second test keeps a last line that has no newline.
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        [[ $seen != *" ${line%%=*} "* ]] || die "$file sets ${line%%=*} twice"
+        seen+=" ${line%%=*} "
+        if [[ $line =~ ^BRAIN_API_ADDRESS=($octet(\.$octet){3})$ ]] && [ "${BASH_REMATCH[1]}" != 0.0.0.0 ]; then
+            BRAIN_API_ADDRESS=${BASH_REMATCH[1]}
+        elif [[ $line =~ ^BRAIN_API_PORT=$port$ ]] && ((BASH_REMATCH[1] <= 65535)); then
+            BRAIN_API_PORT=${BASH_REMATCH[1]}
+        else
+            die "$file: only BRAIN_API_ADDRESS=<one IPv4 address, not 0.0.0.0> and BRAIN_API_PORT=<1-65535>"
+        fi
+    done <"$file"
+}
+read_network
 cd "$(dirname "$(realpath "$0")")/.."
 image=brain-app:${BRAIN_TAG:-live}
 # The services that run the app's image for good.
 apps=(bot ticker sender jobs)
+# What is stopped around a migration. `api` is started apart, so that its failure fails no command.
+stopped=("${apps[@]}" api)
 # What a plain `docker run` needs too: `compose.yaml` gives the services the same.
 confinement=(--cap-drop ALL --security-opt no-new-privileges)
 
@@ -86,7 +116,7 @@ compose() {
 require_configuration() {
     local file directory directories=(state)
     for file in db/superuser_password admin/config.toml bot/bot.toml ticker/ticker.toml sender/sender.toml \
-        jobs/jobs.toml; do
+        jobs/jobs.toml api/api.toml; do
         [ -f "$BRAIN_HOME/config/$file" ] || die "$BRAIN_HOME/config/$file is missing: run init first"
     done
     # A plain `docker run` would make a missing one as root.
@@ -151,6 +181,21 @@ start_and_check() {
     [ "$(database_state)" = "$before" ] || fail_service db
 }
 
+# Each status by itself: `set -e` is off for a function called under `if`.
+api_stays_up() {
+    compose up -d --force-recreate --no-deps api || return 1
+    sleep "${BRAIN_SETTLE_SECONDS:-10}" || return 1
+    [ "$(inspect_service api '{{.State.Running}} {{.RestartCount}}')" = "true 0" ]
+}
+
+# Never `fail_service`: the reminders work without `api`.
+start_api_or_warn() {
+    if ! api_stays_up; then
+        compose logs --tail=20 api >&2 || true
+        echo "warning: api did not stay up; the rest of the app runs. See: bash scripts/deploy.sh logs api" >&2
+    fi
+}
+
 # The same for a first start and for an update.
 set_up_and_start() {
     run_admin setup-database
@@ -205,7 +250,7 @@ remind_after_restore() {
 }
 
 finish_with_install() {
-    compose stop "${apps[@]}" >&2 || echo "error: the app could not be stopped: see status" >&2
+    compose stop "${stopped[@]}" >&2 || echo "error: the app could not be stopped: see status" >&2
     echo "error: the data is restored, but the app did not start. Finish with: bash scripts/deploy.sh install" >&2
     remind_after_restore >&2
 }
@@ -213,7 +258,7 @@ finish_with_install() {
 # On the way out of an update that did not finish.
 report_stopped() {
     # A failed start can leave some of them running, or restarting for ever.
-    if ! compose stop "${apps[@]}" >&2; then
+    if ! compose stop "${stopped[@]}" >&2; then
         echo "error: the update did not finish, and the app could not be stopped: see status" >&2
         return
     fi
@@ -250,6 +295,7 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         compose up -d --wait db
         set_up_and_start
         touch "$BRAIN_HOME/installed"
+        start_api_or_warn
         echo "installed. With no user yet: bash scripts/deploy.sh admin create-owner --telegram-id <number> --name <name>"
         ;;
     update)
@@ -262,9 +308,10 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         trap report_stopped EXIT
         trap 'exit 130' INT
         trap 'exit 143' TERM HUP
-        compose stop "${apps[@]}"
+        compose stop "${stopped[@]}"
         set_up_and_start
         trap - EXIT
+        start_api_or_warn
         echo "updated"
         ;;
     drill)
@@ -298,6 +345,7 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         trap - EXIT
         echo "recovered."
         remind_after_restore
+        start_api_or_warn
         ;;
     rclone)
         flags=(--rm)
@@ -315,6 +363,11 @@ instead, run \`$(removal_command)\` and delete $BRAIN_HOME/recovering"
         # A backup uses the files of `jobs`.
         [ "$1" != backup ] || service="jobs"
         compose run --rm "$service" "$@"
+        ;;
+    network)
+        require_installed
+        refuse_another_home
+        compose up -d --force-recreate --no-deps api
         ;;
     status) compose ps -a "$@" ;;
     logs) compose logs --tail=200 -f "$@" ;;
