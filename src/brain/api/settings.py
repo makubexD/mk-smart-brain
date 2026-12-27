@@ -13,9 +13,11 @@ _NUMBERS = {
     "connect_timeout_seconds": 10,
     "statement_timeout_seconds": 30,
     "lock_timeout_seconds": 10,
+    # Well below the 100 that PostgreSQL takes, which the other processes share.
+    "max_connections": 20,
 }
 # These count things; libpq takes a connection timeout in whole seconds only.
-_WHOLE = ("list_limit", "list_limit_max", "body_limit_bytes", "connect_timeout_seconds")
+_WHOLE = ("list_limit", "list_limit_max", "body_limit_bytes", "connect_timeout_seconds", "max_connections")
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,7 @@ class ApiSettings:
     connect_timeout_seconds: int
     statement_timeout_seconds: float
     lock_timeout_seconds: float
+    max_connections: int
     docs: bool
 
 

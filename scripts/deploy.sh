@@ -72,7 +72,7 @@ export BRAIN_HOME BRAIN_UID BRAIN_GID
 
 # Where `api` is published: this machine only, unless `network.env` says otherwise. The file is read, never sourced.
 read_network() {
-    local file=$BRAIN_HOME/network.env line seen="" octet port
+    local file=$BRAIN_HOME/network.env line seen="" octet port private
     BRAIN_API_ADDRESS=127.0.0.1
     BRAIN_API_PORT=8765
     # Both always exported, so that neither the shell nor a `.env` in the checkout can set them.
@@ -81,17 +81,20 @@ read_network() {
     [ -f "$file" ] && [ -r "$file" ] || die "$file cannot be read"
     octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
     port='([1-9][0-9]{0,4})'
+    # Loopback, the private ranges and a VPN's 100.64/10: never a public address (spec-api.md section 10).
+    private='^(10|127|192\.168|172\.(1[6-9]|2[0-9]|3[01])|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.'
     # The second test keeps a last line that has no newline.
     while IFS= read -r line || [ -n "$line" ]; do
-        [ -n "$line" ] || continue
+        [[ -n $line && $line != "#"* ]] || continue
         [[ $seen != *" ${line%%=*} "* ]] || die "$file sets ${line%%=*} twice"
         seen+=" ${line%%=*} "
-        if [[ $line =~ ^BRAIN_API_ADDRESS=($octet(\.$octet){3})$ ]] && [ "${BASH_REMATCH[1]}" != 0.0.0.0 ]; then
-            BRAIN_API_ADDRESS=${BASH_REMATCH[1]}
+        if [[ $line =~ ^BRAIN_API_ADDRESS=($octet(\.$octet){3})$ ]] && [[ ${BASH_REMATCH[1]} =~ $private ]]; then
+            # The second match replaced `BASH_REMATCH`.
+            BRAIN_API_ADDRESS=${line#*=}
         elif [[ $line =~ ^BRAIN_API_PORT=$port$ ]] && ((BASH_REMATCH[1] <= 65535)); then
             BRAIN_API_PORT=${BASH_REMATCH[1]}
         else
-            die "$file: only BRAIN_API_ADDRESS=<one IPv4 address, not 0.0.0.0> and BRAIN_API_PORT=<1-65535>"
+            die "$file: only BRAIN_API_ADDRESS=<one private IPv4 address> and BRAIN_API_PORT=<1-65535>"
         fi
     done <"$file"
 }

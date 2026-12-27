@@ -92,6 +92,7 @@ def test_only_what_talks_to_the_world_has_a_way_out(project: dict) -> None:
     assert project["networks"]["data"]["internal"] is True
     assert not project["networks"]["outside"].get("internal")
     assert not project["networks"]["api"].get("internal")
+    assert project["networks"]["api"]["driver_opts"] == {"com.docker.network.bridge.enable_ip_masquerade": "false"}
 
 
 def test_each_service_mounts_its_own_configuration_only(project: dict) -> None:

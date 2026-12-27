@@ -131,4 +131,7 @@ networks:
   data:
     internal: true
   outside:
+  # Publishes the port of `api` and nothing else: with no masquerade, no answer comes back from outside.
   api:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"

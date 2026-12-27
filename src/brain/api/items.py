@@ -2,7 +2,7 @@
 
 import uuid
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 import psycopg
@@ -39,8 +39,8 @@ def router() -> APIRouter:
         category_id: uuid.UUID | None = None,
         project_id: uuid.UUID | None = None,
         person_id: uuid.UUID | None = None,
-        first: Annotated[date | None, Query(alias="from")] = None,
-        last: Annotated[date | None, Query(alias="to")] = None,
+        first: Annotated[shapes.Date | None, Query(alias="from")] = None,
+        last: Annotated[shapes.Date | None, Query(alias="to")] = None,
     ) -> dict[str, Any]:
         if (first is None) != (last is None):
             raise ValueError("`from` and `to` go together")

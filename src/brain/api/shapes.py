@@ -1,12 +1,14 @@
 """The JSON of the answers, and the paging of the lists (spec-api.md section 4)."""
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any
 
 from fastapi import Depends, Query, Request
+from pydantic import BeforeValidator
 
 from brain.channel import Link
 from brain.follow_up import Rhythm
@@ -18,6 +20,18 @@ from brain.money_actions import HeldBalance
 from brain.views import Item
 
 _LAST_OFFSET = 2**63 - 1  # the largest the database takes
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _written_as_a_day(value: str) -> str:
+    # Pydantic also takes a number of seconds and a date with a time.
+    if not _DAY.fullmatch(value):
+        raise ValueError("a date is YYYY-MM-DD")
+    return value
+
+
+# A date of a request.
+Date = Annotated[date, BeforeValidator(_written_as_a_day)]
 
 
 @dataclass(frozen=True)

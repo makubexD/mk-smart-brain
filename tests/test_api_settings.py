@@ -36,6 +36,7 @@ def test_the_defaults(write):
         list_limit=50,
         list_limit_max=200,
         body_limit_bytes=65536,
+        max_connections=20,
         connect_timeout_seconds=10,
         statement_timeout_seconds=30,
         lock_timeout_seconds=10,
@@ -60,7 +61,9 @@ def test_a_missing_dsn_is_named(write, content):
         settings.load_config()
 
 
-@pytest.mark.parametrize("key", ["list_limit", "list_limit_max", "body_limit_bytes", "connect_timeout_seconds"])
+@pytest.mark.parametrize(
+    "key", ["list_limit", "list_limit_max", "body_limit_bytes", "connect_timeout_seconds", "max_connections"]
+)
 def test_a_fraction_of_a_count_is_refused(write, key):
     write(f"{DSN}{key} = 10.5\n")
 

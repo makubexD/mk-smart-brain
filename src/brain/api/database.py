@@ -32,10 +32,17 @@ def opener(settings: ApiSettings) -> Callable[[], psycopg.Connection]:
 
 
 def connection(request: Request) -> psycopg.Connection:
-    """The connection of this request, opened at its first use. The app closes it."""
+    """The connection of this request, opened at its first use. The app closes it and frees its slot."""
     conn = getattr(request.state, "conn", None)
     if conn is None:
-        conn = request.state.conn = request.app.state.connect()
+        # Never waits: waiters would hold the worker threads that the holders of a slot need to finish.
+        if not request.app.state.slots.acquire(blocking=False):
+            raise Busy
+        try:
+            conn = request.state.conn = request.app.state.connect()
+        except BaseException:
+            request.app.state.slots.release()
+            raise
     return conn
 
 

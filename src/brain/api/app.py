@@ -6,6 +6,7 @@ page cannot use the API.
 """
 
 import logging
+import threading
 from collections.abc import Callable
 
 import psycopg
@@ -28,6 +29,8 @@ _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"
 # 405 for a method a path does not take.
 _STATUSES = {400: (422, "invalid"), 401: (401, "unauthorized"), 403: (403, "forbidden"), 405: (404, "not_found")}
 _CODES = {404: "not_found", 409: "refused", 413: "too_large", 422: "invalid", 503: "busy"}
+# Refusals that our own fault can cause too, so their type is logged.
+_LOGGED = (ValueError, psycopg.OperationalError)
 # A class is matched before its bases.
 _REFUSALS = {
     errors.NotFound: (404, "not_found"),
@@ -61,11 +64,12 @@ def create_app(connect: Callable[[], psycopg.Connection], clock: Clock, settings
         redirect_slashes=False,
     )
     app.state.connect, app.state.clock, app.state.settings = connect, clock, settings
+    app.state.slots = threading.BoundedSemaphore(settings.max_connections)
     for kind, (status, code) in _REFUSALS.items():
         app.add_exception_handler(kind, _handler(status, code))
     app.add_exception_handler(RequestValidationError, _handler(422, "invalid"))
     app.add_exception_handler(HTTPException, _refused_by_status)
-    app.add_middleware(_Guard, body_limit=settings.body_limit_bytes)
+    app.add_middleware(_Guard, body_limit=settings.body_limit_bytes, slots=app.state.slots)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -99,6 +103,9 @@ def _error(status: int, code: str) -> JSONResponse:
 
 def _handler(status: int, code: str) -> Callable[[Request, Exception], JSONResponse]:
     def answer(request: Request, error: Exception) -> JSONResponse:
+        if isinstance(error, _LOGGED):
+            # The type and the code only, as for an unexpected error.
+            log.warning("request refused, error=%s code=%s", type(error).__name__, getattr(error, "sqlstate", None))
         return _error(status, code)
 
     return answer
@@ -109,14 +116,18 @@ def _refused_by_status(request: Request, error: HTTPException) -> JSONResponse:
     return _error(*_STATUSES.get(status, (status, _CODES.get(status, "error"))))
 
 
+class _Disconnected(Exception):
+    """The client went away before its whole body arrived."""
+
+
 class _Guard:
     """Around everything but the framework's last resort, which would raise again and so log a traceback.
 
     It refuses a large body before it is read, closes the request's connection, and writes the request's line.
     """
 
-    def __init__(self, app: ASGIApp, body_limit: int) -> None:
-        self.app, self.body_limit = app, body_limit
+    def __init__(self, app: ASGIApp, body_limit: int, slots: threading.BoundedSemaphore) -> None:
+        self.app, self.body_limit, self.slots = app, body_limit, slots
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -137,6 +148,9 @@ class _Guard:
                 await _error(413, "too_large")(scope, receive, noting)
             else:
                 await self.app(scope, _replaying(body, receive), noting)
+        except _Disconnected:
+            # A truncated body is never run as if it were the whole of it.
+            pass
         except Exception as error:
             # The type and the code only: a message may quote what was sent or what is stored.
             log.error("request failed, error=%s code=%s", type(error).__name__, getattr(error, "sqlstate", None))
@@ -145,6 +159,7 @@ class _Guard:
         finally:
             if conn := state.pop("conn", None):
                 conn.close()
+                self.slots.release()
             route = scope.get("route")
             log.info(
                 "request user=%s key=%s method=%s route=%s status=%d",
@@ -166,7 +181,7 @@ class _Guard:
         while more:
             message = await receive()
             if message["type"] != "http.request":
-                break
+                raise _Disconnected
             body += message.get("body", b"")
             if len(body) > self.body_limit:
                 return None

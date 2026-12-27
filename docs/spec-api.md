@@ -53,7 +53,7 @@ Both tables follow the isolation contract of `accounts` section 3.
 - It is on `data` and on a network of its own that publishes its port; it needs no other way out.
 - The published address is `127.0.0.1:8765` (inside the container it listens on all addresses). The home network is
   turned on in `$BRAIN_HOME/network.env`, with **one** address of the machine and a port, and a `deploy.sh` command
-  that recreates only `api`. `0.0.0.0` and `::` are refused. If that address is gone, only `api` fails to start, and an
+  that recreates only `api`. Only a private IPv4 address is taken (section 10); `0.0.0.0`, `::` and public ones are refused. If that address is gone, only `api` fails to start, and an
   update still succeeds.
 - **On the home network the key travels as plain HTTP**, and Docker's published ports are not filtered by `ufw`. The
   README says both beside the switch.
@@ -78,7 +78,9 @@ Both tables follow the isolation contract of `accounts` section 3.
   item. The operation compares it after taking its locks, in its usual order (waits, then items by id); otherwise 409. The week has a version of its own. `seen` is required with
   «forgive», «the rest» and a payment above the balance.
 - **Telegram stays right.** Every change to an item marks its sent messages to be edited, in one shared place.
-- One database connection per request, with lock and statement timeouts. A deadlock is retried once, then 503.
+- One database connection per request, with lock and statement timeouts. A deadlock is retried once, then 503. At
+  most `max_connections` are open at once (20), so that requests, with a key or without, leave PostgreSQL to the other
+  processes; one more is 503.
 - Lists take `limit` and `offset`; the default and the maximum are named settings.
 - Errors are `{"error": "<code>"}`, with named fields where the client needs them (the balance left, the people to
   choose from, the day to confirm), and no database text, input or titles:

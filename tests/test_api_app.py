@@ -1,5 +1,6 @@
 """spec-api.md sections 4 and 8: what a refused request is answered, and what the logs hold."""
 
+import asyncio
 import logging
 import threading
 import time
@@ -259,3 +260,84 @@ def test_the_running_server_logs_neither_a_query_nor_a_traceback(app, capsys, ca
     server_lines = [line for line in output.splitlines() if "HTTP Request" not in line]
     assert any(record.name.startswith("uvicorn") for record in ours)
     assert not any(SECRET in line or "Traceback" in line for line in server_lines)
+
+
+def holding_app(connect):
+    """One slot, and a route that keeps its connection until the test lets it go."""
+    app = probe_app(connect, max_connections=1)
+    holding, let_go = threading.Event(), threading.Event()
+
+    @app.get("/probe/hold")
+    def hold(request: Request) -> None:
+        api_database.connection(request)
+        holding.set()
+        assert let_go.wait(10)
+
+    return app, holding, let_go
+
+
+def test_a_request_above_the_connections_allowed_is_busy(connect, logged):
+    app, holding, let_go = holding_app(connect)
+    first: list[httpx.Response] = []
+    thread = threading.Thread(target=lambda: first.append(get(app, "/probe/hold")))
+    thread.start()
+    assert holding.wait(10)
+
+    refused = get(app, "/probe/quoting")
+    health = get(app, "/health")
+    let_go.set()
+    thread.join(10)
+
+    assert_refused(refused, 503, "busy", logged)
+    assert (first[0].status_code, health.status_code) == (200, 200)
+    # The slot is free again.
+    assert get(app, "/probe/hold").status_code == 200
+
+
+def test_a_connection_that_fails_frees_its_slot(connect):
+    calls = []
+
+    def once_down():
+        calls.append(None)
+        if len(calls) == 1:
+            raise psycopg.OperationalError
+        return connect()
+
+    app, _, let_go = holding_app(once_down)
+    let_go.set()
+
+    assert [get(app, "/probe/hold").status_code for _ in range(2)] == [503, 200]
+
+
+@pytest.mark.parametrize("error", [ValueError(SECRET), psycopg.errors.InvalidPassword(SECRET)])
+def test_a_refusal_that_may_be_our_fault_logs_its_type(app, logged, error):
+    @app.get("/probe/refused")
+    def refused() -> None:
+        raise error
+
+    get(app, "/probe/refused")
+
+    assert f"error={type(error).__name__}" in logged()
+    assert SECRET not in logged()
+
+
+def test_a_body_cut_short_is_not_run(app, logged):
+    ran = []
+
+    @app.post("/probe/cut")
+    def cut() -> None:
+        ran.append(None)
+
+    messages = [{"type": "http.request", "body": b"{", "more_body": True}, {"type": "http.disconnect"}]
+    scope = {"type": "http", "method": "POST", "path": "/probe/cut", "query_string": b"", "headers": []}
+
+    async def receive():
+        return messages.pop(0)
+
+    async def send(message):
+        raise AssertionError("nothing is answered")
+
+    asyncio.run(app(scope, receive, send))
+
+    assert not ran
+    assert "status=0" in logged()

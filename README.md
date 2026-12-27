@@ -141,7 +141,7 @@ BRAIN_API_PORT=8765
 ```
 
 **On the home network the key travels as plain HTTP, and `ufw` does not filter the ports that Docker publishes:** turn it
-on only if you trust every device there. `0.0.0.0` is refused. To go back, delete the file and run `network` again. If
+on only if you trust every device there. Only a private address is taken: `0.0.0.0` and public ones are refused. To go back, delete the file and run `network` again. If
 the address is gone, only `api` stops working.
 
 ### 7. Restore

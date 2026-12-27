@@ -2,6 +2,7 @@
 
 from typing import Annotated
 
+import psycopg
 from fastapi import APIRouter, Depends, Request
 from starlette.exceptions import HTTPException
 
@@ -20,7 +21,7 @@ def caller(request: Request) -> Caller:
         raise HTTPException(401)
     at = request.app.state.clock.now()
 
-    def use(conn):
+    def use(conn: psycopg.Connection) -> Caller | None:
         holder = api_keys.resolve(conn, key)
         if holder:
             # A transaction of its own: the use is written whatever the request goes on to do.
