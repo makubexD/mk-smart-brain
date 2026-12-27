@@ -3,6 +3,7 @@
 # Optional, with their defaults: list_limit = 50, list_limit_max = 200, body_limit_bytes = 65536,
 # max_connections = 20 (database connections at once; more requests than that are answered 503),
 # connect_timeout_seconds = 10, statement_timeout_seconds = 30, lock_timeout_seconds = 10,
+# request_keep_days = 30 (how long a write is remembered by its Idempotency-Key),
 # docs = false (true serves /docs, /redoc and /openapi.json).
 
 app_dsn = ""

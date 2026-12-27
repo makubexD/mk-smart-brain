@@ -40,6 +40,7 @@ def test_the_defaults(write):
         connect_timeout_seconds=10,
         statement_timeout_seconds=30,
         lock_timeout_seconds=10,
+        request_keep_days=30,
         docs=False,
     )
     assert SECRET not in repr(loaded)
@@ -62,7 +63,15 @@ def test_a_missing_dsn_is_named(write, content):
 
 
 @pytest.mark.parametrize(
-    "key", ["list_limit", "list_limit_max", "body_limit_bytes", "connect_timeout_seconds", "max_connections"]
+    "key",
+    [
+        "list_limit",
+        "list_limit_max",
+        "body_limit_bytes",
+        "connect_timeout_seconds",
+        "max_connections",
+        "request_keep_days",
+    ],
 )
 def test_a_fraction_of_a_count_is_refused(write, key):
     write(f"{DSN}{key} = 10.5\n")
@@ -72,7 +81,9 @@ def test_a_fraction_of_a_count_is_refused(write, key):
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "86401", '"10"', "true"])
-@pytest.mark.parametrize("key", ["list_limit", "statement_timeout_seconds", "lock_timeout_seconds"])
+@pytest.mark.parametrize(
+    "key", ["list_limit", "statement_timeout_seconds", "lock_timeout_seconds", "request_keep_days"]
+)
 def test_a_number_out_of_range_is_refused(write, key, value):
     write(f"{DSN}{key} = {value}\n")
 
