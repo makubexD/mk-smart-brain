@@ -210,6 +210,13 @@ def keep_held(conn, admin, user):
     return Call("/v1/money/held", {"person": "Ana"}, {"person": "Beto"})
 
 
+def add_name(path):
+    def call(conn, admin, user):
+        return Call(path, {"name": "Casa"}, {"name": "Obra"})
+
+    return call
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -255,6 +262,9 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/entries"): add_entry,
     ("POST", "/v1/entries/{entry_id}/reverse"): reverse_entry,
     ("POST", "/v1/money/held"): keep_held,
+    ("POST", "/v1/categories"): add_name("/v1/categories"),
+    ("POST", "/v1/projects"): add_name("/v1/projects"),
+    ("POST", "/v1/people"): add_name("/v1/people"),
     ("POST", "/v1/capture"): capture_text,
     ("POST", "/v1/capture/parts/{part_id}"): change_part,
 }
