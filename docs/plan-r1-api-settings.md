@@ -73,13 +73,13 @@ Test: `uv run pytest tests/test_trip_screens.py -q`
 ## Step 3: shared rules `[inline: worker unavailable]`
 
 Files: `src/brain/availability.py`, `src/brain/week_taps.py`, `src/brain/trip_taps.py`, `src/brain/follow_up_store.py`,
-`tests/test_availability_week.py`.
+`tests/test_availability_week.py`, `tests/test_operations.py`.
 
 The rules the API needs live here, not in `api`:
 
 - `require_to_come(conn, user_id, at, last_day)`: `ValueError` for a range that is over in the user's zone. The caller
-  holds the schedule lock. `days_answer_in`, `trip_taps.answer_in` and `move_trip_in` call it instead of their own
-  checks (a day off passes `last_day or first_day`).
+  holds the schedule lock: `days_answer_in` and `trip_taps.answer_in` take `follow_up_store.schedule_lock` first.
+  Those two and `move_trip_in` call it instead of their own checks (a day off passes `last_day or first_day`).
 - `coming_trip_in(conn, user_id, at, trip_id) -> TripEntry`: `NotFound` if over or missing. `trip_taps._named` uses it.
 - `remove_coming_day_in(conn, user_id, at, change_id)`: under the schedule lock, `NotFound` unless the change is not
   over yet, then `remove_day_in`. The bot keeps `remove_day_in`.
@@ -88,11 +88,12 @@ The rules the API needs live here, not in `api`:
   `week_version(calendar_store.blocks_of(...))` is `version`, then `set_blocks_in`.
 - `follow_up_store.holidays_listed()`: a public function that returns `_holidays()`. `_holidays` keeps its name and
   cache, because tests replace it.
+- `tests/test_operations.py` `INSIDE` gains `coming_trip_in`, `remove_coming_day_in` and `replace_blocks_in`.
 - Cases: today's last day passes, yesterday's raises; an over or missing trip and day: `NotFound`; the version is the
   same for the same blocks in any order, differs after a change of kind, weekdays or hour, returns when the change is
   undone, and differs between an empty kind and a full one; a stale version writes nothing.
 
-Test: `uv run pytest tests/test_availability_week.py tests/test_week_settings.py tests/test_trip_screens.py -q`
+Test: `uv run pytest tests/test_availability_week.py tests/test_week_settings.py tests/test_trip_screens.py tests/test_availability_days.py tests/test_operations.py -q`
 
 ## Step 4: `GET /v1/settings` `[inline: worker unavailable]`
 
@@ -100,7 +101,7 @@ Files: `src/brain/shown_settings.py` (new), `src/brain/screen_text.py`, `src/bra
 `src/brain/api/preferences.py` (new; `api/settings.py` is the configuration), `src/brain/api/app.py`,
 `tests/test_api_preferences.py` (new), `tests/test_api_acceptance.py`.
 
-- `SETTING_KEYS` and the declaration of `list_page_size` (with its limits) move to `shown_settings`; `screen_text` and
+- `SETTING_KEYS`, `PAGE_SIZE_KEY` and the declaration of `list_page_size` (with its limits) move to `shown_settings`; `screen_text` and
   `screens` import them and keep their names, which tests use.
 
 - `{"timezone", "settings": [{"key", "kind", "value", "default"}]}`, in the order of `shown_settings.SETTING_KEYS`.
@@ -108,7 +109,7 @@ Files: `src/brain/shown_settings.py` (new), `src/brain/screen_text.py`, `src/bra
 - Cases: every key of `SETTING_KEYS` is answered, also in a fresh interpreter that imports only `brain.api.app`; no
   backup setting; a changed value shows with its default; another user's changes do not show; no key: 401.
 
-Test: `uv run pytest tests/test_api_preferences.py tests/test_api_acceptance.py -q`
+Test: `uv run pytest tests/test_api_preferences.py tests/test_api_acceptance.py tests/test_screen_text.py tests/test_screens.py tests/test_week_settings.py tests/test_settings_screen.py -q`
 
 ## Step 5: `PUT` and `DELETE /v1/settings/{key}` `[inline: worker unavailable]`
 
@@ -134,7 +135,8 @@ Test: `uv run pytest tests/test_api_preferences.py tests/test_api_write_acceptan
 
 ## Step 7: `GET /v1/week` `[inline: worker unavailable]`
 
-Files: `src/brain/api/week.py` (new), `src/brain/api/shapes.py`, `src/brain/api/app.py`, `tests/test_api_week.py` (new).
+Files: `src/brain/api/week.py` (new), `src/brain/api/shapes.py`, `src/brain/api/app.py`, `tests/test_api_week.py` (new),
+`tests/test_api_acceptance.py`.
 
 - `{"version", "blocks": [{"kind", "weekdays", "starts", "ends"}], "days": [{"id", "kind", "first_day", "last_day"}],
   "next_holiday": {"day", "name"} | null, "missing_years": [], "total", "limit", "offset"}`. No schedule lock: one
@@ -151,8 +153,8 @@ Test: `uv run pytest tests/test_api_week.py tests/test_api_acceptance.py -q`
 Files: `src/brain/api/week.py`, `tests/test_api_week.py`, `tests/test_api_write_acceptance.py`.
 
 - Body `{"version", "blocks": [{"weekdays", "starts", "ends"}]}`, to `replace_blocks_in` (409 `stale`). Answers
-  `{"version", "blocks"}`, read fresh by `render`, so a retry shows the blocks its version stands for.
-- A time must match `[0-9]{2}:[0-9]{2}`.
+  `{"version", "blocks"}`, read fresh by `render`, so a retry shows all the blocks, as `GET /week`.
+- A time must match `([01][0-9]|2[0-3]):[0-5][0-9]` in full.
 - Cases: the set replaces the kind and the others stay; an empty list removes it; a version from before a change made
   in Telegram: 409, nothing changes; the same request repeated: the first answer; one weekday twice, weekday 0 or 8,
   equal start and end, `"9:00"`, `"0900"`, `"24:00"`, seconds or a zone, no minute awake: 422; an unknown kind: 404.
@@ -175,7 +177,7 @@ Test: `uv run pytest tests/test_api_week.py tests/test_api_write_acceptance.py -
 ## Step 10: `GET /v1/trips` and `GET /v1/trips/{id}` `[inline: worker unavailable]`
 
 Files: `src/brain/api/trips.py` (new), `src/brain/api/shapes.py`, `src/brain/api/app.py`, `tests/test_api_trips.py`
-(new).
+(new), `tests/test_api_acceptance.py`.
 
 - The list: coming trips, `{"id", "first_day", "last_day"}`, paged as the other lists.
 - One trip, `/v1/trips/{trip_id}`: the same three, `"items": [{"part", "item_id", "title", "due": {"first", "last"} | null}]` from
@@ -216,7 +218,8 @@ Test: `uv run pytest tests/test_api_trips.py tests/test_api_write_acceptance.py 
 
 ## Step 13: a choice in a trip's review `[inline: worker unavailable]`
 
-Files: `src/brain/api/edit.py`, `src/brain/api/writes.py`, `src/brain/actions.py`, `tests/test_api_moment.py`.
+Files: `src/brain/api/edit.py`, `src/brain/api/writes.py`, `src/brain/actions.py`, `src/brain/trip_taps.py`,
+`tests/test_api_moment.py`.
 
 - `NeedsHome` gains `trip_id: UUID | None` and `confirm_day: date | None`. A validator refuses `confirm_day` with no
   `trip_id` (422): `set_pause_choice_in` writes nothing when the value is unchanged, so it would answer 200.
@@ -224,11 +227,13 @@ Files: `src/brain/api/edit.py`, `src/brain/api/writes.py`, `src/brain/actions.py
   item's), and the body calls a new `actions.set_trip_choice_in`: `set_needs_home_in` with the trip; on
   `NeedsConfirmation`, again with `confirm=True` only if `confirm_day` is the due's last day, as the bot's «Pausar»
   does, else it is raised. Without a `trip_id`, as now.
+- That is one rule with one home: `trip_taps._set_home` calls `set_trip_choice_in` too, after taking the schedule lock
+  and then the item's (its caller holds both), and draws the question on `NeedsConfirmation`.
 - Cases: a dated item with no `confirm_day`, or another day: 409 `needs_confirmation` with `due`, nothing stored; with
   the due's last day, paused and the review shows it; an undated one and `false` need none; an unknown or another
   user's trip: 404; an ended one: 422; a private item and a key without `see_private`: 404; a sent message is edited.
 
-Test: `uv run pytest tests/test_api_moment.py tests/test_api_write_acceptance.py -q`
+Test: `uv run pytest tests/test_api_moment.py tests/test_api_write_acceptance.py tests/test_trip_screens.py -q`
 
 ## Step 14: documents `[inline: worker unavailable]`
 
