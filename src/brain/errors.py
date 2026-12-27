@@ -43,6 +43,20 @@ class NeedsAmount(ValueError):
         self.usual, self.currency = usual, currency
 
 
+class AlreadyReversed(ValueError):
+    """The entry was reversed before."""
+
+    def __init__(self):
+        super().__init__("the entry is already reversed")
+
+
+class NotReversible(ValueError):
+    """The record's entries cannot be reversed now."""
+
+    def __init__(self):
+        super().__init__("the entry cannot be reversed now")
+
+
 class ArchivedName(ValueError):
     """The name is held by an archived entry, which can be restored."""
 

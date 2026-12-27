@@ -4,8 +4,9 @@ from decimal import Decimal
 
 import pytest
 
-from brain import ledger, lists, money_actions
+from brain import ledger, lists, money_actions, states
 from brain.db.session import as_user
+from brain.errors import AlreadyReversed, NotFound, NotReversible
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
     NOW,
     admin,
@@ -86,3 +87,55 @@ def test_an_item_of_that_key_that_no_longer_keeps_the_money_gives_none(conn, use
         ledger.remove_money_in(conn, user, item_id, NOW)
 
     assert held(conn, user, ana, "one") is None
+
+
+def entries_of(conn, user, item_id):
+    with as_user(conn, user):
+        return ledger.history_in(conn, user, item_id)
+
+
+def reverse(conn, user, item_id, entry_id, key="rev"):
+    with as_user(conn, user):
+        money_actions.reverse_shown_in(conn, user, item_id, entry_id, NOW, key)
+
+
+def lent(conn, user):
+    item_id = money(conn, user)
+    ledger.record(conn, user, item_id, NOW, "principal", Decimal(50), f"loan:{item_id}")
+    return item_id, entries_of(conn, user, item_id)[0].id
+
+
+def test_an_entry_is_reversed(conn, user):
+    item_id, entry_id = lent(conn, user)
+
+    reverse(conn, user, item_id, entry_id)
+
+    assert balance(conn, user, item_id).outstanding == 0
+
+
+def test_an_entry_of_another_item_or_a_reversal_is_not_found(conn, user):
+    item_id, entry_id = lent(conn, user)
+    other_id, _ = lent(conn, user)
+    reverse(conn, user, item_id, entry_id)
+    reversal_id = next(each.id for each in entries_of(conn, user, item_id) if each.entry_type == "reversal")
+
+    with pytest.raises(NotFound):
+        reverse(conn, user, other_id, entry_id, "again")
+    with pytest.raises(NotFound):
+        reverse(conn, user, item_id, reversal_id, "again")
+
+
+def test_a_second_reversal_is_refused(conn, user):
+    item_id, entry_id = lent(conn, user)
+    reverse(conn, user, item_id, entry_id)
+
+    with pytest.raises(AlreadyReversed):
+        reverse(conn, user, item_id, entry_id, "again")
+
+
+def test_an_item_that_takes_no_reversal_is_refused(conn, user):
+    item_id, entry_id = lent(conn, user)
+    states.drop(conn, user, item_id, NOW)
+
+    with pytest.raises(NotReversible):
+        reverse(conn, user, item_id, entry_id)

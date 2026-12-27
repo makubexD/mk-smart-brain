@@ -7,7 +7,7 @@ from decimal import Decimal
 import psycopg
 
 from brain import callbacks, follow_up_store, items, ledger, views
-from brain.errors import HeldOpen
+from brain.errors import AlreadyReversed, HeldOpen, NotFound, NotReversible
 
 
 def offered_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> bool:
@@ -105,3 +105,22 @@ def change_currency_in(
     record = ledger.balance_in(conn, user_id, item_id)
     if currency != record.currency:
         ledger.set_money_in(conn, user_id, item_id, at, record.direction, currency, record.agreed_total)
+
+
+def reverse_shown_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    at: datetime,
+    request_key: str,
+) -> None:
+    """Reverse an entry the item's history shows. AboveBalance passes through."""
+    entry = next((each for each in ledger.history_in(conn, user_id, item_id) if each.id == entry_id), None)
+    if entry is None or entry.entry_type == "reversal":
+        raise NotFound
+    if entry.reversed:
+        raise AlreadyReversed
+    if not ledger.reversible_in(conn, user_id, item_id):
+        raise NotReversible
+    ledger.reverse_in(conn, user_id, entry_id, at, request_key)

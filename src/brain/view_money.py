@@ -23,7 +23,7 @@ from brain import (
     view_money_text,
     words,
 )  # fmt: skip
-from brain.errors import AboveBalance, HeldOpen, NotFound
+from brain.errors import AboveBalance, AlreadyReversed, HeldOpen, NotFound, NotReversible
 
 # The directions a repeating item takes: each of its dates is money that goes one way or the other.
 _REPEATING = ("owe", "owed")
@@ -210,16 +210,13 @@ def _reverse(
     place: list[str],
 ) -> item_taps.Result:
     """«Anular» of an entry, and the history as it is then."""
-    entry = next((each for each in ledger.history_in(conn, user_id, item_id) if each.id == entry_id), None)
-    if entry is None or entry.entry_type == "reversal":
-        return item_taps.Result(layout.say("gone"))
-    if entry.reversed:
-        return item_taps.Result(layout.say("already"))
-    if not ledger.reversible_in(conn, user_id, item_id):
-        return item_taps.Result(layout.say("gone"))
     toast = None
     try:
-        ledger.reverse_in(conn, user_id, entry_id, at, f"tg:rev:{entry_id}")
+        money_actions.reverse_shown_in(conn, user_id, item_id, entry_id, at, f"tg:rev:{entry_id}")
+    except AlreadyReversed:
+        return item_taps.Result(layout.say("already"))
+    except NotFound, NotReversible:
+        return item_taps.Result(layout.say("gone"))
     except AboveBalance:
         toast = view_money_text.say("cannot_reverse")
     return item_taps.Result(toast, screen=history_in(conn, user_id, at, item_id, page, place))
