@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import model_validator
 
-from brain import api_requests, callbacks, ledger, money_actions
+from brain import actions, api_requests, callbacks, ledger, money_actions
 from brain.api import auth, database, shapes, writes
 from brain.db.session import as_user
 from brain.errors import Refused
@@ -128,5 +128,30 @@ def router() -> APIRouter:
             }
 
         return writes.change_open(request, who, item_id, sent, apply)
+
+    @routes.post("/entries/{entry_id}/reverse")
+    def reverse_entry(
+        request: Request,
+        who: auth.Who,
+        entry_id: uuid.UUID,
+        sent: Annotated[writes.Sent[writes.Versioned], writes.body(writes.Versioned)],
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, value: str) -> dict[str, Any]:
+            user_id = who.user_id
+            item_id = ledger.item_of_entry_in(conn, user_id, entry_id)
+            # The item may be closed: reversing what closed it opens it.
+            with actions.changing_item(
+                conn, user_id, at, item_id, version=sent.fields.version, see_private=who.see_private
+            ):
+                key = api_requests.derived_key(who.key_id, value)
+                recorded = money_actions.reverse_shown_in(
+                    conn, user_id, item_id, entry_id, at, key, see_private=who.see_private
+                )
+            return {"item_id": str(item_id), "entry_id": str(recorded.entry_id)}
+
+        def render(conn: psycopg.Connection, result: dict[str, Any]) -> dict[str, Any]:
+            return writes.versioned(writes.item_of(conn, who, result)) | {"entry_id": result["entry_id"]}
+
+        return writes.once(request, who, sent, work, render)
 
     return routes

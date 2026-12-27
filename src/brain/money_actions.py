@@ -243,7 +243,7 @@ def reverse_shown_in(
     request_key: str,
     *,
     see_private: bool = True,
-) -> None:
+) -> ledger.Recorded:
     """Reverse an entry the item's history shows. AboveBalance passes through."""
     if not see_private:
         states.lock_item(conn, user_id, item_id)
@@ -255,4 +255,4 @@ def reverse_shown_in(
         raise AlreadyReversed
     if not ledger.reversible_in(conn, user_id, item_id):
         raise NotReversible
-    ledger.reverse_in(conn, user_id, entry_id, at, request_key)
+    return ledger.reverse_in(conn, user_id, entry_id, at, request_key)

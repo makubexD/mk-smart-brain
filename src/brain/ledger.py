@@ -258,17 +258,22 @@ def reverse(conn, user_id, entry_id, at, request_key):
 def reverse_in(conn, user_id, entry_id, at, request_key):
     require_aware(at)
     _check_key(request_key)
+    item_id = item_of_entry_in(conn, user_id, entry_id)
+    with _responding(conn, user_id, at, item_id, request_key):
+        payment = _live_payment(conn, user_id, entry_id)
+        recorded = _reverse(conn, user_id, item_id, entry_id, at, request_key, _today(conn, user_id, at))
+    if recorded.reopened or payment:
+        outbox_store.mark_stale(conn, user_id, [item_id], at)
+    return recorded
+
+
+def item_of_entry_in(conn: psycopg.Connection, user_id: uuid.UUID, entry_id: uuid.UUID) -> uuid.UUID:
     require_user(conn, user_id)
     query = "SELECT item_id FROM ledger_entry WHERE user_id = %s AND id = %s"
     row = conn.execute(query, [user_id, entry_id]).fetchone()
     if not row:
         raise NotFound
-    with _responding(conn, user_id, at, row[0], request_key):
-        payment = _live_payment(conn, user_id, entry_id)
-        recorded = _reverse(conn, user_id, row[0], entry_id, at, request_key, _today(conn, user_id, at))
-    if recorded.reopened or payment:
-        outbox_store.mark_stale(conn, user_id, [row[0]], at)
-    return recorded
+    return row[0]
 
 
 @contextmanager

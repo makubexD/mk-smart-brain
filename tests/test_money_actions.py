@@ -108,9 +108,11 @@ def lent(conn, user):
 def test_an_entry_is_reversed(conn, user):
     item_id, entry_id = lent(conn, user)
 
-    reverse(conn, user, item_id, entry_id)
+    with as_user(conn, user):
+        recorded = money_actions.reverse_shown_in(conn, user, item_id, entry_id, NOW, "rev")
 
     assert balance(conn, user, item_id).outstanding == 0
+    assert recorded.entry_id in {each.id for each in entries_of(conn, user, item_id) if each.entry_type == "reversal"}
 
 
 def test_an_entry_of_another_item_or_a_reversal_is_not_found(conn, user):

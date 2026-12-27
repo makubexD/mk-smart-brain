@@ -4,6 +4,7 @@ import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 import pytest
 from psycopg import sql
@@ -197,6 +198,14 @@ def add_entry(conn, admin, user):
     return Call(f"/v1/items/{item_id}/entries", body, {"version": OTHER_INSTANT})
 
 
+def reverse_entry(conn, admin, user):
+    item_id = create(conn, user)
+    ledger.set_money(conn, user, item_id, NOW, "owe", "PEN")
+    entry_id = ledger.record(conn, user, item_id, NOW, "principal", Decimal(5), "bot:lent").entry_id
+    body = {"version": version(admin, item_id)}
+    return Call(f"/v1/entries/{entry_id}/reverse", body, {"version": OTHER_INSTANT})
+
+
 def create_item(conn, admin, user):
     return Call("/v1/items", {"title": "comprar arena"}, {"title": "comprar pan"})
 
@@ -240,6 +249,7 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("PUT", "/v1/items/{item_id}/money"): put_money,
     ("DELETE", "/v1/items/{item_id}/money"): remove_money,
     ("POST", "/v1/items/{item_id}/entries"): add_entry,
+    ("POST", "/v1/entries/{entry_id}/reverse"): reverse_entry,
     ("POST", "/v1/capture"): capture_text,
     ("POST", "/v1/capture/parts/{part_id}"): change_part,
 }
@@ -388,7 +398,9 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
     [offer] = [each for each in payment.parts if each.kind == "payment"]
 
     attempts = [on(route, side.item, completion_id, version(admin, side.item)) for route in ITEM_ROUTES]
+    [entry_id, *_] = [row[0] for row in admin.execute("SELECT id FROM ledger_entry WHERE item_id = %s", [side.item])]
     attempts += [
+        ("POST", f"/v1/entries/{entry_id}/reverse", {"version": version(admin, side.item)}),
         on(UNDO_DONE, mine, completion_id, version(admin, mine)),
         ("POST", f"/v1/capture/parts/{part.id}", {"action": "confirm"}),
         ("POST", f"/v1/capture/parts/{part.id}", {"action": "remove"}),
