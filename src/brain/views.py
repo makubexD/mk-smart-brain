@@ -39,6 +39,8 @@ _NOT_HELD = (
     "NOT EXISTS (SELECT FROM item_balance AS b"
     " WHERE b.user_id = i.user_id AND b.item_id = i.id AND b.direction = 'held')"
 )
+# The rule of a read that may not see private items.
+_PUBLIC = "NOT i.is_private"
 # The rule of `is_overdue`, for one row of `item_date`.
 _PASSED = "d.role = 'due' AND coalesce(d.at < %(at)s, d.last_day < %(today)s)"
 # What «Hoy» holds: any one of these.
@@ -101,6 +103,11 @@ class View:
     mentions: list  # Item: open, not linked, and naming this one
 
 
+def _visible(see_private):
+    """The condition to add to a WHERE on `item AS i`."""
+    return "" if see_private else f" AND {_PUBLIC}"
+
+
 def is_overdue(item, zone, at):
     """Open, and its `due` has passed in the zone named `zone`. Derived, never stored."""
     due = item.dates.get("due")
@@ -111,21 +118,24 @@ def is_overdue(item, zone, at):
     return due.last < at.astimezone(ZoneInfo(zone)).date()
 
 
-def get(conn, user_id, item_id):
+def get(conn, user_id, item_id, *, see_private=True):
     with as_user(conn, user_id):
-        return get_in(conn, user_id, item_id)
+        return get_in(conn, user_id, item_id, see_private=see_private)
 
 
-def item_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> Item:
+def item_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, *, see_private: bool = True) -> Item:
     """The item alone, without the rest of its view."""
     require_user(conn, user_id)
-    found = _items(conn, user_id, " WHERE i.user_id = %(user)s AND i.id = %(item)s", {"item": item_id})
+    tail = f" WHERE i.user_id = %(user)s AND i.id = %(item)s{_visible(see_private)}"
+    found = _items(conn, user_id, tail, {"item": item_id})
     if not found:
         raise NotFound
     return found[0]
 
 
-def linked_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> list[Item]:
+def linked_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, *, see_private: bool = True
+) -> list[Item]:
     """The items linked to this one, whatever their state."""
     require_user(conn, user_id)
     return _items(
@@ -133,19 +143,19 @@ def linked_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) 
         user_id,
         " JOIN item_link AS l ON l.user_id = i.user_id"
         " AND ((l.item_a = %(item)s AND l.item_b = i.id) OR (l.item_b = %(item)s AND l.item_a = i.id))"
-        " WHERE i.user_id = %(user)s ORDER BY i.created_at, i.id",
+        f" WHERE i.user_id = %(user)s{_visible(see_private)} ORDER BY i.created_at, i.id",
         {"item": item_id},
     )
 
 
-def get_in(conn, user_id, item_id):
-    item = item_in(conn, user_id, item_id)
+def get_in(conn, user_id, item_id, *, see_private=True):
+    item = item_in(conn, user_id, item_id, see_private=see_private)
 
     def entries(kind):
         return {entry.id: entry for entry in lists.entries_in(conn, user_id, kind, archived=True)}
 
     people = entries("person")
-    linked = linked_in(conn, user_id, item_id)
+    linked = linked_in(conn, user_id, item_id, see_private=see_private)
     completions = conn.execute(
         "SELECT id, done_on, note, recorded_at, undone_at FROM completion"
         " WHERE user_id = %s AND item_id = %s ORDER BY recorded_at, id",
@@ -158,7 +168,7 @@ def get_in(conn, user_id, item_id):
         people=[(people[person_id], role) for person_id, role in item.people],
         links=linked,
         completions=[Completion(*row) for row in completions],
-        mentions=_mentions(conn, user_id, item, {other.id for other in linked}),
+        mentions=_mentions(conn, user_id, item, {other.id for other in linked}, see_private),
     )
 
 
@@ -179,6 +189,7 @@ def listing_in(
     between: tuple[date, date] | None = None,
     without_held: bool = False,
     exclude: Collection[uuid.UUID] = (),
+    see_private: bool = True,
     limit: int | None = None,
     offset: int = 0,
 ) -> list[Item]:
@@ -186,6 +197,7 @@ def listing_in(
 
     `closed` is done and dropped together. `between` is a pair of days and keeps the items with a date touching it.
     `without_held` leaves out the open items that hold money for someone, `exclude` the items of those ids.
+    Without `see_private`, a private item does not exist: here and in every read of this module.
     """
     require_aware(at)
     where, params = _filtered(
@@ -198,6 +210,7 @@ def listing_in(
         between=between,
         without_held=without_held,
         exclude=exclude,
+        see_private=see_private,
     )
     join, order = "", "i.closed_at DESC, i.id"
     if state == "open":
@@ -221,6 +234,7 @@ def count_in(
     between: tuple[date, date] | None = None,
     without_held: bool = False,
     exclude: Collection[uuid.UUID] = (),
+    see_private: bool = True,
 ) -> int:
     """How many items `listing_in` finds with the same filters."""
     where, params = _filtered(
@@ -233,6 +247,7 @@ def count_in(
         between=between,
         without_held=without_held,
         exclude=exclude,
+        see_private=see_private,
     )
     return _count(conn, where, params)
 
@@ -248,11 +263,12 @@ def today_in(
     at: datetime,
     *,
     without_held: bool = False,
+    see_private: bool = True,
     limit: int | None = None,
     offset: int = 0,
 ) -> list[Item]:
     """The open items of the user's day at `at`: overdue first, then by date, undated last."""
-    where, params = _of_today(conn, user_id, at, without_held)
+    where, params = _of_today(conn, user_id, at, without_held, see_private)
     overdue = f"EXISTS (SELECT FROM item_date AS d WHERE d.user_id = i.user_id AND d.item_id = i.id AND {_PASSED})"
     order = f"{overdue} DESC, k.day NULLS LAST, i.created_at, i.id"
     return _listed(conn, user_id, at, _DATE_KEY, where, order, params | {"limit": limit, "offset": offset})
@@ -263,9 +279,11 @@ def count_today(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, **op
         return count_today_in(conn, user_id, at, **options)
 
 
-def count_today_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, *, without_held: bool = False) -> int:
+def count_today_in(
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, *, without_held: bool = False, see_private: bool = True
+) -> int:
     """How many items `today_in` finds."""
-    where, params = _of_today(conn, user_id, at, without_held)
+    where, params = _of_today(conn, user_id, at, without_held, see_private)
     return _count(conn, where, params)
 
 
@@ -280,6 +298,7 @@ def _filtered(
     between: tuple[date, date] | None,
     without_held: bool,
     exclude: Collection[uuid.UUID] = (),
+    see_private: bool = True,
 ) -> tuple[list[str], dict[str, Any]]:
     """The conditions on `item AS i` that the filters ask for, and their parameters."""
     if state not in _STATES:
@@ -314,11 +333,13 @@ def _filtered(
     if exclude:
         where.append("i.id <> ALL(%(exclude)s)")
         params["exclude"] = list(exclude)
+    if not see_private:
+        where.append(_PUBLIC)
     return where, params
 
 
 def _of_today(
-    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, without_held: bool
+    conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, without_held: bool, see_private: bool
 ) -> tuple[list[str], dict[str, Any]]:
     require_aware(at)
     where, params = _filtered(
@@ -330,6 +351,7 @@ def _of_today(
         person_id=None,
         between=None,
         without_held=without_held,
+        see_private=see_private,
     )
     zone = ZoneInfo(params["zone"])
     day = at.astimezone(zone).date()
@@ -373,7 +395,7 @@ def _items(conn, user_id, tail, params):
     return [Item(**dict(zip(_COLUMNS, row, strict=True)), dates=dates[row[0]], people=people[row[0]]) for row in rows]
 
 
-def _mentions(conn, user_id, item, linked):
+def _mentions(conn, user_id, item, linked, see_private=True):
     """The other open items, not linked, whose title or note contains this one's title or word."""
     # Without the punctuation around it: «¿Renovar DNI?» is named by «renovar dni».
     wanted = [re.sub(r"^\W+|\W+$", "", lists.normalise(word)) for word in [item.title, *item.also_called]]
@@ -385,7 +407,8 @@ def _mentions(conn, user_id, item, linked):
     others = _items(
         conn,
         user_id,
-        " WHERE i.user_id = %(user)s AND i.state = 'open' AND i.id <> %(item)s ORDER BY i.created_at, i.id",
+        f" WHERE i.user_id = %(user)s AND i.state = 'open' AND i.id <> %(item)s{_visible(see_private)}"
+        " ORDER BY i.created_at, i.id",
         {"item": item.id},
     )
 
