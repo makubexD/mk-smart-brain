@@ -11,7 +11,7 @@ from psycopg import sql
 
 import private_data
 from api_client import request
-from brain import callbacks, capture, follow_up, item_taps, items, ledger, lists
+from brain import availability, calendar_store, callbacks, capture, follow_up, item_taps, items, ledger, lists
 from brain.api import shapes
 from brain.channel import Sent
 from brain.db.session import as_user
@@ -256,6 +256,13 @@ def set_timezone(conn, admin, user):
     return Call("/v1/timezone", {"name": "Europe/Madrid"}, {"name": "America/Bogota"})
 
 
+def replace_week(conn, admin, user):
+    with as_user(conn, user):
+        version = availability.week_version(calendar_store.blocks_of(conn, user))
+    block = {"weekdays": [6], "starts": "10:00", "ends": "11:00"}
+    return Call("/v1/week/work", {"version": version, "blocks": [block]}, {"blocks": []})
+
+
 ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/done"): done,
     ("POST", "/v1/items/{item_id}/drop"): drop,
@@ -300,6 +307,7 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("PUT", "/v1/settings/{key}"): set_setting,
     ("DELETE", "/v1/settings/{key}"): reset_setting,
     ("PUT", "/v1/timezone"): set_timezone,
+    ("PUT", "/v1/week/{kind}"): replace_week,
 }
 ITEM_ROUTES = [route for route in ROUTES if route[1].startswith("/v1/items/{item_id}")]
 UNDO_DONE = ("POST", "/v1/items/{item_id}/undo-done")

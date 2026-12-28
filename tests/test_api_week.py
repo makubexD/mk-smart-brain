@@ -2,11 +2,15 @@
 
 import uuid
 from datetime import date, time, timedelta
+from itertools import count
 
-from api_client import get
+import pytest
+
+from api_client import get, request
 from brain import availability, follow_up_store, schedule
 from brain.db.session import as_user
 from seed import SEEDS
+from test_api_done import assert_answer
 from test_api_lists import app, call, make_key  # noqa: F401  fixtures
 from test_messages import LIMA, NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
 
@@ -96,3 +100,118 @@ def test_a_past_holiday_is_not_the_next_one(call, monkeypatch) -> None:
 
 def test_the_week_needs_a_key(app) -> None:
     assert get(app, "/v1/week").status_code == 401
+
+
+@pytest.fixture
+def write(app, make_key, user):
+    """One write of the user, with an `Idempotency-Key` of its own unless one is given."""
+    authorization = {"authorization": f"Bearer {make_key(user)}"}
+    numbers = count()
+
+    def write(method, path, body=None, key=None):
+        headers = authorization | {"idempotency-key": key or f"write-{next(numbers)}"}
+        return request(app, method, f"/v1/{path}", json=body, headers=headers)
+
+    return write
+
+
+def read(write) -> dict:
+    return write("GET", "week").json()
+
+
+def of_kind(blocks: list[dict], kind: str) -> list[dict]:
+    return [each for each in blocks if each["kind"] == kind]
+
+
+def hours(weekdays, starts="10:00", ends="11:00") -> dict:
+    return {"weekdays": weekdays, "starts": starts, "ends": ends}
+
+
+def test_the_blocks_replace_their_kind_and_the_others_stay(write) -> None:
+    before = read(write)
+
+    response = write("PUT", "week/work", {"version": before["version"], "blocks": [hours([6, 7])]})
+
+    after = read(write)
+    assert_answer(response, 200, {"version": after["version"], "blocks": after["blocks"]})
+    assert of_kind(after["blocks"], "work") == [{"kind": "work"} | hours([6, 7])]
+    for kind in ("sleep", "lunch"):
+        assert of_kind(after["blocks"], kind) == of_kind(before["blocks"], kind)
+    assert after["version"] != before["version"]
+
+
+def test_no_blocks_remove_the_kind(write) -> None:
+    response = write("PUT", "week/lunch", {"version": read(write)["version"], "blocks": []})
+
+    assert response.status_code == 200, response.json()
+    assert of_kind(response.json()["blocks"], "lunch") == []
+    assert of_kind(read(write)["blocks"], "work")
+
+
+def test_a_week_changed_in_telegram_since_it_was_read_stays(write, conn, user) -> None:
+    version = read(write)["version"]
+    availability.set_blocks(conn, user, NOW, "lunch", [])
+    changed = read(write)
+
+    assert_answer(write("PUT", "week/work", {"version": version, "blocks": []}), 409, {"error": "stale"})
+
+    assert read(write) == changed
+
+
+def test_a_repeated_replacement_answers_as_the_first(write) -> None:
+    body = {"version": read(write)["version"], "blocks": [hours([6])]}
+    first = write("PUT", "week/work", body, key="once")
+
+    assert_answer(write("PUT", "week/work", body, key="once"), 200, first.json())
+
+
+@pytest.mark.parametrize(
+    "kind, blocks",
+    [
+        ("work", [hours([1]), hours([1], "12:00", "13:00")]),
+        ("work", [hours([1, 1])]),
+        ("work", [hours([])]),
+        ("work", [hours([0])]),
+        ("work", [hours([8])]),
+        ("work", [hours([True])]),
+        ("work", [hours([1], "10:00", "10:00")]),
+        ("work", [hours([1], "9:00")]),
+        ("work", [hours([1], "0900")]),
+        ("work", [hours([1], "24:00")]),
+        ("work", [hours([1], "10:00:00")]),
+        ("work", [hours([1], "10:00+00:00")]),
+        ("work", [hours([1], "10:00\n")]),
+        ("work", [hours([1], 900)]),
+        ("sleep", [hours([1], "22:00", "12:00"), hours([2], "12:00", "06:00")]),
+    ],
+    ids=[
+        "weekday in two blocks",
+        "weekday twice",
+        "no weekday",
+        "weekday 0",
+        "weekday 8",
+        "weekday not a number",
+        "equal start and end",
+        "one-digit hour",
+        "no colon",
+        "hour 24",
+        "seconds",
+        "zone",
+        "newline",
+        "number",
+        "no minute awake",
+    ],
+)
+def test_blocks_that_cannot_be_stored_are_refused(write, kind, blocks) -> None:
+    before = read(write)
+
+    response = write("PUT", f"week/{kind}", {"version": before["version"], "blocks": blocks})
+
+    assert_answer(response, 422, {"error": "invalid"})
+    assert read(write) == before
+
+
+def test_an_unknown_kind_is_not_found(write) -> None:
+    response = write("PUT", "week/nap", {"version": read(write)["version"], "blocks": []})
+
+    assert_answer(response, 404, {"error": "not_found"})
