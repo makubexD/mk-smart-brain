@@ -215,3 +215,67 @@ def test_an_unknown_kind_is_not_found(write) -> None:
     response = write("PUT", "week/nap", {"version": read(write)["version"], "blocks": []})
 
     assert_answer(response, 404, {"error": "not_found"})
+
+
+def days(write) -> list[tuple[str, str, str]]:
+    return [(each["kind"], each["first_day"], each["last_day"]) for each in read(write)["days"]]
+
+
+def later(count_of_days: int) -> str:
+    return (TODAY + timedelta(days=count_of_days)).isoformat()
+
+
+@pytest.mark.parametrize(
+    "body, stored",
+    [
+        ({"kind": "off", "first_day": later(0)}, ("off", later(0), later(0))),
+        ({"kind": "work", "first_day": later(-1), "last_day": later(2)}, ("work", later(-1), later(2))),
+    ],
+    ids=["one day", "range"],
+)
+def test_days_are_added_and_the_same_again_answers_the_same_id(write, body, stored) -> None:
+    first = write("POST", "days-off", body)
+
+    assert first.status_code == 200, first.json()
+    assert_answer(write("POST", "days-off", body), 200, first.json())
+    assert [each["id"] for each in read(write)["days"]] == [first.json()["id"]]
+    assert days(write) == [stored]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"kind": "off", "first_day": later(-1)},
+        {"kind": "off", "first_day": later(3), "last_day": later(2)},
+        {"kind": "holiday", "first_day": later(1)},
+    ],
+    ids=["over", "ends before it starts", "another kind"],
+)
+def test_days_that_cannot_be_stored_are_refused(write, body) -> None:
+    assert_answer(write("POST", "days-off", body), 422, {"error": "invalid"})
+
+    assert days(write) == []
+
+
+def test_a_coming_day_is_removed_and_a_repeat_answers_the_same(write, conn, user) -> None:
+    day_id = add_day(conn, user, TODAY)
+
+    for _ in range(2):
+        assert_answer(write("DELETE", f"days-off/{day_id}", key="once"), 200, {"id": day_id})
+
+    assert days(write) == []
+
+
+@pytest.mark.parametrize("which", ["another user's", "unknown", "over"])
+def test_a_day_that_is_not_the_users_coming_one_is_not_found(write, conn, admin, user, which) -> None:
+    if which == "another user's":
+        other = uuid.uuid4()
+        SEEDS["app_user"](admin, other)
+        day_id = add_day(conn, other, TODAY)
+    else:
+        day_id = str(uuid.uuid4()) if which == "unknown" else add_day(conn, user, TODAY - timedelta(days=1))
+    before = admin.execute("SELECT count(*) FROM day_change").fetchone()
+
+    assert_answer(write("DELETE", f"days-off/{day_id}"), 404, {"error": "not_found"})
+
+    assert admin.execute("SELECT count(*) FROM day_change").fetchone() == before

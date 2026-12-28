@@ -4,6 +4,7 @@ import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -263,6 +264,21 @@ def replace_week(conn, admin, user):
     return Call("/v1/week/work", {"version": version, "blocks": [block]}, {"blocks": []})
 
 
+def add_day(conn, admin, user):
+    body = {"kind": "off", "first_day": TODAY.isoformat()}
+    return Call("/v1/days-off", body, {"kind": "work"})
+
+
+def coming_day(conn, user, days_ahead=0):
+    with as_user(conn, user):
+        return availability.add_day_in(conn, user, NOW, "off", TODAY + timedelta(days=days_ahead)).id
+
+
+def remove_day(conn, admin, user):
+    first, second = coming_day(conn, user), coming_day(conn, user, 1)
+    return Call(f"/v1/days-off/{first}", other_path=f"/v1/days-off/{second}")
+
+
 ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/done"): done,
     ("POST", "/v1/items/{item_id}/drop"): drop,
@@ -308,6 +324,8 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("DELETE", "/v1/settings/{key}"): reset_setting,
     ("PUT", "/v1/timezone"): set_timezone,
     ("PUT", "/v1/week/{kind}"): replace_week,
+    ("POST", "/v1/days-off"): add_day,
+    ("DELETE", "/v1/days-off/{day_id}"): remove_day,
 }
 ITEM_ROUTES = [route for route in ROUTES if route[1].startswith("/v1/items/{item_id}")]
 UNDO_DONE = ("POST", "/v1/items/{item_id}/undo-done")
@@ -492,6 +510,10 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
         ("PUT", f"{mine_path}/people", seen | {"person_id": str(side.person), "role": "with"}),
         ("DELETE", f"{mine_path}/people", seen | {"person_id": str(side.person), "role": "with"}),
     ]
+
+    # A day has no private side.
+    if owner == "another":
+        attempts.append(("DELETE", f"/v1/days-off/{coming_day(conn, other)}", {}))
 
     assert my_completion != completion_id
     assert_not_found(post, admin, user, attempts)

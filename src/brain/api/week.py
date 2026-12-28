@@ -1,6 +1,7 @@
-"""`/v1/week` (spec-api.md section 6): what `/semana` shows, but the trips."""
+"""`/v1/week` and `/v1/days-off` (spec-api.md section 6): what `/semana` shows, but the trips."""
 
 import re
+import uuid
 from datetime import datetime, time
 from typing import Annotated, Any
 
@@ -35,6 +36,12 @@ class NewBlock(writes.Body):
 class NewBlocks(writes.Body):
     version: str  # of the week as it was read
     blocks: list[NewBlock]
+
+
+class NewDays(writes.Body):
+    kind: str  # "off" or "work", which `add_day_in` checks
+    first_day: writes.Day
+    last_day: writes.Day | None = None  # absent or null is the first day
 
 
 def router() -> APIRouter:
@@ -77,5 +84,32 @@ def router() -> APIRouter:
             return {"version": availability.week_version(blocks), "blocks": [shapes.block(each) for each in blocks]}
 
         return writes.once(request, who, sent, work, render)
+
+    @routes.post("/days-off")
+    def add_days(
+        request: Request, who: auth.Who, sent: Annotated[writes.Sent[NewDays], writes.body(NewDays)]
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
+            days = sent.fields
+            # Held while the days are checked, so that the zone cannot change before they are written.
+            follow_up_store.schedule_lock(conn, who.user_id)
+            availability.require_to_come(conn, who.user_id, at, days.last_day or days.first_day)
+            added = availability.add_day_in(conn, who.user_id, at, days.kind, days.first_day, days.last_day)
+            return {"id": str(added.id)}
+
+        return writes.once(request, who, sent, work, lambda _, result: result)
+
+    @routes.delete("/days-off/{day_id}")
+    def remove_days(
+        request: Request,
+        who: auth.Who,
+        day_id: uuid.UUID,
+        sent: Annotated[writes.Sent[writes.Body], writes.body(writes.Body)],
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
+            availability.remove_coming_day_in(conn, who.user_id, at, day_id)
+            return {"id": str(day_id)}
+
+        return writes.once(request, who, sent, work, lambda _, result: result)
 
     return routes
