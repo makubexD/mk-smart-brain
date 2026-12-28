@@ -179,5 +179,6 @@ Each phase is one branch, `feat/r1-<phase>`, and one pull request; 8a to 8f are 
 - Phase 10, from the 8f review (latent while the bot is the only writer): `week_taps` reads the kept blocks before
   `set_blocks_in` takes the schedule lock, so two writers could lose a change; and an answer to «Cambiar fechas…» locks
   its `bot_prompt` row before the schedule lock, the reverse of `remove_trip_in` with its cascade (a possible deadlock).
+  Both are fixed in phase 10e (`plan-r1-api-settings.md`).
 - Waits for the owner (8f review): «Día libre» and «Viajes» show the first `list_page_size` entries with no paging, so a
   later day or trip cannot be seen or removed until an earlier one passes.
