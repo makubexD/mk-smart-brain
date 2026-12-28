@@ -2,13 +2,14 @@
 
 import subprocess
 import sys
+import uuid
 from datetime import timedelta
 from itertools import count
 
 import pytest
 
 from api_client import get, request
-from brain import backup_schedule, follow_up, items, settings, shown_settings
+from brain import accounts, backup_schedule, follow_up, items, settings, shown_settings
 from brain.db.session import as_user
 from conftest import USER_B
 from seed import SEEDS
@@ -72,8 +73,8 @@ def write(app, make_key, user):
     authorization = {"authorization": f"Bearer {make_key(user)}"}
     numbers = count()
 
-    def write(method, path, body=None):
-        headers = authorization | {"idempotency-key": f"write-{next(numbers)}"}
+    def write(method, path, body=None, key=None):
+        headers = authorization | {"idempotency-key": key or f"write-{next(numbers)}"}
         return request(app, method, f"/v1/{path}", json=body, headers=headers)
 
     return write
@@ -147,3 +148,42 @@ def test_the_days_before_a_due_move_the_next_reminder(write, conn, user) -> None
     assert write("PUT", "settings/due_lead_days", {"value": 10}).status_code == 200
 
     assert next_reminder() != before
+
+
+def zone_stored(admin, user) -> str:
+    return admin.execute("SELECT timezone FROM app_user WHERE id = %s", [user]).fetchone()[0]
+
+
+def test_a_zone_is_stored_and_shown_with_the_settings(write, admin, user) -> None:
+    response = write("PUT", "timezone", {"name": "Europe/Madrid"})
+
+    assert_answer(response, 200, {"timezone": "Europe/Madrid"})
+    assert zone_stored(admin, user) == "Europe/Madrid"
+    assert write("GET", "settings").json()["timezone"] == "Europe/Madrid"
+
+
+@pytest.mark.parametrize("name", ["localtime", "CET", "Lima", ""])
+def test_a_name_that_is_no_zone_is_refused(write, admin, user, name) -> None:
+    assert_answer(write("PUT", "timezone", {"name": name}), 422, {"error": "invalid"})
+
+    assert zone_stored(admin, user) == "America/Lima"
+
+
+def test_a_repeated_zone_change_leaves_a_newer_zone(write, conn, admin, user) -> None:
+    write("PUT", "timezone", {"name": "Europe/Madrid"}, key="once")
+    accounts.set_timezone(conn, user, "America/Bogota", NOW)
+
+    response = write("PUT", "timezone", {"name": "Europe/Madrid"}, key="once")
+
+    assert_answer(response, 200, {"timezone": "America/Bogota"})
+    assert zone_stored(admin, user) == "America/Bogota"
+
+
+def test_another_users_zone_is_unchanged(write, admin) -> None:
+    other = uuid.uuid4()
+    SEEDS["app_user"](admin, other)
+    before = zone_stored(admin, other)
+
+    assert write("PUT", "timezone", {"name": "Europe/Madrid"}).status_code == 200
+
+    assert zone_stored(admin, other) == before

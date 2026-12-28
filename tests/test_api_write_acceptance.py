@@ -252,6 +252,10 @@ def reset_setting(conn, admin, user):
     return Call("/v1/settings/snooze_limit", other_path="/v1/settings/due_lead_days")
 
 
+def set_timezone(conn, admin, user):
+    return Call("/v1/timezone", {"name": "Europe/Madrid"}, {"name": "America/Bogota"})
+
+
 ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/done"): done,
     ("POST", "/v1/items/{item_id}/drop"): drop,
@@ -295,6 +299,7 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/capture/parts/{part_id}"): change_part,
     ("PUT", "/v1/settings/{key}"): set_setting,
     ("DELETE", "/v1/settings/{key}"): reset_setting,
+    ("PUT", "/v1/timezone"): set_timezone,
 }
 ITEM_ROUTES = [route for route in ROUTES if route[1].startswith("/v1/items/{item_id}")]
 UNDO_DONE = ("POST", "/v1/items/{item_id}/undo-done")

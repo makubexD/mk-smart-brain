@@ -1,4 +1,4 @@
-"""`/v1/settings` (spec-api.md section 6): what `/ajustes` shows. `api/settings.py` is the configuration of the API."""
+"""`/v1/settings` and `/v1/timezone` (spec-api.md section 6). `api/settings.py` is the configuration of the API."""
 
 import uuid
 from datetime import datetime
@@ -8,7 +8,7 @@ import psycopg
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from brain import settings, shown_settings
+from brain import accounts, settings, shown_settings
 from brain.api import auth, database, writes
 from brain.calendar_store import zone_of
 from brain.db.session import as_user
@@ -17,6 +17,10 @@ from brain.errors import NotFound
 
 class NewValue(writes.Body):
     value: bool | int | str  # of the setting's own type, which the registry checks
+
+
+class NewZone(writes.Body):
+    name: str  # a zone name, which `set_timezone_in` checks
 
 
 def router() -> APIRouter:
@@ -56,6 +60,19 @@ def router() -> APIRouter:
             return {}
 
         return writes.once(request, who, sent, work, lambda conn, _: _shown(conn, who.user_id, setting))
+
+    @routes.put("/timezone")
+    def set_timezone(
+        request: Request, who: auth.Who, sent: Annotated[writes.Sent[NewZone], writes.body(NewZone)]
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
+            accounts.set_timezone_in(conn, who.user_id, sent.fields.name, at)
+            return {}
+
+        def render(conn: psycopg.Connection, _: dict[str, Any]) -> dict[str, Any]:
+            return {"timezone": str(zone_of(conn, who.user_id))}
+
+        return writes.once(request, who, sent, work, render)
 
     return routes
 
