@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from fastapi import Depends, Query, Request
 from pydantic import BeforeValidator
 
-from brain.availability import DayEntry
+from brain.availability import DayEntry, ReviewEntry, TripEntry
 from brain.capture import Answer
 from brain.capture_store import Stored
 from brain.channel import Link
@@ -116,6 +116,17 @@ def day_change(found: DayEntry) -> dict[str, str]:
         "first_day": found.first_day.isoformat(),
         "last_day": found.last_day.isoformat(),
     }
+
+
+def trip(found: TripEntry) -> dict[str, str]:
+    """A trip. Its name is never in an answer."""
+    return {"id": str(found.id), "first_day": found.first_day.isoformat(), "last_day": found.last_day.isoformat()}
+
+
+def review_entry(part: str, found: ReviewEntry) -> dict[str, Any]:
+    """An open item of a trip's review, and the part it is in."""
+    due = None if found.due is None else {"first": found.due[0].isoformat(), "last": found.due[1].isoformat()}
+    return {"part": part, "item_id": str(found.item_id), "title": found.title, "due": due}
 
 
 def amount(value: Decimal | None) -> str | None:
