@@ -279,6 +279,12 @@ def remove_day(conn, admin, user):
     return Call(f"/v1/days-off/{first}", other_path=f"/v1/days-off/{second}")
 
 
+def add_trip(conn, admin, user):
+    day = TODAY.isoformat()
+    body = {"first_day": day, "last_day": day}
+    return Call("/v1/trips", body, {"last_day": (TODAY + timedelta(days=1)).isoformat()})
+
+
 ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/done"): done,
     ("POST", "/v1/items/{item_id}/drop"): drop,
@@ -326,6 +332,7 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("PUT", "/v1/week/{kind}"): replace_week,
     ("POST", "/v1/days-off"): add_day,
     ("DELETE", "/v1/days-off/{day_id}"): remove_day,
+    ("POST", "/v1/trips"): add_trip,
 }
 ITEM_ROUTES = [route for route in ROUTES if route[1].startswith("/v1/items/{item_id}")]
 UNDO_DONE = ("POST", "/v1/items/{item_id}/undo-done")

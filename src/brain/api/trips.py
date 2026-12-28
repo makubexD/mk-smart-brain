@@ -1,17 +1,24 @@
 """`/v1/trips` (spec-api.md section 6): the coming trips, and what one of them does to each open item."""
 
 import uuid
-from typing import Any
+from datetime import datetime
+from typing import Annotated, Any
 
 import psycopg
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from brain import availability, follow_up_store
-from brain.api import auth, database, shapes
+from brain.api import auth, database, shapes, writes
 from brain.db.session import as_user
 
 # The parts of a review, in the order the bot shows them.
 _PARTS = ("due_inside", "paused", "continues")
+
+
+class TripDays(writes.Body):
+    first_day: writes.Day
+    last_day: writes.Day
 
 
 def router() -> APIRouter:
@@ -40,5 +47,19 @@ def router() -> APIRouter:
             return shapes.trip(found) | shapes.listed(items, len(entries), asked)
 
         return database.run(request, read)
+
+    @routes.post("/trips")
+    def add_trip(
+        request: Request, who: auth.Who, sent: Annotated[writes.Sent[TripDays], writes.body(TripDays)]
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
+            days = sent.fields
+            # Held while the days are checked, so that the zone cannot change before they are written.
+            follow_up_store.schedule_lock(conn, who.user_id)
+            availability.require_to_come(conn, who.user_id, at, days.last_day)
+            added = availability.add_trip_in(conn, who.user_id, at, days.first_day, days.last_day)
+            return {"id": str(added.id)}
+
+        return writes.once(request, who, sent, work, lambda _, result: result)
 
     return routes

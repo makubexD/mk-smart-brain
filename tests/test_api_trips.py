@@ -2,13 +2,15 @@
 
 import uuid
 from datetime import date, timedelta
+from itertools import count
 
 import pytest
 
-from api_client import get
+from api_client import get, request
 from brain import availability, items
 from brain.db.session import as_user
 from seed import SEEDS
+from test_api_done import assert_answer
 from test_api_lists import app, call, make_key  # noqa: F401  fixtures
 from test_messages import LIMA, NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
 
@@ -111,3 +113,51 @@ def test_a_trip_that_is_not_the_users_coming_one_is_not_found(call, conn, admin,
 @pytest.mark.parametrize("path", ["trips", f"trips/{uuid.UUID(int=0)}"])
 def test_the_trips_need_a_key(app, path) -> None:
     assert get(app, f"/v1/{path}").status_code == 401
+
+
+@pytest.fixture
+def write(app, make_key, user):
+    """One write of the user, with an `Idempotency-Key` of its own unless one is given."""
+    authorization = {"authorization": f"Bearer {make_key(user)}"}
+    numbers = count()
+
+    def write(method, path, body=None, key=None):
+        headers = authorization | {"idempotency-key": key or f"write-{next(numbers)}"}
+        return request(app, method, f"/v1/{path}", json=body, headers=headers)
+
+    return write
+
+
+def days(first: int, last: int) -> dict[str, str]:
+    return {"first_day": str(day(first)), "last_day": str(day(last))}
+
+
+def listed(write) -> list[dict]:
+    return write("GET", "trips").json()["items"]
+
+
+def test_a_trip_is_added_and_the_same_days_answer_the_same_id(write) -> None:
+    first = write("POST", "trips", days(1, 3))
+
+    assert first.status_code == 200, first.json()
+    assert_answer(write("POST", "trips", days(1, 3)), 200, first.json())
+    assert listed(write) == [first.json() | days(1, 3)]
+
+
+def test_overlapping_other_days_are_a_second_trip(write) -> None:
+    first = write("POST", "trips", days(1, 3)).json()["id"]
+
+    second = write("POST", "trips", days(2, 4)).json()["id"]
+
+    assert [each["id"] for each in listed(write)] == [first, second]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [days(-3, -1), days(3, 2), {"first_day": str(day(1))}],
+    ids=["over", "ends before it starts", "no last day"],
+)
+def test_a_trip_that_cannot_be_stored_is_refused(write, body) -> None:
+    assert_answer(write("POST", "trips", body), 422, {"error": "invalid"})
+
+    assert listed(write) == []
