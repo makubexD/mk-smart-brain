@@ -11,7 +11,7 @@ from brain import availability, settings
 from brain.db.session import as_user
 from brain.errors import NotFound, Stale
 from brain.schedule import PRESET, Block
-from conftest import USER_A, USER_B, connect
+from conftest import USER_A, USER_B, connect, wait_until_blocked
 from seed import AT, SEEDS
 
 EVERY_DAY = (1, 2, 3, 4, 5, 6, 7)
@@ -228,3 +228,28 @@ def test_a_replacement_needs_the_version_of_the_week(conn, database):
         availability.replace_blocks_in(conn, USER_A, AT, "work", new, version)
 
     assert stored(database) == by_kind([*(b for b in PRESET if b.kind != "work"), *new])
+
+
+def test_a_replacement_waits_for_a_change_before_it_reads_the_week(conn, database):
+    with as_user(conn, USER_A):
+        availability.seed_week_in(conn, USER_A, AT)
+    version = availability.week_version(PRESET)
+    new = [block("work", (1,), (8,), (12,))]
+    with (
+        connect(database, "app") as second,
+        psycopg.connect(database, autocommit=True) as admin,
+        ThreadPoolExecutor() as pool,
+    ):
+        with as_user(conn, USER_A):
+            availability.set_blocks_in(conn, USER_A, AT, "lunch", [])
+
+            def replace():
+                with as_user(second, USER_A):
+                    availability.replace_blocks_in(second, USER_A, AT, "work", new, version)
+
+            other = pool.submit(replace)
+            wait_until_blocked(admin, other)
+        with pytest.raises(Stale):
+            other.result(timeout=10)
+
+    assert stored(database) == by_kind([b for b in PRESET if b.kind != "lunch"])

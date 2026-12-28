@@ -2,13 +2,16 @@
 
 import json
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
 
 from api_client import request
-from brain import availability
+from brain import availability, follow_up_store
 from brain.api import shapes
+from brain.db.session import as_user
+from conftest import connect, wait_until_blocked
 from seed import SEEDS
 from test_api_done import (  # noqa: F401  fixtures
     TODAY,
@@ -175,3 +178,18 @@ def test_a_choice_in_a_review_edits_the_sent_message(conn, admin, user, put, que
     assert put(item_id, "needs-home", needs_home=True, trip_id=trip_id).status_code == 200
 
     assert marked(admin, item_id) == 1
+
+
+def test_a_choice_in_a_review_locks_the_schedule_before_the_item(database, conn, admin, user, put):
+    item_id, trip_id = create(conn, user), add_trip(conn, user)
+    # Read before the lock is taken: the request then only has to wait for it.
+    version = shapes.version(admin.execute("SELECT updated_at FROM item WHERE id = %s", [item_id]).fetchone()[0])
+    with connect(database, "app") as holder, ThreadPoolExecutor() as pool:
+        with as_user(holder, user):
+            follow_up_store.schedule_lock(holder, user)
+            other = pool.submit(put, item_id, "needs-home", version=version, needs_home=True, trip_id=trip_id)
+            wait_until_blocked(admin, other)
+            # Fails at once if the request already holds the item. A later deadlock would not show: it is retried.
+            holder.execute("SELECT 1 FROM item WHERE id = %s FOR NO KEY UPDATE NOWAIT", [item_id])
+
+        assert other.result(timeout=10).status_code == 200

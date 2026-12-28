@@ -12,9 +12,6 @@ from brain import availability, follow_up_store
 from brain.api import auth, database, shapes, writes
 from brain.db.session import as_user
 
-# The parts of a review, in the order the bot shows them.
-_PARTS = ("due_inside", "paused", "continues")
-
 
 class TripDays(writes.Body):
     first_day: writes.Day
@@ -42,7 +39,7 @@ def router() -> APIRouter:
             with as_user(conn, who.user_id):
                 found = availability.coming_trip_in(conn, who.user_id, at, trip_id)
                 review = availability.review_in(conn, who.user_id, at, trip_id, see_private=who.see_private)
-            entries = [(part, each) for part in _PARTS for each in getattr(review, part)]
+            entries = [(part, each) for part, found_in in review.parts() for each in found_in]
             items = [shapes.review_entry(part, each) for part, each in shapes.part(entries, asked)]
             return shapes.trip(found) | shapes.listed(items, len(entries), asked)
 

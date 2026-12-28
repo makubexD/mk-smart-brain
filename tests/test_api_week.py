@@ -170,6 +170,7 @@ def test_a_repeated_replacement_answers_as_the_first(write) -> None:
     [
         ("work", [hours([1]), hours([1], "12:00", "13:00")]),
         ("work", [hours([1, 1])]),
+        ("work", [hours([1])] * 8),
         ("work", [hours([])]),
         ("work", [hours([0])]),
         ("work", [hours([8])]),
@@ -187,6 +188,7 @@ def test_a_repeated_replacement_answers_as_the_first(write) -> None:
     ids=[
         "weekday in two blocks",
         "weekday twice",
+        "more blocks than weekdays",
         "no weekday",
         "weekday 0",
         "weekday 8",

@@ -8,7 +8,7 @@ from typing import Annotated, Any
 import psycopg
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import BeforeValidator
+from pydantic import BeforeValidator, Field
 
 from brain import availability, calendar_store, follow_up_store, schedule
 from brain.api import auth, database, shapes, writes
@@ -16,6 +16,8 @@ from brain.db.session import as_user
 from brain.errors import NotFound
 
 _TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
+# A kind has one block a weekday at most.
+_WEEKDAYS = 7
 
 
 def _time(value: object) -> time:
@@ -28,14 +30,14 @@ Time = Annotated[time, BeforeValidator(_time)]
 
 
 class NewBlock(writes.Body):
-    weekdays: list[int]  # 1 is Monday; `replace_blocks_in` checks them
+    weekdays: list[int] = Field(max_length=_WEEKDAYS)  # 1 is Monday; `replace_blocks_in` checks them
     starts: Time
     ends: Time
 
 
 class NewBlocks(writes.Body):
     version: str  # of the week as it was read
-    blocks: list[NewBlock]
+    blocks: list[NewBlock] = Field(max_length=_WEEKDAYS)
 
 
 class NewDays(writes.Body):

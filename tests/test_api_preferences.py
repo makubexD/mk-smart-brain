@@ -11,7 +11,6 @@ import pytest
 from api_client import get, request
 from brain import accounts, backup_schedule, follow_up, items, settings, shown_settings
 from brain.db.session import as_user
-from conftest import USER_B
 from seed import SEEDS
 from test_api_done import assert_answer
 from test_api_lists import MISSING, app, call, make_key  # noqa: F401  fixtures
@@ -56,9 +55,10 @@ def test_a_changed_setting_shows_its_value_and_its_default(call, conn, user) -> 
 
 
 def test_another_users_changes_do_not_show(call, conn, admin, user) -> None:
-    SEEDS["app_user"](admin, USER_B)
-    with as_user(conn, USER_B):
-        settings.registry.set_value_in(conn, USER_B, "snooze_limit", 9, NOW)
+    other = uuid.uuid4()
+    SEEDS["app_user"](admin, other)
+    with as_user(conn, other):
+        settings.registry.set_value_in(conn, other, "snooze_limit", 9, NOW)
 
     assert shown(call("settings"))["snooze_limit"]["value"] == 3
 

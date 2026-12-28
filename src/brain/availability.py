@@ -74,6 +74,10 @@ class Review:
     due_inside: list[ReviewEntry]  # not paused, and listed apart
     continues: list[ReviewEntry]
 
+    def parts(self) -> tuple[tuple[str, list[ReviewEntry]], ...]:
+        """Each part with its name, in the order a review is shown and paged."""
+        return (("due_inside", self.due_inside), ("paused", self.paused), ("continues", self.continues))
+
 
 def set_blocks(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, kind: str, blocks: Iterable[schedule.Block]

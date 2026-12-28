@@ -12,7 +12,7 @@ from psycopg import sql
 
 import private_data
 from api_client import request
-from brain import availability, calendar_store, callbacks, capture, follow_up, item_taps, items, ledger, lists
+from brain import availability, calendar_store, callbacks, capture, follow_up, item_taps, items, ledger, lists, settings
 from brain.api import shapes
 from brain.channel import Sent
 from brain.db.session import as_user
@@ -250,6 +250,9 @@ def set_setting(conn, admin, user):
 
 
 def reset_setting(conn, admin, user):
+    # A stored value, so that the first request has a change to remove.
+    with as_user(conn, user):
+        settings.registry.set_value_in(conn, user, "snooze_limit", 5, NOW)
     return Call("/v1/settings/snooze_limit", other_path="/v1/settings/due_lead_days")
 
 

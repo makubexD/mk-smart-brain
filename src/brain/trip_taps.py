@@ -170,12 +170,11 @@ def _page(text: str) -> int | None:
 def _rows(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID) -> list[trip_text.Row]:
     """The open items, in the order the review shows them."""
     review = availability.review_in(conn, user_id, at, trip_id)
-    parts = (
-        (trip_text.DUE_INSIDE, review.due_inside),
-        (trip_text.PAUSED, review.paused),
-        (trip_text.CONTINUES, review.continues),
-    )
-    return [trip_text.Row(part, entry.item_id, entry.title, entry.due) for part, entries in parts for entry in entries]
+    return [
+        trip_text.Row(part, entry.item_id, entry.title, entry.due)
+        for part, entries in review.parts()
+        for entry in entries
+    ]
 
 
 def _review_screen(
