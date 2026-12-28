@@ -11,6 +11,7 @@ from typing import Annotated, Any
 from fastapi import Depends, Query, Request
 from pydantic import BeforeValidator
 
+from brain.availability import DayEntry
 from brain.capture import Answer
 from brain.capture_store import Stored
 from brain.channel import Link
@@ -20,6 +21,7 @@ from brain.ledger import Balance, Entry, OpenBalance
 from brain.lists import Entry as Named
 from brain.messages import Contact
 from brain.money_actions import HeldBalance
+from brain.schedule import Block
 from brain.views import Item
 
 _LAST_OFFSET = 2**63 - 1  # the largest the database takes
@@ -94,6 +96,25 @@ def item(found: Item) -> dict[str, Any]:
         "category_id": None if found.category_id is None else str(found.category_id),
         "project_id": None if found.project_id is None else str(found.project_id),
         "people": [{"id": str(person_id), "role": role} for person_id, role in found.people],
+    }
+
+
+def block(found: Block) -> dict[str, Any]:
+    return {
+        "kind": found.kind,
+        "weekdays": list(found.weekdays),
+        "starts": f"{found.starts:%H:%M}",
+        "ends": f"{found.ends:%H:%M}",
+    }
+
+
+def day_change(found: DayEntry) -> dict[str, str]:
+    """A day off or worked. Its note is never in an answer."""
+    return {
+        "id": str(found.id),
+        "kind": found.kind,
+        "first_day": found.first_day.isoformat(),
+        "last_day": found.last_day.isoformat(),
     }
 
 

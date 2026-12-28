@@ -47,6 +47,7 @@ REQUESTS = {
 # The routes with no private side, so nothing to prove by asking with and without the right to see it.
 PUBLIC_REQUESTS = {
     "/v1/settings": ["settings"],
+    "/v1/week": ["week"],
 }
 
 
