@@ -4,7 +4,7 @@ import pytest
 
 import private_data
 from api_client import get
-from brain import api_keys
+from brain import api_keys, availability
 from brain.db.session import as_user
 from conftest import USER_A, USER_B, connect
 from seed import row_id
@@ -41,18 +41,29 @@ REQUESTS = {
     "/v1/categories": ["categories"],
     "/v1/projects": ["projects"],
     "/v1/people": ["people"],
+    "/v1/trips/{trip_id}": ["trips/{trip}"],
+}
+
+
+# The routes with no private side, so nothing to prove by asking with and without the right to see it.
+PUBLIC_REQUESTS = {
+    "/v1/settings": ["settings"],
+    "/v1/week": ["week"],
+    "/v1/trips": ["trips"],
 }
 
 
 def test_every_read_is_in_the_table(app):
-    assert get_routes(app) == set(REQUESTS)
+    assert get_routes(app) == set(REQUESTS) | set(PUBLIC_REQUESTS)
 
 
 @pytest.mark.parametrize("route", REQUESTS)
 def test_a_read_gives_nothing_private_to_a_key_that_may_not_see_it(conn, user, call, route):
     data = private_data.make(conn, user, NOW)
     _, held = private_data.add_held(conn, user, NOW, data)
-    ids = {"shown": data.shown, "hidden": data.hidden, "waiting": data.waiting, "held": held}
+    # A trip over the day both sides are due: every open item is in one of its parts.
+    trip = availability.add_trip(conn, user, NOW, NOW.date(), NOW.date()).id
+    ids = {"shown": data.shown, "hidden": data.hidden, "waiting": data.waiting, "held": held, "trip": trip}
     private = [
         *map(str, (data.hidden.item, data.hidden.person, data.hidden.project, data.hidden.category, held)),
         "Cita médica",
@@ -79,32 +90,35 @@ def test_a_read_gives_nothing_private_to_a_key_that_may_not_see_it(conn, user, c
 
 
 def test_each_key_reads_its_own_users_rows_only(app, seeded_database):
-    keys = {}
+    keys, coming = {}, {}
     with connect(seeded_database, "owner") as owner:
         for user_id in (USER_A, USER_B):
             with as_user(owner, user_id):
                 keys[user_id] = api_keys.create_in(owner, user_id, NOW, "visa", True)
+                coming[user_id] = str(availability.add_trip_in(owner, user_id, NOW, NOW.date(), NOW.date()).id)
     names = ("item", "other item", "category", "project", "person")
 
     for mine, theirs in ((USER_A, USER_B), (USER_B, USER_A)):
         headers = {"authorization": f"Bearer {keys[mine]}"}
-        own = [str(row_id(mine, name)) for name in names]
-        foreign = [str(row_id(theirs, name)) for name in names]
+        own = [str(row_id(mine, name)) for name in names] + [coming[mine]]
+        foreign = [str(row_id(theirs, name)) for name in names] + [coming[theirs]]
         read = ""
         for route in get_routes(app):
-            response = get(app, route.replace("{item_id}", own[0]), headers=headers)
+            path = route.replace("{item_id}", own[0]).replace("{trip_id}", coming[mine])
+            response = get(app, path, headers=headers)
             assert response.status_code == 200, route
             read += response.text
         assert all(each in read for each in own)
         assert [each for each in foreign if each in read] == []
 
-        item, _, category, project, person = foreign
+        item, _, category, project, person, trip = foreign
         for path in (
             f"items/{item}",
             f"items/{item}/history",
             f"items?category_id={category}",
             f"items?project_id={project}",
             f"items?person_id={person}",
+            f"trips/{trip}",
         ):
             assert get(app, f"/v1/{path}", headers=headers).status_code == 404, path
 

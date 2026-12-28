@@ -93,6 +93,13 @@ def add_in(
     conn.execute(query, [uuid.uuid4(), user_id, message_id, kind, *refs, at])
 
 
+def kind_in(conn: psycopg.Connection, user_id: uuid.UUID, message_id: str) -> str | None:
+    """The kind of a chat message's row, with no lock: for a lock that must be taken before the row's."""
+    query = "SELECT kind FROM bot_prompt WHERE user_id = %s AND provider_message_id = %s"
+    row = conn.execute(query, [user_id, message_id]).fetchone()
+    return row[0] if row else None
+
+
 def find_in(conn: psycopg.Connection, user_id: uuid.UUID, message_id: str) -> Prompt | None:
     """The row of a chat message, locked for the transaction."""
     return _one(conn, user_id, "provider_message_id", message_id)

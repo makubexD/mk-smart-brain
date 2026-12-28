@@ -2,14 +2,15 @@
 
 import uuid
 from datetime import date, datetime
-from functools import partial
 
 import psycopg
 
 from brain import (
+    actions,
     availability,
     calendar_store,
     callbacks,
+    follow_up_store,
     layout,
     prompts,
     read_answers,
@@ -19,7 +20,7 @@ from brain import (
     trip_text,
 )  # fmt: skip
 from brain.db.session import as_user
-from brain.errors import NeedsConfirmation
+from brain.errors import NeedsConfirmation, NotFound
 from brain.outgoing import Outgoing, edit
 
 # A page in a button has so many digits at most, so «Pausar» fits.
@@ -76,9 +77,11 @@ def answer_in(
     """Add the typed trip, or with `trip_id` move that one. Raises ValueError for no date and for one that is over,
     NotFound for a trip that ended since the question. Moving a trip to the days of another raises ValueError too.
     """
+    follow_up_store.schedule_lock(conn, user_id)
     days = _typed_days(conn, user_id, text, said_at)
-    if days is None or days[1] < _today(conn, user_id, at):
-        raise ValueError("not a day to come")
+    if days is None:
+        raise ValueError("not a date")
+    availability.require_to_come(conn, user_id, at, days[1])
     if trip_id is None:
         availability.add_trip_in(conn, user_id, at, *days)
         return
@@ -130,7 +133,10 @@ def _named(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, packed: s
         trip_id = callbacks.to_id(packed)
     except ValueError:
         return None
-    return _coming(conn, user_id, at).get(trip_id)
+    try:
+        return availability.coming_trip_in(conn, user_id, at, trip_id)
+    except NotFound:
+        return None
 
 
 def _list_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> tuple[str, layout.Keyboard]:
@@ -147,6 +153,13 @@ def _trip_screen(
     return trip_text.trip_screen(trip.first_day, trip.last_day, trip.id, _today(conn, user_id, at).year)
 
 
+def _day(ordinal: int | None) -> date | None:
+    """The day a button names; None for what no button of ours holds."""
+    if ordinal is None or not date.min.toordinal() <= ordinal <= date.max.toordinal():
+        return None
+    return date.fromordinal(ordinal)
+
+
 def _page(text: str) -> int | None:
     """The page a button names; None for what no button of ours holds."""
     if len(text) <= _PAGE_DIGITS and text.isdecimal() and int(text):
@@ -157,12 +170,11 @@ def _page(text: str) -> int | None:
 def _rows(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID) -> list[trip_text.Row]:
     """The open items, in the order the review shows them."""
     review = availability.review_in(conn, user_id, at, trip_id)
-    parts = (
-        (trip_text.DUE_INSIDE, review.due_inside),
-        (trip_text.PAUSED, review.paused),
-        (trip_text.CONTINUES, review.continues),
-    )
-    return [trip_text.Row(part, entry.item_id, entry.title, entry.due) for part, entries in parts for entry in entries]
+    return [
+        trip_text.Row(part, entry.item_id, entry.title, entry.due)
+        for part, entries in review.parts()
+        for entry in entries
+    ]
 
 
 def _review_screen(
@@ -201,17 +213,12 @@ def _set_home(
     row = next((each for each in _rows(conn, user_id, at, trip.id) if each.item_id == item_id), None)
     if row is None:
         return None
-    set_home = partial(availability.set_needs_home_in, conn, user_id, at, item_id, needs_home, trip.id)
+    # The schedule first, then the item, as the rule asks.
+    follow_up_store.schedule_lock(conn, user_id)
+    states.lock_item(conn, user_id, item_id)
     try:
-        set_home()
+        actions.set_trip_choice_in(conn, user_id, item_id, at, needs_home, trip.id, _day(confirmed_day))
     except NeedsConfirmation as asked:
-        due = asked.due
-        if confirmed_day is not None:
-            # Read again under the lock, so the day cannot change before the confirmed call.
-            states.lock_item(conn, user_id, item_id)
-            due = calendar_store.due_of(conn, user_id, item_id) or due
-        if confirmed_day != due[1].toordinal():
-            this_year = _today(conn, user_id, at).year
-            return trip_text.confirm_screen(trip.id, item_id, row.title, due[1], number, this_year)
-        set_home(confirm=True)
+        this_year = _today(conn, user_id, at).year
+        return trip_text.confirm_screen(trip.id, item_id, row.title, asked.due[1], number, this_year)
     return _review_screen(conn, user_id, at, trip, number)

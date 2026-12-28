@@ -69,7 +69,11 @@ class _Answer:
 def reply(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message: dict) -> Outgoing | None:
     """None when the message it replies to is no question."""
     with as_user(conn, user_id):
-        prompt = prompts.find_in(conn, user_id, str(message["reply_to_message"]["message_id"]))
+        question_id = str(message["reply_to_message"]["message_id"])
+        if prompts.kind_in(conn, user_id, question_id) == "trip_days":
+            # Before the row is locked: removing a trip takes the schedule, then the trip's questions.
+            follow_up_store.schedule_lock(conn, user_id)
+        prompt = prompts.find_in(conn, user_id, question_id)
         if prompt is None or prompt.kind not in _KINDS:
             return None
         answer = _Answer(

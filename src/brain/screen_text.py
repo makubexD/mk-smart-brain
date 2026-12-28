@@ -10,18 +10,18 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, tzinfo
 from decimal import Decimal
 
-from brain import callbacks, layout, occurrences, replies, view_edit_text, view_money_text
+from brain import callbacks, layout, occurrences, replies, shown_settings, view_edit_text, view_money_text
 from brain.callbacks import pack
 from brain.items import At, Day
 from brain.layout import Button, Keyboard, day_text, fits
 from brain.ledger import DIRECTIONS, Balance
 from brain.lists import Entry
+from brain.shown_settings import SETTING_KEYS
 from brain.texts import texts
 from brain.views import Item, View
 
 TITLE_CHARS = 100
-# The setting with the rows of a page, of a list or of a history.
-PAGE_SIZE_KEY = "list_page_size"
+PAGE_SIZE_KEY = shown_settings.PAGE_SIZE_KEY
 _NUMBERS_PER_ROW = 5
 # The key of each list's name; `<key>_empty` says it has no rows.
 _LIST_KEYS = {callbacks.TODAY_LIST: "today", callbacks.PENDING_LIST: "pending", callbacks.DONE_LIST: "done"}
@@ -33,13 +33,6 @@ FILTER_NOUNS = {callbacks.BY_CATEGORY: "category", callbacks.BY_PROJECT: "projec
 _VIEW_CHARS = 500
 _VIEW_CHARS_STEP = 20
 _ROLE_WORDS = {"due": "role_due", "on": "role_event", "start": "role_start"}
-# In the order `/ajustes` lists them; each needs a `screen.setting_<key>` name.
-SETTING_KEYS = (
-    PAGE_SIZE_KEY, "default_currency", "due_lead_days", "undated_every_days", "ask_after_days", "ask_again_days",
-    "escalate_after_days", "escalate_every_hours", "snooze_short_minutes", "snooze_limit", "morning_check",
-    "lunch_is_personal", "urgent_at_lunch", "late_after_minutes", "group_max_items", "line_max_chars",
-    "default_country_code",
-)  # fmt: skip
 # In the order of the command menu and the help; each has a `screen.menu_<name>` description.
 COMMANDS = ("hoy", "pendientes", "hechos", "dinero", "guardado", "horario", "ajustes", "ayuda")
 # The buttons under the text box: the key of each word and the command it runs.

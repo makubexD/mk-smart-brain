@@ -1,6 +1,7 @@
 """PostgreSQL databases for the tests. Every DSN returned here is a superuser's."""
 
 import os
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -61,6 +62,14 @@ def database():
         _set_up(dsn)
         _migrate(dsn)
         yield dsn
+
+
+def wait_until_blocked(admin, other) -> None:
+    """Return once `other`, a future on a second connection, waits for a lock."""
+    deadline = time.monotonic() + 10
+    while not admin.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()[0]:
+        assert time.monotonic() < deadline and not other.done(), "it did not wait"
+        time.sleep(0.01)
 
 
 @pytest.fixture(scope="session")

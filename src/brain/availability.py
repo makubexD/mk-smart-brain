@@ -3,6 +3,8 @@
 Every operation is a pair: `name` opens the user's transaction and `name_in` works inside one.
 """
 
+import hashlib
+import json
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -14,7 +16,7 @@ from brain import follow_up_store, items, schedule
 from brain.calendar_store import KINDS, blocks_of, due_days, due_of, item_rules_in, load_calendar_in, zone_of
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import NeedsConfirmation, NotFound
+from brain.errors import NeedsConfirmation, NotFound, Stale
 from brain.follow_up_store import changing_schedule
 from brain.holidays import missing_years
 from brain.lists import clean_optional
@@ -72,6 +74,10 @@ class Review:
     due_inside: list[ReviewEntry]  # not paused, and listed apart
     continues: list[ReviewEntry]
 
+    def parts(self) -> tuple[tuple[str, list[ReviewEntry]], ...]:
+        """Each part with its name, in the order a review is shown and paged."""
+        return (("due_inside", self.due_inside), ("paused", self.paused), ("continues", self.continues))
+
 
 def set_blocks(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, kind: str, blocks: Iterable[schedule.Block]
@@ -93,6 +99,38 @@ def set_blocks_in(
                 "INSERT INTO week_block (id, user_id, kind, weekdays, starts, ends) VALUES (%s, %s, %s, %s, %s, %s)",
                 [uuid.uuid4(), user_id, kind, sorted(block.weekdays), block.starts, block.ends],
             )
+
+
+def week_version(blocks: Iterable[schedule.Block]) -> str:
+    """What a reader of the week names when it replaces blocks: the same for the same blocks in any order."""
+    rows = sorted([b.kind, sorted(b.weekdays), b.starts.isoformat(), b.ends.isoformat()] for b in blocks)
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+
+
+def replace_blocks_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    at: datetime,
+    kind: str,
+    blocks: Iterable[schedule.Block],
+    version: str,
+) -> None:
+    """`set_blocks_in`, only while the week is the one of `version`; else `Stale`."""
+    # Before the week is read, so that it cannot change meanwhile.
+    follow_up_store.schedule_lock(conn, user_id)
+    if week_version(blocks_of(conn, user_id)) != version:
+        raise Stale
+    set_blocks_in(conn, user_id, at, kind, blocks)
+
+
+def require_to_come(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, last_day: date) -> None:
+    """ValueError for days that are over in the user's zone. The caller holds the schedule lock, so that the zone
+    cannot change before it writes.
+    """
+    require_aware(at)
+    require_user(conn, user_id)
+    if last_day < _today(conn, user_id, at):
+        raise ValueError("the days are over")
 
 
 def seed_week_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> None:
@@ -188,6 +226,28 @@ def add_trip_in(
         return Added(trip_id, True)
 
 
+def remove_coming_day_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, change_id: uuid.UUID) -> None:
+    """Remove a day change not over yet; NotFound for any other."""
+    require_aware(at)
+    require_user(conn, user_id)
+    follow_up_store.schedule_lock(conn, user_id)
+    query = "SELECT 1 FROM day_change WHERE user_id = %s AND id = %s AND last_day >= %s"
+    if not conn.execute(query, [user_id, change_id, _today(conn, user_id, at)]).fetchone():
+        raise NotFound
+    remove_day_in(conn, user_id, at, change_id)
+
+
+def coming_trip_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, trip_id: uuid.UUID) -> TripEntry:
+    """A trip not over yet; NotFound for any other."""
+    require_aware(at)
+    require_user(conn, user_id)
+    query = "SELECT id, first_day, last_day, name FROM trip WHERE user_id = %s AND id = %s AND last_day >= %s"
+    row = conn.execute(query, [user_id, trip_id, _today(conn, user_id, at)]).fetchone()
+    if row is None:
+        raise NotFound
+    return TripEntry(*row)
+
+
 def edit_trip(
     conn: psycopg.Connection,
     user_id: uuid.UUID,
@@ -233,13 +293,11 @@ def move_trip_in(
     require_user(conn, user_id)
     # Before the trips are read, so that a trip cannot take those days meanwhile.
     follow_up_store.schedule_lock(conn, user_id)
-    today = at.astimezone(zone_of(conn, user_id)).date()
     query = "SELECT id, first_day, last_day, name FROM trip WHERE user_id = %s AND last_day >= %s"
-    coming = {row[0]: row[1:] for row in conn.execute(query, [user_id, today]).fetchall()}
+    coming = {row[0]: row[1:] for row in conn.execute(query, [user_id, _today(conn, user_id, at)]).fetchall()}
     if trip_id not in coming:
         raise NotFound
-    if last_day < today:
-        raise ValueError("the new days are over")
+    require_to_come(conn, user_id, at, last_day)
     if any((other[0], other[1]) == (first_day, last_day) for each, other in coming.items() if each != trip_id):
         raise ValueError("another trip has those days")
     edit_trip_in(conn, user_id, at, trip_id, first_day, last_day, coming[trip_id][2])
@@ -330,7 +388,7 @@ def _save_needs_home(
         trip = conn.execute(query, [user_id, trip_id]).fetchone()
         if trip is None:
             raise NotFound
-        if trip[0] < at.astimezone(zone_of(conn, user_id)).date():
+        if trip[0] < _today(conn, user_id, at):
             raise ValueError("the trip has ended")
         due = due_of(conn, user_id, item_id) if value else None
         if due:
@@ -361,7 +419,7 @@ def week(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, holidays: M
 def week_in(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, holidays: Mapping[date, str]) -> Week:
     require_aware(at)
     require_user(conn, user_id)
-    today = at.astimezone(zone_of(conn, user_id)).date()
+    today = _today(conn, user_id, at)
     days = conn.execute(
         "SELECT id, kind, first_day, last_day, note FROM day_change WHERE user_id = %s AND last_day >= %s"
         " ORDER BY first_day, created_at, id",
@@ -431,6 +489,10 @@ def review_in(
             part = found.continues
         part.append(ReviewEntry(item_id, title, due))
     return found
+
+
+def _today(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> date:
+    return at.astimezone(zone_of(conn, user_id)).date()
 
 
 def _check_days(first_day: date, last_day: date) -> None:

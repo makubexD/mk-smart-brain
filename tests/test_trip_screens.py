@@ -1,11 +1,14 @@
 """«Viaje» of `/horario`: the coming trips, and what adds, changes or removes one."""
 
+import time as clock
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time
 
 import pytest
 
-from brain import availability, callbacks, follow_up_store, items, layout, states
+from brain import answers, availability, callbacks, follow_up_store, items, layout, prompts, states
 from brain.db.session import as_user
+from conftest import connect
 from test_answers import chat, prompts_of, titles  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import LATER, LIMA, NOW, admin, conn, create, no_holidays, user  # noqa: F401  fixtures
@@ -125,6 +128,31 @@ def test_a_removed_trip(opened, tap, chat, admin, conn, user) -> None:
         assert (out.toast, out.calls, out.asks) == (GONE, (), ())
     chat.write("comprar pilas", to=question)
     assert titles(admin, user) == ["comprar pilas"]
+    assert trips(conn, user) == []
+
+
+def test_an_answer_to_a_trip_being_removed_waits_for_it(database, conn, admin, user) -> None:
+    trip_id = availability.add_trip(conn, user, NOW, day(3, 10), day(3, 15)).id
+    with as_user(conn, user):
+        prompts.add_in(conn, user, NOW, "55", "trip_days", trip_id=trip_id)
+    message = {
+        "message_id": 101,
+        "date": int(LATER.timestamp()),
+        "chat": {"id": 1},
+        "text": "del 20 al 22 de marzo",
+        "reply_to_message": {"message_id": 55},
+    }
+    with connect(database, "app") as second, ThreadPoolExecutor() as pool:
+        with as_user(conn, user):
+            follow_up_store.schedule_lock(conn, user)
+            answered = pool.submit(answers.reply, second, user, LATER, message)
+            deadline = clock.monotonic() + 10
+            while not admin.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()[0]:
+                assert clock.monotonic() < deadline and not answered.done(), "the reply did not wait"
+                clock.sleep(0.01)
+            availability.remove_trip_in(conn, user, LATER, trip_id)
+        assert answered.result(timeout=10) is None
+
     assert trips(conn, user) == []
 
 

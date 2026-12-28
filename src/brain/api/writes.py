@@ -149,6 +149,7 @@ def change_open[T: Versioned](
     apply: Callable[[psycopg.Connection, datetime], dict[str, str | None] | None],
     other_id: uuid.UUID | None = None,
     waits: bool = False,
+    schedule: bool = False,
 ) -> JSONResponse:
     """`apply` a change to the open item, locked and checked against its version, and answer its new version with
     what `apply` returned.
@@ -162,6 +163,7 @@ def change_open[T: Versioned](
             item_id,
             other_id=other_id,
             waits=waits,
+            schedule=schedule,
             version=sent.fields.version,
             see_private=who.see_private,
         ):

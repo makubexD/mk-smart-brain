@@ -189,7 +189,9 @@ Today, the lists and totals leave out held money, as the bot does.
 | `PUT /timezone` | |
 | `GET /week`, `PUT /week/{kind}` | the whole set of blocks of one kind, with the week's version |
 | `POST /days-off`, `DELETE /days-off/{id}` | |
-| `GET`/`POST /trips`, `PATCH`/`DELETE /trips/{id}` | with the review of what a trip pauses |
+| `GET`/`POST /trips`, `PATCH`/`DELETE /trips/{id}` | the coming trips; one that has ended is not found |
+| `GET /trips/{id}` | the review of what the trip does to each open item: due in it, paused, or going on |
+| `PUT /items/{id}/needs-home` with `trip_id`, `confirm_day` | the choice in a review; to pause a dated item, `confirm_day` is the due's last day, else 409 `needs_confirmation` with `due` |
 
 Before this phase, two faults that are harmless while the bot is the only writer are fixed (`plan-r1.md`): the week
 buttons read the blocks before taking the schedule lock, and «Cambiar fechas…» locks in the reverse order of removing a

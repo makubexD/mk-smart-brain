@@ -4,6 +4,7 @@ import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -11,7 +12,7 @@ from psycopg import sql
 
 import private_data
 from api_client import request
-from brain import callbacks, capture, follow_up, item_taps, items, ledger, lists
+from brain import availability, calendar_store, callbacks, capture, follow_up, item_taps, items, ledger, lists, settings
 from brain.api import shapes
 from brain.channel import Sent
 from brain.db.session import as_user
@@ -244,6 +245,66 @@ def change_part(conn, admin, user):
     return Call(f"/v1/capture/parts/{part.id}", {"action": "remove"}, {"action": "confirm"})
 
 
+def set_setting(conn, admin, user):
+    return Call("/v1/settings/snooze_limit", {"value": 5}, {"value": 6})
+
+
+def reset_setting(conn, admin, user):
+    # A stored value, so that the first request has a change to remove.
+    with as_user(conn, user):
+        settings.registry.set_value_in(conn, user, "snooze_limit", 5, NOW)
+    return Call("/v1/settings/snooze_limit", other_path="/v1/settings/due_lead_days")
+
+
+def set_timezone(conn, admin, user):
+    return Call("/v1/timezone", {"name": "Europe/Madrid"}, {"name": "America/Bogota"})
+
+
+def replace_week(conn, admin, user):
+    with as_user(conn, user):
+        version = availability.week_version(calendar_store.blocks_of(conn, user))
+    block = {"weekdays": [6], "starts": "10:00", "ends": "11:00"}
+    return Call("/v1/week/work", {"version": version, "blocks": [block]}, {"blocks": []})
+
+
+def add_day(conn, admin, user):
+    body = {"kind": "off", "first_day": TODAY.isoformat()}
+    return Call("/v1/days-off", body, {"kind": "work"})
+
+
+def coming_day(conn, user, days_ahead=0):
+    with as_user(conn, user):
+        return availability.add_day_in(conn, user, NOW, "off", TODAY + timedelta(days=days_ahead)).id
+
+
+def remove_day(conn, admin, user):
+    first, second = coming_day(conn, user), coming_day(conn, user, 1)
+    return Call(f"/v1/days-off/{first}", other_path=f"/v1/days-off/{second}")
+
+
+def add_trip(conn, admin, user):
+    day = TODAY.isoformat()
+    body = {"first_day": day, "last_day": day}
+    return Call("/v1/trips", body, {"last_day": (TODAY + timedelta(days=1)).isoformat()})
+
+
+def coming_trip(conn, user, days_ahead=0):
+    with as_user(conn, user):
+        day = TODAY + timedelta(days=days_ahead)
+        return availability.add_trip_in(conn, user, NOW, day, day).id
+
+
+def move_trip(conn, admin, user):
+    day = (TODAY + timedelta(days=5)).isoformat()
+    body = {"first_day": day, "last_day": day}
+    return Call(f"/v1/trips/{coming_trip(conn, user)}", body, {"last_day": (TODAY + timedelta(days=6)).isoformat()})
+
+
+def remove_trip(conn, admin, user):
+    first, second = coming_trip(conn, user), coming_trip(conn, user, 1)
+    return Call(f"/v1/trips/{first}", other_path=f"/v1/trips/{second}")
+
+
 ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/done"): done,
     ("POST", "/v1/items/{item_id}/drop"): drop,
@@ -285,6 +346,15 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/people/{entry_id}/restore"): on_entry("/v1/people", "person", "/restore"),
     ("POST", "/v1/capture"): capture_text,
     ("POST", "/v1/capture/parts/{part_id}"): change_part,
+    ("PUT", "/v1/settings/{key}"): set_setting,
+    ("DELETE", "/v1/settings/{key}"): reset_setting,
+    ("PUT", "/v1/timezone"): set_timezone,
+    ("PUT", "/v1/week/{kind}"): replace_week,
+    ("POST", "/v1/days-off"): add_day,
+    ("DELETE", "/v1/days-off/{day_id}"): remove_day,
+    ("POST", "/v1/trips"): add_trip,
+    ("PATCH", "/v1/trips/{trip_id}"): move_trip,
+    ("DELETE", "/v1/trips/{trip_id}"): remove_trip,
 }
 ITEM_ROUTES = [route for route in ROUTES if route[1].startswith("/v1/items/{item_id}")]
 UNDO_DONE = ("POST", "/v1/items/{item_id}/undo-done")
@@ -469,6 +539,15 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
         ("PUT", f"{mine_path}/people", seen | {"person_id": str(side.person), "role": "with"}),
         ("DELETE", f"{mine_path}/people", seen | {"person_id": str(side.person), "role": "with"}),
     ]
+
+    # A day and a trip have no private side.
+    if owner == "another":
+        trip_path, today = f"/v1/trips/{coming_trip(conn, other)}", TODAY.isoformat()
+        attempts += [
+            ("DELETE", f"/v1/days-off/{coming_day(conn, other)}", {}),
+            ("PATCH", trip_path, {"first_day": today, "last_day": today}),
+            ("DELETE", trip_path, {}),
+        ]
 
     assert my_completion != completion_id
     assert_not_found(post, admin, user, attempts)

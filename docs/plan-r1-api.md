@@ -14,7 +14,7 @@ the API. An ID that names reads or changes of several phases is checked again by
 | 10b Keys, process, reading (done 2026-12-27) | `plan-r1-api-reading.md` | the second | R1-R3, R4 (reads), R10, R11, R12, R13 | `feat/r1-api-reading` |
 | 10c Capture, done, snooze (done 2026-12-27) | `plan-r1-api-capture.md` | the third | R4 (capture), R5-R9 | `feat/r1-api-capture` |
 | 10d Editing and money (done 2026-12-27) | `plan-r1-api-editing.md` | the fourth | R4 (writes), R14 | `feat/r1-api-editing` |
-| 10e Settings, week, trips | `plan-r1-api-settings.md` | the fifth | R4 (trip review) | `feat/r1-api-settings` |
+| 10e Settings, week, trips (done 2026-12-27) | `plan-r1-api-settings.md` | the fifth | R4 (trip review) | `feat/r1-api-settings` |
 
 ## Notes for the phase plans
 

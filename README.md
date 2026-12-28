@@ -162,6 +162,19 @@ brain -X PATCH -H "$JSON" -H 'Idempotency-Key: luz-2' -d '{"title": "pagar la lu
 brain -H "$JSON" -H 'Idempotency-Key: luz-5' -d '{"type": "repayment", "amount": "20", "version": "..."}' $API/items/$ITEM/entries
 ```
 
+Settings, the week, days off and trips are read and changed the same way. With the same `brain`, `API` and `JSON`,
+this changes a setting, replaces the work hours, then adds a day off and a trip. The week is written with the `version`
+it was read with, and the blocks sent are all of that kind (weekdays are 1, Monday, to 7):
+
+```sh
+brain -X PUT -H "$JSON" -H 'Idempotency-Key: aviso-1' -d '{"value": 5}' $API/settings/snooze_limit
+brain $API/week      # copy its version
+brain -X PUT -H "$JSON" -H 'Idempotency-Key: horario-1' \
+  -d '{"version": "...", "blocks": [{"weekdays": [1, 2, 3, 4, 5], "starts": "09:00", "ends": "18:00"}]}' $API/week/work
+brain -H "$JSON" -H 'Idempotency-Key: libre-1' -d '{"kind": "off", "first_day": "2027-01-04"}' $API/days-off
+brain -H "$JSON" -H 'Idempotency-Key: viaje-1' -d '{"first_day": "2027-02-01", "last_day": "2027-02-05"}' $API/trips
+```
+
 `list-api-keys` and `revoke-api-key --name casa` (also under `admin`) show and end them.
 
 To reach it from your home network, write one address of this machine, and if you want a port, in

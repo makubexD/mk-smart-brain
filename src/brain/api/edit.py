@@ -131,6 +131,15 @@ class Moment(writes.Versioned):
 
 class NeedsHome(writes.Versioned):
     needs_home: bool | None
+    trip_id: uuid.UUID | None = None  # the choice of that trip's review
+    confirm_day: writes.Day | None = None  # the due's last day, as the refusal named it
+
+    @model_validator(mode="after")
+    def _day_confirms_in_a_trip(self) -> NeedsHome:
+        # Outside a review an unchanged choice writes nothing, so it would answer as if the day had counted.
+        if self.confirm_day is not None and self.trip_id is None:
+            raise ValueError("`confirm_day` goes with `trip_id`")
+        return self
 
 
 def router() -> APIRouter:
@@ -336,10 +345,17 @@ def router() -> APIRouter:
         item_id: uuid.UUID,
         sent: Annotated[writes.Sent[NeedsHome], writes.body(NeedsHome)],
     ) -> JSONResponse:
-        def apply(conn: psycopg.Connection, at: datetime) -> None:
-            actions.set_pause_choice_in(conn, who.user_id, item_id, at, sent.fields.needs_home)
+        fields = sent.fields
 
-        return writes.change_open(request, who, item_id, sent, apply)
+        def apply(conn: psycopg.Connection, at: datetime) -> None:
+            if fields.trip_id is None:
+                actions.set_pause_choice_in(conn, who.user_id, item_id, at, fields.needs_home)
+            else:
+                actions.set_trip_choice_in(
+                    conn, who.user_id, item_id, at, fields.needs_home, fields.trip_id, fields.confirm_day
+                )
+
+        return writes.change_open(request, who, item_id, sent, apply, schedule=fields.trip_id is not None)
 
     return routes
 

@@ -11,6 +11,7 @@ from brain import (
     availability,
     calendar_store,
     callbacks,
+    follow_up_store,
     layout,
     prompts,
     read_answers,
@@ -42,10 +43,11 @@ def days_answer_in(
     conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, kind: str, text: str, said_at: datetime
 ) -> None:
     """Save the typed day or range as days off or worked. Raises ValueError for no date and for one that is over."""
-    zone = calendar_store.zone_of(conn, user_id)
-    days = read_answers.days(text, said_at, zone)
-    if days is None or days[1] < at.astimezone(zone).date():
-        raise ValueError("not a day to come")
+    follow_up_store.schedule_lock(conn, user_id)
+    days = read_answers.days(text, said_at, calendar_store.zone_of(conn, user_id))
+    if days is None:
+        raise ValueError("not a date")
+    availability.require_to_come(conn, user_id, at, days[1])
     availability.add_day_in(conn, user_id, at, kind, *days)
 
 
@@ -149,6 +151,8 @@ def _save_hours(
         return Outgoing(toast=layout.say("gone"))
     try:
         with as_user(conn, user_id):
+            # Before the kept blocks are read, so that no other change is written over.
+            follow_up_store.schedule_lock(conn, user_id)
             kept = _without_days(_blocks_in(conn, user_id, at, holidays, kind), days)
             new = schedule.Block(kind, _weekdays(days), starts, ends)
             availability.set_blocks_in(conn, user_id, at, kind, [*kept, new])
@@ -222,5 +226,6 @@ def _drop_days(
     days: int,
 ) -> None:
     """Take the kind off the chosen weekdays; the other days keep their hours."""
+    follow_up_store.schedule_lock(conn, user_id)
     kept = _without_days(_blocks_in(conn, user_id, at, holidays, kind), days)
     availability.set_blocks_in(conn, user_id, at, kind, kept)

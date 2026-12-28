@@ -29,13 +29,6 @@ from brain.errors import NotFound
 from brain.outgoing import Outgoing, edit, say
 
 PAGE_SIZE_KEY = screen_text.PAGE_SIZE_KEY
-_DEFAULT_PAGE_SIZE = 8
-# More rows than this leave too little of each title in one message.
-_MAX_PAGE_SIZE = 20
-
-settings.registry.declare(
-    settings.Setting(PAGE_SIZE_KEY, "int", _DEFAULT_PAGE_SIZE, "telegram", lambda size: 1 <= size <= _MAX_PAGE_SIZE)
-)
 
 # The codes of the screens' buttons.
 CODES = (callbacks.LIST, callbacks.VIEW, callbacks.FILTERS)
