@@ -62,4 +62,34 @@ def router() -> APIRouter:
 
         return writes.once(request, who, sent, work, lambda _, result: result)
 
+    @routes.patch("/trips/{trip_id}")
+    def move_trip(
+        request: Request,
+        who: auth.Who,
+        trip_id: uuid.UUID,
+        sent: Annotated[writes.Sent[TripDays], writes.body(TripDays)],
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
+            days = sent.fields
+            availability.move_trip_in(conn, who.user_id, at, trip_id, days.first_day, days.last_day)
+            return {"id": str(trip_id)}
+
+        return writes.once(request, who, sent, work, lambda _, result: result)
+
+    @routes.delete("/trips/{trip_id}")
+    def remove_trip(
+        request: Request,
+        who: auth.Who,
+        trip_id: uuid.UUID,
+        sent: Annotated[writes.Sent[writes.Body], writes.body(writes.Body)],
+    ) -> JSONResponse:
+        def work(conn: psycopg.Connection, at: datetime, _: str) -> dict[str, Any]:
+            # Held from the check to the removal.
+            follow_up_store.schedule_lock(conn, who.user_id)
+            availability.coming_trip_in(conn, who.user_id, at, trip_id)
+            availability.remove_trip_in(conn, who.user_id, at, trip_id)
+            return {"id": str(trip_id)}
+
+        return writes.once(request, who, sent, work, lambda _, result: result)
+
     return routes

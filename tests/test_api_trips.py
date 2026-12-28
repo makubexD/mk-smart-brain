@@ -7,7 +7,7 @@ from itertools import count
 import pytest
 
 from api_client import get, request
-from brain import availability, items
+from brain import availability, items, prompts
 from brain.db.session import as_user
 from seed import SEEDS
 from test_api_done import assert_answer
@@ -161,3 +161,57 @@ def test_a_trip_that_cannot_be_stored_is_refused(write, body) -> None:
     assert_answer(write("POST", "trips", body), 422, {"error": "invalid"})
 
     assert listed(write) == []
+
+
+def test_a_trip_is_moved(write, conn, user) -> None:
+    trip_id = add_trip(conn, user, day(1), day(3))
+
+    assert_answer(write("PATCH", f"trips/{trip_id}", days(5, 6)), 200, {"id": trip_id})
+
+    assert listed(write) == [{"id": trip_id} | days(5, 6)]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [days(5, 6), days(-3, -1), days(3, 2), {"last_day": str(day(4))}],
+    ids=["another trip's days", "over", "ends before it starts", "no first day"],
+)
+def test_a_trip_that_cannot_be_moved_there_stays(write, conn, user, body) -> None:
+    trip_id = add_trip(conn, user, day(1), day(3))
+    add_trip(conn, user, day(5), day(6))
+    before = listed(write)
+
+    assert_answer(write("PATCH", f"trips/{trip_id}", body), 422, {"error": "invalid"})
+
+    assert listed(write) == before
+
+
+def test_a_removed_trip_takes_its_open_question_with_it(write, conn, admin, user) -> None:
+    trip_id = add_trip(conn, user, day(1), day(3))
+    with as_user(conn, user):
+        prompts.add_in(conn, user, NOW, "55", "trip_days", trip_id=uuid.UUID(trip_id))
+
+    for _ in range(2):
+        assert_answer(write("DELETE", f"trips/{trip_id}", key="once"), 200, {"id": trip_id})
+
+    assert listed(write) == []
+    assert admin.execute("SELECT count(*) FROM bot_prompt WHERE user_id = %s", [user]).fetchone() == (0,)
+
+
+@pytest.mark.parametrize("method, body", [("PATCH", days(5, 6)), ("DELETE", None)], ids=["patch", "delete"])
+@pytest.mark.parametrize("which", ["ended", "unknown", "another user's"])
+def test_a_change_to_a_trip_that_is_not_the_users_coming_one_is_not_found(
+    write, conn, admin, user, which, method, body
+) -> None:
+    if which == "another user's":
+        other = uuid.uuid4()
+        SEEDS["app_user"](admin, other)
+        trip_id = add_trip(conn, other, day(1), day(2))
+    else:
+        trip_id = str(uuid.uuid4()) if which == "unknown" else add_trip(conn, user, day(-3), day(-1))
+    query = "SELECT id, first_day, last_day FROM trip ORDER BY id"
+    before = admin.execute(query).fetchall()
+
+    assert_answer(write(method, f"trips/{trip_id}", body), 404, {"error": "not_found"})
+
+    assert admin.execute(query).fetchall() == before

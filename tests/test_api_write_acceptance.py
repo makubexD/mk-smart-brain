@@ -285,6 +285,23 @@ def add_trip(conn, admin, user):
     return Call("/v1/trips", body, {"last_day": (TODAY + timedelta(days=1)).isoformat()})
 
 
+def coming_trip(conn, user, days_ahead=0):
+    with as_user(conn, user):
+        day = TODAY + timedelta(days=days_ahead)
+        return availability.add_trip_in(conn, user, NOW, day, day).id
+
+
+def move_trip(conn, admin, user):
+    day = (TODAY + timedelta(days=5)).isoformat()
+    body = {"first_day": day, "last_day": day}
+    return Call(f"/v1/trips/{coming_trip(conn, user)}", body, {"last_day": (TODAY + timedelta(days=6)).isoformat()})
+
+
+def remove_trip(conn, admin, user):
+    first, second = coming_trip(conn, user), coming_trip(conn, user, 1)
+    return Call(f"/v1/trips/{first}", other_path=f"/v1/trips/{second}")
+
+
 ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/items/{item_id}/done"): done,
     ("POST", "/v1/items/{item_id}/drop"): drop,
@@ -333,6 +350,8 @@ ROUTES: dict[tuple[str, str], Callable[..., Call]] = {
     ("POST", "/v1/days-off"): add_day,
     ("DELETE", "/v1/days-off/{day_id}"): remove_day,
     ("POST", "/v1/trips"): add_trip,
+    ("PATCH", "/v1/trips/{trip_id}"): move_trip,
+    ("DELETE", "/v1/trips/{trip_id}"): remove_trip,
 }
 ITEM_ROUTES = [route for route in ROUTES if route[1].startswith("/v1/items/{item_id}")]
 UNDO_DONE = ("POST", "/v1/items/{item_id}/undo-done")
@@ -518,9 +537,14 @@ def test_a_write_on_what_the_key_cannot_see_is_not_found(conn, admin, user, post
         ("DELETE", f"{mine_path}/people", seen | {"person_id": str(side.person), "role": "with"}),
     ]
 
-    # A day has no private side.
+    # A day and a trip have no private side.
     if owner == "another":
-        attempts.append(("DELETE", f"/v1/days-off/{coming_day(conn, other)}", {}))
+        trip_path, today = f"/v1/trips/{coming_trip(conn, other)}", TODAY.isoformat()
+        attempts += [
+            ("DELETE", f"/v1/days-off/{coming_day(conn, other)}", {}),
+            ("PATCH", trip_path, {"first_day": today, "last_day": today}),
+            ("DELETE", trip_path, {}),
+        ]
 
     assert my_completion != completion_id
     assert_not_found(post, admin, user, attempts)
