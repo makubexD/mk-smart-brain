@@ -2,11 +2,11 @@
 
 import uuid
 from datetime import date, datetime
-from functools import partial
 
 import psycopg
 
 from brain import (
+    actions,
     availability,
     calendar_store,
     callbacks,
@@ -153,6 +153,13 @@ def _trip_screen(
     return trip_text.trip_screen(trip.first_day, trip.last_day, trip.id, _today(conn, user_id, at).year)
 
 
+def _day(ordinal: int | None) -> date | None:
+    """The day a button names; None for what no button of ours holds."""
+    if ordinal is None or not date.min.toordinal() <= ordinal <= date.max.toordinal():
+        return None
+    return date.fromordinal(ordinal)
+
+
 def _page(text: str) -> int | None:
     """The page a button names; None for what no button of ours holds."""
     if len(text) <= _PAGE_DIGITS and text.isdecimal() and int(text):
@@ -207,17 +214,12 @@ def _set_home(
     row = next((each for each in _rows(conn, user_id, at, trip.id) if each.item_id == item_id), None)
     if row is None:
         return None
-    set_home = partial(availability.set_needs_home_in, conn, user_id, at, item_id, needs_home, trip.id)
+    # The schedule first, then the item, as the rule asks.
+    follow_up_store.schedule_lock(conn, user_id)
+    states.lock_item(conn, user_id, item_id)
     try:
-        set_home()
+        actions.set_trip_choice_in(conn, user_id, item_id, at, needs_home, trip.id, _day(confirmed_day))
     except NeedsConfirmation as asked:
-        due = asked.due
-        if confirmed_day is not None:
-            # Read again under the lock, so the day cannot change before the confirmed call.
-            states.lock_item(conn, user_id, item_id)
-            due = calendar_store.due_of(conn, user_id, item_id) or due
-        if confirmed_day != due[1].toordinal():
-            this_year = _today(conn, user_id, at).year
-            return trip_text.confirm_screen(trip.id, item_id, row.title, due[1], number, this_year)
-        set_home(confirm=True)
+        this_year = _today(conn, user_id, at).year
+        return trip_text.confirm_screen(trip.id, item_id, row.title, asked.due[1], number, this_year)
     return _review_screen(conn, user_id, at, trip, number)

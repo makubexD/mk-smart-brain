@@ -5,6 +5,7 @@ from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
+from functools import partial
 
 import psycopg
 
@@ -24,7 +25,7 @@ from brain import (
     views,
 )  # fmt: skip
 from brain.clock import require_aware
-from brain.errors import AlreadyDone, NeedsAmount, NotFound, NotOpen, PrivateRefused, Stale
+from brain.errors import AlreadyDone, NeedsAmount, NeedsConfirmation, NotFound, NotOpen, PrivateRefused, Stale
 
 
 def lock_for_change(
@@ -255,6 +256,27 @@ def set_pause_choice_in(
     # A write with no trip would clear a confirmed pause.
     if calendar_store.item_rules_in(conn, user_id, item_id).needs_home is not needs_home:
         availability.set_needs_home_in(conn, user_id, at, item_id, needs_home)
+
+
+def set_trip_choice_in(
+    conn: psycopg.Connection,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    at: datetime,
+    needs_home: bool | None,
+    trip_id: uuid.UUID,
+    confirm_day: date | None,
+) -> None:
+    """The choice in a trip's review. Pausing a dated item asks first: `NeedsConfirmation` unless `confirm_day` is the
+    due's last day. The caller holds the schedule lock and then the item's, so that the due cannot change.
+    """
+    choose = partial(availability.set_needs_home_in, conn, user_id, at, item_id, needs_home, trip_id)
+    try:
+        choose()
+    except NeedsConfirmation as asked:
+        if confirm_day != asked.due[1]:
+            raise
+        choose(confirm=True)
 
 
 def undo_snooze_in(
