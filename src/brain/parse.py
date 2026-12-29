@@ -100,12 +100,17 @@ def _in_sentence(part: Part, folded: str, spanish: dict, date_starts: set[int]) 
     return part.kind == "moment" and part.value["moment"] == "free" and bool(follows("free_before", end))
 
 
-def _of_a_relative(masked: str, spanish: dict) -> tuple[int, int] | None:
-    """Where «de mi tía» is: money kept that names it is no other person's."""
+def _of_a_relative(masked: str, start: int, end: int, spanish: dict) -> tuple[int, int] | None:
+    """Where the «de mi tía» right after or before the amount is: that money is no other person's."""
     person = spanish["person"]
-    said = rf"(?<!\w)de {words.any_of(person['possessive'])} {words.any_of(person['relatives'])}(?!\w)"
-    match = re.search(said, words.fold(masked))
-    return match.span() if match else None
+    said = rf"de {words.any_of(person['possessive'])} {words.any_of(person['relatives'])}(?!\w)"
+    kept = words.any_of(spanish["money"]["deposit_words"])
+    folded = words.fold(masked)
+    after = re.compile(rf"\s+(?:{kept} )?(?P<of>{said})").match(folded, end)
+    if after:
+        return after.span("of")
+    before = re.search(rf"(?<!\w)(?P<of>{said})\s+$", folded[:start])
+    return before.span("of") if before else None
 
 
 def _date_part(role, day):
@@ -171,10 +176,12 @@ def read(message, now, zone, known, asleep):
     # Words read as a date are no person's name.
     undated = _blank(masked, [span for part in parts if part.kind == "date" for span in part.spans])
     spanish = words.load()
-    relative = _of_a_relative(masked, spanish) if money and money.direction == "held" else None
+    held = money and money.direction == "held"
+    relative = _of_a_relative(masked, money.start, money.end, spanish) if held else None
     for found in read_links(undated, known.people, known.projects, known.categories, money is not None):
         counterparty = found.kind in ("person", "new_person") and found.value["role"] == "counterparty"
-        if counterparty and relative and not relative[0] <= found.start < relative[1]:
+        # «mi tía Rosa»: a name right after the relative is that person's.
+        if counterparty and relative and not relative[0] <= found.start <= relative[1] + 1:
             continue
         value = {}
         if found.kind == "person":

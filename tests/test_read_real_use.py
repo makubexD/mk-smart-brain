@@ -233,3 +233,28 @@ def test_only_one_slack_form_is_read() -> None:
 
     assert [shown(part) for part in result.parts if part.kind == "repeat"] == ["repeat done 2-3 day"]
     assert result.title == "regar o 4"
+
+
+@pytest.mark.parametrize(
+    ("message", "people"),
+    [
+        ("guardé 300 soles de Ana para el cumpleaños de mi mamá", ["ana", "mum"]),
+        ("guardé 500 soles de Ana, avisar al hermano de mi mamá", ["ana", "mum"]),
+        ("guardé 300 soles de mi tía Rosa", ["rosa"]),
+        ("tengo 300 soles de mi tía guardados, avisar a mamá", []),
+    ],
+)
+def test_only_the_relative_beside_the_amount_owns_the_money(message: str, people: list[str]) -> None:
+    parts = reading(message).parts
+
+    owners = [part.value["people"][0] for part in parts if part.kind == "person"]
+    assert owners == people
+
+
+@pytest.mark.parametrize("time", ["a mediados de enero", "a principios de enero", "a las 5 pm"])
+def test_a_time_after_collecting_the_pay_still_waits(time: str) -> None:
+    assert "wait" in [part.kind for part in reading(f"luego de cobrar {time} ir al banco").parts]
+
+
+def test_what_not_to_do_this_week_keeps_its_date() -> None:
+    assert "date" in [part.kind for part in reading("esta semana no olvidar pagar la luz").parts]

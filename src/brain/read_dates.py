@@ -445,8 +445,13 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refus
     spoils = _spoils(date_words)
     not_after = re.compile(rf"\s+{words.any_of(date_words['this_week_not_after'])}(?!\w)")
     not_before = re.compile(rf"(?<!\w){words.any_of(date_words['this_week_not_before'])}\s+$")
+    infinitive = re.compile(r"\s+\w+(?:ar|er|ir)(?:me|te|se|le|les|lo|la|los|las)?(?!\w)")
     for match in this_week.finditer(folded):
-        denied = not_after.match(folded, match.end()) or not_before.search(folded, reach(match.start()), match.start())
+        after = not_after.match(folded, match.end())
+        # «esta semana no olvidar …» says what not to do this week, not that it is another one.
+        if after and after[0].endswith(" no") and infinitive.match(folded, after.end()):
+            after = None
+        denied = after or not_before.search(folded, reach(match.start()), match.start())
         if not denied and not spoils.match(folded, match.end()):
             role, start = role_before(match.start())
             # «hasta esta semana» names one end: its words stay outside the span.

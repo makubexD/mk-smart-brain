@@ -50,6 +50,8 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
     folded = words.fold(text)
 
     remind = rf"(?:{words.any_of(spanish['date']['remind'])} )?"
+    collect = words.fold(spanish["wait"]["collect"])
+    times = words.any_of(spanish["wait"]["times_after_a"])
     every = words.any_of(repeat["every"])
     every_one = words.any_of(repeat["all"])
     daily = words.any_of(repeat["daily"])
@@ -120,7 +122,8 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
         (words.any_of(spanish["moment"]["free"]), lambda _: ("moment", "free", None)),
         # «luego de cobrar a Ana» is collecting from someone, not getting paid.
         (
-            rf"{words.any_of(spanish['wait']['pay'])}(?!(?<=cobrar) a (?!fin))",
+            rf"{words.any_of(spanish['wait']['pay'])}"
+            rf"(?!(?<={collect}) a (?!{times} ))",
             lambda _: ("wait", "pay", None),
         ),
     ]
