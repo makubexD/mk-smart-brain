@@ -102,9 +102,11 @@ def _money(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
         for item_id, title, currency in conn.execute(query, [user_id, summary.missing]):
             if item_id in offered:
                 # The record's currency, which may have changed since the capture.
-                unconfirmed.append((title, replies.money_text(offered[item_id], currency)))
+                unconfirmed.append((title, offered[item_id], currency))
             else:
                 titles.append(title)
+    # Outside the transaction: each sum reads the words files.
+    unconfirmed = [(title, replies.money_text(amount, currency)) for title, amount, currency in unconfirmed]
     return screen_text.money_screen(summary.sums, titles, unconfirmed)
 
 

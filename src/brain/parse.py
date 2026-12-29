@@ -42,8 +42,8 @@ class Part:
 class Reading:
     parts: tuple
     title: str = field(repr=False)
-    # The title had every part taken its words, those a sentence needs too.
-    bare: str = field(default="", repr=False)
+    # The title if every part took its words, even those a sentence needs.
+    bare: str = field(repr=False)
 
 
 def _spans(*spans):
@@ -68,27 +68,44 @@ def title(message, parts):
     return left if any(character.isalnum() for character in left) else message
 
 
-def _in_sentence(part, folded, spanish):
+def _in_sentence(part: Part, folded: str, spanish: dict, date_starts: set[int]) -> bool:
     """Whether its own words or those around it make the sentence need them: «los 900 dólares que …»."""
     if not part.spans:
         return False
     start = min(start for start, _ in part.spans)
-    end = max(end for _, end in part.spans)  # A date with a clock time ends after the time.
+    end = max(end for _, end in part.spans)
     lists = spanish["title"]
+
+    def follows(name: str, at: int) -> re.Match[str] | None:
+        return re.compile(rf"\s+{words.any_of(lists[name])}(?!\w)").match(folded, at)
+
+    def precedes(name: str) -> bool:
+        return bool(re.search(rf"(?<!\w){words.any_of(lists[name])}\s+$", folded[:start]))
+
     if part.kind == "turn":
         return bool(re.compile(words.any_of(spanish["turn"]["now_kept"])).match(folded, start))
-
-    def follows(name):
-        return re.compile(rf"\s+{words.any_of(lists[name])}(?!\w)").match(folded, end)
-
+    # «que vence el viernes», «que es urgente»: without them «que» would be left hanging.
+    if precedes("any_after"):
+        return True
     if part.kind == "amount":
-        before = rf"(?<!\w){words.any_of(lists['amount_after'])}\s+$"
-        return bool(re.search(before, folded[:start]) or follows("amount_before"))
+        found = follows("amount_before", end)
+        # «100 soles desde el 5»: a start date takes its own words.
+        starts_a_date = bool(found) and end + len(found[0]) - len(found[0].lstrip()) in date_starts
+        return precedes("amount_after") or bool(found and not starts_a_date)
     if part.kind == "date":
         # «esta semana» is too loose a date to leave the title without it.
         this_week = re.search(words.any_of(spanish["date"]["this_week"]), folded[start:end])
-        return bool(this_week or follows("date_before"))
-    return part.kind == "moment" and part.value["moment"] == "free" and bool(follows("free_before"))
+        # After the day or after its time.
+        return bool(this_week) or any(follows("date_before", each) for _, each in part.spans)
+    return part.kind == "moment" and part.value["moment"] == "free" and bool(follows("free_before", end))
+
+
+def _of_a_relative(masked: str, spanish: dict) -> tuple[int, int] | None:
+    """Where «de mi tía» is: money kept that names it is no other person's."""
+    person = spanish["person"]
+    said = rf"(?<!\w)de {words.any_of(person['possessive'])} {words.any_of(person['relatives'])}(?!\w)"
+    match = re.search(said, words.fold(masked))
+    return match.span() if match else None
 
 
 def _date_part(role, day):
@@ -153,7 +170,12 @@ def read(message, now, zone, known, asleep):
 
     # Words read as a date are no person's name.
     undated = _blank(masked, [span for part in parts if part.kind == "date" for span in part.spans])
+    spanish = words.load()
+    relative = _of_a_relative(masked, spanish) if money and money.direction == "held" else None
     for found in read_links(undated, known.people, known.projects, known.categories, money is not None):
+        counterparty = found.kind in ("person", "new_person") and found.value["role"] == "counterparty"
+        if counterparty and relative and not relative[0] <= found.start < relative[1]:
+            continue
         value = {}
         if found.kind == "person":
             value = {"people": [str(each) for each in found.value["people"]], "role": found.value["role"]}
@@ -163,6 +185,9 @@ def read(message, now, zone, known, asleep):
             value = {found.kind: str(found.value[found.kind])}
         parts.append(Part(found.kind, value, _spans((found.start, found.end))))
     # Only the title keeps those words: the readers above have them hidden all the same.
-    spanish, folded = words.load(), words.fold(message)
-    kept = tuple(replace(part, spans=()) if _in_sentence(part, folded, spanish) else part for part in parts)
+    folded = words.fold(message)
+    date_starts = {start for part in parts if part.kind == "date" for start, _ in part.spans}
+    kept = tuple(
+        replace(part, spans=()) if _in_sentence(part, folded, spanish, date_starts) else part for part in parts
+    )
     return Reading(kept, title(message, kept), title(message, parts))

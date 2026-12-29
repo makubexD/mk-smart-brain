@@ -36,6 +36,9 @@ unread = [
 start = ["desde", "a partir", "a partir de"]
 # Today to Sunday, when nothing else says when. The words stay in the title.
 this_week = ["esta semana"]
+# With one of these right after or before «esta semana», it gives no date.
+this_week_not_after = ["que viene", "santa", "no", "ya no"]
+this_week_not_before = ["no"]
 # Removed from the title with an `on` date.
 on = ["para"]
 # May come before the role words; removed from the title with them.
@@ -72,6 +75,8 @@ diciembre = 12
 
 # A part with one of these next to it is read, but its words stay in the title: the sentence needs them.
 [title]
+# Right after one of these, any part keeps its words.
+any_after = ["que", "que es"]
 # «los 900 dólares que …».
 amount_after = ["los", "las"]
 amount_before = ["que", "desde", "de mi"]
@@ -144,6 +149,8 @@ work_category = "trabajo"
 now = ["esta semana me toca"]
 # As `now`, but the words of both phrases stay in the title.
 now_kept = ["esta semana le estoy"]
+# No one is called these: «la próxima a ver» is no turn.
+not_names = ["ver", "la", "las", "el", "los", "un", "una", "que"]
 next = ["la próxima a", "la próxima semana a", "la próxima le toca a", "la próxima semana le toca a"]
 
 [wait]
@@ -158,7 +165,7 @@ new_item = "Cobrar sueldo"
 [trip]
 words = ["viajo"]
 # A capitalised name right after one of these is a place, and is not offered as a person.
-destination_before = ["viajo a", "viajo para", "viajar a", "vuelo a"]
+destination_before = ["viajo a", "viajo para", "viajar a", "vuelo a", "voy a", "viajamos a", "viajamos para"]
 
 # A message that is only one of these phrases asks or pays, and makes no item (spec section 6). By direction.
 [about.questions]

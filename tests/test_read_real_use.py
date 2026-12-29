@@ -181,3 +181,55 @@ def test_the_starting_categories(message: str, category: str | None, moment: str
 
     assert [part.value["category"] for part in parts if part.kind == "category"] == ([category] if category else [])
     assert [part.value["moment"] for part in parts if part.kind == "moment"] == ([moment] if moment else [])
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "esta semana no puedo, llamar a Ana la próxima semana",
+        "llamar a Ana la próxima semana, esta semana no",
+        "la semana que viene, no esta semana, ver el foco",
+        "esta semana que viene llamar a Ana",
+        "esta semana santa viajar a Cusco",
+    ],
+)
+def test_another_week_or_not_this_one_gives_no_date(message: str) -> None:
+    assert "date" not in [part.kind for part in reading(message).parts]
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["viajo el 31 a Chile", "viajo mañana a Chile", "viajo el 5 de enero a Chile", "voy a Chile el 5 de enero"],
+)
+def test_a_place_after_the_day_is_no_person(message: str) -> None:
+    assert "new_person" not in [part.kind for part in reading(message).parts]
+
+
+@pytest.mark.parametrize(
+    ("message", "left"),
+    [
+        ("el viernes que es feriado a las 8 am correr", None),
+        ("pagar el viernes a las 8 am que es urgente", None),
+        ("debo 100 soles que vence el viernes", None),
+        ("pagarle a Ana 100 soles desde el 5 de enero", "pagarle a Ana"),
+    ],
+)
+def test_no_word_is_left_hanging(message: str, left: str | None) -> None:
+    assert reading(message).title == (left or message)
+
+
+def test_collecting_from_someone_is_not_getting_paid() -> None:
+    assert "wait" not in [part.kind for part in reading("luego de cobrar a Ana ir al banco").parts]
+
+
+def test_no_turn_with_a_word_that_is_no_name() -> None:
+    result = reading("esta semana le estoy ayudando a Ana, la próxima a ver")
+
+    assert "turn" not in [part.kind for part in result.parts]
+
+
+def test_only_one_slack_form_is_read() -> None:
+    result = reading("regar cada 2 o 3 días o 4")
+
+    assert [shown(part) for part in result.parts if part.kind == "repeat"] == ["repeat done 2-3 day"]
+    assert result.title == "regar o 4"

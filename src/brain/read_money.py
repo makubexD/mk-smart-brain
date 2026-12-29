@@ -26,7 +26,7 @@ class Money:
 
 
 class _Message:
-    def __init__(self, text, names, money, person):
+    def __init__(self, text: str, names: list[str], money: dict, person: dict) -> None:
         self.text = text
         self.folded = words.fold(text)
         names = words.any_of(names) if names else r"(?!)"

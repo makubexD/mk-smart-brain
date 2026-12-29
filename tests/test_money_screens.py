@@ -320,8 +320,7 @@ def test_both_long_lines_fit_and_no_sum_is_cut() -> None:
     assert layout.fits(text)
     _, _, waiting, missing = text.split("\n")
     shown = waiting.removeprefix("Sin confirmar: ").split(", ")
-    assert shown[-1] == "…"
-    assert shown[:-1] and all(each.endswith(" (900 dólares)") for each in shown[:-1])
+    assert shown[0] and all(each == "…" or each.endswith(" (900 dólares)") for each in shown)
     assert missing.startswith("Sin monto: ") and missing.endswith("…")
 
 
@@ -329,4 +328,11 @@ def test_one_title_longer_than_the_message_is_cut_before_its_sum() -> None:
     text = screen_text.money_screen({}, [], [("😀" * 5000, "900 dólares"), ("Otra", "1 sol")])
 
     assert layout.fits(text)
-    assert text.startswith("Dinero\nSin confirmar: 😀") and text.endswith("… (900 dólares), …")
+    assert text.startswith("Dinero\nSin confirmar: 😀") and text.endswith("… (900 dólares), Otra (1 sol)")
+
+
+def test_titles_are_shortened_before_any_sum_is_left_out() -> None:
+    text = screen_text.money_screen({}, ["Luz"], [("😀" * 100, "900 dólares")] * 45)
+
+    assert layout.fits(text) and text.count("(900 dólares)") == 45
+    assert text.endswith("\nSin monto: Luz")

@@ -213,7 +213,7 @@ def _rules(spanish, today):
     return rules
 
 
-def _spoils(date_words):
+def _spoils(date_words: dict) -> re.Pattern[str]:
     """What may follow a day and make it another one: «pasado», a year with no «de», or «al 15/03»."""
     return re.compile(
         rf" {words.any_of(date_words['unread'])}(?!\w)(?! {words.any_of(date_words['relative'])})"
@@ -443,8 +443,11 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refus
         return found
     this_week = re.compile(rf"(?<!\w){words.any_of(date_words['this_week'])}(?!\w)")
     spoils = _spoils(date_words)
+    not_after = re.compile(rf"\s+{words.any_of(date_words['this_week_not_after'])}(?!\w)")
+    not_before = re.compile(rf"(?<!\w){words.any_of(date_words['this_week_not_before'])}\s+$")
     for match in this_week.finditer(folded):
-        if not spoils.match(folded, match.end()):
+        denied = not_after.match(folded, match.end()) or not_before.search(folded, reach(match.start()), match.start())
+        if not denied and not spoils.match(folded, match.end()):
             role, start = role_before(match.start())
             # «hasta esta semana» names one end: its words stay outside the span.
             start = start if role in (None, "on") else match.start()

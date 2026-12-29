@@ -277,23 +277,6 @@ def help_screen() -> str:
     return "\n".join([layout.say("help"), "", *lines])
 
 
-def _listed(entries: Sequence[tuple[str, str, str]], chars: int) -> str:
-    """The whole (title, sum, both) entries that fit in `chars`, then «…». A sum is never cut."""
-    shown, used = [], -2
-    for _, _, both in entries:
-        used += len(both) + 2
-        if used > chars:
-            break
-        shown.append(both)
-    if not shown:
-        title, total, both = entries[0]
-        title = clip(title, max(1, chars - len(both) + len(title)))
-        shown = [say("unconfirmed_item", title=title, sum=total)]
-    if len(shown) < len(entries):
-        shown.append("…")
-    return ", ".join(shown)
-
-
 def money_screen(
     sums: Mapping[tuple[str, str], Decimal],
     unknown_titles: Sequence[str],
@@ -312,23 +295,37 @@ def money_screen(
     head = "\n".join([say("money"), *lines])
     if not unknown_titles and not unconfirmed:
         return head
-    titles = ", ".join(" ".join(title.split()) for title in unknown_titles)
-    entries = []
-    for title, total in unconfirmed:
-        title = " ".join(title.split())
-        entries.append((title, total, say("unconfirmed_item", title=title, sum=total)))
+    missing = [" ".join(title.split()) for title in unknown_titles]
+    if unconfirmed:
+        return _with_unconfirmed(head, [(" ".join(title.split()), total) for title, total in unconfirmed], missing)
+    titles = ", ".join(missing)
 
     def text_with(chars: int) -> str:
+        return "\n".join([head, say("no_amount", titles=clip(titles, chars))])
+
+    # The line is cut inside itself, so it never disappears.
+    return longest_that_fits(text_with, min(len(titles), layout.MAX_TEXT_UTF16_UNITS))
+
+
+def _with_unconfirmed(head: str, unconfirmed: list[tuple[str, str]], missing: list[str]) -> str:
+    """Every title of both lines cut to one length. Entries are left out, whole, only when the shortest do not fit."""
+    # Rendered once: each `say` reads the words file.
+    entry = say("unconfirmed_item", title="{title}", sum="{sum}")
+
+    def text_with(chars: int, count: int) -> str:
+        waiting = [entry.format(title=clip(title, chars), sum=total) for title, total in unconfirmed[:count]]
+        others = [clip(title, chars) for title in missing[:count]]
         lines = [head]
-        if entries:
-            lines.append(say("unconfirmed", titles=_listed(entries, chars)))
-        if unknown_titles:
-            lines.append(say("no_amount", titles=clip(titles, chars)))
+        for key, shown, every in (("unconfirmed", waiting, unconfirmed), ("no_amount", others, missing)):
+            if every:
+                lines.append(say(key, titles=", ".join(shown + ["…"] * (len(shown) < len(every)))))
         return "\n".join(lines)
 
-    # Each line is cut inside itself, so it never disappears.
-    longest = max(len(titles), len(", ".join(both for _, _, both in entries)))
-    return longest_that_fits(text_with, min(longest, layout.MAX_TEXT_UTF16_UNITS))
+    most = max(len(unconfirmed), len(missing))
+    if not fits(text_with(1, most)):
+        return longest_that_fits(lambda count: text_with(1, count), most)
+    longest = max(len(title) for title in [*missing, *(title for title, _ in unconfirmed)])
+    return longest_that_fits(lambda chars: text_with(chars, most), min(longest, layout.MAX_TEXT_UTF16_UNITS))
 
 
 def held_screen(rows: Sequence[Held], page: Page) -> tuple[str, Keyboard]:

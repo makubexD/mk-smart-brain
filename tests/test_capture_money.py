@@ -256,3 +256,21 @@ def test_without_a_person_saved_a_second_deposit_is_a_second_item(app: Connectio
 
     assert isinstance(second, capture.Captured)
     assert len(rows(app, "SELECT 1 FROM item")) == 2
+
+
+def test_a_relatives_money_is_no_deposit_on_someone_elses(app: Connection) -> None:
+    send(app, "guardé 500 soles de mamá")
+
+    second = send(app, "tengo 300 soles de mi tía, avisar a mamá", 2)
+
+    assert isinstance(second, capture.Captured)
+    assert {"money", "amount"} <= set(statuses(second))
+    assert not {"deposit", "person"} & set(statuses(second))
+
+
+def test_removing_an_amount_the_title_kept_leaves_the_title(app: Connection) -> None:
+    result = send(app, "devolver los 900 dólares que le debo a Ana")
+
+    capture.remove_part(app, USER_A, part_of(result, "amount"), AT)
+
+    assert title(app, result.item_id) == "devolver los 900 dólares que le debo a Ana"

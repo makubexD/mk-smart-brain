@@ -263,7 +263,7 @@ def _read(
             known = capture_store.known_in(conn, user_id, see_private=see_private)
             return parse.read(text, at, calendar.zone, known, calendar.is_asleep), known, None
     except Exception as error:  # Whatever a rule raises, the message must not be lost.
-        return Reading((), text), Known(), type(error).__name__
+        return Reading((), text, text), Known(), type(error).__name__
 
 
 def _read_about(text: str) -> read_about.About | None:

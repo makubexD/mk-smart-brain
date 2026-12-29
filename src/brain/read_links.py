@@ -105,14 +105,18 @@ class _Roles:
         return "counterparty" if self.has_money and self._is_counterparty(start, end) else None
 
 
-def _unknown(text, folded, person, places_after, taken):
+def _unknown(
+    text: str, folded: str, person: dict, places_after: list[str], taken: list[tuple[int, int]]
+) -> list[tuple[str, int, int]]:
     """(name, start, end) of the capitalised names the words around them say are people.
 
     One right after `places_after` is where a trip goes.
     """
     before = words.any_of(person["unknown_before"])
     after = words.any_of(person["unknown_after"])
-    place = re.compile(rf"(?<!\w){words.any_of(places_after)} $")
+    # The dates are spaces by now, so «viajo el 31 a» is found too.
+    places = words.any_of(places_after).replace("\\ ", r"\s+")
+    place = re.compile(rf"(?<!\w){places}\s+$")
     found = {}
     for pattern in (
         rf"(?<!\w){before} (?=(?P<name>{_NAME}))",

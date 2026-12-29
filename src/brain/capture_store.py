@@ -71,7 +71,10 @@ def set_status_in(conn, user_id, part_id, status):
 
 
 def offered_amounts_in(conn: Connection, user_id: uuid.UUID, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
-    """The amount each of the items was captured with and still waits for a tap."""
+    """The amount each of the items was captured with and still waits for a tap.
+
+    No private item is left out: pass only ids the caller may see.
+    """
     query = (
         "SELECT item_id, value->>'amount' FROM capture_part"
         " WHERE user_id = %s AND item_id = ANY(%s) AND kind = 'amount' AND status = 'offered'"
