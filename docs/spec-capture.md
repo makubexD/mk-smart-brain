@@ -60,7 +60,7 @@ The words before a date give its role (`spec-items.md` section 3):
 | Words | Sets |
 |---|---|
 | «cada 15 días», «todos los días», «cada lunes», «cada mes» | a repeat from the date (F11) |
-| «cada 2 o 3 días», «al menos cada …» | a `done` repeat with slack (F6) |
+| «cada 2 o 3 días», «al menos cada …», «cada 2 días o 3» (the second number only at the end or before punctuation) | a `done` repeat with slack (F6) |
 | «cada hora», «a diario cada hora» | pace hourly; «a diario» next to a pace is part of it, not a repeat |
 | «insísteme» | `escalate` |
 | «hasta que lo haga» | `never` (F10) |

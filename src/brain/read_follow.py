@@ -70,7 +70,8 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
 
     def every_units(match):
         size = number(match["count"] or "1")
-        up_to = number(match["up_to"]) if match["up_to"] else None
+        said = match["up_to"] or match["up_to_after"]
+        up_to = number(said) if said else None
         if not 1 <= size <= _MOST_UNITS or (up_to is not None and not size < up_to <= _MOST_UNITS):
             return None
         done = up_to is not None or match["at_least"] is not None
@@ -105,7 +106,9 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
         (
             rf"(?P<at_least>{words.any_of(repeat['at_least'])} )?(?:{every}|{every_one}) "
             rf"(?:(?P<count>{count}) (?:{words.any_of(repeat['or'])} (?P<up_to>{count}) )?)?"
-            rf"(?P<unit>{words.any_of(units)})",
+            rf"(?P<unit>{words.any_of(units)})"
+            # «cada 2 días o 3»: after the unit, only at the end or before punctuation.
+            rf"(?: {words.any_of(repeat['or'])} (?P<up_to_after>{count})(?=\s*(?:$|[.,;!?)\n]))(?![.,]\d))?",
             every_units,
         ),
         (daily, lambda _: ("repeat", {"every": 1, "unit": "day", "repeat_from": "date", "up_to": None}, None)),

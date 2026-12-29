@@ -31,3 +31,22 @@ def test_a_kept_date_is_still_hidden_from_the_name_reader() -> None:
     result = reading("avisar para Enero que es cuando cobro")
 
     assert [part.kind for part in result.parts] == ["date"]
+
+
+@pytest.mark.parametrize(
+    ("message", "repeat", "left"),
+    [
+        ("llamar a Rosa al menos cada 2 días o 3", "repeat done 2-3 day", "llamar a Rosa"),
+        ("regar cada 2 días o 3, sin falta", "repeat done 2-3 day", "regar, sin falta"),
+        ("regar cada 2 días o 3 veces", "repeat date 2 day", "regar o 3 veces"),
+        ("regar cada 3 días o 2", None, None),
+        # A known limit: the second number is read only at the end or before punctuation.
+        ("tomar cada 2 días o 3 a las 8 pm", "repeat date 2 day", "tomar o 3"),
+    ],
+)
+def test_a_second_number_after_the_unit_is_the_slack(message: str, repeat: str | None, left: str | None) -> None:
+    result = reading(message)
+
+    repeats = [shown(part) for part in result.parts if part.kind == "repeat"]
+    assert repeats == ([repeat] if repeat else [])
+    assert result.title == (left or message)
