@@ -212,7 +212,7 @@ def capture_in(
 
 
 def _without_kinds(reading: Reading, *kinds: str) -> Reading:
-    return Reading(tuple(part for part in reading.parts if part.kind not in kinds), reading.title)
+    return replace(reading, parts=tuple(part for part in reading.parts if part.kind not in kinds))
 
 
 def _is_hidden(conn: Connection, user_id: uuid.UUID, name: str) -> bool:
@@ -227,7 +227,7 @@ def _without_hidden_names(conn: Connection, user_id: uuid.UUID, reading: Reading
     kept = tuple(
         part for part in reading.parts if part.kind != "new_person" or not _is_hidden(conn, user_id, part.value["name"])
     )
-    return Reading(kept, reading.title)
+    return replace(reading, parts=kept)
 
 
 def _new_payment(conn: Connection, user_id: uuid.UUID, payment: read_about.Payment) -> Part:
@@ -263,7 +263,7 @@ def _read(
             known = capture_store.known_in(conn, user_id, see_private=see_private)
             return parse.read(text, at, calendar.zone, known, calendar.is_asleep), known, None
     except Exception as error:  # Whatever a rule raises, the message must not be lost.
-        return Reading((), text), Known(), type(error).__name__
+        return Reading((), text, text), Known(), type(error).__name__
 
 
 def _read_about(text: str) -> read_about.About | None:
@@ -412,7 +412,7 @@ def _says_only_the_deposit(reading: Reading, known: Known, keeper_id: str) -> bo
         return False
     names = [name for person_id, listed in known.people if str(person_id) == keeper_id for name in listed]
     allowed = words.load()["money"]["deposit_words"] + names
-    return set(re.findall(r"\w+", words.fold(reading.title))) <= set(re.findall(r"\w+", words.fold(" ".join(allowed))))
+    return set(re.findall(r"\w+", words.fold(reading.bare))) <= set(re.findall(r"\w+", words.fold(" ".join(allowed))))
 
 
 def _create(

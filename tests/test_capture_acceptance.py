@@ -1,4 +1,4 @@
-"""The acceptance rows of spec-capture.md, P1 to P25: each with every part it gets, and nothing else."""
+"""The acceptance rows of spec-capture.md, P1 to P31: each with every part it gets, and nothing else."""
 
 from datetime import datetime
 
@@ -123,6 +123,21 @@ ROWS = {
     "P19": ("🔒 cita médica el viernes", ["lock", "date on 12-25", "category salud"]),
     "P23": ("ordenar en la mañana", []),
     "P24": ("llamar a Ana a las 8", ["date on 12-22 20:00"]),
+    "P26": (
+        "luego de que me paguen enviar 150 dólares a Rosa",
+        ["wait Cobrar sueldo", "money owe USD", "amount 150 USD?", "person Rosa counterparty"],
+    ),
+    "P27": (
+        "escribir a mamá al menos cada 2 días o 3",
+        ["repeat done 2-3 day", "person mamá for", "category familia"],
+    ),
+    "P28": (
+        "esta semana le estoy regando las plantas, la próxima semana le toca a Ana",
+        ["turn 7 from 12-21", "person Ana with"],
+    ),
+    "P29": ("recordarle a Beto las muestras esta semana", ["date on 12-22..12-27", "person Beto for"]),
+    "P30": ("tengo 3 mil soles de mi tía guardados", ["money held PEN", "amount 3000 PEN?"]),
+    "P31": ("el 31 viajo a Chile", ["date on 12-31", "trip 12-31?"]),
 }
 
 

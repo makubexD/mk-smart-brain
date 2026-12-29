@@ -24,7 +24,7 @@ of_year = ["de", "del"]
 month_end = ["fin de mes"]
 year_end = ["fin de año"]
 # Spec section 3: the words that give a date its role; any other date is `on`.
-due = ["antes", "antes de", "a más tardar", "hasta", "vence"]
+due = ["antes", "antes de", "para antes", "para antes de", "a más tardar", "hasta", "vence"]
 # With a repeat or a pace these end the series, so the date is no due date.
 until = ["hasta"]
 # After a day these change which day it is, so none is read. «pasado mañana» is still read.
@@ -34,6 +34,11 @@ unread = [
     "del mes pasado", "pasado", "pasada",
 ]
 start = ["desde", "a partir", "a partir de"]
+# Today to Sunday, when nothing else says when. The words stay in the title.
+this_week = ["esta semana"]
+# With one of these right after or before «esta semana», it gives no date.
+this_week_not_after = ["que viene", "santa", "no", "ya no"]
+this_week_not_before = ["no"]
 # Removed from the title with an `on` date.
 on = ["para"]
 # May come before the role words; removed from the title with them.
@@ -67,6 +72,18 @@ diciembre = 12
 "días" = 1
 "semana" = 7
 "semanas" = 7
+
+# A part with one of these next to it is read, but its words stay in the title: the sentence needs them.
+[title]
+# Right after one of these, any part keeps its words.
+any_after = ["que", "que es"]
+# «los 900 dólares que …».
+amount_after = ["los", "las"]
+amount_before = ["que", "desde", "de mi"]
+# «el 5 de enero que es cuando cobro».
+date_before = ["que es"]
+# «en las noches que pueda».
+free_before = ["que"]
 
 # Clock times (spec section 3).
 [clock]
@@ -130,10 +147,26 @@ work_category = "trabajo"
 # «esta semana me toca el arenero, la próxima a Ana».
 [turn]
 now = ["esta semana me toca"]
-next = ["la próxima a", "la próxima semana a", "la próxima le toca a"]
+# As `now`, but the words of both phrases stay in the title.
+now_kept = ["esta semana le estoy"]
+# No one is called these: «la próxima a ver» is no turn.
+not_names = ["ver", "la", "las", "el", "los", "un", "una", "que"]
+next = ["la próxima a", "la próxima semana a", "la próxima le toca a", "la próxima semana le toca a"]
 
 [wait]
-pay = ["cuando me paguen", "después de cobrar"]
+pay = [
+    "cuando me paguen", "después de cobrar", "luego de que me paguen", "después de que me paguen", "luego de cobrar",
+]
+# A phrase ending in this with «a» after it collects from someone, unless a time follows.
+collect = "cobrar"
+times_after_a = [
+    "fin", "fines", "finales", "mediados", "principios", "inicios", "comienzos",
+    "la quincena", "la salida", "la medianoche",
+]
+# Hours said in words that [numbers] does not have.
+more_hours = ["once", "doce"]
+# These are a time only before an hour: «a las 5», not «a la señora».
+before_an_hour = ["la", "las"]
 # A repeating item with one of these in its title is the pay.
 item = ["sueldo"]
 # The title of the pay item when the user has none and gives its day.
@@ -141,6 +174,8 @@ new_item = "Cobrar sueldo"
 
 [trip]
 words = ["viajo"]
+# A capitalised name right after one of these is a place, and is not offered as a person.
+destination_before = ["viajo a", "viajo para", "viajar a", "vuelo a", "voy a", "viajamos a", "viajamos para"]
 
 # A message that is only one of these phrases asks or pays, and makes no item (spec section 6). By direction.
 [about.questions]
@@ -241,6 +276,8 @@ counterparty_after = ["me debe", "me deben", "que me debe", "que me deben", "me 
 debtor_after = ["que me debe", "que me deben"]
 # May come between those words and the name: «a mi mamá».
 possessive = ["mi"]
+# «mi tía» is a person where an amount or money kept asks for one. No person is made for it.
+relatives = ["madre", "padre", "mamá", "papá", "hermano", "hermana", "tía", "tío", "abuela", "abuelo"]
 # An unknown capitalised name after or before these is offered as a new person.
 unknown_before = ["a", "con", "para"]
 unknown_after = ["me debe", "me deben", "me diga"]

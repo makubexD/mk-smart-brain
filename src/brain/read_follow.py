@@ -14,13 +14,13 @@ _TURN_DAYS = 7
 def _turn(folded, spanish, today):
     """The turn of «esta semana me toca …, la próxima a Ana», which needs both phrases."""
     turn = spanish["turn"]
-    first = re.search(rf"(?<!\w){words.any_of(turn['now'])}(?!\w)", folded)
+    first = re.search(rf"(?<!\w){words.any_of(turn['now'] + turn['now_kept'])}(?!\w)", folded)
     if not first:
         return None
     possessive = words.any_of(spanish["person"]["possessive"])
     following = rf"(?<!\w){words.any_of(turn['next'])} (?:{possessive} )?(?P<name>\w+)"
     second = re.compile(following).search(folded, first.end())
-    if not second:
+    if not second or second["name"] in map(words.fold, turn["not_names"]):
         return None
     value = {"days": _TURN_DAYS, "anchor": today - timedelta(days=today.weekday())}
     return Found("turn", value, *first.span(), also=(second.span(),), name=second.span("name"))
@@ -50,6 +50,10 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
     folded = words.fold(text)
 
     remind = rf"(?:{words.any_of(spanish['date']['remind'])} )?"
+    collect = words.fold(spanish["wait"]["collect"])
+    said_hours = words.any_of([*spanish["numbers"], *spanish["wait"]["more_hours"]])
+    hour = rf"{words.any_of(spanish['wait']['before_an_hour'])} (?:\d|{said_hours}(?!\w))"
+    times = rf"(?:{words.any_of(spanish['wait']['times_after_a'])}(?!\w)|{hour})"
     every = words.any_of(repeat["every"])
     every_one = words.any_of(repeat["all"])
     daily = words.any_of(repeat["daily"])
@@ -70,7 +74,8 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
 
     def every_units(match):
         size = number(match["count"] or "1")
-        up_to = number(match["up_to"]) if match["up_to"] else None
+        said = match["up_to"] or match["up_to_after"]
+        up_to = number(said) if said else None
         if not 1 <= size <= _MOST_UNITS or (up_to is not None and not size < up_to <= _MOST_UNITS):
             return None
         done = up_to is not None or match["at_least"] is not None
@@ -105,7 +110,10 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
         (
             rf"(?P<at_least>{words.any_of(repeat['at_least'])} )?(?:{every}|{every_one}) "
             rf"(?:(?P<count>{count}) (?:{words.any_of(repeat['or'])} (?P<up_to>{count}) )?)?"
-            rf"(?P<unit>{words.any_of(units)})",
+            rf"(?P<unit>{words.any_of(units)})"
+            # «cada 2 días o 3»: after the unit, only at the end or before punctuation.
+            rf"(?(up_to)|(?: {words.any_of(repeat['or'])} (?P<up_to_after>{count})"
+            rf"(?=\s*(?:$|[.,;!?)\n]))(?![.,]\d))?)",
             every_units,
         ),
         (daily, lambda _: ("repeat", {"every": 1, "unit": "day", "repeat_from": "date", "up_to": None}, None)),
@@ -114,7 +122,12 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
         (f"{words.any_of(repeat['not_urgent'])} {words.any_of(repeat['urgent'])}", no_repeat),
         (words.any_of(repeat["urgent"]), lambda _: ("urgent", True, None)),
         (words.any_of(spanish["moment"]["free"]), lambda _: ("moment", "free", None)),
-        (words.any_of(spanish["wait"]["pay"]), lambda _: ("wait", "pay", None)),
+        # «luego de cobrar a Ana» is collecting from someone, not getting paid.
+        (
+            rf"{words.any_of(spanish['wait']['pay'])}"
+            rf"(?!(?<={collect}) a (?!{times}))",
+            lambda _: ("wait", "pay", None),
+        ),
     ]
 
     taken, found = [], {}

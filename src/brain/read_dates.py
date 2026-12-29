@@ -213,6 +213,15 @@ def _rules(spanish, today):
     return rules
 
 
+def _spoils(date_words: dict) -> re.Pattern[str]:
+    """What may follow a day and make it another one: «pasado», a year with no «de», or «al 15/03»."""
+    return re.compile(
+        rf" {words.any_of(date_words['unread'])}(?!\w)(?! {words.any_of(date_words['relative'])})"
+        r"|,? (?:19|20)\d\d(?![\w.,:/])"
+        rf"| {words.any_of(date_words['range_to'])} \d{{1,2}}[/-]\d"
+    )
+
+
 def days(text, today):
     """The days and ranges in the text, in its order. Quotes and amounts are masked before this."""
     return _days(text, today)[0]
@@ -223,12 +232,7 @@ def _days(text: str, today: date) -> tuple[list[Day], list[int]]:
     folded = words.fold(text)
     spanish = words.load()
     date_words = spanish["date"]
-    # What may follow a day and make it another one: «pasado», a year with no «de», or «al 15/03».
-    spoils = re.compile(
-        rf" {words.any_of(date_words['unread'])}(?!\w)(?! {words.any_of(date_words['relative'])})"
-        r"|,? (?:19|20)\d\d(?![\w.,:/])"
-        rf"| {words.any_of(date_words['range_to'])} \d{{1,2}}[/-]\d"
-    )
+    spoils = _spoils(date_words)
     taken, found, refused = [], [], []
     for pattern, reading in _rules(spanish, today):
         for match in re.finditer(rf"(?<!\w){pattern}(?!\w)", folded):
@@ -332,6 +336,8 @@ def _instants(time, day, now, zone, asleep):
 def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refused: bool = False):
     """{role: Day} of the dates read: `due`, `start`, `on`. A span includes the role words.
 
+    «esta semana» is today to Sunday.
+
     `now` is an instant, `zone` the user's, and `asleep(instant)` says whether they sleep then. A time with
     no day written is on `default_day`, when given. With `repeats`, «hasta …» is no date of the item.
     When a day, or a repeat (`repeat_refused`), was refused, a time with no other day is not read.
@@ -431,4 +437,25 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refus
         span = (start, time.end)
         day = day or Day(at.date(), at.date(), *span)
         found[role] = replace(day, first=at.date(), last=at.date(), at=at, other=other, time=span)
+
+    # «esta semana» is the loosest date: only when nothing else says when.
+    if found or times or refused or repeats or repeat_refused:
+        return found
+    this_week = re.compile(rf"(?<!\w){words.any_of(date_words['this_week'])}(?!\w)")
+    spoils = _spoils(date_words)
+    not_after = re.compile(rf"\s+{words.any_of(date_words['this_week_not_after'])}(?!\w)")
+    not_before = re.compile(rf"(?<!\w){words.any_of(date_words['this_week_not_before'])}\s+$")
+    infinitive = re.compile(r"\s+\w*(?:ar|er|ir)(?:me|te|se|le|les|lo|la|los|las)?(?!\w)")
+    for match in this_week.finditer(folded):
+        after = not_after.match(folded, match.end())
+        # «esta semana no olvidar …» says what not to do this week, not that it is another one.
+        if after and after[0].endswith(" no") and infinitive.match(folded, after.end()):
+            after = None
+        denied = after or not_before.search(folded, reach(match.start()), match.start())
+        if not denied and not spoils.match(folded, match.end()):
+            role, start = role_before(match.start())
+            # «hasta esta semana» names one end: its words stay outside the span.
+            start = start if role in (None, "on") else match.start()
+            found["on"] = Day(today, today + timedelta(days=6 - today.weekday()), start, match.end())
+            break
     return found

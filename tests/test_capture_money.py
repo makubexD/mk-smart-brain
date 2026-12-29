@@ -7,10 +7,11 @@ import psycopg
 import pytest
 from psycopg import Connection
 
-from brain import availability, capture, follow_up, items, ledger, lists
+from brain import availability, capture, follow_up, items, ledger, lists, money_actions
 from brain.db.session import as_user
 from conftest import USER_A, connect
 from seed import SEEDS
+from test_capture_confirm import confirm, part_of
 
 AT = datetime(2026, 12, 22, 17, 0, tzinfo=UTC)  # a Tuesday, 12:00 in Lima
 PAYDAY = items.Day(date(2026, 12, 31), date(2026, 12, 31))
@@ -224,3 +225,52 @@ def test_money_given_back_offers_nothing(app: Connection) -> None:
     result = send(app, "le devolví 200 a Ana")
 
     assert "payment_new" not in statuses(result)
+
+
+def test_a_deposit_ignores_the_words_of_an_amount_the_title_keeps(app: Connection) -> None:
+    first = send(app, "guardé 500 soles de mamá")
+
+    second = send(app, "guardé 500 soles de mi mamá", 2)
+
+    assert isinstance(second, capture.Proposed)
+    [deposit] = second.parts
+    assert (deposit.kind, deposit.item_id) == ("deposit", first.item_id)
+    assert len(rows(app, "SELECT 1 FROM item")) == 1
+
+
+def test_money_kept_for_a_relative_is_shown_by_its_title(app: Connection) -> None:
+    result = send(app, "tengo 2 mil soles de mi tía que debo guardar")
+
+    assert confirm(app, part_of(result, "amount")) == "confirmed"
+
+    with as_user(app, USER_A):
+        [kept] = money_actions.held_in(app, USER_A)
+    assert (kept.name, kept.outstanding) == (title(app, result.item_id), 2000)
+    assert rows(app, "SELECT 1 FROM item_person") == []
+
+
+def test_without_a_person_saved_a_second_deposit_is_a_second_item(app: Connection) -> None:
+    send(app, "guardé 500 de mi padre")
+
+    second = send(app, "guardé 500 de mi padre", 2)
+
+    assert isinstance(second, capture.Captured)
+    assert len(rows(app, "SELECT 1 FROM item")) == 2
+
+
+def test_a_relatives_money_is_no_deposit_on_someone_elses(app: Connection) -> None:
+    send(app, "guardé 500 soles de mamá")
+
+    second = send(app, "tengo 300 soles de mi tía, avisar a mamá", 2)
+
+    assert isinstance(second, capture.Captured)
+    assert {"money", "amount"} <= set(statuses(second))
+    assert not {"deposit", "person"} & set(statuses(second))
+
+
+def test_removing_an_amount_the_title_kept_leaves_the_title(app: Connection) -> None:
+    result = send(app, "devolver los 900 dólares que le debo a Ana")
+
+    capture.remove_part(app, USER_A, part_of(result, "amount"), AT)
+
+    assert title(app, result.item_id) == "devolver los 900 dólares que le debo a Ana"

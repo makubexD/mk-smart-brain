@@ -58,6 +58,7 @@ _KEYS = {
     "person_role": ("name", "role"), "next_reminder": ("day", "time"), "no_reminder": (), "note": ("text",),
     "links": ("titles",), "mentions": ("titles",), "done_on": ("day",), "dropped_on": ("day",),
     "money": (), "no_money": (), "owe": ("sums",), "owed": ("sums",), "advance": ("sums",), "no_amount": ("titles",),
+    "unconfirmed": ("titles",), "unconfirmed_item": ("title", "sum"),
     "title_money": (), "no_held": (), "held_line": ("number", "name", "sum"), "held_no_amount": ("number", "name"),
     "week": (), "sleep": ("when",), "work": ("when",), "lunch": ("when",), "free": (), "every_day": (),
     "weekdays": ("first", "last"), "hours": ("days", "start", "end"), "days": ("first", "last"),
@@ -276,24 +277,55 @@ def help_screen() -> str:
     return "\n".join([layout.say("help"), "", *lines])
 
 
-def money_screen(sums: Mapping[tuple[str, str], Decimal], unknown_titles: Sequence[str]) -> str:
-    """What is owed, to the user or by them. `sums` is by direction and currency, with nothing held."""
-    if not sums and not unknown_titles:
+def money_screen(
+    sums: Mapping[tuple[str, str], Decimal],
+    unknown_titles: Sequence[str],
+    unconfirmed: Sequence[tuple[str, str]] = (),
+) -> str:
+    """What is owed, to the user or by them. `sums` is by direction and currency, with nothing held.
+
+    `unconfirmed` is (title, sum) of the amounts that wait for a tap.
+    """
+    if not sums and not unknown_titles and not unconfirmed:
         return "\n".join([say("money"), say("no_money")])
     by_direction: dict[str, list[str]] = {}
     for (direction, currency), amount in sorted(sums.items(), key=_money_order):
         by_direction.setdefault(direction, []).append(replies.money_text(amount, currency))
     lines = [say(direction, sums=", ".join(words)) for direction, words in by_direction.items()]
     head = "\n".join([say("money"), *lines])
-    if not unknown_titles:
+    if not unknown_titles and not unconfirmed:
         return head
-    titles = ", ".join(" ".join(title.split()) for title in unknown_titles)
+    missing = [" ".join(title.split()) for title in unknown_titles]
+    if unconfirmed:
+        return _with_unconfirmed(head, [(" ".join(title.split()), total) for title, total in unconfirmed], missing)
+    titles = ", ".join(missing)
 
     def text_with(chars: int) -> str:
         return "\n".join([head, say("no_amount", titles=clip(titles, chars))])
 
     # The line is cut inside itself, so it never disappears.
     return longest_that_fits(text_with, min(len(titles), layout.MAX_TEXT_UTF16_UNITS))
+
+
+def _with_unconfirmed(head: str, unconfirmed: list[tuple[str, str]], missing: list[str]) -> str:
+    """Every title of both lines cut to one length. Entries are left out, whole, only when the shortest do not fit."""
+    # Rendered once: each `say` reads the words file.
+    entry = say("unconfirmed_item", title="{title}", sum="{sum}")
+
+    def text_with(chars: int, count: int) -> str:
+        waiting = [entry.format(title=clip(title, chars), sum=total) for title, total in unconfirmed[:count]]
+        others = [clip(title, chars) for title in missing[:count]]
+        lines = [head]
+        for key, shown, every in (("unconfirmed", waiting, unconfirmed), ("no_amount", others, missing)):
+            if every:
+                lines.append(say(key, titles=", ".join(shown + ["…"] * (len(shown) < len(every)))))
+        return "\n".join(lines)
+
+    most = max(len(unconfirmed), len(missing))
+    if not fits(text_with(1, most)):
+        return longest_that_fits(lambda count: text_with(1, count), most)
+    longest = max(len(title) for title in [*missing, *(title for title, _ in unconfirmed)])
+    return longest_that_fits(lambda chars: text_with(chars, most), min(longest, layout.MAX_TEXT_UTF16_UNITS))
 
 
 def held_screen(rows: Sequence[Held], page: Page) -> tuple[str, Keyboard]:

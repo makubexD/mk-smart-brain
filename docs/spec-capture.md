@@ -15,7 +15,9 @@ of `items`, `ledger`, `follow-up` and `availability` and holds none of their rul
 2. Set aside quoted text and web addresses: they are never read as dates, amounts or words.
 3. Is it a question or a money movement about something that exists (section 6)? If so, do that.
 4. Otherwise read the parts of sections 3 to 5. The title is what is left, without the lead words used («antes del»,
-   «recuérdame»). If nothing is left, the whole line is the title.
+   «recuérdame»). If nothing is left, the whole line is the title. A part is read and offered as usual, but its words
+   stay when the sentence needs them: an amount after «los» or «las», or before «que», «desde» or «de mi»; a date
+   before «que es»; a free moment before «que».
 5. Create the item with its parts in one transaction, and return each part with how to remove it. Removing a part puts
    its words back in the title.
 
@@ -35,6 +37,7 @@ weekday name alone is the next one after today.
 | «mediados de» | days 12 to 18 |
 | «fines de», «finales de» | day 25 to the last |
 | «fin de mes», «fin de año» | the last day |
+| «esta semana» | today to Sunday; only with no other date, time, repeat or turn, and its words stay in the title |
 | a month alone | the whole month |
 | «a las 7», «6 pm», «al mediodía», «8 de la mañana», «de la tarde», «de la noche» | a clock time (`at`) |
 
@@ -42,7 +45,7 @@ The words before a date give its role (`spec-items.md` section 3):
 
 | Before the date | Role |
 |---|---|
-| «antes de», «a más tardar», «hasta», «vence» | `due` |
+| «antes de», «para antes de», «a más tardar», «hasta», «vence» | `due` |
 | «desde», «a partir de» | `start` |
 | anything else | `on` |
 
@@ -58,13 +61,14 @@ The words before a date give its role (`spec-items.md` section 3):
 | Words | Sets |
 |---|---|
 | «cada 15 días», «todos los días», «cada lunes», «cada mes» | a repeat from the date (F11) |
-| «cada 2 o 3 días», «al menos cada …» | a `done` repeat with slack (F6) |
+| «cada 2 o 3 días», «al menos cada …», «cada 2 días o 3» (the second number only at the end or before punctuation) | a `done` repeat with slack (F6) |
 | «cada hora», «a diario cada hora» | pace hourly; «a diario» next to a pace is part of it, not a repeat |
 | «insísteme» | `escalate` |
 | «hasta que lo haga» | `never` (F10) |
 | «lo antes posible», «cuanto antes», «urgente» | `urgent` |
 | «esta semana me toca …, la próxima a Ana» | turns of 7 days with that person, counted from Monday of this week |
-| «cuando me paguen», «después de cobrar» | waits for the pay item (F8); none yet: offers to create it |
+| «esta semana le estoy …, la próxima semana le toca a Ana» | the same turns; both phrases stay in the title |
+| «cuando me paguen», «después de cobrar», «luego de que me paguen», «después de que me paguen», «luego de cobrar» | waits for the pay item (F8); none yet: offers to create it |
 | «en mi rato libre», «en las noches», «los fines de semana» | moment `free` |
 | work words (the category «trabajo») | moment `work` |
 | «llamar a» + a business word («clínica», «banco», «central»), listed in the words file | moment `office` |
@@ -74,7 +78,8 @@ The words before a date give its role (`spec-items.md` section 3):
 - **Amount:** a number with a currency («soles», «S/», «dólares», «$»). A bare number is an amount only after «debo»,
   «pagarle» or «me debe» when followed by the end, punctuation, «a» or «de» and a person, or a date; or after «guardé»
   or «guardar» when followed by «de» and a person. A person may be an unknown capitalised name. It is never one before
-  another noun. The payment phrases of section 6 read their own bare number. «3 mil» is 3000. No currency said:
+  another noun. «mi» and a relative («mi tía», «mi padre») counts as a person here and for `held`; no person is made
+  or offered for it, so without one saved each deposit is a new item. The payment phrases of section 6 read their own bare number. «3 mil» is 3000. No currency said:
   `default_currency`. The amount is recorded only after a tap (`spec-ledger.md`).
 - **No amount:** no money record, whatever the verb: «debo llamar al médico» is a to-do.
 - **Direction:** «debo», «pagarle», «enviar», «mandar» → `owe`; «pagar» → `owe` when the amount has its currency
@@ -83,7 +88,8 @@ The words before a date give its role (`spec-items.md` section 3):
 - **Person:** linked only when a word matches one known name or `also_called` («mamá»). Two matches: ask. Unknown: the
   name stays in the title, and where the words around it say it is a person, the reply offers to save them. The role
   comes from the verb: money → `counterparty`, «me debe devolver», «me diga», «preguntar a» → `from`, «escribir a», «recordarle a», «para» → `for`,
-  «con», turns → `with`.
+  «con», turns → `with`. A capitalised name right after «viajo a», «viajo para», «viajar a» or «vuelo a» is a place
+  and is not offered.
 - **Category:** the first whose words appear (I2). **Project:** only an existing one named in the text.
 - **Lock:** a message that starts with «🔒» or «privado» makes a locked item.
 
@@ -140,6 +146,12 @@ Each row lists every part; any other part fails the test.
 | P23 | ordenar en la mañana | no date |
 | P24 | llamar a Ana a las 8, sent at 12:00 | `at` today 20:00 |
 | P25 | estoy en Madrid | zone `Europe/Madrid` proposed; nothing changes before the tap |
+| P26 | luego de que me paguen enviar 150 dólares a Rosa | waits for the pay item; `owe` USD; 150 offered; Rosa |
+| P27 | escribir a mamá al menos cada 2 días o 3 | slack repeat 2 to 3; `for`; family |
+| P28 | esta semana le estoy regando las plantas, la próxima semana le toca a Ana | turns of 7 days from 21 December; `with` |
+| P29 | recordarle a Beto las muestras esta semana | `on` 22 to 27 December; Beto `for` |
+| P30 | tengo 3 mil soles de mi tía guardados | `held` PEN; 3000 offered |
+| P31 | el 31 viajo a Chile | `on` 31 December; trip offered |
 
 P1 to P17 follow the roadmap's examples in order.
 
