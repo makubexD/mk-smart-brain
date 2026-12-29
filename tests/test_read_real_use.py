@@ -287,3 +287,30 @@ def test_collecting_from_la_someone_is_no_pay_wait(message: str) -> None:
 def test_a_time_with_inicios_still_waits_and_no_ir_keeps_the_date() -> None:
     assert "wait" in [part.kind for part in reading("después de cobrar a inicios de enero ir al banco").parts]
     assert "date" in [part.kind for part in reading("esta semana no ir al gym").parts]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "guardé 300 soles de mi tía\nAna debe saberlo",
+        "guardé 300 soles de mi  tía, avisar a Ana",
+        "guardé 300 soles de Carla para el cumpleaños de mi mamá",
+        "guardé 300 soles del vecino para el cumpleaños de mi mamá",
+        "guardé 300 soles de mi prima para el cumpleaños de mi mamá",
+    ],
+)
+def test_money_said_to_be_another_persons_is_nobodys(message: str) -> None:
+    roles = [part.value["role"] for part in reading(message).parts if part.kind in ("person", "new_person")]
+
+    assert "counterparty" not in roles
+
+
+def test_the_same_relative_said_twice_is_one_owner() -> None:
+    assert "mum counterparty" in [shown(part) for part in reading("guardé 300 soles de mi mamá, son de mi mamá").parts]
+
+
+@pytest.mark.parametrize(
+    "time", ["a la una,", "a las cinco,", "a las once", "a las doce", "a la quincena", "a la medianoche"]
+)
+def test_a_time_said_in_words_still_waits(time: str) -> None:
+    assert "wait" in [part.kind for part in reading(f"después de cobrar {time} ir al banco").parts]

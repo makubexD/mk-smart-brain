@@ -9,6 +9,7 @@ from brain.read_dates import dates
 from brain.read_follow import read as read_follow
 from brain.read_links import mask_names
 from brain.read_links import read as read_links
+from brain.read_money import Money
 from brain.read_money import read as read_money
 from brain.words import Found
 
@@ -101,16 +102,29 @@ def _in_sentence(part: Part, folded: str, spanish: dict, date_starts: set[int]) 
     return part.kind == "moment" and part.value["moment"] == "free" and bool(follows("free_before", end))
 
 
-def _owner_unclear(links: list, masked: str, spanish: dict) -> bool:
+def _owner_unclear(links: list, masked: str, money: Money, spanish: dict) -> bool:
     """Whether money kept names «de mi tía» and also someone else: then it is nobody's, rather than the wrong one's."""
     person = spanish["person"]
-    said = rf"(?<!\w)de {words.any_of(person['possessive'])} {words.any_of(person['relatives'])}(?!\w)"
-    relatives = [match.span() for match in re.finditer(said, words.fold(masked))]
+    mine = rf"{words.any_of(person['possessive'])}\s+(?P<who>{words.any_of(person['relatives'])})(?!\w)"
+    folded = words.fold(masked)
+    relatives = list(re.finditer(rf"(?<!\w)de\s+{mine}", folded))
     if not relatives:
         return False
-    start, end = relatives[0]
-    # «mi tía Rosa»: a name right after the relative is that person's.
-    return len(relatives) > 1 or any(_is_counterparty(each) and not start <= each.start <= end + 1 for each in links)
+    if len({match["who"] for match in relatives}) > 1:
+        return True
+    # «300 soles de Carla …»: the amount says whose it is, and it is not the relative, read as a person or not.
+    kept = words.any_of(spanish["money"]["deposit_words"])
+    if re.compile(rf"\s+(?:{kept}\s+)?(?:del?)\s+(?!{mine})").match(folded, money.end):
+        return True
+
+    def is_the_relative(start: int) -> bool:
+        # «mi tía Rosa»: a name right after the relative, on its line, is that person's.
+        ends = (match.end() for match in relatives)
+        return any(match.start() <= start < match.end() for match in relatives) or any(
+            masked[end:start] == " " for end in ends
+        )
+
+    return any(_is_counterparty(each) and not is_the_relative(each.start) for each in links)
 
 
 def _is_counterparty(found: Found) -> bool:
@@ -181,7 +195,7 @@ def read(message, now, zone, known, asleep):
     undated = _blank(masked, [span for part in parts if part.kind == "date" for span in part.spans])
     spanish = words.load()
     links = read_links(undated, known.people, known.projects, known.categories, money is not None)
-    if money and money.direction == "held" and _owner_unclear(links, masked, spanish):
+    if money and money.direction == "held" and _owner_unclear(links, masked, money, spanish):
         links = [found for found in links if not _is_counterparty(found)]
     for found in links:
         value = {}

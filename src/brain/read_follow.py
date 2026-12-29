@@ -51,8 +51,9 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
 
     remind = rf"(?:{words.any_of(spanish['date']['remind'])} )?"
     collect = words.fold(spanish["wait"]["collect"])
-    hour = rf"{words.any_of(spanish['wait']['before_an_hour'])} (?:\d|{words.any_of(spanish['numbers'])} )"
-    times = rf"(?:{words.any_of(spanish['wait']['times_after_a'])} |{hour})"
+    said_hours = words.any_of([*spanish["numbers"], *spanish["wait"]["more_hours"]])
+    hour = rf"{words.any_of(spanish['wait']['before_an_hour'])} (?:\d|{said_hours}(?!\w))"
+    times = rf"(?:{words.any_of(spanish['wait']['times_after_a'])}(?!\w)|{hour})"
     every = words.any_of(repeat["every"])
     every_one = words.any_of(repeat["all"])
     daily = words.any_of(repeat["daily"])
