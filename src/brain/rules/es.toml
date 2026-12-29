@@ -143,7 +143,9 @@ now = ["esta semana me toca"]
 next = ["la próxima a", "la próxima semana a", "la próxima le toca a"]
 
 [wait]
-pay = ["cuando me paguen", "después de cobrar"]
+pay = [
+    "cuando me paguen", "después de cobrar", "luego de que me paguen", "después de que me paguen", "luego de cobrar",
+]
 # A repeating item with one of these in its title is the pay.
 item = ["sueldo"]
 # The title of the pay item when the user has none and gives its day.

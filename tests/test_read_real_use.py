@@ -50,3 +50,21 @@ def test_a_second_number_after_the_unit_is_the_slack(message: str, repeat: str |
     repeats = [shown(part) for part in result.parts if part.kind == "repeat"]
     assert repeats == ([repeat] if repeat else [])
     assert result.title == (left or message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "luego de que me paguen enviar 150 dólares a Rosa",
+        "después de que me paguen comprar una silla",
+        "luego de cobrar comprar una silla",
+    ],
+)
+def test_other_ways_to_say_when_i_get_paid(message: str) -> None:
+    assert "wait" in [part.kind for part in reading(message).parts]
+
+
+def test_a_date_explained_by_the_pay_waits_for_nothing() -> None:
+    read_parts = [shown(part) for part in reading("avisar el 5 de enero que es cuando me pagan").parts]
+
+    assert read_parts == ["on 01-05"]
