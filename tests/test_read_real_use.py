@@ -1,10 +1,12 @@
 """Messages the first real use read wrong, with invented data (docs/plan-r1-capture-fixes-3.md)."""
 
+import tomllib
 from datetime import date
 
 import pytest
 
-from brain import read_answers
+from brain import lists, read_answers
+from brain.parse import Known, read
 from test_parse import LIMA, NOW, reading, shown
 
 
@@ -158,3 +160,24 @@ def test_a_place_after_a_trip_word_is_no_person(message: str, trip: bool, people
 
     assert ("trip" in [part.kind for part in parts]) == trip
     assert [part.value["name"] for part in parts if part.kind == "new_person"] == people
+
+
+@pytest.mark.parametrize(
+    ("message", "category", "moment"),
+    [
+        ("debo buscar una mochila", None, None),
+        ("ver el análisis de factibilidad", None, None),
+        ("sacar el análisis de sangre", "salud", None),
+        ("pendientes de mi empresa: facturas, en las noches", "trabajo", "free"),
+        ("escribir a mi madre", "familia", None),
+    ],
+)
+def test_the_starting_categories(message: str, category: str | None, moment: str | None) -> None:
+    listed = tomllib.loads(lists.CATEGORIES.read_text(encoding="utf-8"))["category"]
+    categories = [(each["name"], each["words"]) for each in listed]
+    known = Known(categories=categories, work_words=dict(categories)["trabajo"])
+
+    parts = read(message, NOW, LIMA, known, lambda instant: False).parts
+
+    assert [part.value["category"] for part in parts if part.kind == "category"] == ([category] if category else [])
+    assert [part.value["moment"] for part in parts if part.kind == "moment"] == ([moment] if moment else [])

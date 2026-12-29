@@ -2,7 +2,7 @@
 
 [[category]]
 name = "salud"
-words = ["cita", "médico", "doctor", "clínica", "seguro", "análisis", "gastro", "pastillas"]
+words = ["cita", "médico", "doctor", "clínica", "seguro", "análisis de sangre", "gastro", "pastillas"]
 
 [[category]]
 name = "casa"
@@ -10,15 +10,15 @@ words = ["departamento", "foco", "remodelación", "limpiar", "reparar"]
 
 [[category]]
 name = "trabajo"
-words = ["oficina", "reunión", "informe", "objetivos"]
+words = ["oficina", "reunión", "informe", "objetivos", "empresa"]
 
 [[category]]
 name = "dinero"
-words = ["pagar", "deuda", "debo", "factura", "recibo", "banco"]
+words = ["pagar", "deuda", "factura", "recibo", "banco"]
 
 [[category]]
 name = "familia"
-words = ["mamá", "papá", "hermano", "hermana"]
+words = ["mamá", "papá", "madre", "padre", "hermano", "hermana"]
 
 [[category]]
 name = "mascota"
