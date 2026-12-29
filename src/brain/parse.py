@@ -85,7 +85,9 @@ def _in_sentence(part, folded, spanish):
         before = rf"(?<!\w){words.any_of(lists['amount_after'])}\s+$"
         return bool(re.search(before, folded[:start]) or follows("amount_before"))
     if part.kind == "date":
-        return bool(follows("date_before"))
+        # «esta semana» is too loose a date to leave the title without it.
+        this_week = re.search(words.any_of(spanish["date"]["this_week"]), folded[start:end])
+        return bool(this_week or follows("date_before"))
     return part.kind == "moment" and part.value["moment"] == "free" and bool(follows("free_before"))
 
 

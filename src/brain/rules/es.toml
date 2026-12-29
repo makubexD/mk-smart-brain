@@ -34,6 +34,8 @@ unread = [
     "del mes pasado", "pasado", "pasada",
 ]
 start = ["desde", "a partir", "a partir de"]
+# Today to Sunday, when nothing else says when. The words stay in the title.
+this_week = ["esta semana"]
 # Removed from the title with an `on` date.
 on = ["para"]
 # May come before the role words; removed from the title with them.

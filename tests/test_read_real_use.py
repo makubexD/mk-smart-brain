@@ -1,8 +1,11 @@
 """Messages the first real use read wrong, with invented data (docs/plan-r1-capture-fixes-3.md)."""
 
+from datetime import date
+
 import pytest
 
-from test_parse import reading, shown
+from brain import read_answers
+from test_parse import LIMA, NOW, reading, shown
 
 
 @pytest.mark.parametrize(
@@ -92,3 +95,35 @@ def test_one_phrase_alone_is_no_turn() -> None:
     result = reading("esta semana le estoy dando la comida al loro")
 
     assert "turn" not in [part.kind for part in result.parts]
+
+
+@pytest.mark.parametrize(
+    ("message", "dates"),
+    [
+        ("revisar las muestras esta semana", ["on 12-22..12-27"]),
+        ("esta semana llamar a Ana el viernes", ["on 12-25"]),
+        ("esta semana correr cada lunes", ["on 12-28"]),
+        ("esta semana correr cada 2 días", []),
+        ("esta semana a las 8 am correr", ["on 12-23T08:00"]),
+        ("reunión el 15/03 esta semana", []),
+        ("lo que pasó esta semana pasada", []),
+        ("esta semana me toca el arenero, la próxima a Ana", []),
+        ("esta semana le estoy dando la comida al loro, la próxima semana le toca a Ana", []),
+        ("esta semana le estoy dando la comida al loro", ["on 12-22..12-27"]),
+        ("esta semana me toca limpiar", ["on 12-22..12-27"]),
+    ],
+)
+def test_this_week_is_today_to_sunday_when_nothing_else_says_when(message: str, dates: list[str]) -> None:
+    result = reading(message)
+
+    assert [shown(part) for part in result.parts if part.kind == "date"] == dates
+
+
+def test_this_week_stays_in_the_title() -> None:
+    message = "revisar las muestras esta semana"
+
+    assert reading(message).title == message
+
+
+def test_this_week_answers_a_date_question() -> None:
+    assert read_answers.days("esta semana", NOW, LIMA) == (date(2026, 12, 22), date(2026, 12, 27))

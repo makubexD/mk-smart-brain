@@ -60,6 +60,12 @@ def test_vacations_are_offered_then_added(app: Connection) -> None:
     assert days_off(app) == [(date(2027, 1, 3), date(2027, 1, 7))]
 
 
+def test_vacations_this_week_are_offered(app: Connection) -> None:
+    result = send(app, "vacaciones esta semana")
+
+    assert only_part(result) == ("day_off", "offered", {"first": "2026-12-22", "last": "2026-12-27"})
+
+
 @pytest.mark.parametrize(
     ("message", "starts", "ends"),
     [
