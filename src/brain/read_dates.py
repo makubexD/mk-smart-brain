@@ -445,7 +445,7 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refus
     spoils = _spoils(date_words)
     not_after = re.compile(rf"\s+{words.any_of(date_words['this_week_not_after'])}(?!\w)")
     not_before = re.compile(rf"(?<!\w){words.any_of(date_words['this_week_not_before'])}\s+$")
-    infinitive = re.compile(r"\s+\w+(?:ar|er|ir)(?:me|te|se|le|les|lo|la|los|las)?(?!\w)")
+    infinitive = re.compile(r"\s+\w*(?:ar|er|ir)(?:me|te|se|le|les|lo|la|los|las)?(?!\w)")
     for match in this_week.finditer(folded):
         after = not_after.match(folded, match.end())
         # «esta semana no olvidar …» says what not to do this week, not that it is another one.

@@ -10,6 +10,7 @@ from brain.read_follow import read as read_follow
 from brain.read_links import mask_names
 from brain.read_links import read as read_links
 from brain.read_money import read as read_money
+from brain.words import Found
 
 
 @dataclass(frozen=True)
@@ -100,17 +101,20 @@ def _in_sentence(part: Part, folded: str, spanish: dict, date_starts: set[int]) 
     return part.kind == "moment" and part.value["moment"] == "free" and bool(follows("free_before", end))
 
 
-def _of_a_relative(masked: str, start: int, end: int, spanish: dict) -> tuple[int, int] | None:
-    """Where the «de mi tía» right after or before the amount is: that money is no other person's."""
+def _owner_unclear(links: list, masked: str, spanish: dict) -> bool:
+    """Whether money kept names «de mi tía» and also someone else: then it is nobody's, rather than the wrong one's."""
     person = spanish["person"]
-    said = rf"de {words.any_of(person['possessive'])} {words.any_of(person['relatives'])}(?!\w)"
-    kept = words.any_of(spanish["money"]["deposit_words"])
-    folded = words.fold(masked)
-    after = re.compile(rf"\s+(?:{kept} )?(?P<of>{said})").match(folded, end)
-    if after:
-        return after.span("of")
-    before = re.search(rf"(?<!\w)(?P<of>{said})\s+$", folded[:start])
-    return before.span("of") if before else None
+    said = rf"(?<!\w)de {words.any_of(person['possessive'])} {words.any_of(person['relatives'])}(?!\w)"
+    relatives = [match.span() for match in re.finditer(said, words.fold(masked))]
+    if not relatives:
+        return False
+    start, end = relatives[0]
+    # «mi tía Rosa»: a name right after the relative is that person's.
+    return len(relatives) > 1 or any(_is_counterparty(each) and not start <= each.start <= end + 1 for each in links)
+
+
+def _is_counterparty(found: Found) -> bool:
+    return found.kind in ("person", "new_person") and found.value["role"] == "counterparty"
 
 
 def _date_part(role, day):
@@ -176,13 +180,10 @@ def read(message, now, zone, known, asleep):
     # Words read as a date are no person's name.
     undated = _blank(masked, [span for part in parts if part.kind == "date" for span in part.spans])
     spanish = words.load()
-    held = money and money.direction == "held"
-    relative = _of_a_relative(masked, money.start, money.end, spanish) if held else None
-    for found in read_links(undated, known.people, known.projects, known.categories, money is not None):
-        counterparty = found.kind in ("person", "new_person") and found.value["role"] == "counterparty"
-        # «mi tía Rosa»: a name right after the relative is that person's.
-        if counterparty and relative and not relative[0] <= found.start <= relative[1] + 1:
-            continue
+    links = read_links(undated, known.people, known.projects, known.categories, money is not None)
+    if money and money.direction == "held" and _owner_unclear(links, masked, spanish):
+        links = [found for found in links if not _is_counterparty(found)]
+    for found in links:
         value = {}
         if found.kind == "person":
             value = {"people": [str(each) for each in found.value["people"]], "role": found.value["role"]}

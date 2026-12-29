@@ -238,10 +238,9 @@ def test_only_one_slack_form_is_read() -> None:
 @pytest.mark.parametrize(
     ("message", "people"),
     [
-        ("guardé 300 soles de Ana para el cumpleaños de mi mamá", ["ana", "mum"]),
-        ("guardé 500 soles de Ana, avisar al hermano de mi mamá", ["ana", "mum"]),
         ("guardé 300 soles de mi tía Rosa", ["rosa"]),
         ("tengo 300 soles de mi tía guardados, avisar a mamá", []),
+        ("guardé 500 soles de mi mamá", ["mum"]),
     ],
 )
 def test_only_the_relative_beside_the_amount_owns_the_money(message: str, people: list[str]) -> None:
@@ -258,3 +257,33 @@ def test_a_time_after_collecting_the_pay_still_waits(time: str) -> None:
 
 def test_what_not_to_do_this_week_keeps_its_date() -> None:
     assert "date" in [part.kind for part in reading("esta semana no olvidar pagar la luz").parts]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "guardé 300 soles hoy de mi tía, avisar a Ana",
+        "guardé 300 soles en efectivo de mi tía, avisar a Ana",
+        "guardé los 300 soles que son de mi tía, avisar a Ana",
+        "guardé de mi tía los 300 soles, avisar a Ana",
+        "guardé para el cumpleaños de mi mamá 300 soles de Ana",
+        "guardé 300 soles de Ana para el cumpleaños de mi mamá",
+    ],
+)
+def test_money_with_two_possible_owners_is_nobodys(message: str) -> None:
+    people = [part for part in reading(message).parts if part.kind in ("person", "new_person")]
+
+    assert [part.value["role"] for part in people if part.value["role"] == "counterparty"] == []
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["luego de cobrar a la señora Ana ir al banco", "después de cobrar a la vecina comprar pan"],
+)
+def test_collecting_from_la_someone_is_no_pay_wait(message: str) -> None:
+    assert "wait" not in [part.kind for part in reading(message).parts]
+
+
+def test_a_time_with_inicios_still_waits_and_no_ir_keeps_the_date() -> None:
+    assert "wait" in [part.kind for part in reading("después de cobrar a inicios de enero ir al banco").parts]
+    assert "date" in [part.kind for part in reading("esta semana no ir al gym").parts]

@@ -159,7 +159,9 @@ pay = [
 ]
 # A phrase ending in this with «a» after it collects from someone, unless a time follows.
 collect = "cobrar"
-times_after_a = ["fin", "fines", "finales", "mediados", "principios", "la", "las"]
+times_after_a = ["fin", "fines", "finales", "mediados", "principios", "inicios", "comienzos"]
+# These are a time only before an hour: «a las 5», not «a la señora».
+before_an_hour = ["la", "las"]
 # A repeating item with one of these in its title is the pay.
 item = ["sueldo"]
 # The title of the pay item when the user has none and gives its day.
