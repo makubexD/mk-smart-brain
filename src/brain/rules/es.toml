@@ -140,7 +140,9 @@ work_category = "trabajo"
 # «esta semana me toca el arenero, la próxima a Ana».
 [turn]
 now = ["esta semana me toca"]
-next = ["la próxima a", "la próxima semana a", "la próxima le toca a"]
+# As `now`, but the words of both phrases stay in the title.
+now_kept = ["esta semana le estoy"]
+next = ["la próxima a", "la próxima semana a", "la próxima le toca a", "la próxima semana le toca a"]
 
 [wait]
 pay = [

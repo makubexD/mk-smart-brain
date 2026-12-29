@@ -68,12 +68,15 @@ def title(message, parts):
     return left if any(character.isalnum() for character in left) else message
 
 
-def _in_sentence(part, folded, lists):
-    """Whether the words around the part make it need its words: «los 900 dólares que …»."""
+def _in_sentence(part, folded, spanish):
+    """Whether its own words or those around it make the sentence need them: «los 900 dólares que …»."""
     if not part.spans:
         return False
     start = min(start for start, _ in part.spans)
     end = max(end for _, end in part.spans)  # A date with a clock time ends after the time.
+    lists = spanish["title"]
+    if part.kind == "turn":
+        return bool(re.compile(words.any_of(spanish["turn"]["now_kept"])).match(folded, start))
 
     def follows(name):
         return re.compile(rf"\s+{words.any_of(lists[name])}(?!\w)").match(folded, end)
@@ -158,6 +161,6 @@ def read(message, now, zone, known, asleep):
             value = {found.kind: str(found.value[found.kind])}
         parts.append(Part(found.kind, value, _spans((found.start, found.end))))
     # Only the title keeps those words: the readers above have them hidden all the same.
-    lists, folded = words.load()["title"], words.fold(message)
-    kept = tuple(replace(part, spans=()) if _in_sentence(part, folded, lists) else part for part in parts)
+    spanish, folded = words.load(), words.fold(message)
+    kept = tuple(replace(part, spans=()) if _in_sentence(part, folded, spanish) else part for part in parts)
     return Reading(kept, title(message, kept), title(message, parts))

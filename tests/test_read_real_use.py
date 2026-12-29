@@ -68,3 +68,27 @@ def test_a_date_explained_by_the_pay_waits_for_nothing() -> None:
     read_parts = [shown(part) for part in reading("avisar el 5 de enero que es cuando me pagan").parts]
 
     assert read_parts == ["on 01-05"]
+
+
+def test_a_turn_said_another_way_keeps_the_whole_title() -> None:
+    message = "esta semana le estoy dando la comida al loro, la próxima semana le toca a Ana"
+
+    result = reading(message)
+
+    [turn] = [part for part in result.parts if part.kind == "turn"]
+    assert (turn.value["days"], turn.value["anchor"], turn.value["name"]) == (7, "2026-12-21", "Ana")
+    assert "ana with" in [shown(part) for part in result.parts]
+    assert result.title == message
+
+
+def test_the_usual_turn_still_takes_its_words() -> None:
+    result = reading("esta semana me toca el arenero, la próxima a Ana")
+
+    assert "turn" in [part.kind for part in result.parts]
+    assert result.title == "el arenero"
+
+
+def test_one_phrase_alone_is_no_turn() -> None:
+    result = reading("esta semana le estoy dando la comida al loro")
+
+    assert "turn" not in [part.kind for part in result.parts]

@@ -14,7 +14,7 @@ _TURN_DAYS = 7
 def _turn(folded, spanish, today):
     """The turn of «esta semana me toca …, la próxima a Ana», which needs both phrases."""
     turn = spanish["turn"]
-    first = re.search(rf"(?<!\w){words.any_of(turn['now'])}(?!\w)", folded)
+    first = re.search(rf"(?<!\w){words.any_of(turn['now'] + turn['now_kept'])}(?!\w)", folded)
     if not first:
         return None
     possessive = words.any_of(spanish["person"]["possessive"])
