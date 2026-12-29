@@ -6,9 +6,10 @@
 set -euo pipefail
 
 home=${BRAIN_HOME:-$HOME/brain}
-image=brain-app:live
+image=brain-app:${BRAIN_TAG:-live}
 sign_in_seconds=600
 
+[ -t 0 ] || { echo "Run this in a terminal of your own." >&2; exit 1; }
 folder=$(sed -nE 's/^backup_folder = "[^":]+:(.+)"$/\1/p' "$home/config/jobs/jobs.toml")
 [ -n "$folder" ] || { echo "No backup_folder in jobs.toml." >&2; exit 1; }
 
@@ -19,12 +20,13 @@ export RCLONE_DRIVE_CLIENT_ID RCLONE_DRIVE_CLIENT_SECRET
 
 # Host network: the browser hands the sign-in back to 127.0.0.1. The variables are passed by name, so no value is in
 # the process list. `config create` prints the token, hence /dev/null; the link to open comes on stderr.
-docker run --rm --name brain-desktop-check --network host --pull never --read-only --cap-drop ALL \
+# `-it` and `timeout --foreground` let Ctrl+C end the container.
+docker run --rm -it --log-driver none --name brain-desktop-check --network host --pull never --read-only --cap-drop ALL \
     --security-opt no-new-privileges --tmpfs /tmp --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -e RCLONE_CONFIG=/tmp/rclone.conf -e RCLONE_DRIVE_CLIENT_ID -e RCLONE_DRIVE_CLIENT_SECRET \
     --entrypoint sh "$image" -c '
         echo "Open the link below in your browser and sign in with the account of the backups."
-        timeout "$1" rclone config create check drive scope drive.file >/dev/null || exit 1
+        timeout --foreground "$1" rclone config create check drive scope drive.file >/dev/null || exit 1
         found=$(rclone lsf "check:$2" | grep "\.age$" || true)
         if [ -z "$found" ]; then
             echo "FAILED: this client sees no backup."

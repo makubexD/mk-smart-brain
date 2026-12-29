@@ -1,9 +1,12 @@
 """The two setup scripts that write private configuration. Nothing here reaches Telegram."""
 
+import getpass
 import shutil
 import stat
 import sys
 import tomllib
+import urllib.error
+import warnings
 from pathlib import Path
 
 import pytest
@@ -60,10 +63,46 @@ def test_token_is_not_stored_without_a_yes(home: Path, monkeypatch: pytest.Monke
 
 def test_values_keep_what_is_skipped_and_ask_again_for_a_bad_one(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     client_id = "1-a.apps.googleusercontent.com"
-    answers = iter([client_id, "has space", "secret-secret", "https://hc.example/x/", "", "", "", ""])
+    answers = iter(
+        [client_id, "has space", "secret-secret", "https://hc.example/x/", "https://hc.example/y", "", "", ""]
+    )
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
     monkeypatch.setattr("getpass.getpass", lambda _prompt: next(answers))
     assert config_values.main() == 0
     bot = read(home, "bot/bot.toml")
     assert (bot["google_client_id"], bot["google_client_secret"]) == (client_id, "secret-secret")
-    assert read(home, "jobs/jobs.toml")["ping_vivo"] == ""
+    assert read(home, "jobs/jobs.toml")["ping_vivo"] == "https://hc.example/y"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.HTTPError(f"https://x/bot{TOKEN}", 401, "no", {}, None),
+        urllib.error.URLError("timed out"),
+        ValueError(f"unknown url type: https://x/bot{TOKEN}"),
+    ],
+)
+def test_a_failed_check_writes_nothing_and_hides_the_token(
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: Exception,
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr("urllib.request.urlopen", refuse)
+    monkeypatch.setattr(telegram_token, "read_token", lambda: TOKEN)
+    assert telegram_token.main() == 1
+    assert TOKEN not in capsys.readouterr().out
+    assert read(home, "bot/bot.toml")["bot_token"] == ""
+
+
+def test_token_is_not_read_where_it_would_show(monkeypatch: pytest.MonkeyPatch) -> None:
+    def echoing(_prompt: str) -> str:
+        warnings.warn("echo", getpass.GetPassWarning, stacklevel=1)
+        return TOKEN
+
+    monkeypatch.setattr("getpass.getpass", echoing)
+    with pytest.raises(SystemExit):
+        telegram_token.read_token()

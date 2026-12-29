@@ -59,6 +59,7 @@ def store(path: Path, token: str) -> None:
 
 def write_private(path: Path, text: str) -> None:
     """Replace the file in one step. The temporary file is made with mode 600."""
+    path = path.resolve()  # a linked config file stays a link
     handle, name = tempfile.mkstemp(dir=path.parent, prefix=".token-")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
@@ -115,12 +116,18 @@ def main() -> int:
         print(f"Could not read the messages ({error}). With status 409, stop `bot` first.")
         return 1
     if not senders:
-        print("No message found. Send one and run this again.")
+        print("No message found. Send one and run this again. If the app runs, stop `bot` first.")
         return 1
+    if len(senders) > 1:
+        print("Several people have written to the bot. Take only the id beside your own name.")
     for sender_id, name in senders.items():
-        print(f"Telegram id: {sender_id}  ({name})")
+        # The sender chose the name: `!r` keeps control characters off the terminal.
+        print(f"Telegram id: {sender_id}  ({name!r})")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except EOFError:
+        sys.exit("Run this in a terminal of your own.")
