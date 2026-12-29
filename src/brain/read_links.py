@@ -105,10 +105,14 @@ class _Roles:
         return "counterparty" if self.has_money and self._is_counterparty(start, end) else None
 
 
-def _unknown(text, folded, person, taken):
-    """(name, start, end) of the capitalised names the words around them say are people."""
+def _unknown(text, folded, person, places_after, taken):
+    """(name, start, end) of the capitalised names the words around them say are people.
+
+    One right after `places_after` is where a trip goes.
+    """
     before = words.any_of(person["unknown_before"])
     after = words.any_of(person["unknown_after"])
+    place = re.compile(rf"(?<!\w){words.any_of(places_after)} $")
     found = {}
     for pattern in (
         rf"(?<!\w){before} (?=(?P<name>{_NAME}))",
@@ -116,6 +120,8 @@ def _unknown(text, folded, person, taken):
     ):
         for match in re.finditer(pattern, folded):
             start, end = match.span("name")
+            if place.search(folded, max(0, start - _REACH), start):
+                continue
             capitals = []
             for word in text[start:end].split():
                 if not word[0].isupper():
@@ -173,7 +179,8 @@ def read(text, people, projects, categories, has_money):
             if role:
                 value = {"people": people_ids, "role": role}
                 found.append(Found("person", value, match.start(), match.start()))
-    for name, start, end in _unknown(text, folded, spanish["person"], taken):
+    places_after = spanish["trip"]["destination_before"]
+    for name, start, end in _unknown(text, folded, spanish["person"], places_after, taken):
         for role in roles.all_of(start, end):
             found.append(Found("new_person", {"name": name, "role": role}, start, start))
 

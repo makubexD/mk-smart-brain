@@ -142,3 +142,19 @@ def test_money_kept_for_a_relative(message: str, money: list[str]) -> None:
 
     assert [part for part in read_parts if part.split()[0] in ("money", "amount", "direction")] == money
     assert "new_person" not in read_parts
+
+
+@pytest.mark.parametrize(
+    ("message", "trip", "people"),
+    [
+        ("el 31 viajo a Chile", True, []),
+        ("viajo para Chile el 31", True, []),
+        ("viajo con Carla", False, ["Carla"]),
+        ("viajo a Cusco, escribir a Carla", False, ["Carla"]),
+    ],
+)
+def test_a_place_after_a_trip_word_is_no_person(message: str, trip: bool, people: list[str]) -> None:
+    parts = reading(message).parts
+
+    assert ("trip" in [part.kind for part in parts]) == trip
+    assert [part.value["name"] for part in parts if part.kind == "new_person"] == people

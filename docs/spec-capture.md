@@ -88,7 +88,8 @@ The words before a date give its role (`spec-items.md` section 3):
 - **Person:** linked only when a word matches one known name or `also_called` («mamá»). Two matches: ask. Unknown: the
   name stays in the title, and where the words around it say it is a person, the reply offers to save them. The role
   comes from the verb: money → `counterparty`, «me debe devolver», «me diga», «preguntar a» → `from`, «escribir a», «recordarle a», «para» → `for`,
-  «con», turns → `with`.
+  «con», turns → `with`. A capitalised name right after «viajo a», «viajo para», «viajar a» or «vuelo a» is a place
+  and is not offered.
 - **Category:** the first whose words appear (I2). **Project:** only an existing one named in the text.
 - **Lock:** a message that starts with «🔒» or «privado» makes a locked item.
 

@@ -157,6 +157,8 @@ new_item = "Cobrar sueldo"
 
 [trip]
 words = ["viajo"]
+# A capitalised name right after one of these is a place, and is not offered as a person.
+destination_before = ["viajo a", "viajo para", "viajar a", "vuelo a"]
 
 # A message that is only one of these phrases asks or pays, and makes no item (spec section 6). By direction.
 [about.questions]
