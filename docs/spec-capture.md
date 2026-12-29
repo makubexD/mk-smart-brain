@@ -15,7 +15,9 @@ of `items`, `ledger`, `follow-up` and `availability` and holds none of their rul
 2. Set aside quoted text and web addresses: they are never read as dates, amounts or words.
 3. Is it a question or a money movement about something that exists (section 6)? If so, do that.
 4. Otherwise read the parts of sections 3 to 5. The title is what is left, without the lead words used («antes del»,
-   «recuérdame»). If nothing is left, the whole line is the title.
+   «recuérdame»). If nothing is left, the whole line is the title. A part is read and offered as usual, but its words
+   stay when the sentence needs them: an amount after «los» or «las», or before «que», «desde» or «de mi»; a date
+   before «que es»; a free moment before «que».
 5. Create the item with its parts in one transaction, and return each part with how to remove it. Removing a part puts
    its words back in the title.
 
@@ -42,7 +44,7 @@ The words before a date give its role (`spec-items.md` section 3):
 
 | Before the date | Role |
 |---|---|
-| «antes de», «a más tardar», «hasta», «vence» | `due` |
+| «antes de», «para antes de», «a más tardar», «hasta», «vence» | `due` |
 | «desde», «a partir de» | `start` |
 | anything else | `on` |
 

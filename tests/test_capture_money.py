@@ -224,3 +224,14 @@ def test_money_given_back_offers_nothing(app: Connection) -> None:
     result = send(app, "le devolví 200 a Ana")
 
     assert "payment_new" not in statuses(result)
+
+
+def test_a_deposit_ignores_the_words_of_an_amount_the_title_keeps(app: Connection) -> None:
+    first = send(app, "guardé 500 soles de mamá")
+
+    second = send(app, "guardé 500 soles de mi mamá", 2)
+
+    assert isinstance(second, capture.Proposed)
+    [deposit] = second.parts
+    assert (deposit.kind, deposit.item_id) == ("deposit", first.item_id)
+    assert len(rows(app, "SELECT 1 FROM item")) == 1

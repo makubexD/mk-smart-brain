@@ -24,7 +24,7 @@ of_year = ["de", "del"]
 month_end = ["fin de mes"]
 year_end = ["fin de año"]
 # Spec section 3: the words that give a date its role; any other date is `on`.
-due = ["antes", "antes de", "a más tardar", "hasta", "vence"]
+due = ["antes", "antes de", "para antes", "para antes de", "a más tardar", "hasta", "vence"]
 # With a repeat or a pace these end the series, so the date is no due date.
 until = ["hasta"]
 # After a day these change which day it is, so none is read. «pasado mañana» is still read.
@@ -67,6 +67,16 @@ diciembre = 12
 "días" = 1
 "semana" = 7
 "semanas" = 7
+
+# A part with one of these next to it is read, but its words stay in the title: the sentence needs them.
+[title]
+# «los 900 dólares que …».
+amount_after = ["los", "las"]
+amount_before = ["que", "desde", "de mi"]
+# «el 5 de enero que es cuando cobro».
+date_before = ["que es"]
+# «en las noches que pueda».
+free_before = ["que"]
 
 # Clock times (spec section 3).
 [clock]

@@ -2,7 +2,7 @@
 
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from brain import words
 from brain.read_dates import dates
@@ -42,6 +42,8 @@ class Part:
 class Reading:
     parts: tuple
     title: str = field(repr=False)
+    # The title had every part taken its words, those a sentence needs too.
+    bare: str = field(default="", repr=False)
 
 
 def _spans(*spans):
@@ -64,6 +66,24 @@ def title(message, parts):
     left = re.sub(r" (?=[,;:.])", "", left)
     left = re.sub(r"([,;:])[,;:]+", r"\1", left).strip(" ,;:")
     return left if any(character.isalnum() for character in left) else message
+
+
+def _in_sentence(part, folded, lists):
+    """Whether the words around the part make it need its words: «los 900 dólares que …»."""
+    if not part.spans:
+        return False
+    start = min(start for start, _ in part.spans)
+    end = max(end for _, end in part.spans)  # A date with a clock time ends after the time.
+
+    def follows(name):
+        return re.compile(rf"\s+{words.any_of(lists[name])}(?!\w)").match(folded, end)
+
+    if part.kind == "amount":
+        before = rf"(?<!\w){words.any_of(lists['amount_after'])}\s+$"
+        return bool(re.search(before, folded[:start]) or follows("amount_before"))
+    if part.kind == "date":
+        return bool(follows("date_before"))
+    return part.kind == "moment" and part.value["moment"] == "free" and bool(follows("free_before"))
 
 
 def _date_part(role, day):
@@ -137,4 +157,7 @@ def read(message, now, zone, known, asleep):
         elif found.kind in ("project", "category"):
             value = {found.kind: str(found.value[found.kind])}
         parts.append(Part(found.kind, value, _spans((found.start, found.end))))
-    return Reading(tuple(parts), title(message, parts))
+    # Only the title keeps those words: the readers above have them hidden all the same.
+    lists, folded = words.load()["title"], words.fold(message)
+    kept = tuple(replace(part, spans=()) if _in_sentence(part, folded, lists) else part for part in parts)
+    return Reading(kept, title(message, kept), title(message, parts))
