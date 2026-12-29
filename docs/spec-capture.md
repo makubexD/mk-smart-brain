@@ -146,6 +146,12 @@ Each row lists every part; any other part fails the test.
 | P23 | ordenar en la mañana | no date |
 | P24 | llamar a Ana a las 8, sent at 12:00 | `at` today 20:00 |
 | P25 | estoy en Madrid | zone `Europe/Madrid` proposed; nothing changes before the tap |
+| P26 | luego de que me paguen enviar 150 dólares a Rosa | waits for the pay item; `owe` USD; 150 offered; Rosa |
+| P27 | escribir a mamá al menos cada 2 días o 3 | slack repeat 2 to 3; `for`; family |
+| P28 | esta semana le estoy regando las plantas, la próxima semana le toca a Ana | turns of 7 days from 21 December; `with` |
+| P29 | recordarle a Beto las muestras esta semana | `on` 22 to 27 December; Beto `for` |
+| P30 | tengo 3 mil soles de mi tía guardados | `held` PEN; 3000 offered |
+| P31 | el 31 viajo a Chile | `on` 31 December; trip offered |
 
 P1 to P17 follow the roadmap's examples in order.
 
