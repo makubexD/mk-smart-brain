@@ -9,6 +9,7 @@ import psycopg
 from brain import (
     calendar_store,
     callbacks,
+    capture_store,
     follow_up,
     item_taps,
     layout,
@@ -17,6 +18,7 @@ from brain import (
     lists,
     money_actions,
     occurrences,
+    replies,
     screen_text,
     settings,
     settings_taps,
@@ -90,9 +92,20 @@ def tap(
 def _money(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
     with as_user(conn, user_id):
         summary = money_actions.summary_in(conn, user_id)
-        query = "SELECT title FROM item WHERE user_id = %s AND id = ANY(%s) ORDER BY created_at, id"
-        titles = [title for (title,) in conn.execute(query, [user_id, summary.missing])]
-    return screen_text.money_screen(summary.sums, titles)
+        offered = capture_store.offered_amounts_in(conn, user_id, summary.missing)
+        query = (
+            "SELECT i.id, i.title, m.currency FROM item AS i"
+            " JOIN money AS m ON m.user_id = i.user_id AND m.item_id = i.id"
+            " WHERE i.user_id = %s AND i.id = ANY(%s) ORDER BY i.created_at, i.id"
+        )
+        titles, unconfirmed = [], []
+        for item_id, title, currency in conn.execute(query, [user_id, summary.missing]):
+            if item_id in offered:
+                # The record's currency, which may have changed since the capture.
+                unconfirmed.append((title, replies.money_text(offered[item_id], currency)))
+            else:
+                titles.append(title)
+    return screen_text.money_screen(summary.sums, titles, unconfirmed)
 
 
 _MONEY_SCREENS = {"dinero": _money}

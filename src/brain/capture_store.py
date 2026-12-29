@@ -3,6 +3,7 @@
 import re
 import uuid
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -67,6 +68,15 @@ def part_in(conn, user_id, part_id):
 
 def set_status_in(conn, user_id, part_id, status):
     conn.execute("UPDATE capture_part SET status = %s WHERE user_id = %s AND id = %s", [status, user_id, part_id])
+
+
+def offered_amounts_in(conn: Connection, user_id: uuid.UUID, item_ids: list[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
+    """The amount each of the items was captured with and still waits for a tap."""
+    query = (
+        "SELECT item_id, value->>'amount' FROM capture_part"
+        " WHERE user_id = %s AND item_id = ANY(%s) AND kind = 'amount' AND status = 'offered'"
+    )
+    return {item_id: Decimal(amount) for item_id, amount in conn.execute(query, [user_id, item_ids])}
 
 
 def visible_parts_in(conn: Connection, user_id: uuid.UUID, parts: list[Stored]) -> list[Stored]:

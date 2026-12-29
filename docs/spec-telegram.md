@@ -126,7 +126,7 @@ underscores in a command name, so no accents.
 | `/hoy` | what is for today (below) |
 | `/pendientes` | open items, filtered by category, project or person |
 | `/hechos` | done and dropped, latest first, with undo |
-| `/dinero` | totals by direction and currency, and missing amounts |
+| `/dinero` | totals by direction and currency; then the amounts still to be confirmed, each «title (sum)», and the items with no amount |
 | `/guardado` | money held for someone |
 | `/horario` | the week (`spec-availability.md` section 5) |
 | `/ajustes` | every setting and the time zone |

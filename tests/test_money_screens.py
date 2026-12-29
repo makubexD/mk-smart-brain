@@ -8,7 +8,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
-from brain import callbacks, items, layout, ledger, lists, screen_text
+from brain import callbacks, capture, items, layout, ledger, lists, screen_text
 from test_messages import NOW, admin, conn, no_holidays, user  # noqa: F401  fixtures
 from test_screens import Send, data_of, edited, handlers, page_size, send, tap  # noqa: F401  fixtures
 
@@ -255,3 +255,78 @@ def test_the_undo_of_a_notice_keeps_its_button_when_refused(
     assert out.toast is None
     assert [call.method for call in out.calls] == ["sendMessage"]
     assert out.calls[0].params["text"] == "Ya guardas dinero de Ana en «Dos»"
+
+
+def captured(conn: psycopg.Connection, user_id: uuid.UUID, message: str, message_id: int = 1) -> capture.Captured:
+    return capture.capture(conn, user_id, NOW, message, "telegram", message_id)
+
+
+def amount_part(result: capture.Captured) -> uuid.UUID:
+    [part] = [each for each in result.parts if each.kind == "amount"]
+    return part.id
+
+
+UNCONFIRMED = "Dinero\nSin confirmar: pagarle a Ana (900 dólares)"
+
+
+@pytest.fixture
+def owed_to_ana(conn: psycopg.Connection, user: uuid.UUID) -> capture.Captured:
+    person(conn, user, "Ana")
+    return captured(conn, user, "pagarle 900 dólares a Ana")
+
+
+def test_an_amount_not_tapped_is_named_as_unconfirmed(send: Send, owed_to_ana: capture.Captured) -> None:
+    assert send("/dinero")[0] == UNCONFIRMED
+
+
+def test_the_unconfirmed_sum_is_in_the_currency_of_the_record(
+    send: Send, conn: psycopg.Connection, user: uuid.UUID, owed_to_ana: capture.Captured
+) -> None:
+    ledger.set_money(conn, user, owed_to_ana.item_id, NOW, "owe", "PEN")
+
+    assert send("/dinero")[0] == "Dinero\nSin confirmar: pagarle a Ana (900 soles)"
+
+
+def test_a_tapped_amount_counts_as_owed(
+    send: Send, conn: psycopg.Connection, user: uuid.UUID, owed_to_ana: capture.Captured
+) -> None:
+    capture.confirm_part(conn, user, amount_part(owed_to_ana), NOW)
+
+    assert send("/dinero")[0] == "Dinero\nDebes: 900 dólares"
+
+
+def test_a_removed_amount_goes_under_sin_monto(
+    send: Send, conn: psycopg.Connection, user: uuid.UUID, owed_to_ana: capture.Captured
+) -> None:
+    capture.remove_part(conn, user, amount_part(owed_to_ana), NOW)
+
+    assert send("/dinero")[0] == "Dinero\nSin monto: pagarle 900 dólares a Ana"
+
+
+def test_unconfirmed_and_missing_amounts_have_a_line_each(
+    send: Send, conn: psycopg.Connection, user: uuid.UUID, owed_to_ana: capture.Captured
+) -> None:
+    money_item(conn, user, "Luz", "owe")
+    money_item(conn, user, "Cuota", "owe", "10")
+
+    assert send("/dinero")[0] == ("Dinero\nDebes: 10 soles\nSin confirmar: pagarle a Ana (900 dólares)\nSin monto: Luz")
+
+
+def test_both_long_lines_fit_and_no_sum_is_cut() -> None:
+    unconfirmed = [("😀" * 100, "900 dólares")] * 200
+
+    text = screen_text.money_screen({("owe", "PEN"): Decimal(1)}, ["😀" * 100] * 200, unconfirmed)
+
+    assert layout.fits(text)
+    _, _, waiting, missing = text.split("\n")
+    shown = waiting.removeprefix("Sin confirmar: ").split(", ")
+    assert shown[-1] == "…"
+    assert shown[:-1] and all(each.endswith(" (900 dólares)") for each in shown[:-1])
+    assert missing.startswith("Sin monto: ") and missing.endswith("…")
+
+
+def test_one_title_longer_than_the_message_is_cut_before_its_sum() -> None:
+    text = screen_text.money_screen({}, [], [("😀" * 5000, "900 dólares"), ("Otra", "1 sol")])
+
+    assert layout.fits(text)
+    assert text.startswith("Dinero\nSin confirmar: 😀") and text.endswith("… (900 dólares), …")
