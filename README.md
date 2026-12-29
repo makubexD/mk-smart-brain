@@ -54,7 +54,10 @@ unset TOKEN
 bash scripts/deploy.sh init
 ```
 
-It makes `~/brain` and writes the database passwords for you. Then fill these, under `~/brain/config`:
+It makes `~/brain` and writes the database passwords for you. Then fill these, under `~/brain/config`, by hand or with
+two scripts that hide what you type: `python3 scripts/telegram_token.py` stores the bot token in both files and shows your
+Telegram id (so it also does step 2), and `python3 scripts/config_values.py` asks for the Google client of step 5 and the
+check addresses.
 
 | File | Fill in |
 |---|---|
@@ -197,6 +200,8 @@ file afterwards.
 Restoring runs what is in the backup as a superuser, and encryption does not prove who made it. If the machine or the
 account may have been broken into, take a copy made before that, onto a new machine.
 
+`bash scripts/restore_test.sh` does the three commands below for the newest backup, with your key typed hidden.
+
 A **drill**, before real data goes in and after any change of key or folder. It restores into a separate, temporary
 database, starts no process of the app and removes what it made:
 
@@ -205,6 +210,9 @@ bash scripts/deploy.sh rclone lsf drive:cerebro                        # your `b
 bash scripts/deploy.sh rclone copy drive:cerebro/<newest file> /download
 bash scripts/deploy.sh drill ~/brain/download/<newest file> <key file>
 ```
+
+To check beforehand that a Desktop client (below) sees the bot's copies, run
+`bash scripts/desktop_client_check.sh`.
 
 A real **recovery**, on a new machine. The old one must be off: two would use one bot token.
 
