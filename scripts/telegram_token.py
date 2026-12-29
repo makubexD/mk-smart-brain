@@ -118,8 +118,7 @@ def main() -> int:
     if not senders:
         print("No message found. Send one and run this again. If the app runs, stop `bot` first.")
         return 1
-    if len(senders) > 1:
-        print("Several people have written to the bot. Take only the id beside your own name.")
+    print("Anyone can write to a bot: take only the id beside your own name.")
     for sender_id, name in senders.items():
         # The sender chose the name: `!r` keeps control characters off the terminal.
         print(f"Telegram id: {sender_id}  ({name!r})")

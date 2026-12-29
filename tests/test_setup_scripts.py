@@ -94,7 +94,8 @@ def test_a_failed_check_writes_nothing_and_hides_the_token(
     monkeypatch.setattr("urllib.request.urlopen", refuse)
     monkeypatch.setattr(telegram_token, "read_token", lambda: TOKEN)
     assert telegram_token.main() == 1
-    assert TOKEN not in capsys.readouterr().out
+    shown = capsys.readouterr()
+    assert TOKEN not in shown.out + shown.err
     assert read(home, "bot/bot.toml")["bot_token"] == ""
 
 

@@ -28,8 +28,9 @@ newest=$(grep '\.age$' <<<"$names" | sort | tail -1 || true)
 key_file=""
 terminal=$(stty -g)
 cleanup() {
-    stty "$terminal"
+    # The files first: after the window is closed `stty` fails, and `set -e` would end the trap there.
     rm -f "$BRAIN_HOME/download/$newest" ${key_file:+"$key_file"}
+    stty "$terminal" 2>/dev/null || true
 }
 trap cleanup EXIT
 echo "Testing $newest"
@@ -43,6 +44,8 @@ key=""
 while [[ $key != AGE-SECRET-KEY-* ]]; do
     IFS= read -r key || exit 1
 done
+# Byte by byte, so a last line with no newline is read too.
+stty -icanon
 while IFS= read -r -t "$paste_wait_seconds" _; do :; done
 stty "$terminal"
 echo
