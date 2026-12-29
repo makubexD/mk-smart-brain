@@ -7,10 +7,11 @@ import psycopg
 import pytest
 from psycopg import Connection
 
-from brain import availability, capture, follow_up, items, ledger, lists
+from brain import availability, capture, follow_up, items, ledger, lists, money_actions
 from brain.db.session import as_user
 from conftest import USER_A, connect
 from seed import SEEDS
+from test_capture_confirm import confirm, part_of
 
 AT = datetime(2026, 12, 22, 17, 0, tzinfo=UTC)  # a Tuesday, 12:00 in Lima
 PAYDAY = items.Day(date(2026, 12, 31), date(2026, 12, 31))
@@ -235,3 +236,23 @@ def test_a_deposit_ignores_the_words_of_an_amount_the_title_keeps(app: Connectio
     [deposit] = second.parts
     assert (deposit.kind, deposit.item_id) == ("deposit", first.item_id)
     assert len(rows(app, "SELECT 1 FROM item")) == 1
+
+
+def test_money_kept_for_a_relative_is_shown_by_its_title(app: Connection) -> None:
+    result = send(app, "tengo 2 mil soles de mi tía que debo guardar")
+
+    assert confirm(app, part_of(result, "amount")) == "confirmed"
+
+    with as_user(app, USER_A):
+        [kept] = money_actions.held_in(app, USER_A)
+    assert (kept.name, kept.outstanding) == (title(app, result.item_id), 2000)
+    assert rows(app, "SELECT 1 FROM item_person") == []
+
+
+def test_without_a_person_saved_a_second_deposit_is_a_second_item(app: Connection) -> None:
+    send(app, "guardé 500 de mi padre")
+
+    second = send(app, "guardé 500 de mi padre", 2)
+
+    assert isinstance(second, capture.Captured)
+    assert len(rows(app, "SELECT 1 FROM item")) == 2

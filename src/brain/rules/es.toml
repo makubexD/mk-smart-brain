@@ -257,6 +257,8 @@ counterparty_after = ["me debe", "me deben", "que me debe", "que me deben", "me 
 debtor_after = ["que me debe", "que me deben"]
 # May come between those words and the name: «a mi mamá».
 possessive = ["mi"]
+# «mi tía» is a person where an amount or money kept asks for one. No person is made for it.
+relatives = ["madre", "padre", "mamá", "papá", "hermano", "hermana", "tía", "tío", "abuela", "abuelo"]
 # An unknown capitalised name after or before these is offered as a new person.
 unknown_before = ["a", "con", "para"]
 unknown_after = ["me debe", "me deben", "me diga"]

@@ -78,7 +78,8 @@ The words before a date give its role (`spec-items.md` section 3):
 - **Amount:** a number with a currency («soles», «S/», «dólares», «$»). A bare number is an amount only after «debo»,
   «pagarle» or «me debe» when followed by the end, punctuation, «a» or «de» and a person, or a date; or after «guardé»
   or «guardar» when followed by «de» and a person. A person may be an unknown capitalised name. It is never one before
-  another noun. The payment phrases of section 6 read their own bare number. «3 mil» is 3000. No currency said:
+  another noun. «mi» and a relative («mi tía», «mi padre») counts as a person here and for `held`; no person is made
+  or offered for it, so without one saved each deposit is a new item. The payment phrases of section 6 read their own bare number. «3 mil» is 3000. No currency said:
   `default_currency`. The amount is recorded only after a tap (`spec-ledger.md`).
 - **No amount:** no money record, whatever the verb: «debo llamar al médico» is a to-do.
 - **Direction:** «debo», «pagarle», «enviar», «mandar» → `owe`; «pagar» → `owe` when the amount has its currency

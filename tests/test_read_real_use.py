@@ -127,3 +127,18 @@ def test_this_week_stays_in_the_title() -> None:
 
 def test_this_week_answers_a_date_question() -> None:
     assert read_answers.days("esta semana", NOW, LIMA) == (date(2026, 12, 22), date(2026, 12, 27))
+
+
+@pytest.mark.parametrize(
+    ("message", "money"),
+    [
+        ("tengo 2 mil soles de mi tía que debo guardar", ["money held PEN", "amount 2000 PEN"]),
+        ("guardé 500 de mi padre", ["money held PEN", "amount 500 PEN"]),
+        ("tengo 200 soles de mi cuenta", ["direction PEN", "amount 200 PEN"]),
+    ],
+)
+def test_money_kept_for_a_relative(message: str, money: list[str]) -> None:
+    read_parts = [shown(part) for part in reading(message).parts]
+
+    assert [part for part in read_parts if part.split()[0] in ("money", "amount", "direction")] == money
+    assert "new_person" not in read_parts

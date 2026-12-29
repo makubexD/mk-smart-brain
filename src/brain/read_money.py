@@ -26,15 +26,17 @@ class Money:
 
 
 class _Message:
-    def __init__(self, text, names, money):
+    def __init__(self, text, names, money, person):
         self.text = text
         self.folded = words.fold(text)
-        self.names = words.any_of(names) if names else r"(?!)"
+        names = words.any_of(names) if names else r"(?!)"
+        relative = rf"{words.any_of(person['possessive'])} {words.any_of(person['relatives'])}"
+        self.people = rf"(?:{names}|{relative})"
         self.money = money
 
     def person_at(self, start):
-        """Whether a person is named there: a known name, or a capitalised word."""
-        known = re.compile(rf"{self.names}(?!\w)").match(self.folded, start)
+        """Whether a person is named there: a known name, «mi» and a relative, or a capitalised word."""
+        known = re.compile(rf"{self.people}(?!\w)").match(self.folded, start)
         return bool(known) or self.text[start : start + 1].isupper()
 
     def person_follows(self, end, preposition):
@@ -43,7 +45,7 @@ class _Message:
 
     def verb_ends(self, phrases, start):
         """Whether one of the verbs is just before, with «a» and a person at most between."""
-        verb = rf"(?<!\w){words.any_of(phrases)}(?: a (?P<person>\w+))? $"
+        verb = rf"(?<!\w){words.any_of(phrases)}(?: a (?P<person>{self.people}|\w+))? $"
         match = re.compile(verb).search(self.folded, max(0, start - _REACH), start)
         return bool(match) and (match["person"] is None or self.person_at(match.start("person")))
 
@@ -86,7 +88,7 @@ def read(text, default_currency, names):
     """The first amount of money in the text, or nothing. `names` are those of the known people."""
     spanish = words.load()
     money = spanish["money"]
-    message = _Message(text, names, money)
+    message = _Message(text, names, money, spanish["person"])
     if re.search(rf"(?<!\w){words.any_of(money['no_money'] + money['settled'])}(?!\w)", message.folded):
         return None
 
