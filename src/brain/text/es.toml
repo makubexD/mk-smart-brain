@@ -206,6 +206,8 @@ which = "¿Para cuál?"
 not_snoozed = "No pude posponer: {titles}"
 
 [screen]
+kept_for = "Guardo de {name}: {sum}"
+kept_for_no_amount = "Guardo de {name}: sin monto"
 today = "Hoy"
 pending = "Pendientes"
 done = "Hechos"

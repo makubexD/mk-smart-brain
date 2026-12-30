@@ -106,9 +106,10 @@ def _money(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
                 unconfirmed.append((title, offered[item_id], currency))
             else:
                 titles.append(title)
+        held = _held_rows(conn, user_id, money_actions.held_in(conn, user_id))
     # Outside the transaction: each sum reads the words files.
     unconfirmed = [(title, replies.money_text(amount, currency)) for title, amount, currency in unconfirmed]
-    return screen_text.money_screen(summary.sums, titles, unconfirmed)
+    return screen_text.money_screen(summary.sums, titles, unconfirmed, held)
 
 
 _MONEY_SCREENS = {"dinero": _money}
