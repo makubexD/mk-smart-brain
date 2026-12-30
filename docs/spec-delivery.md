@@ -76,11 +76,11 @@ row locks until the commit.
 length, then a next message. It does not wait for more. Each question (`ask`) and the morning check are their own message.
 
 ```
-Arreglar el foco
-Escribir a mamá
+1. Arreglar el foco
+2. Escribir a mamá
 
-[✓ Foco] [⏰ Foco]
-[✓ Mamá] [⏰ Mamá]
+[✓ 1] [Más 1]
+[✓ 2] [Más 2]
 [Posponer todo]
 ```
 
