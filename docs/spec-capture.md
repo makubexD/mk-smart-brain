@@ -117,6 +117,8 @@ The words before a date give its role (`spec-items.md` section 3):
   saves it; «Deshacer» takes it off.
 - **Shared money:** nobody is saved when another name is joined to the name («Nora, Raul», «a Nora y a Raul», «y mi
   hermana» in the same sentence), or when «me deben» reads one name only.
+  An opener or a date said alone before the name in its sentence is no second person («Ayer, Nora»); a month is
+  («Julio, Nora»).
 - **Never a name:** pronouns and titles («Dr.»), and before «me debe» and the like the adverbs and connectors listed in
   `rules/es.toml` as sentence openers («Siempre me debe»). One not listed is read as a name. After «a», «con» or «para»
   an opener may be a name («a Claro»). A relative may stand before a name («a mi tía Carla»).
