@@ -112,6 +112,8 @@ def _cancel(answer: _Answer) -> Outgoing:
     elif prompt.answer_message_id != answer.message_id:
         return _said(answer, prompts.say("answer.answered"))
     said = _said(answer, prompts.say("answer.cancelled"))
+    # shortcut: the bot's own keep-or-drop question does not get its buttons back; only the reminder is drawn again.
+    # The snooze stands, so nothing is lost.
     if prompt.kind != "reschedule" or prompt.subject == prompts.VIEW_SUBJECT:
         return said
     outbox_store.mark_stale(answer.conn, answer.user_id, [prompt.item_id], answer.at)

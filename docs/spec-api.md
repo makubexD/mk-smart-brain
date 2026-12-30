@@ -110,7 +110,7 @@ For a key without `can_see_private`, a private item does not exist:
   404 if private. No answer carries its id, a refusal included.
 - People, projects and categories used only by private items are left out, as in the export of `operations`: no list,
   answer or choice offers them, and their id is 404. Creating the same name is refused as taken without saying more,
-  which does show that the name exists; this is accepted.
+  which does show that the name exists; this is accepted. Nor does capture offer to create a project of that name.
 - Two refusals also show that something private exists, without naming it, and are accepted: a wait refused as a
   cycle that goes through a private item, and money kept for a person refused because a private item already holds
   theirs. Capture then keeps the line without recording the money, and the client is told it was not recorded.

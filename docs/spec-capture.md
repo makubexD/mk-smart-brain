@@ -127,7 +127,7 @@ The words before a date give its role (`spec-items.md` section 3):
 - **Category:** the first whose words appear (I2).
 - **Project:** an existing one named in the text is linked. Otherwise a name after «proyecto», or one that starts with
   «remodelación», «ampliación» or «refacción», is offered as a new project (`[project]` in `rules/es.toml`), unless a
-  known project's name starts with it. A name has at most four words after its first, none of them in `not_a_name`, and
+  known project's name starts with it or a known person goes by it. Words read as anything else are no part of it. A name has at most four words after its first, none of them in `not_a_name`, and
   its words stay in the title. A lower-case word right after «proyecto» is a name only where it ends its phrase.
 - **Lock:** a message that starts with «🔒» or «privado» makes a locked item.
 

@@ -408,6 +408,7 @@ def test_a_payment_marks_the_message_of_the_item_chosen(app: Connection, fresh_d
 
 
 BATHROOM = "Remodelación del baño"
+EXTENSION = "Ampliación del baño"
 MADE_LINE = f"📁 {BATHROOM}"
 ADD_BUTTON = "Crear proyecto «Remodelación del ba…»"
 
@@ -505,3 +506,17 @@ def test_a_project_only_private_items_use_is_not_offered(app: Connection) -> Non
 
     with as_user(app, USER_A):
         assert capture._without_hidden_names(app, USER_A, reading).parts == ()
+
+
+def test_a_key_without_private_items_is_not_offered_nor_given_their_project(app: Connection) -> None:
+    result = capture.capture(app, USER_A, AT, f"pintar para la {EXTENSION}", "telegram", 1, see_private=False)
+    [offer] = [part for part in result.parts if part.kind == "new_project"]
+    project_id = lists.add(app, USER_A, "project", EXTENSION)
+    items.create(app, USER_A, AT, "secreto", project_id=project_id, is_private=True)
+
+    with pytest.raises(ValueError):
+        capture.confirm_part(app, USER_A, offer.id, AT, see_private=False)
+    again = capture.capture(app, USER_A, AT, f"pintar para la {EXTENSION}", "telegram", 2, see_private=False)
+
+    assert project_of(app, result.item_id) is None
+    assert "new_project" not in [part.kind for part in again.parts]

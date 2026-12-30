@@ -312,7 +312,8 @@ def read(message, now, zone, known, asleep):
     undated = _blank(masked, [span for part in parts if part.kind == "date" for span in part.spans])
     spanish = words.load()
     held = bool(money) and money.direction == "held"
-    links = read_links(undated, known.people, known.projects, known.categories, money is not None, held)
+    unread = _blank(undated, [span for part in parts for span in part.spans])
+    links = read_links(undated, known.people, known.projects, known.categories, money is not None, held, unread)
     if held and _owner_unclear(links, masked, money, spanish):
         links = [found for found in links if not _is_counterparty(found)]
     for found in links:

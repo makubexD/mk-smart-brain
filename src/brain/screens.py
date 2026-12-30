@@ -178,8 +178,7 @@ def _held(conn: psycopg.Connection, user_id: uuid.UUID, requested: int) -> tuple
     with as_user(conn, user_id):
         size = settings.registry.value(conn, user_id, PAGE_SIZE_KEY)
         balances = money_actions.held_in(conn, user_id)
-    page = screen_text.page_of(requested, len(balances), size)
-    with as_user(conn, user_id):
+        page = screen_text.page_of(requested, len(balances), size)
         rows = _held_rows(conn, user_id, balances[page.offset : page.offset + size])
     return screen_text.held_screen(rows, page)
 

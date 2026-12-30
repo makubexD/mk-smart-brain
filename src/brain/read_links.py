@@ -296,17 +296,21 @@ def _new_project(text: str, folded: str, spanish: dict) -> Found | None:
     return Found("new_project", {"name": name}, start, start) if len(name) <= MAX_NAME else None
 
 
-def _begins_a_known(name: str, projects: list[tuple[object, str]]) -> bool:
-    """Whether a known project's name starts with these words."""
-    start = f"{words.fold(name)} "
+def _is_taken(name: str, projects: list[tuple[object, str]], spellings: dict) -> bool:
+    """Whether a known person goes by these words, or a known project's name starts with them."""
+    folded = words.fold(name)
+    if folded in spellings:
+        return True
+    start = f"{folded} "
     return any(f"{words.fold(known)} ".startswith(start) for _, known in projects)
 
 
-def read(text, people, projects, categories, has_money, held: bool = False):
+def read(text, people, projects, categories, has_money, held: bool = False, unread: str | None = None):
     """The lock, people, project and category of a message.
 
     `people` are (id, names), `projects` (id, name) and `categories` (id, words). Names stay in the title. `held`
-    says the money is kept for someone.
+    says the money is kept for someone. `unread` is the text with what was already read as spaces, so no new
+    project is named with it.
     """
     spanish = words.load()
     folded = words.fold(text)
@@ -350,8 +354,11 @@ def read(text, people, projects, categories, has_money, held: bool = False):
     if named:
         start, project_id = min(named, key=lambda each: each[0])
         found.append(Found("project", {"project": project_id}, start, start))
-    elif (new := _new_project(text, folded, spanish)) and not _begins_a_known(new.value["name"], projects):
-        found.append(new)
+    else:
+        rest = text if unread is None else unread
+        new = _new_project(rest, words.fold(rest), spanish)
+        if new and not _is_taken(new.value["name"], projects, spellings):
+            found.append(new)
 
     worded = [
         (match.start(), category_id)
