@@ -108,8 +108,10 @@ The words before a date give its role (`spec-items.md` section 3):
   only counterparty of the message when the words tie them to it: before «me debe» (or with «todavía», «aún», «ya»,
   «también» between), right after it, or after «a» («de» when the money is kept) in the piece with the money verb or
   amount. Never a city. They are saved before the item is made, with their other words, restoring an archived one. A
-  name of several people stays offered, and a name only private items use is not saved. Removing the part unlinks them.
-  A country is no city, so «enviar 100 dólares a Colombia» saves it; «Deshacer» takes it off.
+  name of several people stays offered, and a name only private items use is not saved. A country is no city, so
+  «enviar 100 dólares a Colombia» saves it; «Deshacer» takes it off.
+- **Removing a person** unlinks them. One the message added or restored without a tap is also archived when no item has
+  them. A counterparty stays once the record has ledger entries.
 - **Category:** the first whose words appear (I2). **Project:** only an existing one named in the text.
 - **Lock:** a message that starts with «🔒» or «privado» makes a locked item.
 

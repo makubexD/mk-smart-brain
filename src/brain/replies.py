@@ -67,7 +67,7 @@ _KEYS = {
     "timezone": ("zone",), "missing_amount": ("title",), "no_one": (), "nothing": (),
     "hourly_one": (), "hourly_many": ("n",),
     "confirm_amount": (), "change_currency": (), "confirm": (), "add_person": ("name",), "was": ("time",),
-    "remove_date_role": ("role",), "remove_named": ("name",),
+    "remove_date_role": ("role",), "remove_named": ("name",), "undo_person": ("name",),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"reply.{_name}", *_placeholders)
@@ -565,8 +565,10 @@ def _remove_button(ctx: _Context, part: Stored, several: bool) -> Button | None:
         return None
     if several and part.kind == "date":
         label = say("remove_date_role", role=_role(ctx, part))
-    elif several and part.kind == "person":
-        label = say("remove_named", name=short(_name(ctx, "person", part.value["people"][0])))
+    elif part.kind == "person" and (several or "made" in part.value):
+        # "made" is on a person saved without a tap: the button takes the saving back.
+        key = "undo_person" if "made" in part.value else "remove_named"
+        label = say(key, name=short(_name(ctx, "person", part.value["people"][0])))
     else:
         label = say(f"remove_{part.kind}")
     return _button(label, callbacks.REMOVE_PART, part.id)

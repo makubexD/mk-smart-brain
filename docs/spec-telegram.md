@@ -89,6 +89,9 @@ Guardado: Pagar la luz
 [✕ Fecha] [✕ Monto] [Editar]
 ```
 
+A person saved without a tap has «Deshacer: Nora» in place of «✕ Persona»: it unlinks them and archives them if the
+message added them and no item has them.
+
 Before «Confirmar monto», the money record holds direction and currency and the amount is missing; the amount travels in
 the button. A currency that was not said is `default_currency` (L6).
 

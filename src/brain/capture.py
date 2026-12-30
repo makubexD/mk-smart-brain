@@ -1333,4 +1333,17 @@ def _undo_person(conn: Connection, user_id: uuid.UUID, at: datetime, part: Store
     person_id, role = uuid.UUID(part.value["people"][0]), part.value["role"]
     query = "SELECT 1 FROM item_person WHERE user_id = %s AND item_id = %s AND person_id = %s AND role = %s"
     _require(bool(conn.execute(query, [user_id, part.item_id, person_id, role]).fetchone()))
+    # A record with entries says who they were with.
+    _require(role != "counterparty" or not ledger.revision_in(conn, user_id, part.item_id))
     items.remove_person_in(conn, user_id, part.item_id, at, person_id, role)
+    if part.value.get("made") or part.value.get("restored"):
+        _archive_if_unused(conn, user_id, at, person_id)
+
+
+def _archive_if_unused(conn: Connection, user_id: uuid.UUID, at: datetime, person_id: uuid.UUID) -> None:
+    """A person this message added or restored goes back out of the list when no item has them."""
+    # Locked first: a link being made to them waits, and one already made is then seen.
+    conn.execute("SELECT 1 FROM person WHERE user_id = %s AND id = %s FOR UPDATE", [user_id, person_id])
+    query = "SELECT 1 FROM item_person WHERE user_id = %s AND person_id = %s"
+    if not conn.execute(query, [user_id, person_id]).fetchone():
+        lists.archive_in(conn, user_id, "person", person_id, at)

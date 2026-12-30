@@ -138,6 +138,18 @@ def test_the_lines_of_a_turn(conn, user, send):
     assert "✕ Turnos" in all_labels(keyboard)
 
 
+@pytest.mark.parametrize(
+    "message, label",
+    [("Nora me debe 70 soles", "Deshacer: Nora"), ("Ana me debe 70 soles", "✕ Persona")],
+)
+def test_the_button_of_a_saved_person_says_undo(conn, user, send, message, label):
+    add_person(conn, user, "Ana")
+
+    _, (_, keyboard), _ = send(message)
+
+    assert label in all_labels(keyboard)
+
+
 def test_a_person_a_project_and_a_category(conn, user, send):
     add_person(conn, user, "Ana")
     lists.add(conn, user, "project", "remodelación")
