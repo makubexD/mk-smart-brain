@@ -62,6 +62,9 @@ on a working day and 9:00 on a weekend; `work` at 9:00; `office` at 13:00.
 | no date, not urgent | `undated_every_days` after it is added, at that pace (F3) |
 | no date, money `held` or `advance` | never |
 
+The first message of a non-urgent item goes no sooner than `quiet_after_save_minutes` after it is added. A clock time
+the user said does not wait for this, and section 6 of availability still applies.
+
 A range (`February`) starts on its first day. Reminding goes on past `due`. Only done or drop stops it: then
 `next_fire_at` is emptied. Undo sets it again. No timer, error or failed send ever closes an item.
 
@@ -192,6 +195,7 @@ snooze and undo; skip once; keep or reschedule; `recompute`; show when an item r
 |---|---|
 | `due_lead_days` | 3 |
 | `undated_every_days` | 7 |
+| `quiet_after_save_minutes` | 60 |
 | `ask_after_days` | 8 |
 | `ask_again_days` | 7 |
 | `escalate_after_days` | 3 |

@@ -233,8 +233,8 @@ def test_p13_a_daily_work_item_reminds_in_work_hours(home):
     typed(home, "revisar los objetivos del trabajo todos los días")
     _, title = captured(home)
     when, message_id, shown = first_message(home, title)
-    # Added at noon of a working day.
-    assert when == at(2026, 12, 22, 12)
+    # Added at noon of a working day, and a new item is quiet for an hour.
+    assert when == at(2026, 12, 22, 13)
 
     tick(home, title, message_id, shown)
     when, _, _ = first_message(home, title)

@@ -70,7 +70,7 @@ class Settings:
     ask_again_days: int = 7
     escalate_after_days: int = 3
     escalate_every_hours: int = 3
-    quiet_after_save_minutes: int = 0
+    quiet_after_save_minutes: int = 60
 
 
 @dataclass(frozen=True)
