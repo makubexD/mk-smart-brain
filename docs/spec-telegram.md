@@ -40,6 +40,10 @@ A question is sent with `ForceReply`, so the next message arrives as a reply to 
 it; anything else is captured as usual. An answer that cannot be read is asked again. If the reply is closed and the
 answer typed plain, it is captured as a new item, which the capture reply lets you drop.
 
+Every question ends with «(o escribe «cancelar»)». The answer «cancelar» closes it: the bot says «Cancelado» and
+nothing changes. A reminder whose buttons went when its date was asked gets them back. «cancelar» that is not a reply
+is captured as usual.
+
 ## 3. Buttons
 
 - `callback_data` is 1 to 64 bytes: an action code, the short id (the uuid in 22 characters) and, for done and ticks, a
@@ -95,6 +99,10 @@ message added them and no item has them.
 A part that could not be set is said in the first reply, «No pude aplicar: turnos», with its words left in the title. A
 reply drawn again after a tap no longer says it.
 
+A project that does not exist yet (`spec-capture.md` section 5) reads «📁 Remodelación del baño (sin crear)», with
+«Crear proyecto «Remodelación del baño»». Nothing is created without the tap. The tap links the project of that name,
+adding one only when there is none. A name that only private items use is not offered.
+
 A day to be reminded from that was already past when the message was sent reads «… sáb 19 dic (ya pasó)».
 
 Before «Confirmar monto», the money record holds direction and currency and the amount is missing; the amount travels in
@@ -134,19 +142,23 @@ underscores in a command name, so no accents.
 | `/hoy` | what is for today (below) |
 | `/pendientes` | open items, filtered by category, project or person |
 | `/hechos` | done and dropped, latest first, with undo |
-| `/dinero` | totals by direction and currency; then the amounts still to be confirmed, each «title (sum)», and the items with no amount |
-| `/guardado` | money held for someone |
+| `/dinero` | totals by direction and currency; then the amounts still to be confirmed, each «title (sum)», the items with no amount, and one «Guardo de {name}: {sum}» line per person and currency held, never added to a total |
+| `/guardado` | money held for someone; an amount not yet confirmed reads «3000 soles, sin confirmar», also in `/dinero` |
 | `/horario` | the week (`spec-availability.md` section 5) |
 | `/ajustes` | every setting and the time zone |
 | `/ayuda` | what can be written, with examples |
 
 `/start` from a known user and an unknown command show `/ayuda`. Lists are numbered, `list_page_size` per page; a tap
-on a number opens the item: its dates, people, money, note, links, unlinked mentions, repeat, pace and next reminder; and, only when set away from the default, urgent, private,
+on a number opens the item. A row is its number, marks, date and title: «1. jue 15 ene · Pagar la luz». A title longer
+than `list_title_chars` is cut at a whole word and ends with «…»; the item's view has the whole title. The view has its dates, people, money, note, links, unlinked mentions, repeat, pace and next reminder; and, only when set away from the default, urgent, private,
 when it reminds, pauses on a trip, what ignoring does, turns and what it waits for.
 
 «Hoy» holds the open items that are overdue; dated today (`on`, any day of an `on` or `due` range, the first day of
 `start`); whose next reminder is before the end of today; with a message still queued for today; or reminded today and
 not answered since. Money `held` is in neither «Hoy» nor «Pendientes»: it is under `/guardado`.
+
+«Hoy» is shown in groups: «Vencido» (overdue), «Hoy» (dated today) and «También» (the rest). An empty group is not
+shown, and the numbers run on. It has no «⚠️», and no date under «Hoy».
 
 Lists only show. `/ajustes` and `/horario` also change what they show:
 
@@ -204,6 +216,7 @@ unused key or a placeholder that does not match.
 | Per-user setting | Default |
 |---|---|
 | `list_page_size` | 8, from 1 to 20 |
+| `list_title_chars` | 40, from 10 to 100 |
 
 | Server configuration | Default |
 |---|---|
