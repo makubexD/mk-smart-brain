@@ -311,7 +311,10 @@ def _tied_to_money(person: Part, reading: Reading, text: str) -> bool:
     kin = words.any_of(rules["kin"])
     # «de Navidad» names no one, so money kept says a person only with «mi».
     if found["money"].value["direction"] == "held":
-        lead_in = rf"{words.any_of(rules['kept_from'])} {mine} (?:{kin} )?"
+        # «de mi CTS» names no one, so it takes a relative: before the name, or as the name itself.
+        said = " ".join(map(words.fold, _said_as(person.value)))
+        relative = f"{kin} " if not set(said.split()) & set(words.folded_keys(rules["kin"])) else f"(?:{kin} )?"
+        lead_in = rf"{words.any_of(rules['kept_from'])} {mine} {relative}"
     else:
         lead_in = rf"{words.any_of(rules['paid_to'])} (?:{mine} (?:{kin} )?)?"
     said_before = re.compile(rf"(?<!\w){lead_in}$")
@@ -323,7 +326,7 @@ def _tied_to_money(person: Part, reading: Reading, text: str) -> bool:
     clear = False
     for match in re.finditer(rf"(?<!\w){words.any_of(_said_as(person.value))}(?!\w)", folded):
         start, end = match.span()
-        if _shares(masked, folded, start, end):
+        if _shares(rules, spanish["date"], masked, folded, start, end):
             return False
         reach = max(0, start - _REACH)
         lead = said_before.search(folded, reach, start)
@@ -339,24 +342,32 @@ def _money_anchors(folded: str, amount: Part | None) -> set[int]:
     """Where the mentions of the amount and the money verbs end."""
     spanish = words.load()
     money_words = spanish["money"]
-    listed = ("owe", "owe_with_currency", "owed", "held", "held_of", "advance", "nouns")
+    listed = ("owe", "owe_with_currency", "owed", "held", "held_of", "advance")
     verb = re.compile(rf"(?<!\w){words.any_of([each for key in listed for each in money_words[key]])}(?!\w)")
     ends = {match.end() for match in verb.finditer(folded)}
+    article = words.any_of(money_words["noun_articles"])
+    noun = re.compile(rf"\s+(?:{article}\s+)?{words.any_of(money_words['nouns'])}(?!\w)")
+    ends |= {said.end() for end in ends if (said := noun.match(folded, end))}
     for match in re.finditer(words.amount_pattern(spanish), folded):
         if amount and words.amount_of(match, spanish)[0] == Decimal(amount.value["amount"]):
             ends.add(match.end())
     return ends
 
 
-def _shares(masked: str, folded: str, start: int, end: int) -> bool:
+def _shares(spanish: dict, dates: dict, masked: str, folded: str, start: int, end: int) -> bool:
     """Whether someone else is joined to the name: «Nora, Raul», «a Nora y a Raul», «y mi hermana» in its sentence."""
-    spanish = words.load()["person"]
     mine = words.any_of(spanish["possessive"])
     paid_to = words.any_of(spanish["paid_to"])
     low, high = max(0, start - _REACH), min(len(folded), end + _REACH)
 
+    no_one = {words.fold(each) for key in ("not_names", "adverbs", "sentence_openers") for each in spanish[key]}
+    no_one |= {words.fold(each) for key in ("weekdays", "months", "relative") for each in dates[key]}
+
     def is_someone(at: int) -> bool:
-        return masked[at : at + 1].isupper() or bool(re.compile(rf"{mine} ").match(folded, at))
+        if re.compile(rf"{mine} ").match(folded, at):
+            return True
+        word = re.compile(r"\w+").match(folded, at)
+        return bool(word) and masked[at].isupper() and word[0] not in no_one
 
     after = re.compile(rf"\s*(?:,|(?<!\w)[ye](?!\w))\s*(?:{paid_to} )?").match(folded, end)
     if after and is_someone(after.end()):

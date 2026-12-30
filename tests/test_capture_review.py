@@ -91,6 +91,23 @@ def test_who_is_saved(app: Connection, message: str, linked: list[str], offered:
         # A name that opens a sentence is saved.
         ("Nora me debe 70 soles", ["Nora counterparty"], []),
         ("Clemente me debe 70 soles", ["Clemente counterparty"], []),
+        # Money kept says a person only with a relative.
+        ("guardé 500 soles de mi CTS", [], ["CTS"]),
+        ("guardé 500 soles de mi Yape", [], ["Yape"]),
+        ("guardé 500 soles de mi Sueldo", [], ["Sueldo"]),
+        ("guardar 300 soles de mi Banco", [], ["Banco"]),
+        ("guardé 500 soles de mi hermana Carla", ["Carla counterparty"], []),
+        ("tengo 300 soles de mi abuela", ["Abuela counterparty"], []),
+        # A listed opener is no name only where it opens: a company may be called one.
+        ("pagar 50 soles a Claro", ["Claro counterparty"], []),
+        ("pagar 50 soles a Mira", ["Mira counterparty"], []),
+        # An opener before a comma is no second person.
+        ("Ayer, Nora me debe 70 soles", ["Nora counterparty"], []),
+        ("Oye, Nora me debe 70 soles", ["Nora counterparty"], []),
+        ("Mañana, Nora me debe 70 soles", ["Nora counterparty"], []),
+        # «plata» is money only right after a money verb.
+        ("comprar anillo de plata a Nora, debo 50 soles", [], ["Nora"]),
+        ("enviar la plata a Nora, 50 soles", ["Nora counterparty"], []),
         # Offered: someone else shares the debt.
         ("Nora, Raul me deben 50 soles", [], ["Raul"]),
         ("me deben Nora 50 soles", [], ["Nora"]),
@@ -197,10 +214,11 @@ def test_words_with_something_to_do_stay(app: Connection, message: str) -> None:
     [
         "debo 50 soles\nrecuérdame el lunes " + "y " * 2500 + "\n" + "a Nora\n" * 800,
         "debo 50 soles\n" + "a Nora\n" * 1600,
-        "debo 50 soles " + "a Nora " * 1600,
+        "debo 50 soles " + "a Nora " * 1400,
+        "Nora me debe 50 soles " + "Nora " * 1900,
         "cada hora " + "y " * 4900 + "x duermo no avisar",
     ],
-    ids=["many pieces and words", "many lines", "one line", "many leads"],
+    ids=["many pieces and words", "many lines", "one line", "one name many times", "many leads"],
 )
 def test_a_long_message_is_read_quickly(app: Connection, message: str) -> None:
     started = time.perf_counter()

@@ -109,17 +109,17 @@ The words before a date give its role (`spec-items.md` section 3):
 - **Saved without a tap:** a new person the item cannot do without and who is clearly meant: a turn partner; or, with a
   direction of money, the only counterparty of the message when the name is right against the money words: before «me
   debe» (with «todavía», «aún», «ya», «también» between at most), right after it, after «a» that follows the amount,
-  «dinero», «plata» or the money verb directly, or before «le debo» and the like («a Nora le debo»). Money kept needs
-  «de mi …»: «de Nora» is offered, since «de Navidad» or «de la CTS» read the same. Anything else between the money and
+  «dinero», «plata» or the money verb directly, or before «le debo» and the like («a Nora le debo»). Money kept needs a
+  relative («de mi mamá», «de mi tía Carla»): «de Nora» is offered, since «de Navidad» or «de mi CTS» read the same. Anything else between the money and
   the name («del almuerzo a Nora», «pasaje a Trujillo», «para el regalo de Nora») is offered. Never a city. They are
   saved before the item is made, with their other words, restoring an archived one. A name of several people stays
   offered, and a name only private items use is not saved. A country is no city, so «enviar 100 dólares a Colombia»
   saves it; «Deshacer» takes it off.
 - **Shared money:** nobody is saved when another name is joined to the name («Nora, Raul», «a Nora y a Raul», «y mi
   hermana» in the same sentence), or when «me deben» reads one name only.
-- **Never a name:** pronouns, titles («Dr.») and the adverbs and connectors listed in `rules/es.toml` that open a
-  sentence («Siempre me debe»). One not listed is read as a name. A relative may stand before a name («a mi tía
-  Carla»).
+- **Never a name:** pronouns and titles («Dr.»), and before «me debe» and the like the adverbs and connectors listed in
+  `rules/es.toml` as sentence openers («Siempre me debe»). One not listed is read as a name. After «a», «con» or «para»
+  an opener may be a name («a Claro»). A relative may stand before a name («a mi tía Carla»).
 - **Removing a person** unlinks them. One the message added or restored without a tap is also archived when no item has
   them. A counterparty stays once the record has ledger entries.
 - **Category:** the first whose words appear (I2). **Project:** only an existing one named in the text.

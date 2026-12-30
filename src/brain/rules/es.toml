@@ -250,7 +250,8 @@ USD = ["dólar", "dólares"]
 # Money (spec section 5). The names of the currencies are in [currencies].
 [money]
 owe = ["debo", "pagarle", "pagarles", "enviar", "mandar"]
-# Words for money itself: a name right after one is against the money words, as after an amount.
+# Words for money itself, after a money verb: «enviar la plata a Nora» has the name against them.
+noun_articles = ["el", "la"]
 nouns = ["dinero", "plata"]
 # `owe` only when the amount says its currency.
 owe_with_currency = ["pagar"]
@@ -308,7 +309,10 @@ debtor_after = ["que me debe", "que me deben"]
 not_names = [
     "yo", "tú", "él", "ella", "ellos", "ellas", "nosotros", "usted", "ustedes", "alguien", "nadie", "quien", "todos",
     "este", "esta", "ese", "esa", "además", "ahora", "hoy", "ayer", "dr", "dra", "sr", "sra",
-    # Adverbs and connectors that open a sentence, where any word is capitalised. Never a word that is also a name.
+]
+# Adverbs and connectors that open a sentence, where any word is capitalised: no name before «me debe» and the like.
+# After «a», «con» or «para» one may be a name: «pagar 50 soles a Claro».
+sentence_openers = [
     "siempre", "nunca", "jamás", "solo", "sólo", "solamente", "únicamente", "luego", "entonces", "después", "antes",
     "pero", "aunque", "porque", "pues", "así", "casi", "igual", "tal", "quizá", "quizás", "seguro", "claro",
     "bueno", "bien", "mira", "oye", "ojo", "nota", "apunta", "anota", "recuerda", "falta", "aparte", "encima",

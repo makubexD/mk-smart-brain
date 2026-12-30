@@ -147,18 +147,21 @@ def _unknown(
     no_names = {words.fold(each) for key in ("not_names", "adverbs", "possessive") for each in person[key]}
     found = {}
     kept_of = [rf"(?<!\w){words.any_of(person['kept_from'])} (?=(?P<name>{_NAME}))"] if held else []
+    openers = {words.fold(each) for each in person["sentence_openers"]}
+    opens = rf"(?<!\w)(?=(?P<name>{_NAME}) {after}(?!\w))"
     for pattern in (
         # «2 mil soles de Nora»: only money kept says «de» before whose it is.
         *kept_of,
         # «mi tía Carla»: the name right after a relative is the person.
         rf"{_mine(person)}{words.any_of(person['kin'])} (?=(?P<name>{_NAME}))",
         rf"(?<!\w){before} (?=(?P<name>{_NAME}))",
-        rf"(?<!\w)(?=(?P<name>{_NAME}) {after}(?!\w))",
+        opens,
     ):
+        skipped = no_names | openers if pattern == opens else no_names
         for match in re.finditer(pattern, folded):
             start, end = match.span("name")
             # «Todavía me debe»: the capital is the sentence's. «Ya Nora»: the name starts after it.
-            while start < end and folded[start:end].split()[0] in no_names:
+            while start < end and folded[start:end].split()[0] in skipped:
                 after_it = folded.find(" ", start, end)
                 start = end if after_it < 0 else after_it + 1
             if start == end:
