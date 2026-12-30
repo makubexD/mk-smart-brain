@@ -81,11 +81,11 @@ def test_the_rows_of_an_open_list():
 
     assert text == (
         "Pendientes\n\n"
-        "1. ⚠️ Pagar la luz · vence jue 15 ene\n"
+        "1. ⚠️ jue 15 ene · Pagar la luz\n"
         "2. Arreglar el foco\n"
-        "3. 🔒 Comprar el regalo · es el vie 16 ene\n"
-        "4. Viajar · desde sáb 28 mar al jue 2 abr\n"
-        "5. Llamar · vence vie 1 ene 2027"
+        "3. 🔒 vie 16 ene · Comprar el regalo\n"
+        "4. sáb 28 mar al jue 2 abr · Viajar\n"
+        "5. vie 1 ene 2027 · Llamar"
     )
     assert [button["text"] for button in keyboard[0]] == ["1", "2", "3", "4", "5"]
     assert keyboard[0][0]["callback_data"] == pack(callbacks.VIEW, rows[0].id, "p", "", "", 1)
@@ -101,7 +101,7 @@ def test_the_rows_of_the_closed_list():
 
     text, _ = show(rows, callbacks.DONE_LIST)
 
-    assert text == "Hechos\n\n1. ✓ Comprar flores · mar 13 ene\n2. ✗ 🔒 Llamar al banco · mar 13 ene"
+    assert text == "Hechos\n\n1. ✓ mar 13 ene · Comprar flores\n2. ✗ 🔒 mar 13 ene · Llamar al banco"
 
 
 @pytest.mark.parametrize(

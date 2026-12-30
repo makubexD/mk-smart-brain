@@ -51,7 +51,7 @@ _KEYS = {
     "today": (), "pending": (), "done": (), "today_empty": (), "pending_empty": (), "done_empty": (),
     "page": ("title", "page", "pages"), "next": (), "previous": (), "line": ("number", "marks", "title", "date"),
     "overdue": (), "locked": (), "filtered": ("title", "name"), "done_mark": (), "dropped_mark": (),
-    "closed_date": ("day",), "category": (), "project": (), "person": (), "all": (), "back": (), "no_entries": (),
+    "date_before": ("day",), "category": (), "project": (), "person": (), "all": (), "back": (), "no_entries": (),
     "view_owe": ("sum",), "view_owed": ("sum",), "view_held": ("sum",), "view_advance": ("sum",),
     "view_no_amount": ("direction",), "view_bill": ("direction",), "view_total": ("sum",), "role_owe": (),
     "role_owed": (), "role_counterparty": (), "role_from": (), "role_for": (), "role_with": (),
@@ -454,7 +454,7 @@ def _row(number: int, item: Item, title_chars: int, zone: tzinfo, today: date) -
         date_words = _date_words(item, zone, today.year)
     else:
         marks = say("done_mark" if item.state == "done" else "dropped_mark")
-        date_words = say("closed_date", day=day_text(item.closed_at.astimezone(zone).date(), today.year))
+        date_words = say("date_before", day=day_text(item.closed_at.astimezone(zone).date(), today.year))
     if item.is_private:
         marks += say("locked")
     return say("line", number=number, marks=marks, title=cut_words(item.title, title_chars), date=date_words)
@@ -513,5 +513,4 @@ def _date_words(item: Item, zone: tzinfo, this_year: int) -> str:
     role = next((role for role in occurrences.ROLES if role in item.dates), None)
     if role is None:
         return ""
-    word = replies.say(_ROLE_WORDS[role])
-    return say("closed_date", day=f"{word} {_days(item.dates[role], zone, this_year)}")
+    return say("date_before", day=_days(item.dates[role], zone, this_year))
