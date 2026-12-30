@@ -104,7 +104,8 @@ The words before a date give its role (`spec-items.md` section 3):
 - **Relative:** «mi» and a relative that matches no one saved is offered as a new person («mi madre» → «Mamá», also
   «madre» and «mamá»), only where the words around it give a role. With money it is the counterparty only as «de mi …»
   when the money is kept, and as «a mi …» or «mi … me debe» otherwise. A capitalised name right after it is the person
-  instead. «le pagué 200 a mi madre» offers «Mamá» too.
+  instead. «le pagué 200 a mi madre» offers «Mamá» too. A known person with any of the
+  relative's words is them: «mi madre» is who was saved as «mamá».
 - **Saved without a tap:** a new person the item cannot do without. A turn partner; or, with a direction of money, the
   only counterparty of the message when the words tie them to it: before «me debe» (or with «todavía», «aún», «ya»,
   «también» between), right after it, or after «a» («de» when the money is kept) in the piece with the money verb or
@@ -175,6 +176,11 @@ Each row lists every part; any other part fails the test.
 | P29 | recordarle a Beto las muestras esta semana | `on` 22 to 27 December; Beto `for` |
 | P30 | tengo 3 mil soles de mi tía guardados | `held` PEN; 3000 offered; Tía saved |
 | P31 | el 31 viajo a Chile | `on` 31 December; trip offered |
+| P32 | pagar la luz antes del 9 de enero, mandar aviso desde el 6 de enero que es cuando cobro | `due` 9, `start` 6 January; the request leaves the title |
+| P33 | revisar el caño cada hora, ojo que cuando duermo no quiero avisos | hourly; the sleep note leaves the title |
+| P34 | tengo 2 mil soles de mi madre, then «guardé 500 soles de mi madre» | `held` PEN; 2000 offered; Mamá; family; then a deposit offered on the first |
+| P35 | esta semana me toca bañar a Toby, la próxima a Pia | turns of 7 days with Pia, saved; Toby, a pet, is only offered |
+| P36 | el 24 viajo, recuérdame 5 días antes | `start` 19, `on` 24 December; trip offered; the past `start` is marked |
 
 P1 to P17 follow the roadmap's examples in order.
 
