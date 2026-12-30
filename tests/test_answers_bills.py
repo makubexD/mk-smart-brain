@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from brain import callbacks, follow_up, ledger, occurrences
+from brain import callbacks, follow_up, ledger, occurrences, prompts
 from brain.bot_api import Unreachable
 from brain.db.session import as_user
 from test_answers import chat, prompts_of  # noqa: F401  fixture
@@ -14,7 +14,7 @@ from test_line_facts import check_row
 from test_messages import LATER, MON, NOW, admin, conn, create, no_holidays, user  # noqa: F401  fixtures
 from test_tap_check import keyboard
 
-ASKED, ALREADY = "¿Cuánto fue? Luz", "Ya estaba hecho"
+ASKED, ALREADY = prompts.hinted("¿Cuánto fue? Luz"), "Ya estaba hecho"
 PAID = "Anotado: 80 soles"
 # The day before the check of Monday: not the day the answer arrives.
 SUNDAY = MON - timedelta(days=1)

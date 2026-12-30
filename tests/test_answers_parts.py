@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from brain import availability, callbacks, capture
+from brain import availability, callbacks, capture, prompts
 from brain.bot_api import Unreachable
 from brain.db.session import as_user
 from test_answers import chat, prompts_of, titles  # noqa: F401  fixture
@@ -14,7 +14,7 @@ from test_messages import LATER, NOW, admin, conn, no_holidays, user  # noqa: F4
 GONE = "Eso ya no aplica"
 REVIEW = "Viaje: "
 P5 = "el 31 viajo, recuérdame 5 días antes que Ana me debe devolver la maleta"
-TRIP, PAY_DAY = "¿Qué día vuelves?", "¿Qué día del mes te pagan? (1 a 31)"
+TRIP, PAY_DAY = prompts.hinted("¿Qué día vuelves?"), prompts.hinted("¿Qué día del mes te pagan? (1 a 31)")
 
 
 def offered(conn, user, message, kind):

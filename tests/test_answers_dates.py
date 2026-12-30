@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from brain import callbacks, follow_up, items, ledger, states
+from brain import callbacks, follow_up, items, ledger, prompts, states
 from brain.bot_api import Unreachable
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
@@ -24,7 +24,7 @@ from test_messages import (  # noqa: F401  `admin` and the like are fixtures
 from test_tap_snooze import follow
 
 GONE, ALREADY, UNDONE = "Eso ya no aplica", "Ya estaba hecho", "Deshecho"
-ASKED, ASKED_ALL = "¿Para qué día? Foco", "¿Para qué día las pospongo?"
+ASKED, ASKED_ALL = prompts.hinted("¿Para qué día? Foco"), prompts.hinted("¿Para qué día las pospongo?")
 SNOOZED = "Pospuesto para mié 4 mar"
 ASK = "Foco\nSigue pendiente, ¿qué hago?"
 WEDNESDAY = MON + timedelta(days=2)
@@ -254,7 +254,7 @@ def test_a_date_for_all_of_closed_lines_is_gone(chat, conn, admin, user, queue):
     assert prompts_of(admin, user) == [(question, False)]
 
 
-ASKED_DATE = "¿Cuál es la nueva fecha? Foco"
+ASKED_DATE = prompts.hinted("¿Cuál es la nueva fecha? Foco")
 
 
 def ask_date(chat, admin, user, item_id):
