@@ -1,14 +1,18 @@
 """The people, project, category and lock a message names (spec section 5). The words are in rules/es.toml."""
 
 import re
+from collections.abc import Callable
 
 from brain import words
+from brain.lists import MAX_NAME
 from brain.words import Found
 
 # The most characters role words take before a name; looking no further keeps a long message quick.
 _REACH = 60
 # A capitalised word, or two: «Carla», «Carla Paz».
 _NAME = r"\w+(?: \w+)?"
+# Letters only: a digit, or the spaces where a date was, ends a project's name.
+_LETTERS = r"[^\W\d_]+"
 
 
 def _spellings(people):
@@ -230,6 +234,74 @@ def _relatives(text: str, folded: str, spanish: dict, roles: _Roles, spellings: 
     return found
 
 
+class _ProjectName:
+    """Finds where the name of a project that does not exist yet starts and ends."""
+
+    def __init__(self, text: str, folded: str, rules: dict) -> None:
+        self.text = text
+        self.folded = folded
+        self.most_more_words = rules["max_more_words"]
+        self.no_words = {words.fold(each) for each in (*rules["not_a_name"], *rules["joins"])}
+        self.leads = re.compile(rf"(?<!\w){words.any_of(rules['leads'])}(?!\w)")
+        self.named = re.compile(rf"(?<!\w){words.any_of(rules['named'])}(?!\w)")
+        self.word = re.compile(rf" ({_LETTERS})(?!\w)")
+        self.joined = re.compile(rf" {words.any_of(rules['joins'])} ({_LETTERS})(?!\w)")
+        # Punctuation, the end, or the spaces where a date was.
+        self.phrase_end = re.compile(r" *(?:$|[^\w ])|  ")
+
+    def _next(self, pattern: re.Pattern[str], end: int) -> re.Match[str] | None:
+        match = pattern.match(self.folded, end)
+        return match if match and match[1] not in self.no_words else None
+
+    def _is_capital(self, word: re.Match[str]) -> bool:
+        return self.text[word.start(1)].isupper()
+
+    def _extended(self, end: int, takes: Callable[[re.Match[str]], bool], joins: bool) -> int:
+        """The end of a name that goes on with the words `takes` accepts and, with `joins`, join-and-word pairs."""
+        for _ in range(self.most_more_words):
+            more = self._next(self.joined, end) if joins else None
+            if not more:
+                word = self._next(self.word, end)
+                more = word if word and takes(word) else None
+            if not more:
+                break
+            end = more.end()
+        return end
+
+    def _after_lead(self, end: int) -> tuple[int, int] | None:
+        if first := self._next(self.joined, end):
+            return first.start(1), self._extended(first.end(), lambda _: True, joins=True)
+        first = self._next(self.word, end)
+        if not first:
+            return None
+        if self._is_capital(first):
+            return first.start(1), self._extended(first.end(), self._is_capital, joins=False)
+        return (first.start(1), first.end()) if self.phrase_end.match(self.folded, first.end()) else None
+
+    def span(self) -> tuple[int, int] | None:
+        for lead in self.leads.finditer(self.folded):
+            if span := self._after_lead(lead.end()):
+                return span
+        if named := self.named.search(self.folded):
+            return named.start(), self._extended(named.end(), self._is_capital, joins=True)
+        return None
+
+
+def _new_project(text: str, folded: str, spanish: dict) -> Found | None:
+    span = _ProjectName(text, folded, spanish["project"]).span()
+    if not span:
+        return None
+    start, end = span
+    name = text[start].upper() + text[start + 1 : end]
+    return Found("new_project", {"name": name}, start, start) if len(name) <= MAX_NAME else None
+
+
+def _begins_a_known(name: str, projects: list[tuple[object, str]]) -> bool:
+    """Whether a known project's name starts with these words."""
+    start = f"{words.fold(name)} "
+    return any(f"{words.fold(known)} ".startswith(start) for _, known in projects)
+
+
 def read(text, people, projects, categories, has_money, held: bool = False):
     """The lock, people, project and category of a message.
 
@@ -278,6 +350,8 @@ def read(text, people, projects, categories, has_money, held: bool = False):
     if named:
         start, project_id = min(named, key=lambda each: each[0])
         found.append(Found("project", {"project": project_id}, start, start))
+    elif (new := _new_project(text, folded, spanish)) and not _begins_a_known(new.value["name"], projects):
+        found.append(new)
 
     worded = [
         (match.start(), category_id)

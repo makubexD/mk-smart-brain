@@ -133,3 +133,51 @@ def test_a_month_that_is_also_a_name_is_still_a_date(text, first):
 
 def test_masking_keeps_the_length():
     assert mask_names("llamar a Rosa María hoy", PEOPLE) == "llamar a            hoy"
+
+
+def new_projects(text, projects=()):
+    return [found.value["name"] for found in read(text, [], list(projects), [], False) if found.kind == "new_project"]
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("revisar el proyecto Aurora", "Aurora"),
+        ("pintar para la remodelación del baño", "Remodelación del baño"),
+        ("comprar losetas, remodelación de la cocina", "Remodelación de la cocina"),
+        ("avanzar el proyecto de la casa nueva", "Casa nueva"),
+        ("proyecto Casa Nueva: llamar", "Casa Nueva"),
+        ("ver la remodelación", "Remodelación"),
+        ("remodelación del 5", "Remodelación"),
+        ("ver la remodelación del proyecto Aurora", "Aurora"),
+        ("la remodelación de mi tía", "Remodelación"),
+    ],
+)
+def test_a_project_that_does_not_exist_is_read(text, name):
+    assert new_projects(text) == [name]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "enviar el proyecto al cliente",
+        "el proyecto está atrasado",
+        "el proyecto es urgente",
+        "el proyecto tiene que salir",
+        "terminar el proyecto",
+        "proyecto para Nora",
+        "ver proyectos",
+    ],
+)
+def test_words_that_name_no_project(text):
+    assert new_projects(text) == []
+
+
+def test_a_known_project_is_linked_instead():
+    found = read("la remodelación del baño", [], PROJECTS, [], False)
+
+    assert [(each.kind, each.value) for each in found] == [("project", {"project": "flat"})]
+
+
+def test_a_known_project_that_starts_with_the_name_is_not_offered():
+    assert new_projects("ver la remodelación", [("bath", "Remodelación del baño")]) == []

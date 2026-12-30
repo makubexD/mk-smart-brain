@@ -319,7 +319,7 @@ def read(message, now, zone, known, asleep):
         value = {}
         if found.kind == "person":
             value = {"people": [str(each) for each in found.value["people"]], "role": found.value["role"]}
-        elif found.kind == "new_person":
+        elif found.kind in ("new_person", "new_project"):
             value = found.value
         elif found.kind in ("project", "category"):
             value = {found.kind: str(found.value[found.kind])}
