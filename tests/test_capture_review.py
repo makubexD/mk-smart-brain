@@ -44,14 +44,80 @@ def people(conn: Connection, message: str, message_id: int = 1) -> tuple[list[st
         ("guardar 200 soles para comprarle un regalo a Nora", [], ["Nora"]),
         ("guardé 500 soles para pagarle a Nora", [], ["Nora"]),
         # Money kept for a new person, and a relative before the name.
-        ("tengo 2 mil soles de Nora", ["Nora counterparty"], []),
-        ("guardé 500 soles de Nora", ["Nora counterparty"], []),
+        ("tengo 2 mil soles de Nora", [], ["Nora"]),
+        ("guardé 500 soles de Nora", [], ["Nora"]),
         ("tengo 2 mil soles de mi tía Carla", ["Carla counterparty"], []),
         ("pagarle 50 soles a mi tía Carla", ["Carla counterparty"], []),
     ],
 )
 def test_who_is_saved(app: Connection, message: str, linked: list[str], offered: list[str]) -> None:
     assert people(app, message) == (linked, offered)
+
+
+@pytest.mark.parametrize(
+    ("message", "linked", "offered"),
+    [
+        # Saved: the name is right against the money words.
+        ("me debe Nora 70 soles", ["Nora counterparty"], []),
+        ("debo 50 soles a Nora", ["Nora counterparty"], []),
+        ("le debo a Nora 50 soles", ["Nora counterparty"], []),
+        ("a Nora le debo 50 soles", ["Nora counterparty"], []),
+        ("debo 50 soles a Nora. Comprar pan y Leche", ["Nora counterparty"], []),
+        ("guardé 500 soles de mi mamá", ["mamá counterparty"], []),
+        ("Nora Ruiz me debe 70 soles", ["Nora Ruiz counterparty"], []),
+        ("pagarles a Nora 50 soles", ["Nora counterparty"], []),
+        ("enviar plata a Nora, 50 soles", ["Nora counterparty"], []),
+        ("enviar dinero a Nora, 50 soles", ["Nora counterparty"], []),
+        # Offered: something stands between the money and the name.
+        ("debo 50 soles del almuerzo a Nora", [], ["Nora"]),
+        ("debo 50 soles desde ayer a Nora", [], ["Nora"]),
+        ("pagar 80 soles pasaje a Trujillo", [], ["Trujillo"]),
+        ("pagar 40 soles entrada a Pachacamac", [], ["Pachacamac"]),
+        ("guardar 200 soles para el regalo de Nora", [], ["Nora"]),
+        # Offered: money kept «de» a word says no person («de Navidad», «de la CTS»).
+        ("guardé 500 soles de Navidad", [], ["Navidad"]),
+        ("guardé 500 soles de CTS", [], ["CTS"]),
+        ("tengo 300 soles de Yape", [], ["Yape"]),
+        ("guardar 900 soles de Interbank", [], ["Interbank"]),
+        ("guardé 500 soles de Nora", [], ["Nora"]),
+        # An adverb or connector that opens a sentence is no name, so nothing is saved or offered.
+        ("Siempre me debe 50 soles", [], []),
+        ("Solo me debe 50 soles", [], []),
+        ("Luego me debe 20 soles", [], []),
+        ("comprar pan. Entonces me debe 20 soles", [], []),
+        ("privado Casi me debe 20 soles", [], []),
+        ("- Nunca me debe 20 soles", [], []),
+        ("Finalmente me debe 20 soles", [], []),
+        # A name that opens a sentence is saved.
+        ("Nora me debe 70 soles", ["Nora counterparty"], []),
+        ("Clemente me debe 70 soles", ["Clemente counterparty"], []),
+        # Offered: someone else shares the debt.
+        ("Nora, Raul me deben 50 soles", [], ["Raul"]),
+        ("me deben Nora 50 soles", [], ["Nora"]),
+        ("debo 50 soles a Nora, Raul y Carla", [], ["Nora"]),
+        ("debo 50 soles a Nora, a Raul", [], ["Nora", "Raul"]),
+    ],
+)
+def test_only_a_clear_name_is_saved(app: Connection, message: str, linked: list[str], offered: list[str]) -> None:
+    assert people(app, message) == (linked, offered)
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "no molestar mientras duermo",
+        "cuando duermo por favor no avisar",
+        pytest.param(
+            "cuando duermo, por favor no avisar",
+            marks=pytest.mark.xfail(reason="a note split by a comma is not read", strict=True),
+        ),
+        "por favor no molestar cuando estoy durmiendo",
+    ],
+)
+def test_a_politely_said_sleep_note_leaves_the_title(app: Connection, note: str) -> None:
+    title = stored(app, send(app, f"regar las plantas cada hora, {note}").item_id)["title"]
+
+    assert title == "regar las plantas"
 
 
 def test_a_turn_with_a_relative_and_a_name(app: Connection) -> None:

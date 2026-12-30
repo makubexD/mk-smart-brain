@@ -91,7 +91,7 @@ send = ["mandar", "mandarme", "enviarme", "ponme"]
 send_article = ["un"]
 send_nouns = ["recordatorio", "recordatorios", "aviso", "avisos"]
 # A piece that starts with a request leaves the title when, besides its dates, it holds only these words …
-fillers = ["también", "sobre todo", "y", "o", "desde", "a"]
+fillers = ["también", "sobre todo", "y", "o", "desde", "a", "por favor"]
 # … or one of these and what follows it, unless that has an infinitive or a capitalised name.
 explanations = ["que es cuando", "que estoy", "que pueda"]
 # Words that would be left hanging leave with their part. Right after a wait that starts the message:
@@ -105,7 +105,7 @@ no_notice = [
     "no mandar notificaciones", "no mandar avisos", "no enviar notificaciones", "no enviar avisos",
     "no quiero notificaciones", "no quiero avisos", "no avisar", "no avisarme", "no molestar", "no molestarme",
 ]
-sleep_leads = ["ojo que", "y", "considera que", "a la hora que", "cuando", "estoy"]
+sleep_leads = ["ojo que", "y", "considera que", "a la hora que", "mientras", "cuando", "estoy", "por favor"]
 
 # Clock times (spec section 3).
 [clock]
@@ -249,10 +249,16 @@ USD = ["dólar", "dólares"]
 
 # Money (spec section 5). The names of the currencies are in [currencies].
 [money]
-owe = ["debo", "pagarle", "enviar", "mandar"]
+owe = ["debo", "pagarle", "pagarles", "enviar", "mandar"]
+# Words for money itself: a name right after one is against the money words, as after an amount.
+nouns = ["dinero", "plata"]
 # `owe` only when the amount says its currency.
 owe_with_currency = ["pagar"]
 owed = ["me debe", "me deben"]
+# Of `owed`, these say more than one owes, so a single name read with them is not saved without a tap.
+owed_by_several = ["me deben"]
+# Between a name and `owe` when the name comes first: «a Nora le debo».
+before_owe = ["le"]
 held = ["guardé", "guardar"]
 # `held` when followed by «de» and a person.
 held_of = ["tengo"]
@@ -302,6 +308,13 @@ debtor_after = ["que me debe", "que me deben"]
 not_names = [
     "yo", "tú", "él", "ella", "ellos", "ellas", "nosotros", "usted", "ustedes", "alguien", "nadie", "quien", "todos",
     "este", "esta", "ese", "esa", "además", "ahora", "hoy", "ayer", "dr", "dra", "sr", "sra",
+    # Adverbs and connectors that open a sentence, where any word is capitalised. Never a word that is also a name.
+    "siempre", "nunca", "jamás", "solo", "sólo", "solamente", "únicamente", "luego", "entonces", "después", "antes",
+    "pero", "aunque", "porque", "pues", "así", "casi", "igual", "tal", "quizá", "quizás", "seguro", "claro",
+    "bueno", "bien", "mira", "oye", "ojo", "nota", "apunta", "anota", "recuerda", "falta", "aparte", "encima",
+    "incluso", "mientras", "cuando", "donde", "como", "desde", "hasta", "sobre", "según", "tampoco", "apenas",
+    "finalmente", "realmente", "actualmente", "nuevamente", "normalmente", "seguramente", "obviamente",
+    "lamentablemente", "igualmente", "supuestamente", "aparentemente",
 ]
 # May come between those words and the name: «a mi mamá».
 possessive = ["mi"]

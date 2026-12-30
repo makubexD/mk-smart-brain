@@ -174,7 +174,12 @@ def _unknown(
             end = start + len(name)
             if name and not any(start < other_end and other_start < end for other_start, other_end in taken):
                 found[start] = (name, start, end)
-    return [found[start] for start in sorted(found)]
+    # «Nora Ruiz me debe»: the surname alone is found too, and is no second person.
+    kept: list[tuple[str, int, int]] = []
+    for start in sorted(found):
+        if not kept or start >= kept[-1][2]:
+            kept.append(found[start])
+    return kept
 
 
 def _lock_word(spanish):

@@ -3,7 +3,6 @@
 Every operation is a pair: `name` opens the user's transaction and `name_in` works inside one.
 """
 
-import bisect
 import logging
 import re
 import unicodedata
@@ -283,7 +282,6 @@ def _needed(reading: Reading, text: str) -> list[Part]:
             role == "counterparty"
             and "money" in found
             and counterparties == 1
-            and not _names_two(text)
             and words.fold(part.value["name"]) not in cities
             and _tied_to_money(part, reading, text)
         ):
@@ -297,7 +295,7 @@ def _said_as(person: dict) -> list[str]:
 
 
 def _tied_to_money(person: Part, reading: Reading, text: str) -> bool:
-    """Whether the words around the name say the money is theirs, or goes to them.
+    """Whether the name is clearly who the money is with: right against the money words, and alone.
 
     A message can be long and name someone thousands of times: each look around a name is a bounded one.
     """
@@ -306,65 +304,73 @@ def _tied_to_money(person: Part, reading: Reading, text: str) -> bool:
     found = {part.kind: part for part in reading.parts}
     masked = words.mask(text)
     folded = words.fold(masked)
-    debt = words.any_of(money_words["owed"])
+    one_owes = [each for each in money_words["owed"] if each not in money_words["owed_by_several"]]
+    debt = words.any_of(one_owes)
     adverb = words.any_of(rules["adverbs"])
-    before = rules["kept_from" if found["money"].value["direction"] == "held" else "paid_to"]
-    relative = rf"(?:{words.any_of(rules['possessive'])} (?:{words.any_of(rules['kin'])} )?)?"
-    said_before = re.compile(rf"(?<!\w){words.any_of(before)} {relative}$")
+    mine = words.any_of(rules["possessive"])
+    kin = words.any_of(rules["kin"])
+    # «de Navidad» names no one, so money kept says a person only with «mi».
+    if found["money"].value["direction"] == "held":
+        lead_in = rf"{words.any_of(rules['kept_from'])} {mine} (?:{kin} )?"
+    else:
+        lead_in = rf"{words.any_of(rules['paid_to'])} (?:{mine} (?:{kin} )?)?"
+    said_before = re.compile(rf"(?<!\w){lead_in}$")
     debt_after = re.compile(rf"\s+(?:{adverb}\s+)?{debt}(?!\w)")
     debt_before = re.compile(rf"(?<!\w){debt}\s+$")
-    pieces = parse.pieces(masked, [span for part in reading.parts for span in part.spans])
-    starts = [first for first, _ in pieces]
-    anchors = _money_anchors(folded, found.get("amount"), pieces)
-    # An errand or another thing between the money and «a Nora»: it is not who the money goes to.
-    errand = re.compile(rf"(?<!\w)(?:y|e|de|del|{words.INFINITIVE})(?!\w)")
+    owe = words.any_of(money_words["owe"] + money_words["owe_with_currency"])
+    owe_after = re.compile(rf"\s+{words.any_of(money_words['before_owe'])}\s+{owe}(?!\w)")
+    anchors = _money_anchors(folded, found.get("amount"))
+    clear = False
     for match in re.finditer(rf"(?<!\w){words.any_of(_said_as(person.value))}(?!\w)", folded):
         start, end = match.span()
+        if _shares(masked, folded, start, end):
+            return False
         reach = max(0, start - _REACH)
-        if debt_after.match(folded, end) or debt_before.search(folded, reach, start):
-            return True
         lead = said_before.search(folded, reach, start)
-        if not lead:
-            continue
-        amounts, verbs = anchors[bisect.bisect_right(starts, start) - 1]
-        ends = [each for each in amounts if each <= lead.start()] or [each for each in verbs if each <= lead.start()]
-        if not ends:
-            if amounts or verbs:
-                return True
-        elif lead.start() - ends[-1] <= _REACH and not errand.search(folded, ends[-1], lead.start()):
-            return True
-    return False
+        attached = lead and (reach + len(folded[reach : lead.start()].rstrip(" ")) in anchors)
+        first_said = lead and owe_after.match(folded, end)
+        clear = clear or bool(
+            attached or first_said or debt_after.match(folded, end) or debt_before.search(folded, reach, start)
+        )
+    return clear
 
 
-def _money_anchors(folded: str, amount: Part | None, pieces: list[tuple[int, int]]) -> list[tuple[list, list]]:
-    """For each piece, where its mentions of the amount end, and where its money verbs do."""
+def _money_anchors(folded: str, amount: Part | None) -> set[int]:
+    """Where the mentions of the amount and the money verbs end."""
     spanish = words.load()
     money_words = spanish["money"]
-    listed = ("owe", "owe_with_currency", "owed", "held", "held_of", "advance")
+    listed = ("owe", "owe_with_currency", "owed", "held", "held_of", "advance", "nouns")
     verb = re.compile(rf"(?<!\w){words.any_of([each for key in listed for each in money_words[key]])}(?!\w)")
-    number = re.compile(words.amount_pattern(spanish))
-    anchors = []
-    for first, last in pieces:
-        piece = folded[first:last]
-        said = [
-            first + each.end()
-            for each in number.finditer(piece)
-            if amount and words.amount_of(each, spanish)[0] == Decimal(amount.value["amount"])
-        ]
-        anchors.append((said, [first + each.end() for each in verb.finditer(piece)]))
-    return anchors
+    ends = {match.end() for match in verb.finditer(folded)}
+    for match in re.finditer(words.amount_pattern(spanish), folded):
+        if amount and words.amount_of(match, spanish)[0] == Decimal(amount.value["amount"]):
+            ends.add(match.end())
+    return ends
 
 
-def _names_two(text: str) -> bool:
-    """Whether someone is joined to someone else: «Nora y Raul», «y mi hermana», «a Nora y a Raul»."""
+def _shares(masked: str, folded: str, start: int, end: int) -> bool:
+    """Whether someone else is joined to the name: «Nora, Raul», «a Nora y a Raul», «y mi hermana» in its sentence."""
     spanish = words.load()["person"]
-    masked = words.mask(text)
-    folded = words.fold(masked)
-    relative = re.compile(rf"{words.any_of(spanish['possessive'])} ")
-    for joined in re.finditer(r"(?<!\w)[ye] (?:a )?", folded):
-        if masked[joined.end() : joined.end() + 1].isupper() or relative.match(folded, joined.end()):
-            return True
-    return False
+    mine = words.any_of(spanish["possessive"])
+    paid_to = words.any_of(spanish["paid_to"])
+    low, high = max(0, start - _REACH), min(len(folded), end + _REACH)
+
+    def is_someone(at: int) -> bool:
+        return masked[at : at + 1].isupper() or bool(re.compile(rf"{mine} ").match(folded, at))
+
+    after = re.compile(rf"\s*(?:,|(?<!\w)[ye](?!\w))\s*(?:{paid_to} )?").match(folded, end)
+    if after and is_someone(after.end()):
+        return True
+    joined = rf"(?<!\w)(?P<other>(?:{mine} )?\w+)\s*(?:,|\s[ye]\s)\s*(?:{paid_to} )?(?:{mine} )?$"
+    before = re.compile(joined).search(folded, low, start)
+    if before and is_someone(before.start("other")):
+        return True
+    # Further off in the sentence: «me debe Nora 70 soles y Raul 30 soles».
+    first = max([low, *(mark.end() for mark in re.compile(r"[.!?;\n]").finditer(folded, low, start))])
+    stop = re.compile(r"[.!?;\n]").search(folded, end, high)
+    sentence_end = stop.start() if stop else high
+    further = re.compile(rf"(?<!\w)[ye] (?:{paid_to} )?").finditer(folded, first, sentence_end)
+    return any(is_someone(each.end()) for each in further)
 
 
 def _save_needed(
