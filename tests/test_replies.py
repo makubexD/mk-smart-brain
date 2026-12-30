@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from brain import callbacks, capture, follow_up, items, lists, replies
+from brain import callbacks, capture, follow_up, items, ledger, lists, replies
 from brain.db.session import as_user
 from brain.errors import NotFound
 from test_delivery_due import admin, conn, user  # noqa: F401  fixtures
@@ -288,3 +288,46 @@ def test_every_button_fits_in_the_limit_of_telegram(conn, user, send):
     for row in keyboard:
         for button in row:
             assert len(button["callback_data"].encode()) <= callbacks.MAX_DATA_BYTES
+
+
+def refused_lines(text):
+    return [line for line in text.split("\n") if line.startswith("No pude")]
+
+
+def refuse(*args, **kwargs):
+    raise ValueError("refused")
+
+
+def test_a_turn_with_several_partners_is_said(conn, user, send):
+    add_person(conn, user, "Ana")
+    lists.add(conn, user, "person", "Ana María", ["Ana"])
+
+    _, (text, _), key = send("esta semana me toca la basura, la próxima a Ana")
+
+    assert refused_lines(text) == ["No pude aplicar: turnos"]
+    assert "👤 ¿Quién es?" in text
+    with as_user(conn, user):
+        assert not refused_lines(replies.of_source(conn, user, key)[0])
+
+
+def test_a_refused_repeat_is_named(send, monkeypatch):
+    monkeypatch.setattr(follow_up, "set_repeat_in", refuse)
+
+    _, (text, _), _ = send("regar las plantas cada 3 días")
+
+    assert refused_lines(text) == ["No pude aplicar: repetir"]
+
+
+def test_refused_money_is_named_once_and_no_amount_is_offered(send, monkeypatch):
+    monkeypatch.setattr(ledger, "set_money_in", refuse)
+
+    _, (text, keyboard), _ = send(EXAMPLE)
+
+    assert refused_lines(text) == ["No pude aplicar: dinero"]
+    assert "Confirmar monto" not in all_labels(keyboard)
+
+
+def test_nothing_refused_says_nothing(send):
+    _, (text, _), _ = send(EXAMPLE)
+
+    assert not refused_lines(text)

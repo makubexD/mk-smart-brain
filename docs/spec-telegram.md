@@ -92,7 +92,7 @@ Guardado: Pagar la luz
 A person saved without a tap has «Deshacer: Nora» in place of «✕ Persona»: it unlinks them and archives them if the
 message added them and no item has them.
 
-Before «Confirmar monto», the money record holds direction and currency and the amount is missing; the amount travels in
+A part that could not be set is said in the first reply, «No pude aplicar: turnos», with its words left in the title. A\nreply drawn again after a tap no longer says it.\n\nBefore «Confirmar monto», the money record holds direction and currency and the amount is missing; the amount travels in
 the button. A currency that was not said is `default_currency` (L6).
 
 A forwarded message is captured the same way; who it was forwarded from is not stored. A photo, voice note or file is
