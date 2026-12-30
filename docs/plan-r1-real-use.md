@@ -1,18 +1,24 @@
 # Roadmap: R1 fixes from the first real use
 
-2026-12-29: the installed bot got the first real messages. What it read or showed badly is fixed in two phases.
+2026-12-29: the installed bot got the first real messages. What it read or showed badly is fixed in phases 1 and 3; phase 2 checks the follow-up rules.
 
 | Phase | What                                   | Plan                               |
 | ----- | -------------------------------------- | ---------------------------------- |
 | 1     | Capture: people, turns, titles, hints  | `docs/plan-r1-real-use-capture.md` |
-| 2     | Telegram: reminders, lists and screens | written when phase 2 starts        |
+| 2     | No open item gets stuck (test)         | written when phase 2 starts        |
+| 3     | Telegram: reminders, lists and screens | written when phase 3 starts        |
 
 Phase 1 is merged, deployed and tried (the same messages sent again to an empty database) before phase 2 is planned.
 
-## Decisions for phase 2
+## Phase 2: no open item gets stuck
+
+A Python test that runs every order of the actions done, snooze, wait, turn and undo on the real code, and checks
+after each that every open item can still remind. TLA+ only if that test is too slow or the design keeps changing.
+
+## Decisions for phase 3
 
 Only the person rule of phase 1 is decided. These are proposals: change a row now, or walk through them with mockups
-when phase 2 starts, before its plan is written.
+when phase 3 starts, before its plan is written.
 
 | #   | Question                                                | Proposed                                                                                     |
 | --- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
