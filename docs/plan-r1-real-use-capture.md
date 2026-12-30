@@ -20,7 +20,7 @@ Change a row before `/next`; the steps follow this table.
 | --- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
 | D1  | Who is saved without a tap (decided 2026-12-29)              | whoever the item needs: a turn partner; who is owed, owes, was advanced or whose money is kept        |
 | D2  | A name only mentioned («con», «escribir a», «para»)          | offered with a button, as today                                                                       |
-| D3  | A company paid («pagar 50 soles a Movistar»)                 | saved like a person; «Deshacer» takes it off                                                          |
+| D3  | A company paid («pagar 50 soles a Movistar»)                 | saved like a person; «Deshacer» takes it off. With another name too, neither is saved                 |
 | D4  | How «mi madre» is saved                                      | «Mamá», also called «madre» and «mamá»; «mi padre» → «Papá»; «mi tía» → «Tía»; «mi tía Rosa» → «Rosa» |
 | D5  | «Deshacer» on a saved person                                 | unlinks them; archives them if this message made them and no other item has them                      |
 | D6  | The words «mandar recordatorio…» and when to send it         | leave the title, but stay in the kept original message                                                |
@@ -50,21 +50,21 @@ explanation counts only when no part is inside it and it has no infinitive after
 The first of those parts gets only the words no part took, so each part still brings back its own words when removed.
 This runs after `_in_sentence` and wins over it: a part it emptied gets its words back as spans. Lists in `[title]`.
 
-| Message                                                                                   | Title                      |
-| ----------------------------------------------------------------------------------------- | -------------------------- |
-| «regar, mandar recordatorio todos los días»                                               | «regar»                    |
-| «ordenar la cochera, avisarme en las noches»                                              | «ordenar la cochera»       |
-| «pagar la luz antes del 9 de enero, mandar aviso desde el 6 de enero que es cuando cobro» | «pagar la luz»             |
-| «repasar inglés, ponme un aviso en las noches que pueda»                                  | «repasar inglés»           |
-| «regar, recuérdamelo el viernes», «regar, recordármelo el viernes»                        | «regar»                    |
-| «regar, avísamelo mañana», «regar, recordarme mañana», «regar, mandar un recordatorio mañana» | «regar»                |
-| «mirar la puerta, avísame a diario cada hora hasta que lo haga»                           | «mirar la puerta»          |
-| «llamar a Nora, avísame el viernes a las 8 p.m.»                                          | «llamar a Nora»            |
-| «comprar pan, recuérdame el lunes que estoy libre para llamar a Ana»                      | keeps «llamar a Ana»       |
-| «mandar recordatorio a Bruno que revisemos el plano»                                      | the whole message          |
-| «avisarme de pagar la luz el viernes»                                                     | «avisarme de pagar la luz» |
-| «mandar aviso todos los días» (nothing else)                                              | the whole message          |
-| «enviar 90 dólares a Nora, el viernes»                                                    | keeps «enviar»             |
+| Message                                                                                       | Title                      |
+| --------------------------------------------------------------------------------------------- | -------------------------- |
+| «regar, mandar recordatorio todos los días»                                                   | «regar»                    |
+| «ordenar la cochera, avisarme en las noches»                                                  | «ordenar la cochera»       |
+| «pagar la luz antes del 9 de enero, mandar aviso desde el 6 de enero que es cuando cobro»     | «pagar la luz»             |
+| «repasar inglés, ponme un aviso en las noches que pueda»                                      | «repasar inglés»           |
+| «regar, recuérdamelo el viernes», «regar, recordármelo el viernes»                            | «regar»                    |
+| «regar, avísamelo mañana», «regar, recordarme mañana», «regar, mandar un recordatorio mañana» | «regar»                    |
+| «mirar la puerta, avísame a diario cada hora hasta que lo haga»                               | «mirar la puerta»          |
+| «llamar a Nora, avísame el viernes a las 8 p.m.»                                              | «llamar a Nora»            |
+| «comprar pan, recuérdame el lunes que estoy libre para llamar a Ana»                          | keeps «llamar a Ana»       |
+| «mandar recordatorio a Bruno que revisemos el plano»                                          | the whole message          |
+| «avisarme de pagar la luz el viernes»                                                         | «avisarme de pagar la luz» |
+| «mandar aviso todos los días» (nothing else)                                                  | the whole message          |
+| «enviar 90 dólares a Nora, el viernes»                                                        | keeps «enviar»             |
 
 Also: removing the repeat of the first row, and removing only «no preguntar» of the fifth, bring back those words.
 
@@ -148,26 +148,29 @@ It is saved before the item is made, and becomes a `person` part, `APPLIED`, wit
 - `lists.take_in` with the other words; it restores an archived person. `SeveralPeople`: the part stays offered.
 - A name the caller may not see is dropped as today, checked again under the lock, for every kin word.
 
-| Message                                                                              | Saved and linked                                                             |
-| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| «pagarle 900 dólares a Nora antes del viernes»                                       | Nora `counterparty`                                                          |
-| «Raul me debe 70 soles»                                                              | Raul                                                                         |
-| «tengo 2 mil soles de mi madre»                                                      | Mamá; a second «guardé 500 soles de mi mamá» proposes a deposit, no new item |
-| «esta semana me toca la basura, la próxima a Pia Soto»                               | Pia Soto `with`; the turn is set                                             |
-| «esta semana le estoy dando la comida a Michi, la próxima semana le toca a Pia»      | Pia saved, Michi only offered                                                |
-| «Raul todavía me debe 70 soles», «me debe Raul 70 soles»                        | Raul                                                                         |
-| «Raul dice que me debe 70 soles»                                                | nobody; offered                                                              |
-| «pagar 120 soles a Movistar, llamar a Nora»                                     | nobody; both offered                                                         |
-| «pagar 50 soles de luz, avisar a Nora»                                               | nobody; offered                                                              |
-| «enviar 100 dólares a Lima»                                                          | nobody                                                                       |
-| «debo 50 soles a Nora y a Raul»                                                      | nobody; the money record stays                                               |
-| «debo 100 soles a Ana, avisar a Nora», Ana known                                     | Ana linked, Nora offered                                                     |
-| «ir al banco con Nora», «escribir a Nora»                                            | nobody; offered                                                              |
-| «me debe devolver la maleta Nora»                                                    | nobody, nothing offered                                                      |
-| «Nora, 90 dólares» (no verb)                                                         | nobody; the direction is asked                                               |
-| the same message twice; two messages owing «Nora»                                    | one person                                                                   |
-| «🔒 Nora me debe 70 soles»                                                           | saved; a caller without private access does not see them                     |
-| «cuando me paguen pagarle 900 dólares a Nora» racing a pay-day tap (two connections) | both finish                                                                  |
+| Message                                                                              | Saved and linked                                                                                       |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| «pagarle 900 dólares a Nora antes del viernes»                                       | Nora `counterparty`                                                                                    |
+| «Raul me debe 70 soles»                                                              | Raul                                                                                                   |
+| «tengo 2 mil soles de mi madre»                                                      | Mamá; «/guardado» lists «Mamá»; a second «guardé 500 soles de mi mamá» proposes a deposit, no new item |
+| «esta semana me toca la basura, la próxima a Pia Soto»                               | Pia Soto `with`; the turn is set                                                                       |
+| «esta semana le estoy dando la comida a Michi, la próxima semana le toca a Pia»      | Pia saved, Michi only offered                                                                          |
+| «Raul todavía me debe 70 soles», «me debe Raul 70 soles»                             | Raul                                                                                                   |
+| «Raul dice que me debe 70 soles»                                                     | nobody; offered                                                                                        |
+| «pagar 120 soles a Movistar, llamar a Nora»                                          | nobody; both offered                                                                                   |
+| «pagar 50 soles de luz, avisar a Nora»                                               | nobody; offered                                                                                        |
+| «enviar 100 dólares a Lima»                                                          | nobody                                                                                                 |
+| «debo 50 soles a Nora y a Raul»                                                      | nobody; the money record stays                                                                         |
+| «debo 100 soles a Ana, avisar a Nora», Ana known                                     | Ana linked, Nora offered                                                                               |
+| «ir al banco con Nora», «escribir a Nora»                                            | nobody; offered                                                                                        |
+| «me debe devolver la maleta Nora»                                                    | nobody, nothing offered                                                                                |
+| «Nora, 90 dólares» (no verb)                                                         | nobody; the direction is asked                                                                         |
+| the same message twice; two messages owing «Nora»                                    | one person                                                                                             |
+| «🔒 Nora me debe 70 soles»                                                           | saved; a caller without private access does not see them                                               |
+| «cuando me paguen pagarle 900 dólares a Nora» racing a pay-day tap (two connections) | both finish                                                                                            |
+
+Known limits: a country is no city, so «enviar 100 dólares a Colombia» saves it («Deshacer»); a turn whose partner
+matches several people is dropped, and picking one afterwards does not bring it back.
 
 Named changes to existing tests: `test_capture_money.py` (the two that expect no linked person and a second item) and
 those expecting an offer for these roles; each is listed in the commit message.

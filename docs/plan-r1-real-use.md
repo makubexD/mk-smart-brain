@@ -20,7 +20,7 @@ when phase 2 starts, before its plan is written.
 | U2  | An item with no date reminds seconds after it is saved  | a setting, default 60 minutes of quiet after saving; urgent items and said times do not wait |
 | U3  | Lists show long raw titles                              | one line per item, cut at 40 characters; the item's view has the whole title                 |
 | U4  | «/hoy» looks like «/pendientes»                         | «/hoy» groups under «Vencido», «Hoy» and «Sin fecha»                                         |
-| U5  | «/dinero» says nothing of money kept                    | one line per person, «Guardo de Mamá: 3000 soles»                                            |
+| U5  | «/dinero» says nothing of money kept                    | one line per person, «Guardo de Mamá: 800 soles»                                             |
 | U6  | A question has no way to cancel (Telegram allows either | the answer «cancelar» closes it, and the question says so                                    |
 |     | a forced reply or buttons, not both)                    |                                                                                              |
 | U7  | A project is never offered, only linked when it exists  | «proyecto X», or a listed word such as «remodelación», offers «Crear proyecto»               |
