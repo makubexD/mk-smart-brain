@@ -77,7 +77,7 @@ diciembre = 12
 any_after = ["que", "que es"]
 # «los 900 dólares que …».
 amount_after = ["los", "las"]
-amount_before = ["que", "desde", "de mi"]
+amount_before = ["que", "desde", "de mi", "del", "de la"]
 # «el 5 de enero que es cuando cobro».
 date_before = ["que es"]
 # «en las noches que pueda».
@@ -95,6 +95,18 @@ fillers = ["también", "sobre todo", "y", "o", "desde", "a"]
 # … or one of these and what follows it, unless that says something to do after one of `to_do_after`.
 explanations = ["que es cuando", "que estoy", "que pueda"]
 to_do_after = ["para", "y"]
+# Words that would be left hanging leave with their part. Right after a wait that starts the message:
+wait_also = ["también", "además"]
+# Right before the «esta semana me toca» of a turn:
+turn_leads = ["recordar que", "avisar que", "recordarme que", "avisarme que", "recuérdame que", "avísame que"]
+# With a pace or a repeat, a note about sleep: one of `sleep` and one of `no_notice` in one piece. It leaves from the
+# first of the two, with any `sleep_leads` before it, to the end of the last.
+sleep = ["duermo", "durmiendo"]
+no_notice = [
+    "no mandar notificaciones", "no mandar avisos", "no enviar notificaciones", "no enviar avisos",
+    "no quiero notificaciones", "no quiero avisos", "no avisar", "no avisarme", "no molestar", "no molestarme",
+]
+sleep_leads = ["ojo que", "y", "considera que", "a la hora que", "cuando", "estoy"]
 
 # Clock times (spec section 3).
 [clock]

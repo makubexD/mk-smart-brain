@@ -117,6 +117,43 @@ def _pieces(masked: str, spans: list) -> list[tuple[int, int]]:
     return [*pieces, (start, len(masked))]
 
 
+def _sleep_note(hidden: str, masked: str, spans: list, lists: dict) -> tuple:
+    """Where each note not to be told anything while asleep is, and never the rest of its piece."""
+    notes = []
+    for start, end in _pieces(masked, spans):
+        piece = hidden[start:end]
+        said = [
+            [match.span() for match in re.finditer(rf"(?<!\w){words.any_of(lists[name])}(?!\w)", piece)]
+            for name in ("sleep", "no_notice")
+        ]
+        if all(said):
+            first, last = min(map(min, said))[0], max(map(max, said))[1]
+            lead = re.search(rf"(?:(?<!\w){words.any_of(lists['sleep_leads'])}\s+)*$", piece[:first])
+            notes.append((start + lead.start(), start + last))
+    return tuple(notes)
+
+
+def _hanging(parts: list, message: str, masked: str, spanish: dict) -> dict[int, tuple]:
+    """{index: spans} of the words that would be left hanging without a part's: they leave with it."""
+    lists = spanish["title"]
+    folded, hidden = words.fold(message), words.fold(masked)
+    found: dict[int, tuple] = {}
+    for index, part in enumerate(parts):
+        if part.kind == "wait" and part.spans and not folded[: part.spans[0][0]].strip():
+            also = rf"\s+(?P<word>{words.any_of(lists['wait_also'])})(?!\w)"
+            if match := re.compile(also).match(hidden, part.spans[0][1]):
+                found[index] = (match.span("word"),)
+        elif part.kind == "turn" and part.spans:
+            lead = rf"(?<!\w){words.any_of(lists['turn_leads'])}\s+$"
+            if match := re.search(lead, hidden[: part.spans[0][0]]):
+                found[index] = (match.span(),)
+    paced = [index for index, part in enumerate(parts) if part.kind in ("pace", "repeat") and part.spans]
+    spans = [span for part in parts for span in part.spans]
+    if paced and (note := _sleep_note(hidden, masked, spans, lists)):
+        found[min(paced, key=lambda index: parts[index].spans[0])] = note
+    return found
+
+
 def _only_asks(left: str, start: int, spans: list, spanish: dict) -> bool:
     """Whether what no part took, `left` from `start` on, is fillers and at most an explanation."""
     lists = spanish["title"]
@@ -132,17 +169,18 @@ def _only_asks(left: str, start: int, spans: list, spanish: dict) -> bool:
     return not any(character.isalnum() for character in left)
 
 
-def _requests(parts: list, message: str, masked: str, spanish: dict) -> dict[int, Part]:
+def _requests(parts: list, message: str, masked: str, spanish: dict, gone: list) -> dict[int, Part]:
     """{index: part} of the parts in a piece that only asks to be reminded, which leaves the title.
 
     The first of them also takes the words no part took, so that each still brings back its own when removed.
+    `gone` are the spans of the words that leave anyway.
     """
     lists = spanish["title"]
     send = rf"{words.any_of(lists['send'])}(?: {words.any_of(lists['send_article'])})?"
     asks = rf"(?:{words.remind_verbs(spanish)}|{send} {words.any_of(lists['send_nouns'])})(?!\w)"
     request = re.compile(rf"\s*(?P<request>{asks})")
     folded, hidden = words.fold(message), words.fold(masked)
-    spans = [span for part in parts for span in part.spans]
+    spans = [span for part in parts for span in part.spans] + gone
     found: dict[int, Part] = {}
     for start, end in _pieces(masked, spans):
         asked = request.match(hidden, start, end)
@@ -274,11 +312,14 @@ def read(message, now, zone, known, asleep):
     # Only the title keeps those words: the readers above have them hidden all the same.
     folded = words.fold(message)
     date_starts = {start for part in parts if part.kind == "date" for start, _ in part.spans}
-    asking = _requests(parts, message, masked, spanish)
-    bare = [asking.get(index, part) for index, part in enumerate(parts)]
-    # A part of a request keeps its words whatever the sentence around it needs: the whole piece leaves.
-    kept = tuple(
-        replace(part, spans=()) if index not in asking and _in_sentence(part, folded, spanish, date_starts) else part
-        for index, part in enumerate(bare)
-    )
-    return Reading(kept, title(message, kept), title(message, bare))
+    hanging = _hanging(parts, message, masked, spanish)
+    asking = _requests(parts, message, masked, spanish, [span for spans in hanging.values() for span in spans])
+    bare, kept = [], []
+    for index, part in enumerate(parts):
+        taken = asking.get(index, part)
+        # A part of a request keeps its words whatever the sentence around it needs: the whole piece leaves.
+        stays = index not in asking and _in_sentence(part, folded, spanish, date_starts)
+        more = replace(taken, spans=taken.spans + hanging.get(index, ()))
+        bare.append(more)
+        kept.append(replace(part, spans=()) if stays else more)
+    return Reading(tuple(kept), title(message, kept), title(message, bare))

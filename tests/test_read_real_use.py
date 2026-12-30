@@ -384,3 +384,34 @@ def test_removing_a_part_of_a_request_brings_its_words_back(message: str, remove
 
     assert removed in [part.kind for part in parts]
     assert title(message, [part for part in parts if part.kind != removed]) == left
+
+
+@pytest.mark.parametrize(
+    ("message", "left"),
+    [
+        ("luego de que me paguen también comprar una silla", "comprar una silla"),
+        ("después de cobrar además comprar una silla", "comprar una silla"),
+        ("comprar también una silla", None),
+        ("comprar una silla luego de cobrar también un banco", "comprar una silla también un banco"),
+        ("avisar que esta semana me toca la basura, la próxima a Pia", "la basura"),
+        ("recordar que esta semana me toca la basura, la próxima a Pia", "la basura"),
+        ("recuérdame que esta semana me toca la basura, la próxima a Pia", "la basura"),
+        ("revisar el caño cada hora, ojo que cuando duermo no quiero avisos", "revisar el caño"),
+        ("comprar pan, revisar el caño cada hora y no avisar cuando duermo", "comprar pan, revisar el caño"),
+        ("revisar el caño cada 2 días, a la hora que estoy durmiendo no molestar", "revisar el caño"),
+        (
+            "revisar el caño, mandar recordatorio cada hora y no mandar notificaciones cuando duermo",
+            "revisar el caño",
+        ),
+        ("revisar el caño cada hora, no avisar cuando duermo y llevar llave", "revisar el caño, y llevar llave"),
+        ("comprar tapones porque duermo mal", None),
+        ("comprar tapones cada mes porque duermo mal", "comprar tapones porque duermo mal"),
+        ("revisar que no avisar cuando duermo sea opción", None),
+        ("adelanté a Tito 2 mil soles del arreglo", None),
+        ("adelanté a Tito 2 mil soles de la mudanza", None),
+        ("pagar 100 soles del 5 de enero", "pagar"),
+        ("pagarle 900 dólares a Ana", "pagarle a Ana"),
+    ],
+)
+def test_words_left_hanging_go_with_their_part(message: str, left: str | None) -> None:
+    assert reading(message).title == (left or message)
