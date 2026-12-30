@@ -5,7 +5,7 @@ from datetime import timedelta
 import httpx
 import pytest
 
-from brain import follow_up, items, layout, ledger, lists, states
+from brain import follow_up, items, layout, ledger, lists, prompts, states
 from brain.bot_api import Unreachable
 from brain.db.session import as_user
 from test_answers import chat, prompts_of  # noqa: F401  fixture
@@ -188,7 +188,7 @@ def test_today_asks_for_another_day(chat, conn, admin, user, remind):
 
     chat.write("hoy", to=REMINDER)
 
-    assert chat.said() == ["¿Para qué día? Foco"]
+    assert chat.said() == [prompts.hinted("¿Para qué día? Foco")]
     assert paused(admin, item_id) is None
     chat.write("mañana", to=prompts_of(admin, user)[-1][0])
     assert paused(admin, item_id) is not None
@@ -236,7 +236,7 @@ def test_a_bill_asks_the_amount(chat, conn, admin, user, remind):
 
     chat.write("listo", to=REMINDER)
 
-    assert chat.said() == ["¿Cuánto fue? Foco"]
+    assert chat.said() == [prompts.hinted("¿Cuánto fue? Foco")]
     assert completions(admin, item_id) == (0, 0)
 
 
@@ -519,7 +519,7 @@ def test_a_pick_that_asks_takes_the_buttons_off(chat, conn, admin, user, group):
 
     pick(chat, asked["Foco"], replied)
 
-    assert chat.said() == ["¿Para qué día? Foco"]
+    assert chat.said() == [prompts.hinted("¿Para qué día? Foco")]
     [(_, params)] = [call for call in chat.fake.calls if call[0] == "editMessageReplyMarkup"]
     assert (params["message_id"], params["reply_markup"]) == (QUESTION, {"inline_keyboard": []})
     assert paused(admin, foco) is None
