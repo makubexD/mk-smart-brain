@@ -360,21 +360,27 @@ def _shares(spanish: dict, dates: dict, masked: str, folded: str, start: int, en
     paid_to = words.any_of(spanish["paid_to"])
     low, high = max(0, start - _REACH), min(len(folded), end + _REACH)
 
-    no_one = {words.fold(each) for key in ("not_names", "adverbs", "sentence_openers") for each in spanish[key]}
-    no_one |= {words.fold(each) for key in ("weekdays", "months", "relative") for each in dates[key]}
-
     def is_someone(at: int) -> bool:
-        if re.compile(rf"{mine} ").match(folded, at):
-            return True
-        word = re.compile(r"\w+").match(folded, at)
-        return bool(word) and masked[at].isupper() and word[0] not in no_one
+        return masked[at : at + 1].isupper() or bool(re.compile(rf"{mine} ").match(folded, at))
+
+    def only_opens(at: int) -> bool:
+        """Whether nothing but an opener or a date is said from the sentence's start to `at`: «Ayer», «El lunes»."""
+        marks = [mark.end() for mark in re.compile(r"[.!?;:\n]").finditer(folded, low, at)]
+        if low and not marks:
+            return False
+        listed = [each for key in ("not_names", "adverbs", "sentence_openers") for each in spanish[key]]
+        # Not the months: «Julio, Nora me debe» may be two who owe.
+        listed += [*dates["weekdays"], *dates["relative"], *dates["articles"]]
+        opening = {word for each in listed for word in words.fold(each).split()}
+        said = re.findall(r"\w+", folded[max([low, *marks]) : at])
+        return all(word in opening for word in said)
 
     after = re.compile(rf"\s*(?:,|(?<!\w)[ye](?!\w))\s*(?:{paid_to} )?").match(folded, end)
     if after and is_someone(after.end()):
         return True
     joined = rf"(?<!\w)(?P<other>(?:{mine} )?\w+)\s*(?:,|\s[ye]\s)\s*(?:{paid_to} )?(?:{mine} )?$"
     before = re.compile(joined).search(folded, low, start)
-    if before and is_someone(before.start("other")):
+    if before and is_someone(before.start("other")) and not only_opens(before.end("other")):
         return True
     # Further off in the sentence: «me debe Nora 70 soles y Raul 30 soles».
     first = max([low, *(mark.end() for mark in re.compile(r"[.!?;\n]").finditer(folded, low, start))])

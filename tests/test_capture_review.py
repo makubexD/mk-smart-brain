@@ -108,6 +108,21 @@ def test_who_is_saved(app: Connection, message: str, linked: list[str], offered:
         # «plata» is money only right after a money verb.
         ("comprar anillo de plata a Nora, debo 50 soles", [], ["Nora"]),
         ("enviar la plata a Nora, 50 soles", ["Nora counterparty"], []),
+        # An opener or a date before the name in the same sentence is no second person.
+        ("El lunes, Nora me debe 70 soles", ["Nora counterparty"], []),
+        ("Pasado mañana, Nora me debe 70 soles", ["Nora counterparty"], []),
+        ("comprar pan. Ayer, Nora me debe 70 soles", ["Nora counterparty"], []),
+        # Offered: a second person may be called like a month, a day or an opener.
+        ("debo 50 soles a Nora y Julio", [], ["Nora"]),
+        ("debo 50 soles a Nora, Julio", [], ["Nora"]),
+        ("debo 50 soles a Nora y Domingo", [], ["Nora"]),
+        ("debo 50 soles a Nora, Abril", [], ["Nora"]),
+        ("debo 50 soles a Nora y Claro", [], ["Nora"]),
+        ("debo 50 soles a Nora y Dr. Pérez", [], ["Nora"]),
+        ("debo 50 soles a Nora y Ella", [], ["Nora"]),
+        ("me debe Nora 70 soles y Julio 30 soles", [], ["Nora"]),
+        ("Nora me debe 70 soles y Julio 30 soles", [], ["Nora"]),
+        ("Julio, Nora me debe 50 soles", [], ["Nora"]),
         # Offered: someone else shares the debt.
         ("Nora, Raul me deben 50 soles", [], ["Raul"]),
         ("me deben Nora 50 soles", [], ["Nora"]),
