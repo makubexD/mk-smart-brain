@@ -484,6 +484,49 @@ def test_the_order_of_today_its_overdue_flag_its_pages_and_its_count(conn, admin
     assert views.count_today(conn, USER_A, AT) == 5
 
 
+# Today is 10 January in Lima. Each case: the dates of an item, and whether it is dated today.
+DATED_TODAY = {
+    "on today": ({"on": day(1, 10)}, True),
+    "on around today": ({"on": day(1, 9, date(2026, 1, 11))}, True),
+    "due around today": ({"due": day(1, 9, date(2026, 1, 11))}, True),
+    "start today": ({"start": day(1, 10)}, True),
+    "a clock time today": ({"on": items.At(AT)}, True),
+    "start around today": ({"start": day(1, 9, date(2026, 1, 12))}, False),
+    "due before": ({"due": day(1, 2)}, False),
+    "on after": ({"on": day(2, 1)}, False),
+    "no date": ({}, False),
+}
+
+
+@pytest.mark.parametrize("dates, expected", list(DATED_TODAY.values()), ids=list(DATED_TODAY))
+def test_what_is_dated_today(conn, dates, expected):
+    add(conn, "x", dates=dates)
+
+    item = listed(conn)["x"]
+
+    assert views.is_dated_today(item, ZoneInfo(LIMA), date(2026, 1, 10)) is expected
+
+
+def test_today_is_ordered_by_group(conn, admin):
+    next_at(admin, add(conn, "empezada", dates={"start": day(1, 1)}), AT)
+    quiet(conn, admin, "hoy", dates={"on": day(1, 10)})
+    quiet(conn, admin, "vencida", dates={"due": day(1, 2)})
+
+    assert hoy(conn) == ["vencida", "hoy", "empezada"]
+
+
+def test_the_order_of_today_agrees_with_python(conn, admin):
+    for title, (dates, _) in DATED_TODAY.items():
+        next_at(admin, add(conn, title, dates=dates), AT)
+    zone, today = ZoneInfo(LIMA), date(2026, 1, 10)
+
+    found = views.today(conn, USER_A, AT)
+
+    groups = [0 if item.overdue else 1 if views.is_dated_today(item, zone, today) else 2 for item in found]
+    assert len(found) == len(DATED_TODAY)
+    assert groups == sorted(groups)
+
+
 def test_today_uses_the_zone_of_the_user(conn, admin):
     quiet(conn, admin, dates={"due": day(1, 11)})
     accounts.set_timezone(conn, USER_A, "Pacific/Auckland", AT)  # already the 11th there

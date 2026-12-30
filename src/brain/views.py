@@ -43,12 +43,13 @@ _NOT_HELD = (
 _PUBLIC = "NOT i.is_private"
 # The rule of `is_overdue`, for one row of `item_date`.
 _PASSED = "d.role = 'due' AND coalesce(d.at < %(at)s, d.last_day < %(today)s)"
+# The rule of `is_dated_today`, for one row of `item_date`: of `start` only its first day counts.
+_DATED_TODAY = f"{_FIRST} <= %(today)s AND CASE d.role WHEN 'start' THEN {_FIRST} ELSE {_LAST} END >= %(today)s"
 # What «Hoy» holds: any one of these.
 _OF_TODAY = (
-    # Overdue, or dated today: of `start` only its first day counts.
+    # Overdue, or dated today.
     "EXISTS (SELECT FROM item_date AS d WHERE d.user_id = i.user_id AND d.item_id = i.id"
-    f" AND (({_PASSED}) OR ({_FIRST} <= %(today)s"
-    f" AND CASE d.role WHEN 'start' THEN {_FIRST} ELSE {_LAST} END >= %(today)s)))",
+    f" AND (({_PASSED}) OR ({_DATED_TODAY})))",
     "EXISTS (SELECT FROM follow_up AS f WHERE f.user_id = i.user_id AND f.item_id = i.id"
     " AND f.next_fire_at < %(tomorrow)s)",
     # Still queued for today (a held row waits until `next_try_at`), or reminded today and not answered since.
@@ -116,6 +117,18 @@ def is_overdue(item, zone, at):
     if isinstance(due, At):
         return due.instant < at
     return due.last < at.astimezone(ZoneInfo(zone)).date()
+
+
+def is_dated_today(item: Item, zone: ZoneInfo, today: date) -> bool:
+    """Whether a date of the item touches `today`; of `start` only its first day counts."""
+    for role, dated in item.dates.items():
+        if isinstance(dated, At):
+            first = last = dated.instant.astimezone(zone).date()
+        else:
+            first, last = dated.first, dated.first if role == "start" else dated.last
+        if first <= today <= last:
+            return True
+    return False
 
 
 def get(conn, user_id, item_id, *, see_private=True):
@@ -267,10 +280,11 @@ def today_in(
     limit: int | None = None,
     offset: int = 0,
 ) -> list[Item]:
-    """The open items of the user's day at `at`: overdue first, then by date, undated last."""
+    """The open items of the user's day at `at`: overdue, then dated today, then the rest, each by date."""
     where, params = _of_today(conn, user_id, at, without_held, see_private)
-    overdue = f"EXISTS (SELECT FROM item_date AS d WHERE d.user_id = i.user_id AND d.item_id = i.id AND {_PASSED})"
-    order = f"{overdue} DESC, k.day NULLS LAST, i.created_at, i.id"
+    has_date = "EXISTS (SELECT FROM item_date AS d WHERE d.user_id = i.user_id AND d.item_id = i.id AND "
+    group = f"CASE WHEN {has_date}{_PASSED}) THEN 0 WHEN {has_date}{_DATED_TODAY}) THEN 1 ELSE 2 END"
+    order = f"{group}, k.day NULLS LAST, i.created_at, i.id"
     return _listed(conn, user_id, at, _DATE_KEY, where, order, params | {"limit": limit, "offset": offset})
 
 
