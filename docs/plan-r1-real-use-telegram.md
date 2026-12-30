@@ -37,26 +37,29 @@ Files: `src/brain/pacing.py`, `tests/test_pacing_dates.py`.
 
 `Settings` gets `quiet_after_save_minutes: int = 0` (step 2 sets 60). In `_Pacing._start`, `earliest = created` when
 `facts.urgent`, else `created + timedelta(minutes=settings.quiet_after_save_minutes)`. `earliest` replaces `created` in
-`max(self._midnight(day), created)` and in `return created, None`; the undated branch returns
+`max(self._midnight(day), created)` and in `return created, None`. A snooze (`paused_until`) is still compared with the start
+without the quiet, so a snooze that ends inside the quiet holds. The undated branch returns
 `max(<that midnight>, earliest)`. The clock time returned beside it is not touched, so a said time goes at its time, and
 availability still settles the result.
 
 Cases in `test_pacing_dates.py`, with `Settings(quiet_after_save_minutes=60)`, item created `MONDAY_19`, `now` the
 same, `rules=ItemRules("any")`:
 
-| Item                                                   | First message   |
-| ------------------------------------------------------ | --------------- |
-| `due` Monday                                           | Monday 20:00    |
-| `on` Monday                                            | Monday 20:00    |
-| `start` Monday                                         | Monday 20:00    |
-| `due` Wednesday (already within the lead days)         | Monday 20:00    |
-| `on` Tuesday                                           | Tuesday, as now |
-| undated, `pace_every=1`, `pace_unit="hour"`            | Monday 20:00    |
-| `urgent`, `due` Monday                                 | Monday 19:00    |
-| `due` at Monday 19:30 (a said time)                    | Monday 19:30 \* |
-| `start` at Monday 19:10                                | Monday 19:10    |
-| `due` Monday, created Monday 21:30 (sleep from 22:00)  | Tuesday 9:00    |
-| `due` Monday, `Settings()` (no quiet), created Mon. 19 | Monday 19:00    |
+| Item                                                  | First message   |
+| ----------------------------------------------------- | --------------- |
+| `due` Monday                                          | Monday 20:00    |
+| `on` Monday                                           | Monday 20:00    |
+| `start` Monday                                        | Monday 20:00    |
+| `due` Wednesday (already within the lead days)        | Monday 20:00    |
+| `on` Tuesday                                          | Tuesday, as now |
+| undated, `pace_every=1`, `pace_unit="hour"`           | Monday 20:00    |
+| `urgent`, `due` Monday                                | Monday 19:00    |
+| `due` at Monday 19:30 (a said time)                   | Monday 19:30 \* |
+| `start` at Monday 19:10                               | Monday 19:10    |
+| `due` Monday, created Monday 21:30 (sleep from 22:00) | Tuesday 9:00    |
+| `due` Monday, quiet 0, created Monday 19:00           | Monday 19:00    |
+| quiet 120, `due` Monday, snoozed until 19:30          | Monday 19:30    |
+| `due` Monday, snoozed until 21:00                     | Monday 21:00    |
 
 \* the paced message would be 20:00, after the said time, so the said time is the one.
 
@@ -64,12 +67,13 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_pacing_dates.py tests/test
 
 ## Step 2: The quiet is on, 60 minutes `[worker]`
 
-Files: `src/brain/pacing.py`, `src/brain/follow_up_store.py`, `tests/test_follow_up_acceptance.py`,
-`tests/test_examples_replay.py`.
+Files: `src/brain/pacing.py`, `tests/test_follow_up_acceptance.py`, `tests/test_examples_replay.py`,
+`docs/spec-follow-up.md`.
 
-- `pacing.Settings.quiet_after_save_minutes` default 60.
-- `follow_up_store`: add `"quiet_after_save_minutes"` to `_PACING_KEYS` and `"quiet_after_save_minutes": 10080` to
-  `_MAX_VALUES`. It is then declared, read by `rules_in` and reschedules on change with no other code.
+- `pacing.Settings.quiet_after_save_minutes` default 60. `follow_up_store` is not touched yet, so the default applies.
+- `spec-follow-up.md`: section 3, a paragraph: the first message of a non-urgent item goes no sooner than
+  `quiet_after_save_minutes` after it is added; a said clock time does not wait; section 6 of availability still
+  applies. Add the setting (60) to the table of section 8.
 
 Named changes (checked against the code):
 
@@ -82,28 +86,31 @@ tests/test_delivery_*.py tests/test_ticker*.py` (`test_follow_up_stuck.py` takes
 
 ## Step 3: The two new settings on «/ajustes» `[worker]`
 
-Files: `src/brain/shown_settings.py`, `src/brain/text/es.toml`, `tests/test_settings_screen.py`,
-`docs/spec-follow-up.md`.
+Files: `src/brain/follow_up_store.py`, `src/brain/shown_settings.py`, `src/brain/text/es.toml`,
+`tests/test_settings_screen.py`.
 
+- `follow_up_store`: add `"quiet_after_save_minutes"` to `_PACING_KEYS` and `"quiet_after_save_minutes": 10080` to
+  `_MAX_VALUES`. It is then declared, read by `rules_in` and reschedules on change with no other code.
 - `shown_settings`: `LIST_TITLE_CHARS_KEY = "list_title_chars"`, `_DEFAULT_LIST_TITLE_CHARS = 40`,
   `_MIN_LIST_TITLE_CHARS, _MAX_LIST_TITLE_CHARS = 10, 100`, declared as `PAGE_SIZE_KEY` is (module `"telegram"`).
   Append `"quiet_after_save_minutes", LIST_TITLE_CHARS_KEY` at the end of `SETTING_KEYS`.
 - `[screen]`: `setting_quiet_after_save_minutes = "Silencio tras guardar (minutos)"`,
   `setting_list_title_chars = "Largo del título en listas"`.
-- `spec-follow-up.md`: section 3, a paragraph: the first message of a non-urgent item goes no sooner than
-  `quiet_after_save_minutes` after it is added; a said clock time does not wait; section 6 of availability still
-  applies. Add the setting (60) to the table of section 8.
+
+New cases: the bounds 1 and 10080, and 10 and 100, accepted; 0, 10081, 9 and 101 refused (as
+`test_the_page_size_is_a_setting_from_1_to_20`).
 
 Named change: `test_the_list_numbers_the_zone_and_every_setting` expects 21 lines, the last two
 «19. Silencio tras guardar (minutos): 60» and «20. Largo del título en listas: 40», and a last button row
 `["16", "17", "18", "19", "20"]`.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_settings_screen.py tests/test_api_preferences.py
-tests/test_texts.py`
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_settings_screen.py tests/test_week_settings.py
+tests/test_api_preferences.py tests/test_texts.py`
 
-## Step 4: Tests find an item's buttons by its id `[worker:low]`
+## Step 4: Tests of buttons by item id, and of the new setting `[worker:low]`
 
-Files: `tests/test_examples_replay.py`, `tests/test_telegram_acceptance.py`. No behaviour changes; steps 5 to 7 change
+Files: `tests/test_examples_replay.py`, `tests/test_telegram_acceptance.py`,
+`tests/test_follow_up_schedule.py`. No behaviour changes; steps 5 to 7 change
 labels and rows, and these helpers must not depend on them.
 
 In each file, a helper `of_item(keyboard, code, item_id) -> str`: the one `callback_data` whose
@@ -114,7 +121,11 @@ In each file, a helper `of_item(keyboard, code, item_id) -> str`: the one `callb
 - `test_g8_every_button_fits_in_64_bytes` and `test_g8_every_button_of_questions_and_swipes_fits_in_64_bytes`: the
   «⏰ …» taps use `callbacks.MORE`, the «✓ …» tap `callbacks.DONE`, with the item's id read by its title.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_examples_replay.py tests/test_telegram_acceptance.py`
+In `test_follow_up_schedule.py`, add `quiet_after_save_minutes` to the rows of
+`test_every_follow_up_setting_recomputes`.
+
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_examples_replay.py tests/test_telegram_acceptance.py
+tests/test_follow_up_schedule.py`
 
 ## Step 5: A grouped reminder numbers its lines `[worker]`
 
@@ -216,6 +227,7 @@ LAST, i.created_at, i.id`.
 | `start` 9 to 12; `due` 2; `on` 1 Feb                    | false                                   |
 | no date                                                 | false                                   |
 | «empezada» (`start` 1, reminds today), «hoy», «vencida» | `today()`: «vencida», «hoy», «empezada» |
+| every item above, listed by `today()`                   | the order's group agrees with Python    |
 
 `test_the_order_of_today_its_overdue_flag_its_pages_and_its_count` passes unchanged.
 
@@ -270,7 +282,8 @@ Files: `src/brain/screens.py`, `src/brain/screen_text.py`, `src/brain/text/es.to
 - `money_screen(..., held: Sequence[Held] = ())`: after the lines there are today, one line per held row, in
   `money_actions.held_in` order (one open item per person and currency), skipping an amount of zero; the unconfirmed
   wording of step 10. «No hay dinero pendiente» only when there is nothing at all. Nothing held is added to a sum.
-  Lines that do not fit a message are left out and the text ends with «…».
+  The whole text is fitted at once: room for the held lines is kept
+  before the title lines are stretched; held lines that still do not fit are left out and the text ends with «…».
 - `screens._money` builds them with `_held_rows`.
 
 | Items                                  | `/dinero`                                                |
@@ -282,6 +295,7 @@ Files: `src/brain/screens.py`, `src/brain/screen_text.py`, `src/brain/text/es.to
 | held, no amount                        | «Guardo de Ana: sin monto»                               |
 | held 0                                 | «Dinero», «No hay dinero pendiente»                      |
 | 200 held rows with 100-character names | fits, ends with «…»                                      |
+| 200 long titles with no amount, 1 held | fits, has the «Guardo de …» line                         |
 
 Named change: `test_held_money_is_not_in_dinero` now expects the two «Guardo de …» lines and no sum.
 
@@ -295,7 +309,11 @@ Files: `src/brain/prompts.py`, `src/brain/answers.py`, `src/brain/text/es.toml`,
 - `prompts.is_cancel(text: str) -> bool`: `words.fold(text).strip(" .!¡")` is one of the folded cancel words.
 - `answers.reply`, once the `_Answer` is built and before `every_line`: `if prompts.is_cancel(answer.text): return
 _cancel(answer)`. `_cancel`: a prompt used by another message says `answer.answered`; else `_use(answer)` if unused,
-  and say `answer.cancelled`. Nothing else is written.
+  and say `answer.cancelled`. Nothing else is written, with one exception: a `reschedule` prompt that did not come from
+  a view also calls `outbox_store.mark_stale(conn, user_id, [item_id], at)` and returns `redraw=True`, because asking
+  the date removed the buttons of that reminder.
+- The test is parametrized over every kind of `answers._KINDS`: «Cancelado», the prompt used, nothing else changed.
+- A lone «cancelar» that is not a reply is captured as an item, like any other message (G7).
 
 | Reply to a question                             | Result                                       |
 | ----------------------------------------------- | -------------------------------------------- |
@@ -307,6 +325,7 @@ _cancel(answer)`. `_cancel`: a prompt used by another message says `answer.answe
 | «cancelar» to a settings value question         | «Cancelado»; setting unchanged               |
 | «cancelar la suscripción» to the title question | it is the title                              |
 | «cancelar», not a reply                         | captured as an item                          |
+| «cancelar» to «Otra fecha» of an ignored item   | «Cancelado»; the reminder has buttons again  |
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_answers.py tests/test_texts.py`
 
@@ -321,8 +340,8 @@ Files: `src/brain/prompts.py`, `src/brain/bot.py`, `src/brain/text/es.toml`, `te
   `prompts.hinted(...)`. `Question.text` asserted on a handler's `asks` is not wrapped. Steps 14 to 16 do the same in
   the other files.
 
-Test (also the check of steps 14 to 16): the files pass, and still pass with `cancellable` set to `"{question}!"` for one
-local run, which is then undone.
+Test (also the check of steps 14 to 16): the files pass, and `test_answers.py` still passes with `cancellable` set to
+`"{question}!"` for one local run, which is then undone.
 `bash scripts/pg.sh uv run pytest -q tests/test_answers.py tests/test_bot_updates.py tests/test_texts.py`
 
 ## Step 14: Wrap the question texts, date and bill answers `[worker:low]`
@@ -342,23 +361,23 @@ tests/test_trip_screens.py`, and once with `"{question}!"`.
 
 ## Step 16: Wrap the question texts, views and week `[worker:low]`
 
-Files: `tests/test_view_answers.py`, `tests/test_view_money.py`, `tests/test_week_settings.py`. As step 14.
+Files: `tests/test_view_answers.py`, `tests/test_week_settings.py`. As step 14.
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_view_answers.py tests/test_view_money.py
-tests/test_week_settings.py`, and once with `"{question}!"`.
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_view_answers.py tests/test_week_settings.py`, and once with
+`"{question}!"`.
 
 ## Step 17: Every question says how to close it `[worker]`
 
 Files: `src/brain/prompts.py`, `src/brain/text/es.toml`, `tests/test_bot_updates.py`.
 
-- `cancellable = "{question} (o escribe «{word}»)"`, declared `("question", "word")`; `hinted` passes the first cancel
+- `cancellable = "{question}\n(o escribe «{word}»)"` (the hint on its own line), declared `("question", "word")`; `hinted` passes the first cancel
   word.
 
-| Case                                                         | Sent text                                                      |
-| ------------------------------------------------------------ | -------------------------------------------------------------- |
-| `test_a_question_is_sent_after_the_tap_is_answered_and_kept` | «¿Título? (o escribe «cancelar»)»                              |
-| a question asked again                                       | «No entendí. {question} (o escribe «cancelar»)», the hint once |
-| `cancel_words` changed to «olvida, cancelar» in a test file  | the hint says «olvida»; both words cancel                      |
+| Case                                                         | Sent text                                              |
+| ------------------------------------------------------------ | ------------------------------------------------------ |
+| `test_a_question_is_sent_after_the_tap_is_answered_and_kept` | «¿Título?\n(o escribe «cancelar»)»                     |
+| a question asked again                                       | «No entendí. {question}\n(o escribe «cancelar»)», once |
+| `cancel_words` changed to «olvida, cancelar» in a test file  | the hint says «olvida»; both words cancel              |
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_bot_updates.py tests/test_answers*.py tests/test_settings_screen.py
 tests/test_swipes.py tests/test_trip_screens.py tests/test_view_*.py tests/test_week_settings.py
@@ -375,8 +394,10 @@ Nothing reads the part until step 19: the tests add it to a captured item with `
 part.value["name"], see_private=see_private)` (restores an archived one; takes the adding lock first), then
   `_lock_shown`; an item that has a project by now is a `ValueError`; `items.edit_in(..., project_id=...)`.
 - `replies`: `_KEYS` gets `"new_project": ("name",)`, `"add_project": ("name",)`. `_line`: offered →
-  `new_project`, else `project` with the part's name. `_confirm_buttons`: `[_choose(say("add_project", name=...),
-part)]`.
+  `new_project`, else `project` with the part's name. `_confirm_buttons`: `[_choose(say("add_project", name=short(...)),
+part)]`, shortened as `add_person` is.
+- `capture._without_hidden_names` also drops a `new_project` part when `see_private` is false and a hidden project has
+  that name; `_is_hidden` takes the kind as an argument.
 - `[reply]`: `new_project = "📁 {name} (sin crear)"`, `add_project = "Crear proyecto «{name}»"`.
 
 | Case                                             | Result                                                         |
@@ -388,6 +409,7 @@ part)]`.
 | archived one of that name                        | restored and linked                                            |
 | the item was given a project from its view first | «Eso ya no aplica»; unchanged                                  |
 | the next message names it                        | linked as any known project, no button                         |
+| hidden project of that name, key without private | no offer, no line                                              |
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_capture_*.py tests/test_replies.py tests/test_part_taps.py
 tests/test_api_capture.py tests/test_api_parts.py tests/test_texts.py`
@@ -397,28 +419,41 @@ tests/test_api_capture.py tests/test_api_parts.py tests/test_texts.py`
 Files: `src/brain/read_links.py`, `src/brain/parse.py`, `src/brain/rules/es.toml`, `tests/test_read_links.py`.
 
 - `rules/es.toml`, table `[project]`: `leads = ["proyecto"]`; `named = ["remodelación", "ampliación", "refacción"]`;
-  `joins = ["de la", "de las", "de los", "del", "de"]`; `not_a_name = ["para", "con", "a", "en", "por", "antes",
-"desde", "hasta", "que", "y", "o", "el", "la", "los", "las", "un", "una", "mi", "su", "no", "se", "cada"]`;
-  `max_more_words = 4`.
-- `read_links._new_project(text, folded, spanish) -> Found | None`: the first whole word of `leads` or `named`. A word
-  is letters only. After a lead, skip one join; the name starts at the next word, which is not in `not_a_name`, else
-  none. A `named` word is itself the start and may stand alone. Then take, up to `max_more_words`, a join with a word,
-  or a capitalised word (one space apart, so a blanked date stops it). The name is the message's own letters with the
-  first one capital: `Found("new_project", {"name": name}, start, start)`.
-- `read` adds it only when no known project was found. `parse.read` passes `found.value` through for `new_project` as
-  for `new_person`. No words leave the title. Step 18 already offers and confirms the part.
+  `joins = ["de la", "de las", "de los", "del", "de"]`; `not_a_name = ["para", "con", "a", "al", "en", "por", "antes",
+"desde", "hasta", "que", "y", "o", "el", "la", "los", "las", "un", "una", "mi", "tu", "su", "me", "te", "se", "lo",
+"le", "si", "no", "sin", "sobre", "como", "cuando", "cada", "es", "está", "tiene", "va", "ya", "hoy", "mañana",
+"proyecto"]`; `max_more_words = 4`.
+- `read_links._new_project(text, folded, spanish) -> Found | None`. A word is letters only, one space apart, so a
+  blanked date stops the name. **No word of `not_a_name` is ever part of a name**, only of a join. Every `leads` match
+  is tried first, then every `named` match; a match that gives no name passes to the next.
+  - After a lead and a join, take the word and the plain words after it, with further join-and-word pairs, up to
+    `max_more_words` more.
+  - After a lead with no join, take a capitalised word and the capitalised words after it, or a lower-case word only
+    when it ends its phrase (end of text, punctuation or a blanked date).
+  - A `named` word is itself the start and may stand alone; then join-and-word pairs and capitalised words.
+  - The name is the message's own letters with the first one capital: `Found("new_project", {"name": name}, start,
+start)`. A name over `lists.MAX_NAME` is not offered.
+- `read` adds it only when no known project was found, and not when a known project's name starts with the name read.
+  `parse.read` passes `found.value` through for `new_project` as for `new_person`. No words leave the title. Step 18
+  already offers and confirms the part.
 
-| Message, no projects known                                    | `new_project` name            |
-| ------------------------------------------------------------- | ----------------------------- |
-| «revisar el proyecto Aurora»                                  | «Aurora»                      |
-| «pintar para la remodelación del baño»                        | «Remodelación del baño»       |
-| «comprar losetas, remodelación de la cocina»                  | «Remodelación de la cocina»   |
-| «avanzar el proyecto de la casa nueva»                        | «Casa»                        |
-| «proyecto Casa Nueva: llamar»                                 | «Casa Nueva»                  |
-| «ver la remodelación»                                         | «Remodelación»                |
-| «remodelación del 5»                                          | «Remodelación»                |
-| «terminar el proyecto», «proyecto para Nora», «ver proyectos» | none                          |
-| «la remodelación del baño», «remodelación» known              | none; the known one is linked |
+| Message, no projects known                           | `new_project` name          |
+| ---------------------------------------------------- | --------------------------- |
+| «revisar el proyecto Aurora»                         | «Aurora»                    |
+| «pintar para la remodelación del baño»               | «Remodelación del baño»     |
+| «comprar losetas, remodelación de la cocina»         | «Remodelación de la cocina» |
+| «avanzar el proyecto de la casa nueva»               | «Casa nueva»                |
+| «proyecto Casa Nueva: llamar»                        | «Casa Nueva»                |
+| «ver la remodelación», «remodelación del 5»          | «Remodelación»              |
+| «ver la remodelación del proyecto Aurora»            | «Aurora»                    |
+| «la remodelación de mi tía»                          | «Remodelación»              |
+| «enviar el proyecto al cliente»                      | none                        |
+| «el proyecto está atrasado», «… es urgente»          | none                        |
+| «el proyecto tiene que salir»                        | none                        |
+| «terminar el proyecto», «proyecto para Nora»         | none                        |
+| «ver proyectos»                                      | none                        |
+| «la remodelación del baño», «remodelación» known     | none; the known is linked   |
+| «ver la remodelación», «Remodelación del baño» known | none                        |
 
 `test_read_links.py` cases that give a known project pass unchanged.
 
