@@ -6,6 +6,7 @@ the rule is checked from the stored rows, without asking the code under test whe
 
 import itertools
 import os
+import random
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -17,7 +18,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 
-from brain import actions, availability, follow_up, follow_up_store, items, ledger, lists, ticker
+from brain import actions, availability, follow_up, follow_up_store, items, ledger, lists, occurrences, ticker
 from brain.db.session import require_user
 from conftest import USER_A
 from seed import SEEDS
@@ -35,11 +36,19 @@ PASSES = 3
 # More ticks than the question of an ignored item takes.
 IGNORED_TICKS = 100
 
-# The one refusal each action may answer; any other fails the test.
-REFUSALS: dict[str, type[Exception]] = {}
+# The random walks: the same seed gives the same walks.
+SEED = int(os.environ.get("STUCK_SEED", "1"))
+WALKS = int(os.environ.get("STUCK_WALKS", "5"))
+WALK_LENGTH = 8
+# The one refusal each action may answer, of exactly this type; any other fails the test.
+# A `date` repeat takes another date only before its next occurrence.
+REFUSALS: dict[str, type[Exception]] = {"reschedule_near": ValueError, "reschedule_far": ValueError}
 
 X_KINDS = ("dated", "undated", "due", "daily", "done_repeat", "held")
 A_KINDS = ("once", "salary")
+IGNORED_KINDS = ("undated", "daily")
+# A start is the kind of `X` and either the kind of `A`, or "ignored": `X` is at the question.
+STARTS = (*itertools.product(X_KINDS, A_KINDS), *((x_kind, "ignored") for x_kind in IGNORED_KINDS))
 
 
 @pytest.fixture(autouse=True)
@@ -269,6 +278,40 @@ ACTIONS = (
 )
 
 
+def _repeats(world: World) -> bool:
+    return world.follow_up(world.x, "repeat_every") is not None
+
+
+def _skip_once(world: World, now: datetime) -> object:
+    day = occurrences.occurrence_of(world.conn, USER_A, world.x).day
+    return follow_up.skip_once_in(world.conn, USER_A, world.x, now, day)
+
+
+def _reschedule(ahead: int) -> Callable[[World, datetime], None]:
+    def call(world: World, now: datetime) -> None:
+        follow_up.reschedule_in(world.conn, USER_A, world.x, now, now.date() + timedelta(days=ahead))
+
+    return call
+
+
+def _on_ignore(value: str) -> Action:
+    def call(world: World, now: datetime) -> None:
+        follow_up.set_on_ignore_in(world.conn, USER_A, world.x, now, value)
+
+    return Action(f"{value}_x", lambda w: _open_x(w) and w.follow_up(w.x, "on_ignore") != value, call)
+
+
+# Only the walks use these.
+WALK_ACTIONS = (
+    *ACTIONS,
+    Action("skip_x", lambda w: _open_x(w) and _repeats(w), _skip_once),
+    Action("reschedule_near", _open_x, _reschedule(1)),
+    Action("reschedule_far", _open_x, _reschedule(5)),
+    _on_ignore("never"),
+    _on_ignore("escalate"),
+)
+
+
 def apply(world: World, action: Action, clock: datetime) -> datetime:
     """Do `action` an hour later, and return the clock after it."""
     now = clock + STEP
@@ -347,8 +390,9 @@ def step(world: World, action: Action, clock: datetime, trail: tuple[str, ...], 
     try:
         try:
             clock = apply(world, action, clock)
-        except REFUSALS.get(action.name, ()):
-            pass
+        except Exception as err:
+            if type(err) is not REFUSALS.get(action.name):
+                raise
         check(world, clock)
     except Exception as err:
         raise AssertionError(f"start {start}, after {', '.join((*trail, action.name))}: {err}") from err
@@ -363,6 +407,34 @@ def every_order(world: World, clock: datetime, start: str, trail: tuple[str, ...
             later = step(world, action, clock, trail, start)
             if len(trail) + 1 < DEPTH:
                 every_order(world, later, start, (*trail, action.name))
+
+
+def open_start(conn: psycopg.Connection, x_kind: str, a_kind: str) -> tuple[World, datetime]:
+    """The start and its clock. An ignored one is ticked and delivered until `X` is asked about."""
+    if a_kind != "ignored":
+        return build(conn, x_kind, a_kind), NOW
+    tick = next(action for action in ACTIONS if action.name == "tick")
+    world, clock = build(conn, x_kind, "once"), NOW
+    for _ in range(IGNORED_TICKS):
+        clock = apply(world, tick, clock)
+        if world.at_question():
+            break
+    assert world.at_question()
+    return world, clock
+
+
+def walk(world: World, clock: datetime, start: str, choose: random.Random) -> tuple[str, ...]:
+    """Up to `WALK_LENGTH` offered actions taken at random, then undone. Their names."""
+    trail: tuple[str, ...] = ()
+    with world.conn.transaction(force_rollback=True):
+        for _ in range(WALK_LENGTH):
+            offered = [action for action in WALK_ACTIONS if action.offered(world)]
+            if not offered:
+                break
+            action = choose.choice(offered)
+            clock = step(world, action, clock, trail, start)
+            trail = (*trail, action.name)
+    return trail
 
 
 @pytest.fixture
@@ -439,16 +511,28 @@ def test_every_order_from_a_fresh_start(admin: psycopg.Connection, x_kind: str, 
         every_order(world, NOW, f"{x_kind}/{a_kind}")
 
 
-@pytest.mark.parametrize("x_kind", ["undated", "daily"])
+@pytest.mark.parametrize("x_kind", IGNORED_KINDS)
 def test_every_order_from_an_ignored_item(admin: psycopg.Connection, x_kind: str) -> None:
-    tick = next(action for action in ACTIONS if action.name == "tick")
     with admin.transaction():
-        world = build(admin, x_kind, "once")
-        clock = NOW
-        for _ in range(IGNORED_TICKS):
-            clock = apply(world, tick, clock)
-            if world.at_question():
-                break
-        assert world.at_question()
+        world, clock = open_start(admin, x_kind, "ignored")
         check(world, clock)
         every_order(world, clock, f"ignored {x_kind}")
+
+
+@pytest.mark.parametrize(("x_kind", "a_kind"), STARTS)
+def test_random_walks(admin: psycopg.Connection, x_kind: str, a_kind: str) -> None:
+    with admin.transaction():
+        world, clock = open_start(admin, x_kind, a_kind)
+        for number in range(WALKS):
+            seed = f"{SEED}/{x_kind}/{a_kind}/{number}"
+            walk(world, clock, f"{x_kind}/{a_kind} seed {seed}", random.Random(seed))
+
+
+def test_the_same_seed_gives_the_same_walk(admin: psycopg.Connection) -> None:
+    with admin.transaction():
+        world, clock = open_start(admin, "daily", "once")
+
+        first = walk(world, clock, "daily/once", random.Random(SEED))
+
+        assert walk(world, clock, "daily/once", random.Random(SEED)) == first
+        assert len(first) == WALK_LENGTH

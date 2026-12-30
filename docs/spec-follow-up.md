@@ -98,6 +98,8 @@ The word «insísteme» sets `escalate`. The words «hasta que lo haga» set `ne
 - After `snooze_limit` snoozes of one item it asks keep, another date or drop. «Mantener» or done resets the count.
   Items with `never` are not asked.
 - Every snooze has an undo button.
+- A snooze never breaks a silence of section 3 or 6: «1 hora» on a waiting item, or on money held with no date, does
+  not bring it back.
 
 ## 6. Repeats, turns and waiting
 
@@ -259,6 +261,7 @@ tables also pass `accounts` A1 to A6. The kill tests of `spikes/ticker/` carry o
 | N19 | an `ask` item with an unanswered question and a later `due` | daily from 3 days before it, weekly after it |
 | N20 | an `escalate` item, ignored | every 3 hours from day 3, also at lunch; asks on day 8 and is not urgent after; «Mantener» starts over |
 | N21 | a daily repeat missed one day, then done; or ticked in the morning check | done closes that day; the tick closes yesterday and today stays open |
+| N22 | any order of done, drop, snooze, wait, turn and undo | every open item can still remind |
 
 The roadmap's examples: 1 `on`; 4 waiting; 8 `date` repeat; 11 hourly `never`; 13 daily repeat on `work`; 14 `done`
 repeat with slack; 15 turn; 16 `urgent`.
