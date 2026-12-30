@@ -7,11 +7,11 @@ from decimal import Decimal
 
 import pytest
 
-from brain import follow_up, items, ledger, lists
+from brain import callbacks, follow_up, items, ledger, lists
 from brain.db.session import as_user
 from conftest import connect
 from test_sender import database, settings, slept  # noqa: F401  fixtures
-from test_telegram_acceptance import button, keyboard_of, sent_texts, world  # noqa: F401  fixtures
+from test_telegram_acceptance import button, item_of, keyboard_of, of_item, sent_texts, world  # noqa: F401  fixtures
 from test_ticker import LIMA, no_holidays  # noqa: F401  fixture
 
 PAY = "Cobrar sueldo"
@@ -76,11 +76,7 @@ def first_message(home, title):
 
 def tick(home, title, message_id, keyboard):
     """Tap ✓ of the item, alone in the message or among others."""
-    ticks = [each for row in keyboard for each in row if each["text"].startswith("✓")]
-    if len(ticks) > 1:
-        ticks = [each for each in ticks if title[:10] in each["text"]]
-    [found] = ticks
-    home.tap(found["callback_data"], message_id, keyboard)
+    home.tap(of_item(keyboard, callbacks.DONE, item_of(home, title)), message_id, keyboard)
 
 
 def money_of(home, database, item_id):
@@ -90,10 +86,9 @@ def money_of(home, database, item_id):
 
 
 def view(home, title):
-    """The text of the item's view, opened by its number in «Pendientes»."""
+    """The text of the item's view, opened by its button in «Pendientes»."""
     [listed] = [params for method, params in home.write("/pendientes") if method == "sendMessage"]
-    [number] = [line.split(".")[0] for line in listed["text"].splitlines() if f". {title}" in line]
-    _, calls = home.tap(button(keyboard_of(listed), number), 1)
+    _, calls = home.tap(of_item(keyboard_of(listed), callbacks.VIEW, item_of(home, title)), 1)
     [shown] = [params["text"] for method, params in calls if method == "editMessageText"]
     return shown
 
