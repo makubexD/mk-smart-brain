@@ -61,6 +61,7 @@ The words before a date give its role (`spec-items.md` section 3):
 | anything else | `on` |
 
 - «5 días antes» with an event date gives `start` five days before and `on` the event.
+- A `start` day before the day the message was sent is kept as read, and the part is marked past for the reply.
 - With several dates and no role words, the earliest is the day to remind and the others stay in the title.
 - An hour from 1 to 12 with no period word is the next such time when the user is awake, since a clock time is sent even
   in sleep (availability D2). The reply shows it with one tap to change it.

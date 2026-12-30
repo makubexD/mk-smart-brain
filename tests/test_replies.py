@@ -1,6 +1,6 @@
 """What a captured message gets back: its lines and its buttons."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -331,3 +331,28 @@ def test_nothing_refused_says_nothing(send):
     _, (text, _), _ = send(EXAMPLE)
 
     assert not refused_lines(text)
+
+
+TUESDAY = datetime(2026, 12, 22, 12, 0, tzinfo=ZoneInfo("America/Lima"))
+LATE = TUESDAY.replace(hour=23, minute=55)
+
+
+@pytest.mark.parametrize(
+    "message, at, said_at, past",
+    [
+        ("el 24 viajo, recuérdame 5 días antes", TUESDAY, None, True),
+        ("el 31 viajo, recuérdame 5 días antes", TUESDAY, None, False),
+        ("viajo el 24, recuérdame 2 días antes", TUESDAY, None, False),
+        ("viajo el 24, recuérdame 2 días antes", LATE + timedelta(minutes=10), LATE, False),
+        ("viajo el 24, recuérdame 2 días antes", LATE + timedelta(minutes=10), None, True),
+    ],
+    ids=["past", "ahead", "today", "handled after midnight", "said after midnight"],
+)
+def test_a_reminder_day_already_past_is_said(conn, user, message, at, said_at, past):
+    result = capture.capture(conn, user, at, message, "telegram", 1, said_at=said_at)
+    with as_user(conn, user):
+        text, _ = replies.reply(conn, user, result)
+        redrawn, _ = replies.of_source(conn, user, items.source_key("telegram", 1, 0))
+
+    assert [line.endswith("(ya pasó)") for line in text.split("\n") if "dic" in line].count(True) == past
+    assert redrawn == text

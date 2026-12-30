@@ -173,6 +173,7 @@ def capture_in(
         if any(part.kind == "lock" for part in reading.parts) or (failure and read_links.names_lock(text)):
             raise PrivateRefused
         reading = _without_hidden_names(conn, user_id, reading)
+    reading = _mark_past_start(reading, said_at.astimezone(calendar.zone))
     # A payment of a debt no open item matches: the message is an item that offers to record it as paid. A `held`
     # or `advance` payment offers nothing, as those never close by themselves.
     unmatched = isinstance(about, read_about.Payment) and about.direction in ("owe", "owed")
@@ -212,6 +213,23 @@ def capture_in(
     recorded = {part.kind for part, _ in followed}
     not_recorded = tuple(part.kind for part, _ in kept if part.kind not in recorded)
     return Captured(created.item_id, True, tuple(saved), bool(saved), not_recorded)
+
+
+def _mark_past_start(reading: Reading, said: datetime) -> Reading:
+    """A day to be reminded from that is already past is marked, for the reply to say so."""
+    parts = []
+    for part in reading.parts:
+        if part.kind == "date" and part.value["role"] == "start":
+            value = part.value
+            last = (
+                datetime.fromisoformat(value["at"]).astimezone(said.tzinfo).date()
+                if value["at"]
+                else date.fromisoformat(value["last"])
+            )
+            if last < said.date():
+                part = Part(part.kind, {**value, "past": True}, part.spans)
+        parts.append(part)
+    return replace(reading, parts=tuple(parts))
 
 
 def _without_kinds(reading: Reading, *kinds: str) -> Reading:

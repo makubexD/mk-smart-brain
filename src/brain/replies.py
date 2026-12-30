@@ -72,7 +72,8 @@ _KEYS = {
     "timezone": ("zone",), "missing_amount": ("title",), "no_one": (), "nothing": (),
     "hourly_one": (), "hourly_many": ("n",),
     "confirm_amount": (), "change_currency": (), "confirm": (), "add_person": ("name",), "was": ("time",),
-    "remove_date_role": ("role",), "remove_named": ("name",), "undo_person": ("name",), "not_applied": ("parts",),
+    "remove_date_role": ("role",), "remove_named": ("name",), "undo_person": ("name",),
+    "not_applied": ("parts",), "past": ("line",),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"reply.{_name}", *_placeholders)
@@ -460,6 +461,8 @@ def _line(ctx: _Context, part: Stored) -> str:
     match part.kind:
         case "date":
             line = _date_line(ctx, part)
+            if value.get("past"):
+                line = say("past", line=line)
         case "person":
             line = _person_line(ctx, part)
         case "new_person":
