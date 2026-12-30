@@ -18,7 +18,7 @@ from brain.ledger import DIRECTIONS, Balance
 from brain.lists import Entry
 from brain.shown_settings import SETTING_KEYS
 from brain.texts import texts
-from brain.views import Item, View
+from brain.views import Item, View, is_dated_today
 
 TITLE_CHARS = 100
 PAGE_SIZE_KEY = shown_settings.PAGE_SIZE_KEY
@@ -51,7 +51,9 @@ _KEYS = {
     "today": (), "pending": (), "done": (), "today_empty": (), "pending_empty": (), "done_empty": (),
     "page": ("title", "page", "pages"), "next": (), "previous": (), "line": ("number", "marks", "title", "date"),
     "overdue": (), "locked": (), "filtered": ("title", "name"), "done_mark": (), "dropped_mark": (),
-    "date_before": ("day",), "category": (), "project": (), "person": (), "all": (), "back": (), "no_entries": (),
+    "date_before": ("day",),
+    "group_overdue": (), "group_today": (), "group_other": (),
+    "category": (), "project": (), "person": (), "all": (), "back": (), "no_entries": (),
     "view_owe": ("sum",), "view_owed": ("sum",), "view_held": ("sum",), "view_advance": ("sum",),
     "view_no_amount": ("direction",), "view_bill": ("direction",), "view_total": ("sum",), "role_owe": (),
     "role_owed": (), "role_counterparty": (), "role_from": (), "role_for": (), "role_with": (),
@@ -124,8 +126,17 @@ def list_screen(
     if page.total > 1:
         title = say("page", title=title, page=page.number, pages=page.total)
 
+    # Only «Hoy» is grouped; its rows come already ordered by group.
+    grouped = kind == callbacks.TODAY_LIST
+    groups = [_group(item, zone, today) if grouped else None for item in rows]
+
     def text_with(chars: int) -> str:
-        lines = [_row(number, item, chars, zone, today) for number, item in enumerate(rows, 1)]
+        lines, last = [], None
+        for number, (item, group) in enumerate(zip(rows, groups, strict=True), 1):
+            if group != last:
+                lines += ([""] if lines else []) + [say(f"group_{group}")]
+                last = group
+            lines.append(_row(number, item, chars, zone, today, group))
         return "\n".join([title, "", *(lines or [say(f"{key}_empty")])])
 
     # Titles are cut shorter until the message fits: a row with a number button is never dropped.
@@ -448,10 +459,17 @@ def button(text: str, code: str, *parts: uuid.UUID | int | str) -> Button:
     return {"text": text, "callback_data": pack(code, *parts)}
 
 
-def _row(number: int, item: Item, title_chars: int, zone: tzinfo, today: date) -> str:
+def _group(item: Item, zone: tzinfo, today: date) -> str:
+    if item.overdue:
+        return "overdue"
+    return "today" if is_dated_today(item, zone, today) else "other"
+
+
+def _row(number: int, item: Item, title_chars: int, zone: tzinfo, today: date, group: str | None) -> str:
+    """A row of a list. Under a heading of «Hoy» it has no «overdue» mark, and no date under «today»."""
     if item.state == "open":
-        marks = say("overdue") if item.overdue else ""
-        date_words = _date_words(item, zone, today.year)
+        marks = say("overdue") if item.overdue and group is None else ""
+        date_words = "" if group == "today" else _date_words(item, zone, today.year)
     else:
         marks = say("done_mark" if item.state == "done" else "dropped_mark")
         date_words = say("date_before", day=day_text(item.closed_at.astimezone(zone).date(), today.year))

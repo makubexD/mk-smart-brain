@@ -104,6 +104,36 @@ def test_the_rows_of_the_closed_list():
     assert text == "Hechos\n\n1. ✓ mar 13 ene · Comprar flores\n2. ✗ 🔒 mar 13 ene · Llamar al banco"
 
 
+GROUPED = [
+    item(1, "Uno", dates={"due": day(1, 10)}, locked=True, overdue=True),
+    item(2, "Dos", dates={"on": day(1, 14)}),
+    item(3, "Tres"),
+    item(4, "Cuatro", dates={"due": day(1, 16)}),
+]
+
+
+@pytest.mark.parametrize(
+    "rows, page, text",
+    [
+        (
+            GROUPED,
+            ONE_PAGE,
+            "Hoy\n\nVencido\n1. 🔒 sáb 10 ene · Uno\n\nHoy\n2. Dos\n\nTambién\n3. Tres\n4. vie 16 ene · Cuatro",
+        ),
+        ([item(1, "Dos", dates={"on": day(1, 14)})], ONE_PAGE, "Hoy\n\nHoy\n1. Dos"),
+        (GROUPED[:1], screen_text.Page(2, 2, 8), "Hoy (2 de 2)\n\nVencido\n1. 🔒 sáb 10 ene · Uno"),
+        ([], ONE_PAGE, "Hoy\n\nNada para hoy"),
+    ],
+    ids=["three groups", "only today", "a second page", "no rows"],
+)
+def test_hoy_shows_its_groups(rows, page, text):
+    assert show(rows, callbacks.TODAY_LIST, page)[0] == text
+
+
+def test_an_overdue_row_keeps_its_mark_on_pendientes():
+    assert show(GROUPED[:1])[0] == "Pendientes\n\n1. ⚠️ 🔒 sáb 10 ene · Uno"
+
+
 @pytest.mark.parametrize(
     "number, offset, moves",
     [(1, 0, ["Siguiente ›"]), (2, 8, ["‹ Anterior", "Siguiente ›"]), (3, 16, ["‹ Anterior"])],
