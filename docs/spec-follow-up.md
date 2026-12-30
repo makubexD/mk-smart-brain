@@ -135,8 +135,11 @@ reminds only in the user's turns, with one `turn` message at the first allowed i
 morning check. «Cambiar turno» swaps them.
 
 **Waiting.** With `waits_for_item_id`, the item is silent until that item has a completion, not undone, newer than both
-`waits_since` and this item's own last completion (F8). So a repeating item waits again each time. From `due_lead_days`
-before a `due` it reminds anyway. If the awaited item is dropped, the wait is removed and the user is told.
+`waits_since` and this item's own last completion (F8). So a repeating item waits again each time.
+If the awaited item is itself done (a one-off, not a repeat), the wait is over while it stays done; undoing that done
+makes the item wait again.
+From `due_lead_days` before a `due` it reminds anyway. If the awaited item is dropped, the wait is removed and the user
+is told.
 
 When the wait ends, an item with a date still follows its date. One with no date, urgent or not, reminds at its next
 allowed moment, even if it was reminded less than a pace ago; that happens once per wait, then it goes on at its pace.

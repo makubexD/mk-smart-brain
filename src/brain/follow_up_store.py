@@ -303,9 +303,10 @@ def facts_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -
     row = (
         conn.cursor(row_factory=namedtuple_row)
         .execute(
-            "SELECT f.*, i.state, i.urgent, m.direction AS money FROM follow_up AS f"
+            "SELECT f.*, i.state, i.urgent, m.direction AS money, w.state AS awaited_state FROM follow_up AS f"
             " JOIN item AS i ON i.user_id = f.user_id AND i.id = f.item_id"
             " LEFT JOIN money AS m ON m.user_id = f.user_id AND m.item_id = f.item_id"
+            " LEFT JOIN item AS w ON w.user_id = f.user_id AND w.id = f.waits_for_item_id"
             " WHERE f.user_id = %s AND f.item_id = %s",
             [user_id, item_id],
         )
@@ -333,6 +334,7 @@ def facts_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -
         turn_days=row.turn_days,
         turn_anchor=row.turn_anchor,
         waits_since=row.waits_since,
+        awaited_closed=row.awaited_state == "done",
         awaited_done_at=_done_at(conn, user_id, awaited) if awaited else None,
         done_at=_done_at(conn, user_id, item_id),
         rules=item_rules_in(conn, user_id, item_id),

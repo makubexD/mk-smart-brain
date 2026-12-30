@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 
-from brain import availability, follow_up, follow_up_store, items, lists, states
+from brain import availability, follow_up, follow_up_store, items, lists, states, ticker
+from brain.clock import FixedClock
 from brain.db.session import as_user
 from brain.errors import NotFound
 from conftest import USER_A, USER_B, connect
@@ -252,3 +253,54 @@ def test_the_rhythm_of_an_item(conn: psycopg.Connection) -> None:
     assert follow_up.rhythm(conn, USER_A, repeating) == follow_up.Rhythm(None, (2, "day", 3, "done"), None, "ask", None)
     with pytest.raises(NotFound):
         follow_up.rhythm(conn, USER_B, bare)
+
+
+def daily_waiter(conn: psycopg.Connection, awaited_repeats_monthly: bool = False) -> tuple[uuid.UUID, uuid.UUID]:
+    """A daily item and the item it waits for, the awaited one done and then the daily one."""
+    waiter, awaited = create(conn), create(conn)
+    follow_up.set_repeat(conn, USER_A, waiter, NOW, 1, "day", "date", None)
+    if awaited_repeats_monthly:
+        follow_up.set_repeat(conn, USER_A, awaited, NOW, 1, "month", "date", None)
+    follow_up.set_wait(conn, USER_A, waiter, NOW, awaited)
+    states.done(conn, USER_A, awaited, "awaited", LATER)
+    states.done(conn, USER_A, waiter, "waiter", at(MON, 12))
+    return waiter, awaited
+
+
+def test_a_wait_on_a_done_one_off_item_stays_over(conn: psycopg.Connection) -> None:
+    waiter, _ = daily_waiter(conn)
+
+    assert next_reminder(conn, waiter) is not None
+    assert follow_up.rhythm(conn, USER_A, waiter).awaited_id is None
+
+
+def test_undoing_the_done_of_the_awaited_item_brings_the_wait_back(conn: psycopg.Connection, database: str) -> None:
+    waiter, awaited = daily_waiter(conn)
+    with psycopg.connect(database) as admin:
+        query = "SELECT id FROM completion WHERE item_id = %s"
+        completion_id = admin.execute(query, [awaited]).fetchone()[0]
+
+    states.undo_done(conn, USER_A, awaited, completion_id, at(MON, 13))
+
+    assert next_reminder(conn, waiter) is None
+    assert follow_up.rhythm(conn, USER_A, waiter).awaited_id == awaited
+
+
+def test_the_ticker_reminds_after_a_wait_on_a_done_one_off_item(conn: psycopg.Connection, database: str) -> None:
+    waiter, _ = daily_waiter(conn)
+    due = next_reminder(conn, waiter)
+    assert due is not None
+
+    with connect(database, "ticker") as ticking:
+        ticker.tick(ticking, FixedClock(due), {})
+
+    with psycopg.connect(database) as admin:
+        queued = admin.execute("SELECT count(*) FROM outbox WHERE item_id = %s", [waiter]).fetchone()[0]
+    assert queued == 1
+
+
+def test_a_repeating_item_waits_again_for_a_repeating_item(conn: psycopg.Connection) -> None:
+    waiter, awaited = daily_waiter(conn, awaited_repeats_monthly=True)
+
+    assert next_reminder(conn, waiter) is None
+    assert follow_up.rhythm(conn, USER_A, waiter).awaited_id == awaited

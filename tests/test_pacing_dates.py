@@ -435,5 +435,20 @@ def test_an_item_done_since_the_awaited_one_waits_again():
     assert fire(released(done_at=at(MON, 20), attempts=(sent(at(MON, 19)),)), at(MON, 21)) is None
 
 
+@pytest.mark.parametrize(
+    ("closed", "expected"), [(True, at(TUE, 18)), (False, None)], ids=["closed for good", "can be done again"]
+)
+def test_a_repeating_item_waits_again_only_for_an_item_that_can_be_done_again(closed, expected):
+    item = waiting(
+        dates={"on": day(TUE)},
+        repeat=Repeat(1, "day", None, "date", TUE),
+        awaited_done_at=at(MON, 9),
+        done_at=at(MON, 10),
+        awaited_closed=closed,
+    )
+
+    assert when(item, at(MON, 11)) == expected
+
+
 def test_a_wait_taken_off_reminds_as_any_undated_item():
     assert when(facts(last_response_at=at(MON, 19)), at(MON, 19)) == at(date(2026, 3, 9), 18)

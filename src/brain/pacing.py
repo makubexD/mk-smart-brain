@@ -54,6 +54,7 @@ class Facts:
     turn_days: int | None = None
     turn_anchor: date | None = None
     waits_since: datetime | None = None  # set while the item waits for another
+    awaited_closed: bool = False  # the awaited item is done for good: the wait is over
     awaited_done_at: datetime | None = None  # the latest live completion of the awaited item
     done_at: datetime | None = None  # the latest live completion of this one
     rules: ItemRules = ItemRules()
@@ -129,7 +130,7 @@ def is_silent(facts: Facts) -> bool:
 
 def _is_waiting(facts: Facts) -> bool:
     since, done = facts.waits_since, facts.awaited_done_at
-    return bool(since) and (not done or done <= max(since, facts.done_at or since))
+    return bool(since) and not facts.awaited_closed and (not done or done <= max(since, facts.done_at or since))
 
 
 def skipped(facts: Facts, calendar: Calendar, settings: Settings, scheduled_for: datetime, now: datetime) -> int:

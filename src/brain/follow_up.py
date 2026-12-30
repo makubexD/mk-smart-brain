@@ -489,8 +489,10 @@ def rhythm_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, 
     row = conn.execute(
         "SELECT f.pace_every, f.pace_unit, f.repeat_every, f.repeat_unit, f.repeat_up_to, f.repeat_from,"
         " f.turn_days, f.turn_anchor, f.on_ignore,"
-        # A wait ends once the awaited item is done after it began, and after this one was last done.
-        " CASE WHEN NOT EXISTS (SELECT FROM completion AS c WHERE c.user_id = i.user_id"
+        # A wait ends once the awaited item is done for good, or done after it began and after this one was last done.
+        " CASE WHEN NOT EXISTS (SELECT FROM item AS d WHERE d.user_id = i.user_id"
+        " AND d.id = f.waits_for_item_id AND d.state = 'done')"
+        " AND NOT EXISTS (SELECT FROM completion AS c WHERE c.user_id = i.user_id"
         " AND c.item_id = f.waits_for_item_id AND c.undone_at IS NULL AND c.recorded_at > greatest(f.waits_since,"
         " (SELECT max(o.recorded_at) FROM completion AS o WHERE o.user_id = i.user_id AND o.item_id = i.id"
         " AND o.undone_at IS NULL)))"
