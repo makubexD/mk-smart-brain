@@ -8,7 +8,7 @@ import psycopg
 import pytest
 from psycopg import Connection
 
-from brain import capture, capture_store, follow_up, items, ledger, lists
+from brain import callbacks, capture, capture_store, follow_up, items, ledger, lists, parse, replies, views
 from brain.db.session import as_user
 from brain.errors import AboveBalance, BalanceChanged, NotFound, SeveralPeople
 from brain.parse import Part
@@ -405,3 +405,103 @@ def test_a_payment_marks_the_message_of_the_item_chosen(app: Connection, fresh_d
     confirm(app, payment(app, "100", item_id), item_id)
 
     assert marked() == {item_id}
+
+
+BATHROOM = "Remodelación del baño"
+MADE_LINE = f"📁 {BATHROOM}"
+ADD_BUTTON = "Crear proyecto «Remodelación del ba…»"
+
+
+def proposed_project(conn: Connection, message_id: int = 1) -> tuple[uuid.UUID, uuid.UUID, str]:
+    """An item that offers to create the project: the item, the part and the message's key."""
+    result = send(conn, "comprar pintura", message_id)
+    key = items.source_key("telegram", message_id, 0)
+    part = (Part("new_project", {"name": BATHROOM}), "offered")
+    with as_user(conn, USER_A):
+        first = len(capture_store.parts_in(conn, USER_A, key))
+        [added] = capture_store.add_in(conn, USER_A, AT, key, result.item_id, [part], first)
+    return result.item_id, added.id, key
+
+
+def reply_of(conn: Connection, key: str) -> tuple[str, list[str]]:
+    with as_user(conn, USER_A):
+        text, keyboard = replies.of_source(conn, USER_A, key)
+    return text, [button["text"] for row in keyboard for button in row]
+
+
+def projects(conn: Connection) -> list[tuple]:
+    with as_user(conn, USER_A):
+        query = "SELECT id, archived_at IS NULL FROM project WHERE lower(name) = lower(%s)"
+        return conn.execute(query, [BATHROOM]).fetchall()
+
+
+def project_of(conn: Connection, item_id: uuid.UUID) -> uuid.UUID | None:
+    with as_user(conn, USER_A):
+        return views.get_in(conn, USER_A, item_id).item.project_id
+
+
+def test_a_new_project_is_offered_and_not_made(app: Connection) -> None:
+    item_id, _, key = proposed_project(app)
+
+    text, buttons = reply_of(app, key)
+
+    assert f"{MADE_LINE} (sin crear)" in text.split("\n")
+    assert ADD_BUTTON in buttons
+    assert (projects(app), project_of(app, item_id)) == ([], None)
+
+
+def test_the_tap_makes_one_project_and_links_it(app: Connection) -> None:
+    item_id, part_id, key = proposed_project(app)
+
+    assert [confirm(app, part_id), confirm(app, part_id)] == ["confirmed", "confirmed"]
+
+    [(project_id, _)] = projects(app)
+    assert project_of(app, item_id) == project_id
+    text, buttons = reply_of(app, key)
+    assert MADE_LINE in text.split("\n")
+    assert ADD_BUTTON not in buttons
+
+
+@pytest.mark.parametrize("archived", [False, True], ids=["made since", "archived"])
+def test_a_project_of_that_name_is_linked_and_no_second_made(app: Connection, archived: bool) -> None:
+    item_id, part_id, _ = proposed_project(app)
+    project_id = lists.add(app, USER_A, "project", BATHROOM)
+    if archived:
+        lists.archive(app, USER_A, "project", project_id, AT)
+
+    confirm(app, part_id)
+
+    assert projects(app) == [(project_id, True)]
+    assert project_of(app, item_id) == project_id
+
+
+def test_an_item_given_a_project_first_is_left_as_it_was(app: Connection) -> None:
+    item_id, part_id, _ = proposed_project(app)
+    other = lists.add(app, USER_A, "project", "Otra obra")
+    items.edit(app, USER_A, item_id, AT, project_id=other)
+
+    tapped = replies.tap(app, USER_A, AT, *callbacks.unpack(callbacks.pack(callbacks.CHOOSE_PART, part_id, "")))
+
+    assert tapped.toast == "Eso ya no aplica"
+    assert (project_of(app, item_id), projects(app)) == (other, [])
+
+
+def test_the_next_message_links_the_project_made(app: Connection) -> None:
+    _, part_id, _ = proposed_project(app)
+    confirm(app, part_id)
+
+    result = send(app, f"comprar brochas para {BATHROOM}", 2)
+
+    kinds = [part.kind for part in result.parts]
+    assert "project" in kinds and "new_project" not in kinds
+    assert project_of(app, result.item_id) == projects(app)[0][0]
+
+
+def test_a_project_only_private_items_use_is_not_offered(app: Connection) -> None:
+    project_id = lists.add(app, USER_A, "project", BATHROOM)
+    items.create(app, USER_A, AT, "secreto", project_id=project_id, is_private=True)
+    offer = Part("new_project", {"name": BATHROOM})
+    reading = parse.Reading((offer,), "comprar pintura", "comprar pintura")
+
+    with as_user(app, USER_A):
+        assert capture._without_hidden_names(app, USER_A, reading).parts == ()
