@@ -76,7 +76,7 @@ def test_a_payment_and_a_question_use_the_relatives_other_words(app: Connection)
     capture.confirm_part(app, USER_A, amount.id, AT)
 
     paid = send(app, "le pagué 200 soles a mi madre", 2)
-    asked = send(app, "¿cuánto le debo a mi madre?", 3)
+    asked = send(app, "¿cuánto le guardo a mi madre?", 3)
 
     assert isinstance(paid, capture.Proposed)
     [payment] = paid.parts
