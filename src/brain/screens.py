@@ -22,6 +22,7 @@ from brain import (
     screen_text,
     settings,
     settings_taps,
+    shown_settings,
     view_edit_text,
     views,
     week_taps,
@@ -196,6 +197,7 @@ def _list(
         return _held(conn, user_id, requested)
     with as_user(conn, user_id):
         size = settings.registry.value(conn, user_id, PAGE_SIZE_KEY)
+        title_chars = settings.registry.value(conn, user_id, shown_settings.LIST_TITLE_CHARS_KEY)
         zone = calendar_store.zone_of(conn, user_id)
         shown_filter, narrowed = None, {}
         if filtered:
@@ -218,7 +220,9 @@ def _list(
                 conn, user_id, at, state=state, without_held=True, limit=size, offset=page.offset, **narrowed
             )
     today = at.astimezone(zone).date()
-    return screen_text.list_screen(kind, rows, page, zone=zone, today=today, filtered=shown_filter)
+    return screen_text.list_screen(
+        kind, rows, page, zone=zone, today=today, title_chars=title_chars, filtered=shown_filter
+    )
 
 
 def item_view(

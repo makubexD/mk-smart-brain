@@ -28,8 +28,8 @@ def item(number, title="Arreglar el foco", *, state="open", dates=None, locked=F
 ONE_PAGE = screen_text.Page(1, 1, 0)
 
 
-def show(rows, kind=callbacks.PENDING_LIST, page=ONE_PAGE, filtered=None):
-    return screen_text.list_screen(kind, rows, page, zone=LIMA, today=TODAY, filtered=filtered)
+def show(rows, kind=callbacks.PENDING_LIST, page=ONE_PAGE, filtered=None, title_chars=40):
+    return screen_text.list_screen(kind, rows, page, zone=LIMA, today=TODAY, title_chars=title_chars, filtered=filtered)
 
 
 def day(month, number, last=None):
@@ -135,16 +135,28 @@ def test_a_filter_whose_entry_is_gone_leaves_the_plain_title():
     assert show([], filtered=filtered)[0] == "Pendientes\n\nNo hay nada pendiente"
 
 
-def test_a_title_is_one_line_and_cut_at_100():
-    text, _ = show([item(1, "uno\n\n  dos\ttres"), item(2, "a" * 100), item(3, "b" * 101)])
+@pytest.mark.parametrize(
+    "text, chars, result",
+    [
+        ("uno\n\n  dos\ttres", 40, "uno dos tres"),
+        ("Llamar a la clínica para pedir la cita de febrero", 40, "Llamar a la clínica para pedir la cita…"),
+        ("a" * 40, 40, "a" * 40),
+        ("a" * 41, 40, "a" * 39 + "…"),
+        ("comprar pan, leche y huevos", 13, "comprar pan…"),
+        ("uno dos tres", 8, "uno dos…"),
+        ("uno dos tres", 9, "uno dos…"),
+    ],
+)
+def test_a_list_title_is_one_line_cut_at_a_whole_word(text, chars, result):
+    shown, _ = show([item(1, text)], title_chars=chars)
 
-    assert text.split("\n")[2:] == ["1. uno dos tres", "2. " + "a" * 100, "3. " + "b" * 99 + "…"]
+    assert shown.split("\n")[2:] == [f"1. {result}"]
 
 
 def test_long_titles_are_cut_shorter_until_the_list_fits():
-    rows = [item(n, "😀" * 100) for n in range(1, 21)]
+    rows = [item(n, "😀" * 500) for n in range(1, 21)]
 
-    text, keyboard = show(rows)
+    text, keyboard = show(rows, title_chars=1000)
 
     assert fits(text)
     lines = text.split("\n")[2:]

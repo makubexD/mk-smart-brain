@@ -113,6 +113,7 @@ def list_screen(
     *,
     zone: tzinfo,
     today: date,
+    title_chars: int,
     filtered: Filter | None = None,
 ) -> tuple[str, Keyboard]:
     """One page of the list `kind`, its rows numbered from 1, a button for each number."""
@@ -123,12 +124,12 @@ def list_screen(
     if page.total > 1:
         title = say("page", title=title, page=page.number, pages=page.total)
 
-    def text_with(title_chars: int) -> str:
-        lines = [_row(number, item, title_chars, zone, today) for number, item in enumerate(rows, 1)]
+    def text_with(chars: int) -> str:
+        lines = [_row(number, item, chars, zone, today) for number, item in enumerate(rows, 1)]
         return "\n".join([title, "", *(lines or [say(f"{key}_empty")])])
 
     # Titles are cut shorter until the message fits: a row with a number button is never dropped.
-    text = longest_that_fits(text_with, TITLE_CHARS)
+    text = longest_that_fits(text_with, title_chars)
 
     where = (filtered.kind, filtered.id) if filtered else ("", "")
     keyboard = _numbers([item.id for item in rows], kind, *where, page.number)
@@ -456,7 +457,7 @@ def _row(number: int, item: Item, title_chars: int, zone: tzinfo, today: date) -
         date_words = say("closed_date", day=day_text(item.closed_at.astimezone(zone).date(), today.year))
     if item.is_private:
         marks += say("locked")
-    return say("line", number=number, marks=marks, title=cut_title(item.title, title_chars), date=date_words)
+    return say("line", number=number, marks=marks, title=cut_words(item.title, title_chars), date=date_words)
 
 
 def longest_that_fits(text_with: Callable[[int], str], most: int) -> str:
@@ -480,6 +481,17 @@ def longest_that_fits(text_with: Callable[[int], str], most: int) -> str:
 def cut_title(text: str, chars: int) -> str:
     """One line of at most `chars` characters."""
     return clip(" ".join(text.split()), chars)
+
+
+def cut_words(text: str, chars: int) -> str:
+    """One line of at most `chars` characters, cut after a whole word when there is one."""
+    line = " ".join(text.split())
+    if len(line) <= chars:
+        return line
+    head = line[: chars - 1]
+    if line[chars - 1] != " " and " " in head:
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip(" ,;:.") + "…"
 
 
 def clip(text: str, chars: int) -> str:
