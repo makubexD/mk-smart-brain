@@ -129,7 +129,9 @@ class _Roles:
         return "counterparty" if self.has_money and claims(start, end) else None
 
 
-def _unknown(text: str, folded: str, spanish: dict, taken: list[tuple[int, int]]) -> list[tuple[str, int, int]]:
+def _unknown(
+    text: str, folded: str, spanish: dict, taken: list[tuple[int, int]], held: bool
+) -> list[tuple[str, int, int]]:
     """(name, start, end) of the capitalised names the words around them say are people.
 
     One right after `places_after` is where a trip goes.
@@ -142,8 +144,12 @@ def _unknown(text: str, folded: str, spanish: dict, taken: list[tuple[int, int]]
     # The dates are spaces by now, so «viajo el 31 a» is found too.
     places = words.any_of(places_after).replace("\\ ", r"\s+")
     place = re.compile(rf"(?<!\w){places}\s+$")
+    no_names = {words.fold(each) for key in ("not_names", "adverbs", "possessive") for each in person[key]}
     found = {}
+    kept_of = [rf"(?<!\w){words.any_of(person['kept_from'])} (?=(?P<name>{_NAME}))"] if held else []
     for pattern in (
+        # «2 mil soles de Nora»: only money kept says «de» before whose it is.
+        *kept_of,
         # «mi tía Carla»: the name right after a relative is the person.
         rf"{_mine(person)}{words.any_of(person['kin'])} (?=(?P<name>{_NAME}))",
         rf"(?<!\w){before} (?=(?P<name>{_NAME}))",
@@ -151,6 +157,12 @@ def _unknown(text: str, folded: str, spanish: dict, taken: list[tuple[int, int]]
     ):
         for match in re.finditer(pattern, folded):
             start, end = match.span("name")
+            # «Todavía me debe»: the capital is the sentence's. «Ya Nora»: the name starts after it.
+            while start < end and folded[start:end].split()[0] in no_names:
+                after_it = folded.find(" ", start, end)
+                start = end if after_it < 0 else after_it + 1
+            if start == end:
+                continue
             if place.search(folded, max(0, start - _REACH), start) or amount.match(folded, start):
                 continue
             capitals = []
@@ -241,7 +253,7 @@ def read(text, people, projects, categories, has_money, held: bool = False):
                 value = {"people": people_ids, "role": role}
                 found.append(Found("person", value, match.start(), match.start()))
     after_kin = re.compile(rf"{_mine(spanish['person'])}{words.any_of(kin)} $")
-    for name, start, end in _unknown(text, folded, spanish, taken):
+    for name, start, end in _unknown(text, folded, spanish, taken, held):
         for role in roles.all_of(start, end):
             # «el perro de mi tía Carla» is about the dog.
             if not role and after_kin.search(folded, 0, start):

@@ -76,6 +76,13 @@ def folded_keys(table):
     return {fold(word): value for word, value in table.items()}
 
 
+def called(names: list[str]) -> list[str]:
+    """The names with, for one that is a relative's word, their other words: «mamá» is «madre» too."""
+    kin = folded_keys(load()["person"]["kin"])
+    others = [word for name in names for word in kin.get(fold(name), {}).get("also", [])]
+    return list(dict.fromkeys([*names, *others]))
+
+
 def mask(text):
     """The text with quotes and web addresses as spaces, so they are never read. The length is kept."""
     return _HIDDEN.sub(lambda match: " " * len(match[0]), text)

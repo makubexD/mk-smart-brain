@@ -1,0 +1,144 @@
+"""Names, titles and records the first review of the real-use capture found wrong."""
+
+import time
+from datetime import timedelta
+
+import pytest
+from psycopg import Connection
+
+from brain import capture, items, ledger, lists
+from conftest import USER_A
+from test_capture_create import AT, app, count, linked_people, offered_names, send, stored  # noqa: F401
+
+
+def people(conn: Connection, message: str, message_id: int = 1) -> tuple[list[str], list[str]]:
+    """(linked, offered) names of a message."""
+    result = send(conn, message, message_id)
+    linked = [f"{name} {role}" for name, role in stored(conn, result.item_id).get("people", [])]
+    offered = [part.value["name"] for part in result.parts if part.kind == "new_person"]
+    return linked, sorted(offered)
+
+
+@pytest.mark.parametrize(
+    ("message", "linked", "offered"),
+    [
+        # No pronoun or adverb is a name.
+        ("Todavía me debe 70 soles Nora", [], []),
+        ("Ya me deben 70 soles", [], []),
+        ("Ella me debe 50 soles", [], []),
+        ("Él me debe 50 soles", [], []),
+        ("También me debe 70 soles Nora", [], []),
+        ("Mi hermana me debe 50 soles", ["Hermana counterparty"], []),
+        ("pagarle 200 soles a Dr. Pérez", [], []),
+        # Two people in one debt: nobody is saved (D10).
+        ("debo 50 soles a Nora y Raul", [], ["Nora"]),
+        ("Carla y Nora me deben 70 soles", [], ["Nora"]),
+        ("me debe Nora 70 soles y Raul 30 soles", [], ["Nora"]),
+        # An errand or a place after the money is not who it goes to.
+        ("pagar 50 soles de luz y avisar a Nora", [], ["Nora"]),
+        ("debo 50 soles de luz y enviar el paquete a Nora", [], ["Nora"]),
+        ("pagar 80 soles de pasaje a Trujillo", [], ["Trujillo"]),
+        ("pagar 30 soles del taxi a Miraflores", [], ["Miraflores"]),
+        ("pagar 300 soles de pasaje a Ciudad de México", [], ["Ciudad"]),
+        # Money set aside to spend on someone is not theirs.
+        ("guardar 200 soles para comprarle un regalo a Nora", [], ["Nora"]),
+        ("guardé 500 soles para pagarle a Nora", [], ["Nora"]),
+        # Money kept for a new person, and a relative before the name.
+        ("tengo 2 mil soles de Nora", ["Nora counterparty"], []),
+        ("guardé 500 soles de Nora", ["Nora counterparty"], []),
+        ("tengo 2 mil soles de mi tía Carla", ["Carla counterparty"], []),
+        ("pagarle 50 soles a mi tía Carla", ["Carla counterparty"], []),
+    ],
+)
+def test_who_is_saved(app: Connection, message: str, linked: list[str], offered: list[str]) -> None:
+    assert people(app, message) == (linked, offered)
+
+
+def test_a_turn_with_a_relative_and_a_name(app: Connection) -> None:
+    result = send(app, "esta semana me toca la basura, la próxima a mi hermano Luis")
+
+    found = stored(app, result.item_id)
+    assert (found["title"], found["people"], "turn" in found) == ("la basura", [("Luis", "with")], True)
+
+
+def test_undoing_a_relative_said_another_way_ends_the_turn(app: Connection) -> None:
+    result = send(app, "esta semana me toca la basura, la próxima a mi madre")
+    [person] = [part for part in result.parts if part.kind == "person"]
+
+    capture.remove_part(app, USER_A, person.id, AT)
+
+    assert not {"turn", "people"} & set(stored(app, result.item_id))
+
+
+def test_a_payment_and_a_question_use_the_relatives_other_words(app: Connection) -> None:
+    first = send(app, "le debo 200 soles a mi mamá")
+    [amount] = [part for part in first.parts if part.kind == "amount"]
+    capture.confirm_part(app, USER_A, amount.id, AT)
+
+    paid = send(app, "le pagué 200 soles a mi madre", 2)
+    asked = send(app, "¿cuánto le debo a mi madre?", 3)
+
+    assert isinstance(paid, capture.Proposed)
+    [payment] = paid.parts
+    assert payment.kind == "payment"
+    assert str(first.item_id) in str(payment.value)
+    assert asked.kind != "no_one"
+
+
+def test_a_restored_person_with_old_items_is_archived_again(app: Connection) -> None:
+    nora = lists.add(app, USER_A, "person", "Nora")
+    items.create(app, USER_A, AT - timedelta(days=30), "Saludar", people=[(nora, "with")])
+    lists.archive(app, USER_A, "person", nora, AT)
+    result = send(app, "Nora me debe 70 soles")
+    [person] = [part for part in result.parts if part.kind == "person"]
+
+    capture.remove_part(app, USER_A, person.id, AT)
+
+    assert not lists.match(app, USER_A, "person", "Nora")
+
+
+def test_money_for_an_archived_person_with_money_kept_is_offered_as_a_deposit(app: Connection) -> None:
+    first = send(app, "tengo 2 mil soles de mi mamá")
+    [amount] = [part for part in first.parts if part.kind == "amount"]
+    capture.confirm_part(app, USER_A, amount.id, AT)
+    [mum] = lists.match(app, USER_A, "person", "mamá")
+    lists.archive(app, USER_A, "person", mum, AT)
+
+    result = send(app, "guardé 100 soles de mi mamá", 2)
+
+    assert [part.item_id for part in result.parts if part.kind == "deposit"] == [first.item_id]
+    assert ledger.balance(app, USER_A, first.item_id).outstanding == 2000
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "ponerme los audífonos cada día cuando duermo para no molestar a Bruno",
+        "revisar el caño cada hora, no molestar a Nora y cerrar la puerta cuando duermo",
+        "comprar pan, avísame el lunes que estoy en casa y debo llamar a Ana",
+        "comprar pan, recuérdame el lunes que estoy con Nora en el banco",
+    ],
+)
+def test_words_with_something_to_do_stay(app: Connection, message: str) -> None:
+    title = stored(app, send(app, message).item_id)["title"]
+
+    for kept in ("para no molestar a Bruno", "cerrar la puerta", "llamar a Ana", "con Nora"):
+        assert kept in title or kept not in message
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "debo 50 soles\nrecuérdame el lunes " + "y " * 2500 + "\n" + "a Nora\n" * 800,
+        "debo 50 soles\n" + "a Nora\n" * 1600,
+        "debo 50 soles " + "a Nora " * 1600,
+        "cada hora " + "y " * 4900 + "x duermo no avisar",
+    ],
+    ids=["many pieces and words", "many lines", "one line", "many leads"],
+)
+def test_a_long_message_is_read_quickly(app: Connection, message: str) -> None:
+    started = time.perf_counter()
+
+    send(app, message[: lists.MAX_TEXT])
+
+    assert time.perf_counter() - started < 5

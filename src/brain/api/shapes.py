@@ -235,7 +235,8 @@ def captured_part(found: Stored) -> dict[str, Any]:
         "kind": found.kind,
         "status": found.status,
         "item_id": _id(found.item_id),
-        "value": found.value,
+        # Whether the person was new is left out: it would tell that a name was saved before, by a private item too.
+        "value": {key: value for key, value in found.value.items() if key not in ("made", "restored")},
     }
 
 

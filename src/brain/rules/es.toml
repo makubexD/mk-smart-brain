@@ -92,9 +92,8 @@ send_article = ["un"]
 send_nouns = ["recordatorio", "recordatorios", "aviso", "avisos"]
 # A piece that starts with a request leaves the title when, besides its dates, it holds only these words …
 fillers = ["también", "sobre todo", "y", "o", "desde", "a"]
-# … or one of these and what follows it, unless that says something to do after one of `to_do_after`.
+# … or one of these and what follows it, unless that has an infinitive or a capitalised name.
 explanations = ["que es cuando", "que estoy", "que pueda"]
-to_do_after = ["para", "y"]
 # Words that would be left hanging leave with their part. Right after a wait that starts the message:
 wait_also = ["también", "además"]
 # Right before the «esta semana me toca» of a turn:
@@ -299,6 +298,11 @@ counterparty_before = ["a", "de"]
 counterparty_after = ["me debe", "me deben", "que me debe", "que me deben", "me pagó", "me devolvió"]
 # Whoever is named before these is the counterparty, whatever else their role is.
 debtor_after = ["que me debe", "que me deben"]
+# Capitalised at the start of a sentence, or a title before a name: none of these is a name.
+not_names = [
+    "yo", "tú", "él", "ella", "ellos", "ellas", "nosotros", "usted", "ustedes", "alguien", "nadie", "quien", "todos",
+    "este", "esta", "ese", "esa", "además", "ahora", "hoy", "ayer", "dr", "dra", "sr", "sra",
+]
 # May come between those words and the name: «a mi mamá».
 possessive = ["mi"]
 # May stand between a name and «me debe»: «Raúl todavía me debe».

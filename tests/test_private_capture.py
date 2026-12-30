@@ -251,3 +251,11 @@ def test_a_relative_under_a_hidden_word_is_not_saved(app: Connection, hidden: st
 
     assert not kinds(result) & {"person", "new_person"}
     assert [each.name for each in lists.entries(app, USER_A, "person")] == [hidden]
+
+
+def test_a_payment_offers_no_relative_a_private_item_already_names(app: Connection) -> None:
+    money(app, person(app, "Madre", public=False), "owe", "80", is_private=True)
+
+    result = send(app, "le pagué 200 soles a mi madre", see_private=False)
+
+    assert "payment_new" not in [part.kind for part in result.parts]

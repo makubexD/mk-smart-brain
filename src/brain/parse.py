@@ -107,6 +107,10 @@ def _in_sentence(part: Part, folded: str, spanish: dict, date_starts: set[int]) 
     return part.kind == "moment" and part.value["moment"] == "free" and bool(follows("free_before", end))
 
 
+# The most characters of fillers looked at before a sleep note.
+_LEADS_REACH = 60
+
+
 def pieces(masked: str, spans: list) -> list[tuple[int, int]]:
     """Where each piece starts and ends. A mark among a part's words ends none: «8 p.m.»."""
     pieces, start = [], 0
@@ -127,9 +131,15 @@ def _sleep_note(hidden: str, masked: str, spans: list, lists: dict) -> tuple:
             for name in ("sleep", "no_notice")
         ]
         if all(said):
-            first, last = min(map(min, said))[0], max(map(max, said))[1]
-            lead = re.search(rf"(?:(?<!\w){words.any_of(lists['sleep_leads'])}\s+)*$", piece[:first])
-            notes.append((start + lead.start(), start + last))
+            (first, inner), (outer, last) = sorted([said[0][0], said[1][0]])
+            # «cuando duermo para no molestar a Bruno» is something to do, not a note to the app.
+            between = rf"(?:(?<!\w){words.any_of(lists['sleep_leads'] + lists['fillers'])}(?!\w)|[^\w])*"
+            if not re.fullmatch(between, piece[inner:outer]):
+                continue
+            # Looked for close by: a long run of fillers would be read again from every one of them.
+            reach = max(0, first - _LEADS_REACH)
+            lead = re.compile(rf"(?:(?<!\w){words.any_of(lists['sleep_leads'])}\s+)*$").search(piece[reach:first])
+            notes.append((start + reach + lead.start(), start + last))
     return tuple(notes)
 
 
@@ -154,15 +164,16 @@ def _hanging(parts: list, message: str, masked: str, spanish: dict) -> dict[int,
     return found
 
 
-def _only_asks(left: str, start: int, spans: list, spanish: dict) -> bool:
+def _only_asks(left: str, said: str, start: int, spans: list, spanish: dict) -> bool:
     """Whether what no part took, `left` from `start` on, is fillers and at most an explanation."""
     lists = spanish["title"]
     explained = re.search(rf"(?<!\w){words.any_of(lists['explanations'])}(?!\w)", left)
     if explained:
-        to_do = rf"(?<!\w){words.any_of(lists['to_do_after'])}\s+{words.INFINITIVE}"
         if any(first >= start + explained.start() for first, _ in spans):
             return False
-        if re.search(to_do, left[explained.start() :]):
+        # Something to do, or someone named: the explanation is part of what is asked.
+        rest = said[explained.start() :]
+        if re.search(rf"(?<!\w){words.INFINITIVE}", left[explained.start() :]) or any(map(str.isupper, rest)):
             return False
         left = left[: explained.start()]
     left = re.sub(rf"(?<!\w){words.any_of(lists['fillers'])}(?!\w)", " ", left)
@@ -194,7 +205,7 @@ def _requests(parts: list, message: str, masked: str, spanish: dict, gone: list)
         if not any(parts[index].kind in _WHEN_KINDS for _, index in inside):
             continue
         left = _blank(folded, [asked.span("request"), *spans])[start:end]
-        if not _only_asks(left, start, spans, spanish):
+        if not _only_asks(left, message[start:end], start, spans, spanish):
             continue
         found.update((index, parts[index]) for _, index in inside)
         _, leader = min(inside)
