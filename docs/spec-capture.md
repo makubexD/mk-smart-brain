@@ -15,11 +15,17 @@ of `items`, `ledger`, `follow-up` and `availability` and holds none of their rul
 2. Set aside quoted text and web addresses: they are never read as dates, amounts or words.
 3. Is it a question or a money movement about something that exists (section 6)? If so, do that.
 4. Otherwise read the parts of sections 3 to 5. The title is what is left, without the lead words used («antes del»,
-   «recuérdame»). If nothing is left, the whole line is the title. A part is read and offered as usual, but its words
+   «recuérdame»), and without a piece that only asks to be reminded (below). If nothing is left, the whole line is the title. A part is read and offered as usual, but its words
    stay when the sentence needs them: an amount after «los» or «las», or before «que», «desde» or «de mi»; a date
    before «que es»; a free moment before «que».
 5. Create the item with its parts in one transaction, and return each part with how to remove it. Removing a part puts
    its words back in the title.
+
+**A request to be reminded** is a piece of the message that starts with a verb that asks («recuérdame», «avísame»,
+also «recuérdamelo»), or with «mandar», «ponme» and the like and «recordatorio» or «aviso». A piece ends at a line
+break, or at `,` `;` `.` followed by a space or the end. It leaves the title when it says when to remind (a date, time,
+repeat, pace, wait or moment) and holds nothing else but a few filler words, or an explanation («que es cuando cobro»,
+«que pueda») with nothing to do in it. This wins over the words a sentence needs.
 
 One message makes one item. A message where nothing is understood is still an item. A part that fails to parse is left
 in the title, never guessed. If reading the parts raises an error, the item is still created, with the whole line as

@@ -19,6 +19,7 @@ _SPACED = r"(?<!\bel )(?<!\bdel )(?<!\bal )(?<!\blas )\d{1,3}(?:[ '’]\d{3})+(?
 _NUMBER = rf"(?:{_SPACED}|\d{{1,3}}(?:[.,]\d{{3}})+(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d{{1,2}})?)"
 # «2 soles 50» and «2 soles con 50»: cents said apart. They are not read, rather than read as 2.
 _CENTS_APART = r"(?! (?:con )?\d{2}(?![\w.,:/%-]| (?:de|dias|semanas|meses|am|pm)(?!\w)))"
+INFINITIVE = r"\w*(?:ar|er|ir)(?:me|te|se|le|les|lo|la|los|las)?(?!\w)"
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,12 @@ def any_of(phrases):
     """A pattern for one of the phrases, folded like the text, the longest first."""
     folded = sorted(map(fold, phrases), key=len, reverse=True)
     return "(?:" + "|".join(map(re.escape, folded)) + ")"
+
+
+def remind_verbs(spanish):
+    """A pattern for a verb that asks to be reminded, with its ending if it has one."""
+    lists = spanish["title"]
+    return rf"{any_of(lists['remind'])}(?:{any_of(lists['remind_endings'])})?"
 
 
 def folded_keys(table):

@@ -41,8 +41,6 @@ this_week_not_after = ["que viene", "santa", "no", "ya no"]
 this_week_not_before = ["no"]
 # Removed from the title with an `on` date.
 on = ["para"]
-# May come before the role words; removed from the title with them.
-remind = ["recuérdame", "recordarme", "avísame"]
 # «5 días antes», «3 días antes de».
 before = ["antes", "antes de"]
 
@@ -84,6 +82,19 @@ amount_before = ["que", "desde", "de mi"]
 date_before = ["que es"]
 # «en las noches que pueda».
 free_before = ["que"]
+# A request to be reminded. These verbs ask alone, also with an ending: «recuérdamelo». Before a date's role words,
+# they leave the title with them.
+remind = ["recuérdame", "recordarme", "avísame", "avisarme"]
+remind_endings = ["lo", "la", "los", "las"]
+# These ask only with «recordatorio» or «aviso» after them: «ponme un aviso».
+send = ["mandar", "mandarme", "enviarme", "ponme"]
+send_article = ["un"]
+send_nouns = ["recordatorio", "recordatorios", "aviso", "avisos"]
+# A piece that starts with a request leaves the title when, besides its dates, it holds only these words …
+fillers = ["también", "sobre todo", "y", "o", "desde", "a"]
+# … or one of these and what follows it, unless that says something to do after one of `to_do_after`.
+explanations = ["que es cuando", "que estoy", "que pueda"]
+to_do_after = ["para", "y"]
 
 # Clock times (spec section 3).
 [clock]

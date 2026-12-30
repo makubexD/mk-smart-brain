@@ -13,6 +13,11 @@ from brain.read_money import Money
 from brain.read_money import read as read_money
 from brain.words import Found
 
+# Where a piece of a message ends: a line break, or a mark with a space or nothing after it.
+_PIECE_END = re.compile(r"\n|[,;.](?=\s|$)")
+# A request leaves the title only with one of these: it says when to remind.
+_WHEN_KINDS = ("date", "repeat", "pace", "wait", "moment")
+
 
 @dataclass(frozen=True)
 class Known:
@@ -100,6 +105,66 @@ def _in_sentence(part: Part, folded: str, spanish: dict, date_starts: set[int]) 
         # After the day or after its time.
         return bool(this_week) or any(follows("date_before", each) for _, each in part.spans)
     return part.kind == "moment" and part.value["moment"] == "free" and bool(follows("free_before", end))
+
+
+def _pieces(masked: str, spans: list) -> list[tuple[int, int]]:
+    """Where each piece starts and ends. A mark among a part's words ends none: «8 p.m.»."""
+    pieces, start = [], 0
+    for mark in _PIECE_END.finditer(masked):
+        if not any(first <= mark.start() < last for first, last in spans):
+            pieces.append((start, mark.start()))
+            start = mark.end()
+    return [*pieces, (start, len(masked))]
+
+
+def _only_asks(left: str, start: int, spans: list, spanish: dict) -> bool:
+    """Whether what no part took, `left` from `start` on, is fillers and at most an explanation."""
+    lists = spanish["title"]
+    explained = re.search(rf"(?<!\w){words.any_of(lists['explanations'])}(?!\w)", left)
+    if explained:
+        to_do = rf"(?<!\w){words.any_of(lists['to_do_after'])}\s+{words.INFINITIVE}"
+        if any(first >= start + explained.start() for first, _ in spans):
+            return False
+        if re.search(to_do, left[explained.start() :]):
+            return False
+        left = left[: explained.start()]
+    left = re.sub(rf"(?<!\w){words.any_of(lists['fillers'])}(?!\w)", " ", left)
+    return not any(character.isalnum() for character in left)
+
+
+def _requests(parts: list, message: str, masked: str, spanish: dict) -> dict[int, Part]:
+    """{index: part} of the parts in a piece that only asks to be reminded, which leaves the title.
+
+    The first of them also takes the words no part took, so that each still brings back its own when removed.
+    """
+    lists = spanish["title"]
+    send = rf"{words.any_of(lists['send'])}(?: {words.any_of(lists['send_article'])})?"
+    asks = rf"(?:{words.remind_verbs(spanish)}|{send} {words.any_of(lists['send_nouns'])})(?!\w)"
+    request = re.compile(rf"\s*(?P<request>{asks})")
+    folded, hidden = words.fold(message), words.fold(masked)
+    spans = [span for part in parts for span in part.spans]
+    found: dict[int, Part] = {}
+    for start, end in _pieces(masked, spans):
+        asked = request.match(hidden, start, end)
+        if not asked:
+            continue
+        inside = [
+            (min(first for first, _ in part.spans), index)
+            for index, part in enumerate(parts)
+            if any(start <= first < end for first, _ in part.spans)
+        ]
+        if not any(parts[index].kind in _WHEN_KINDS for _, index in inside):
+            continue
+        left = _blank(folded, [asked.span("request"), *spans])[start:end]
+        if not _only_asks(left, start, spans, spanish):
+            continue
+        found.update((index, parts[index]) for _, index in inside)
+        _, leader = min(inside)
+        # With the mark that ends the piece, so that two do not meet: «regar;. ordenar».
+        rest = _blank(folded[: end + 1], [(0, start), *spans])
+        taken = tuple(word.span() for word in re.finditer(r"\S+", rest))
+        found[leader] = replace(parts[leader], spans=parts[leader].spans + taken)
+    return found
 
 
 def _owner_unclear(links: list, masked: str, money: Money, spanish: dict) -> bool:
@@ -209,7 +274,11 @@ def read(message, now, zone, known, asleep):
     # Only the title keeps those words: the readers above have them hidden all the same.
     folded = words.fold(message)
     date_starts = {start for part in parts if part.kind == "date" for start, _ in part.spans}
+    asking = _requests(parts, message, masked, spanish)
+    bare = [asking.get(index, part) for index, part in enumerate(parts)]
+    # A part of a request keeps its words whatever the sentence around it needs: the whole piece leaves.
     kept = tuple(
-        replace(part, spans=()) if _in_sentence(part, folded, spanish, date_starts) else part for part in parts
+        replace(part, spans=()) if index not in asking and _in_sentence(part, folded, spanish, date_starts) else part
+        for index, part in enumerate(bare)
     )
-    return Reading(kept, title(message, kept), title(message, parts))
+    return Reading(kept, title(message, kept), title(message, bare))

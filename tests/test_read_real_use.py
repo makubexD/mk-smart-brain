@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 
 from brain import lists, read_answers
-from brain.parse import Known, read
+from brain.parse import Known, read, title
 from test_parse import LIMA, NOW, reading, shown
 
 
@@ -314,3 +314,73 @@ def test_the_same_relative_said_twice_is_one_owner() -> None:
 )
 def test_a_time_said_in_words_still_waits(time: str) -> None:
     assert "wait" in [part.kind for part in reading(f"después de cobrar {time} ir al banco").parts]
+
+
+@pytest.mark.parametrize(
+    ("message", "left"),
+    [
+        ("regar, mandar recordatorio todos los días", "regar"),
+        ("ordenar la cochera, avisarme en las noches", "ordenar la cochera"),
+        (
+            "pagar la luz antes del 9 de enero, mandar aviso desde el 6 de enero que es cuando cobro",
+            "pagar la luz",
+        ),
+        ("repasar inglés, ponme un aviso en las noches que pueda", "repasar inglés"),
+        ("regar, recuérdamelo el viernes", "regar"),
+        ("regar, recordármelo el viernes", "regar"),
+        ("regar, avísamelo mañana", "regar"),
+        ("regar, recordarme mañana", "regar"),
+        ("regar, mandar un recordatorio mañana", "regar"),
+        ("regar; enviarme avisos el viernes. ordenar", "regar; ordenar"),
+        ("regar\nrecuérdame el viernes", "regar"),
+        ("mirar la puerta, avísame a diario cada hora hasta que lo haga", "mirar la puerta"),
+        ("llamar a Nora, avísame el viernes a las 8 p.m.", "llamar a Nora"),
+        ("regar, avísame mañana y también en las noches", "regar"),
+    ],
+)
+def test_a_request_to_be_reminded_leaves_the_title(message: str, left: str) -> None:
+    assert reading(message).title == left
+
+
+@pytest.mark.parametrize(
+    ("message", "left"),
+    [
+        ("comprar pan, recuérdame el lunes que estoy libre para llamar a Ana", "llamar a Ana"),
+        ("comprar pan, recuérdame el lunes que estoy libre y llamar a Ana", "llamar a Ana"),
+        ("enviar 90 dólares a Nora, el viernes", "enviar"),
+        ("regar, avísame el viernes con la manguera", "con la manguera"),
+    ],
+)
+def test_a_piece_with_something_to_do_stays(message: str, left: str) -> None:
+    assert left in reading(message).title
+
+
+@pytest.mark.parametrize(
+    ("message", "left"),
+    [
+        ("mandar recordatorio a Bruno que revisemos el plano", None),
+        ("avisarme de pagar la luz el viernes", "avisarme de pagar la luz"),
+        ("mandar aviso todos los días", None),
+        ('regar, "avísame el viernes"', None),
+    ],
+)
+def test_a_request_that_is_the_item_itself_stays(message: str, left: str | None) -> None:
+    assert reading(message).title == (left or message)
+
+
+@pytest.mark.parametrize(
+    ("message", "removed", "left"),
+    [
+        ("regar, mandar recordatorio todos los días", "repeat", "regar, mandar recordatorio todos los días"),
+        (
+            "mirar la puerta, avísame a diario cada hora hasta que lo haga",
+            "on_ignore",
+            "mirar la puerta, hasta que lo haga",
+        ),
+    ],
+)
+def test_removing_a_part_of_a_request_brings_its_words_back(message: str, removed: str, left: str) -> None:
+    parts = reading(message).parts
+
+    assert removed in [part.kind for part in parts]
+    assert title(message, [part for part in parts if part.kind != removed]) == left

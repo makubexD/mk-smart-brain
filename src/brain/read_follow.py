@@ -49,7 +49,7 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
     weekdays = [words.fold(name) for name in spanish["date"]["weekdays"]]
     folded = words.fold(text)
 
-    remind = rf"(?:{words.any_of(spanish['date']['remind'])} )?"
+    remind = rf"(?:{words.remind_verbs(spanish)} )?"
     collect = words.fold(spanish["wait"]["collect"])
     said_hours = words.any_of([*spanish["numbers"], *spanish["wait"]["more_hours"]])
     hour = rf"{words.any_of(spanish['wait']['before_an_hour'])} (?:\d|{said_hours}(?!\w))"
