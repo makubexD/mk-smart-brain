@@ -1,7 +1,7 @@
 """What each command and screen button shows (spec-telegram.md section 5)."""
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 
 import psycopg
@@ -178,11 +178,25 @@ def _held(conn: psycopg.Connection, user_id: uuid.UUID, requested: int) -> tuple
         size = settings.registry.value(conn, user_id, PAGE_SIZE_KEY)
         balances = money_actions.held_in(conn, user_id)
     page = screen_text.page_of(requested, len(balances), size)
-    rows = [
-        screen_text.Held(row.item_id, row.name, row.currency, None if row.missing else row.outstanding)
-        for row in balances[page.offset : page.offset + size]
-    ]
+    with as_user(conn, user_id):
+        rows = _held_rows(conn, user_id, balances[page.offset : page.offset + size])
     return screen_text.held_screen(rows, page)
+
+
+def _held_rows(conn: psycopg.Connection, user_id: uuid.UUID, balances: Sequence) -> list[screen_text.Held]:
+    """A row per balance; one with no record yet shows the amount offered for it, if there is one."""
+    missing = [row.item_id for row in balances if row.missing]
+    offered = capture_store.offered_amounts_in(conn, user_id, missing)
+    return [
+        screen_text.Held(
+            row.item_id,
+            row.name,
+            row.currency,
+            offered.get(row.item_id) if row.missing else row.outstanding,
+            unconfirmed=row.item_id in offered,
+        )
+        for row in balances
+    ]
 
 
 def _list(

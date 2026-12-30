@@ -133,6 +133,35 @@ def test_a_held_item_with_no_amount_says_so(send: Send, conn: psycopg.Connection
     assert send("/guardado")[0] == "Dinero guardado\n1. Ana: sin monto"
 
 
+def captured_amount(conn: psycopg.Connection, user_id: uuid.UUID, message: str, message_id: int) -> uuid.UUID:
+    """Sends the message; the id of the part that offers its amount."""
+    result = capture.capture(conn, user_id, NOW, message, "telegram", message_id)
+    [part] = [each for each in result.parts if each.kind == "amount"]
+    return part.id
+
+
+def test_an_amount_not_confirmed_says_so_until_tapped(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
+    person(conn, user, "Mamá")
+    part_id = captured_amount(conn, user, "guardé 3000 soles de mi mamá", 1)
+
+    assert send("/guardado")[0] == "Dinero guardado\n1. Mamá: 3000 soles, sin confirmar"
+
+    capture.confirm_part(conn, user, part_id, NOW)
+
+    assert send("/guardado")[0] == "Dinero guardado\n1. Mamá: 3000 soles"
+
+
+def test_a_second_deposit_not_tapped_leaves_the_confirmed_sum(
+    send: Send, conn: psycopg.Connection, user: uuid.UUID
+) -> None:
+    person(conn, user, "Mamá")
+    capture.confirm_part(conn, user, captured_amount(conn, user, "guardé 800 soles de mi mamá", 1), NOW)
+    second = capture.capture(conn, user, NOW, "guardé 500 soles de mi mamá", "telegram", 2)
+    assert [part.kind for part in second.parts] == ["deposit"]
+
+    assert send("/guardado")[0] == "Dinero guardado\n1. Mamá: 800 soles"
+
+
 def test_a_held_line_at_zero_shows_zero() -> None:
     row = screen_text.Held(uuid.uuid4(), "Ana", "PEN", Decimal(0))
 

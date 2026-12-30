@@ -95,6 +95,7 @@ class Held:
     name: str = field(repr=False)  # the person's, else the item's title
     currency: str
     amount: Decimal | None = field(repr=False)  # None when it is unknown
+    unconfirmed: bool = False  # the amount still waits for a tap
 
 
 def page_of(requested: int, count: int, size: int) -> Page:
@@ -350,7 +351,10 @@ def held_screen(rows: Sequence[Held], page: Page) -> tuple[str, Keyboard]:
         name = cut_title(row.name, name_chars)
         if row.amount is None:
             return say("held_no_amount", number=number, name=name)
-        return say("held_line", number=number, name=name, sum=replies.money_text(row.amount, row.currency))
+        total = replies.money_text(row.amount, row.currency)
+        if row.unconfirmed:
+            total = replies.say("unconfirmed", line=total)
+        return say("held_line", number=number, name=name, sum=total)
 
     def text_with(name_chars: int) -> str:
         lines = [line(number, row, name_chars) for number, row in enumerate(rows, 1)]
