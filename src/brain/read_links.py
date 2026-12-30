@@ -186,8 +186,10 @@ def names_lock(text):
     return bool(re.search(rf"(?<!\w){_lock_word(spanish)}", words.fold(text)))
 
 
-def _relatives(text: str, folded: str, spanish: dict, roles: _Roles, taken: list) -> list[Found]:
-    """«mi» and a relative that no known name matches, where the words around it give a role."""
+def _relatives(text: str, folded: str, spanish: dict, roles: _Roles, spellings: dict, taken: list) -> list[Found]:
+    """«mi» and a relative whose word no known name is, where the words around it give a role. A known person with
+    another of the relative's words is them: «mi madre» is who was saved as «mamá».
+    """
     person = spanish["person"]
     kin = words.folded_keys(person["kin"])
     found = []
@@ -196,10 +198,15 @@ def _relatives(text: str, folded: str, spanish: dict, roles: _Roles, taken: list
         if _next_name(text, end, spanish["date"]) or any(start < last and first < end for first, last in taken):
             continue
         saved = kin[match["kin"]]
+        also = saved.get("also", [])
+        others = [words.fold(each) for each in (saved["name"], *also)]
+        people_ids = tuple(dict.fromkeys(each for other in others for each in spellings.get(other, ())))
+        kind, who = "new_person", {"name": saved["name"], "words": also}
+        if people_ids:
+            kind, who = "person", {"people": people_ids}
         for role in roles.all_of(start, end, kin=True):
             if role:
-                value = {"name": saved["name"], "role": role, "words": saved.get("also", [])}
-                found.append(Found("new_person", value, start, start))
+                found.append(Found(kind, {**who, "role": role}, start, start))
     return found
 
 
@@ -241,7 +248,7 @@ def read(text, people, projects, categories, has_money, held: bool = False):
                 continue
             found.append(Found("new_person", {"name": name, "role": role}, start, start))
 
-    found += _relatives(text, folded, spanish, roles, taken)
+    found += _relatives(text, folded, spanish, roles, spellings, taken)
 
     named = [
         (match.start(), project_id)

@@ -404,3 +404,23 @@ def test_a_name_two_archived_people_have_stays_offered(app: Connection) -> None:
     result = send(app, "Nora me debe 70 soles")
 
     assert {part.kind: part.status for part in result.parts}["new_person"] == "offered"
+
+
+# `app` knows «mamá», added by hand with no other words.
+@pytest.mark.parametrize("word", ["madre", "mamá"])
+def test_a_relative_is_the_known_person_whatever_word_they_were_saved_with(app: Connection, word: str) -> None:
+    result = send(app, f"escribir a mi {word}")
+
+    assert stored(app, result.item_id)["people"] == [("mamá", "for")]
+
+
+@pytest.mark.parametrize("word", ["madre", "mamá"])
+def test_a_second_deposit_of_a_relative_is_offered_on_the_first(app: Connection, word: str) -> None:
+    first = send(app, "tengo 2 mil soles de mi madre")
+    [amount] = [part for part in first.parts if part.kind == "amount"]
+    capture.confirm_part(app, USER_A, amount.id, AT)
+
+    result = send(app, f"guardé 500 soles de mi {word}", 2)
+
+    assert isinstance(result, capture.Proposed)
+    assert [(part.kind, part.item_id) for part in result.parts] == [("deposit", first.item_id)]

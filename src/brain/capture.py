@@ -545,7 +545,10 @@ def _says_only_the_deposit(reading: Reading, known: Known, keeper_id: str) -> bo
     if others or len(people) != 1:
         return False
     names = [name for person_id, listed in known.people if str(person_id) == keeper_id for name in listed]
-    allowed = words.load()["money"]["deposit_words"] + names
+    # A relative is named by any of their words.
+    kin = words.folded_keys(words.load()["person"]["kin"])
+    called = [word for name in names for word in kin.get(words.fold(name), {}).get("also", [])]
+    allowed = words.load()["money"]["deposit_words"] + names + called
     return set(re.findall(r"\w+", words.fold(reading.bare))) <= set(re.findall(r"\w+", words.fold(" ".join(allowed))))
 
 

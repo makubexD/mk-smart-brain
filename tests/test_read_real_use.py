@@ -429,7 +429,7 @@ def _people(message: str, known: Known = KNOWN) -> list[str]:
 @pytest.mark.parametrize(
     ("message", "people"),
     [
-        ("tengo 2 mil soles de mi madre", ["Mamá counterparty"]),
+        ("tengo 2 mil soles de mi madre", ["mum counterparty"]),
         ("guardé 300 soles de mi papá", ["Papá counterparty"]),
         ("escribir a mi abuela el viernes", ["Abuela for"]),
         ("tengo 2 mil soles de mi tía Carla", ["Carla counterparty"]),
@@ -461,6 +461,7 @@ def test_a_relative_beside_known_names(message: str, names: list, people: list[s
 
 
 def test_a_relative_carries_the_other_words_to_save() -> None:
-    [part] = [part for part in reading("escribir a mi madre").parts if part.kind == "new_person"]
+    parts = read("escribir a mi madre", NOW, LIMA, Known(), lambda _: False).parts
+    [part] = [part for part in parts if part.kind == "new_person"]
 
     assert part.value["words"] == ["madre", "mamá"]
