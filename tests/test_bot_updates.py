@@ -9,7 +9,7 @@ import httpx
 import psycopg
 import pytest
 
-from brain import bot, prompts, screen_text
+from brain import bot, prompts, screen_text, texts
 from brain.bot_api import BotApi, Unreachable
 from brain.clock import FixedClock
 from conftest import connect
@@ -386,7 +386,7 @@ def test_a_question_is_sent_after_the_tap_is_answered_and_kept(fake, make, handl
     assert methods(fake) == ["answerCallbackQuery", "sendMessage"]
     assert fake.calls[-1][1] == {
         "chat_id": sender_id,
-        "text": prompts.hinted("¿Título?"),
+        "text": "¿Título?\n(o escribe «cancelar»)",
         "reply_markup": {"force_reply": True},
     }
     # The fake numbers every call, so the answer of the tap took 1.
@@ -400,3 +400,15 @@ def test_a_refused_question_is_not_kept(fake, make, handlers, admin, user, sende
     assert make().poll_once(0) == 2
 
     assert prompts_of(admin, user) == []
+
+
+def test_the_hint_of_a_question_follows_the_cancel_words(monkeypatch, tmp_path):
+    changed = tmp_path / "es.toml"
+    words = texts.ES.read_text(encoding="utf-8")
+    changed.write_text(
+        words.replace('cancel_words = "cancelar"', 'cancel_words = "olvida, cancelar"'), encoding="utf-8"
+    )
+    monkeypatch.setattr(texts.texts, "_path", changed)
+
+    assert prompts.hinted("¿Título?") == "¿Título?\n(o escribe «olvida»)"
+    assert prompts.is_cancel("olvida") and prompts.is_cancel("cancelar")
