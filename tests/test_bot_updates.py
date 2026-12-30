@@ -384,7 +384,11 @@ def test_a_question_is_sent_after_the_tap_is_answered_and_kept(fake, make, handl
     make().poll_once(0)
 
     assert methods(fake) == ["answerCallbackQuery", "sendMessage"]
-    assert fake.calls[-1][1] == {"chat_id": sender_id, "text": "¿Título?", "reply_markup": {"force_reply": True}}
+    assert fake.calls[-1][1] == {
+        "chat_id": sender_id,
+        "text": prompts.hinted("¿Título?"),
+        "reply_markup": {"force_reply": True},
+    }
     # The fake numbers every call, so the answer of the tap took 1.
     assert prompts_of(admin, user) == [("2", "title", question.item_id, 4)]
 

@@ -24,7 +24,7 @@ from test_messages import (  # noqa: F401  `admin` and the like are fixtures
 )  # fmt: skip
 
 ANSWERED, GONE = "Esa pregunta ya está respondida", "Eso ya no aplica"
-ASKED, CHANGED = "Escribe el nuevo título de: Foco", "Título cambiado: Foco nuevo"
+ASKED, CHANGED = prompts.hinted("Escribe el nuevo título de: Foco"), "Título cambiado: Foco nuevo"
 
 
 class Chat:

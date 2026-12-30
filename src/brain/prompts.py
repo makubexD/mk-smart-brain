@@ -21,7 +21,8 @@ _COLUMNS = (
 
 # Every question and every reply to an answer, with its placeholders. Here so that whoever asks has them.
 _KEYS = {
-    "ask.title": ("title",), "ask.again": ("question",), "answer.answered": (), "answer.title": ("title",),
+    "ask.title": ("title",), "ask.again": ("question",),
+    "ask.cancellable": ("question",), "answer.answered": (), "answer.title": ("title",),
     "ask.snooze_date": ("title",), "ask.snooze_all_date": (), "answer.snoozed": ("day",),
     "ask.new_date": ("title",), "answer.moved": ("day", "old"), "answer.moved_new": ("day",),
     "ask.trip": (), "ask.pay_day": (), "ask.amount": ("title",), "ask.money_amount": ("what", "title"),
@@ -68,6 +69,11 @@ class Question:
 
 def say(key: str, /, **values: object) -> str:
     return texts.render(key, **values)
+
+
+def hinted(question: str) -> str:
+    """The question as it is sent."""
+    return say("ask.cancellable", question=question)
 
 
 def is_cancel(text: str) -> bool:
