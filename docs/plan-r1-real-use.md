@@ -17,7 +17,7 @@ after each that every open item can still remind. TLA+ only if that test is too 
 
 Result (`tests/test_follow_up_stuck.py`): one stuck path, fixed (a repeat waiting for a done one-off item). Since then
 no broken rule in every order of 3 actions from 14 starts (15 minutes) or in 200 random walks of 8 actions from each
-(the whole file, 29 minutes). CI runs depth 2 and 5 walks, about 2.5 minutes. Depth 2 alone does not reach the fixed
+(the whole file, 31 minutes). CI runs depth 2 and 5 walks, about 2.5 minutes. Depth 2 alone does not reach the fixed
 path, which takes 3 actions; step 1's own tests cover it. TLA+ is not needed now.
 
 ## Decisions for phase 3

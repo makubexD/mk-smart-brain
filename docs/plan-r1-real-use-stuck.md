@@ -16,12 +16,11 @@ repeating item waits again each time», which holds only if the awaited item can
 
 ## Decision for the owner
 
-| #   | Question                                                   | Proposed                                                                                |
-| --- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| D1  | A repeating item waits for a one-off item, now done. Then? | The wait is over while that item stays done; undoing its done makes the item wait again |
-
-| D2 | An item waits for one that never reminds (held or advance money, no date): both stay silent | Accept for now; the test allows it |
-| D3 | «1 hora» on a waiting or held item never comes back (spec section 5 says it should; 3 and 6 say silent) | Accept silent; section 5 gets that sentence |
+| #   | Question                                                                                                | Proposed                                                                                |
+| --- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| D1  | A repeating item waits for a one-off item, now done. Then?                                              | The wait is over while that item stays done; undoing its done makes the item wait again |
+| D2  | An item waits for one that never reminds (held or advance money, no date): both stay silent             | Accept for now; the test allows it                                                      |
+| D3  | «1 hora» on a waiting or held item never comes back (spec section 5 says it should; 3 and 6 say silent) | Accept silent; section 5 gets that sentence                                             |
 
 ## What «can still remind» means
 

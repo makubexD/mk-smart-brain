@@ -40,9 +40,10 @@ IGNORED_TICKS = 100
 SEED = int(os.environ.get("STUCK_SEED", "1"))
 WALKS = int(os.environ.get("STUCK_WALKS", "5"))
 WALK_LENGTH = 8
-# The one refusal each action may answer, of exactly this type; any other fails the test.
+# The one refusal each action may answer; any other fails the test.
 # A `date` repeat takes another date only before its next occurrence.
-REFUSALS: dict[str, type[Exception]] = {"reschedule_near": ValueError, "reschedule_far": ValueError}
+_PAST_NEXT = (ValueError, "another date stays before the next occurrence")
+REFUSALS: dict[str, tuple[type[Exception], str]] = {"reschedule_near": _PAST_NEXT, "reschedule_far": _PAST_NEXT}
 
 X_KINDS = ("dated", "undated", "due", "daily", "done_repeat", "held")
 A_KINDS = ("once", "salary")
@@ -171,7 +172,9 @@ class Action:
     name: str
     offered: Callable[[World], bool]
     call: Callable[[World, datetime], object] | None = None  # an operation; None for a pass of the ticker
-    delivered: bool = False
+    delivery: str | None = None  # of a pass: what becomes of the messages, or None to leave them pending
+    # shortcut: the state after such a move is not checked; the tests of done, drop and undo cover it.
+    moves: str | None = None  # the item, "x" or "a", that the action may close or reopen
 
 
 def _open_x(world: World) -> bool:
@@ -233,17 +236,25 @@ def _undo_snooze(world: World, now: datetime) -> object:
     return actions.undo_snooze_in(world.conn, USER_A, world.x, now, revision)
 
 
-def _wait(world: World, now: datetime) -> None:
-    follow_up.set_wait_in(world.conn, USER_A, world.x, now, world.a)
+def _changes(world: World, column: str, call: Callable[[], None]) -> bool:
+    """Whether `call` changed this column of `X`, for an operation that returns nothing."""
+    query = f"SELECT {column} FROM follow_up WHERE item_id = %s"
+    before = world.conn.execute(query, [world.x]).fetchone()
+    call()
+    return world.conn.execute(query, [world.x]).fetchone() != before
 
 
-def _unwait(world: World, now: datetime) -> None:
-    follow_up.set_wait_in(world.conn, USER_A, world.x, now, None)
+def _wait(world: World, now: datetime) -> bool:
+    return _changes(world, "waits_since", lambda: follow_up.set_wait_in(world.conn, USER_A, world.x, now, world.a))
 
 
-def _turn(world: World, now: datetime) -> None:
+def _unwait(world: World, now: datetime) -> bool:
+    return _changes(world, "waits_since", lambda: follow_up.set_wait_in(world.conn, USER_A, world.x, now, None))
+
+
+def _turn(world: World, now: datetime) -> bool:
     days = None if world.follow_up(world.x, "turn_days") else 7
-    follow_up.set_turn_in(world.conn, USER_A, world.x, now, days)
+    return _changes(world, "turn_days", lambda: follow_up.set_turn_in(world.conn, USER_A, world.x, now, days))
 
 
 def _swap(world: World, now: datetime) -> object:
@@ -251,30 +262,35 @@ def _swap(world: World, now: datetime) -> object:
     return follow_up.swap_turn_in(world.conn, USER_A, world.x, now, anchor)
 
 
+# shortcut: what «Mantener» and another date change is not checked, as either may rightly change nothing.
 def _keep(world: World, now: datetime) -> None:
     follow_up.keep_in(world.conn, USER_A, world.x, now)
 
 
 ACTIONS = (
-    Action("done_x", lambda w: _open_x(w) and _money(w) != "held", _done("x")),
-    Action("done_a", _open_a, _done("a")),
+    Action("done_x", lambda w: _open_x(w) and _money(w) != "held", _done("x"), moves="x"),
+    Action("done_a", _open_a, _done("a"), moves="a"),
     Action("hour_x", _open_x, _snooze("hour")),
-    Action("drop_x", _open_x, _drop("x")),
-    Action("drop_a", _open_a, _drop("a")),
-    Action("undo_drop_x", lambda w: w.state(w.x) == "dropped", _undo_drop("x")),
-    Action("undo_drop_a", lambda w: w.state(w.a) == "dropped", _undo_drop("a")),
+    Action("drop_x", _open_x, _drop("x"), moves="x"),
+    Action("drop_a", _open_a, _drop("a"), moves="a"),
+    Action("undo_drop_x", lambda w: w.state(w.x) == "dropped", _undo_drop("x"), moves="x"),
+    Action("undo_drop_a", lambda w: w.state(w.a) == "dropped", _undo_drop("a"), moves="a"),
     Action("snooze_x", _open_x, _snooze("tomorrow")),
-    Action("wait_x", lambda w: _open_x(w) and _open_a(w) and not w.follow_up(w.x, "waits_for_item_id"), _wait),
+    Action(
+        "wait_x",
+        lambda w: _open_x(w) and _open_a(w) and (not w.follow_up(w.x, "waits_for_item_id") or _wait_ended(w)),
+        _wait,
+    ),
     Action("unwait_x", lambda w: w.follow_up(w.x, "waits_for_item_id") is not None, _unwait),
     Action("turn_x", _open_x, _turn),
     Action("swap_x", lambda w: _open_x(w) and w.follow_up(w.x, "turn_days") is not None, _swap),
-    Action("undo_done_x", lambda w: w.completion(w.x) is not None, _undo_done("x")),
-    Action("undo_done_a", lambda w: w.completion(w.a) is not None, _undo_done("a")),
+    Action("undo_done_x", lambda w: w.completion(w.x) is not None, _undo_done("x"), moves="x"),
+    Action("undo_done_a", lambda w: w.completion(w.a) is not None, _undo_done("a"), moves="a"),
     # A snooze ends by itself, and only one that still stands has a button to undo it.
     Action("undo_snooze_x", lambda w: _open_x(w) and w.follow_up(w.x, "paused_until") is not None, _undo_snooze),
     Action("keep_x", lambda w: _open_x(w) and w.at_question(), _keep),
-    Action("lost_tick", lambda w: w.earliest_fire() is not None),
-    Action("tick", lambda w: w.earliest_fire() is not None, delivered=True),
+    Action("lost_tick", lambda w: w.earliest_fire() is not None, delivery="failed"),
+    Action("tick", lambda w: w.earliest_fire() is not None, delivery="sent"),
 )
 
 
@@ -295,8 +311,11 @@ def _reschedule(ahead: int) -> Callable[[World, datetime], None]:
 
 
 def _on_ignore(value: str) -> Action:
-    def call(world: World, now: datetime) -> None:
-        follow_up.set_on_ignore_in(world.conn, USER_A, world.x, now, value)
+    def call(world: World, now: datetime) -> bool:
+        def change() -> None:
+            follow_up.set_on_ignore_in(world.conn, USER_A, world.x, now, value)
+
+        return _changes(world, "on_ignore", change)
 
     return Action(f"{value}_x", lambda w: _open_x(w) and w.follow_up(w.x, "on_ignore") != value, call)
 
@@ -309,6 +328,8 @@ WALK_ACTIONS = (
     Action("reschedule_far", _open_x, _reschedule(5)),
     _on_ignore("never"),
     _on_ignore("escalate"),
+    # Messages that wait, so that the next actions meet them; a later `tick` delivers them.
+    Action("queue_tick", lambda w: w.earliest_fire() is not None),
 )
 
 
@@ -321,10 +342,12 @@ def apply(world: World, action: Action, clock: datetime) -> datetime:
         return now
     now = max(now, world.earliest_fire())
     world.tick(now)
-    if action.delivered:
-        world.conn.execute("UPDATE outbox SET status = 'sent', delivered_at = %s WHERE status = 'pending'", [now])
-    else:
-        world.conn.execute("UPDATE outbox SET status = 'failed' WHERE status = 'pending'")
+    if action.delivery:
+        world.conn.execute(
+            "UPDATE outbox SET status = %(status)s, delivered_at ="
+            " CASE WHEN %(status)s = 'sent' THEN %(now)s::timestamptz END WHERE status = 'pending'",
+            {"status": action.delivery, "now": now},
+        )
     return now
 
 
@@ -337,12 +360,7 @@ def check(world: World, clock: datetime) -> None:
         if next_at is None:
             assert _never_reminds(world, item_id) or _waits_for_open(world, item_id), f"{name}: no next reminder"
             continue
-        latest = world.value(
-            "SELECT max(coalesce(last_day, (at AT TIME ZONE 'America/Lima')::date)) FROM item_date WHERE item_id = %s",
-            item_id,
-        )
-        base = max(clock, datetime.combine(latest, time.max, LIMA)) if latest else clock
-        assert next_at <= base + FARTHEST, f"{name}: the next reminder is too far, {next_at}"
+        assert next_at <= _limit(world, item_id, clock), f"{name}: the next reminder is too far, {next_at}"
         query = (
             "SELECT 1 FROM follow_up_attempt AS a JOIN follow_up AS f ON f.id = a.follow_up_id"
             " WHERE f.item_id = %s AND a.scheduled_for = %s"
@@ -352,12 +370,31 @@ def check(world: World, clock: datetime) -> None:
             assert _is_queued(world, item_id, max(clock, next_at)), f"{name}: the reminder is never queued, {next_at}"
 
 
+def _limit(world: World, item_id: uuid.UUID, clock: datetime) -> datetime:
+    latest = world.value(
+        "SELECT max(coalesce(last_day, (at AT TIME ZONE 'America/Lima')::date)) FROM item_date WHERE item_id = %s",
+        item_id,
+    )
+    base = max(clock, datetime.combine(latest, time.max, LIMA)) if latest else clock
+    return base + FARTHEST
+
+
 def _never_reminds(world: World, item_id: uuid.UUID) -> bool:
     query = (
         "SELECT 1 FROM money AS m WHERE m.item_id = %s AND m.direction IN ('held', 'advance')"
         " AND NOT EXISTS (SELECT FROM item_date AS d WHERE d.item_id = m.item_id)"
     )
     return world.value(query, item_id) is not None
+
+
+def _wait_ended(world: World) -> bool:
+    """A stored wait whose awaited item was done since it began, and since `X` was."""
+    query = (
+        "SELECT 1 FROM follow_up AS f JOIN completion AS c ON c.item_id = f.waits_for_item_id"
+        " WHERE f.item_id = %s AND c.undone_at IS NULL AND c.recorded_at > greatest(f.waits_since,"
+        " (SELECT max(o.recorded_at) FROM completion AS o WHERE o.item_id = f.item_id AND o.undone_at IS NULL))"
+    )
+    return world.value(query, world.x) is not None
 
 
 def _waits_for_open(world: World, item_id: uuid.UUID) -> bool:
@@ -379,7 +416,7 @@ def _is_queued(world: World, item_id: uuid.UUID, now: datetime) -> bool:
         if world.queued(item_id) > before:
             return True
         following = world.follow_up(item_id, "next_fire_at")
-        if following is None or following <= now:
+        if following is None or not now < following <= _limit(world, item_id, now):
             return False
         now = following
     return False
@@ -388,11 +425,16 @@ def _is_queued(world: World, item_id: uuid.UUID, now: datetime) -> bool:
 def step(world: World, action: Action, clock: datetime, trail: tuple[str, ...], start: str) -> datetime:
     """`action` and the check after it. An expected refusal changes nothing and the sequence goes on."""
     try:
+        before = {"x": world.state(world.x), "a": world.state(world.a)}
         try:
             clock = apply(world, action, clock)
         except Exception as err:
-            if type(err) is not REFUSALS.get(action.name):
+            if (type(err), str(err)) != REFUSALS.get(action.name):
                 raise
+        for name, item_id in (("x", world.x), ("a", world.a)):
+            assert name == action.moves or world.state(item_id) == before[name], (
+                f"{name.upper()} was closed or reopened"
+            )
         check(world, clock)
     except Exception as err:
         raise AssertionError(f"start {start}, after {', '.join((*trail, action.name))}: {err}") from err
@@ -416,7 +458,7 @@ def open_start(conn: psycopg.Connection, x_kind: str, a_kind: str) -> tuple[Worl
     tick = next(action for action in ACTIONS if action.name == "tick")
     world, clock = build(conn, x_kind, "once"), NOW
     for _ in range(IGNORED_TICKS):
-        clock = apply(world, tick, clock)
+        clock = step(world, tick, clock, (), f"ignored {x_kind}")
         if world.at_question():
             break
     assert world.at_question()
@@ -478,6 +520,31 @@ def test_the_check_refuses_a_reminder_already_attempted(admin: psycopg.Connectio
 
         with pytest.raises(AssertionError, match="already attempted"):
             check(world, clock)
+
+
+@pytest.mark.parametrize(
+    ("x_kind", "ahead", "rule"),
+    [("held", timedelta(hours=2), "never queued"), ("undated", timedelta(days=60), "too far")],
+    ids=["never queued", "too far"],
+)
+def test_the_check_refuses_a_reminder_that_will_not_come(
+    admin: psycopg.Connection, x_kind: str, ahead: timedelta, rule: str
+) -> None:
+    with admin.transaction():
+        world = build(admin, x_kind, "once")
+        force_next(world, world.x, NOW + ahead)
+
+        with pytest.raises(AssertionError, match=rule):
+            check(world, NOW)
+
+
+def test_the_check_refuses_an_item_closed_by_another_action(admin: psycopg.Connection) -> None:
+    with admin.transaction():
+        world = build(admin, "dated", "once")
+        close = Action("close", _open_x, _done("x"))
+
+        with pytest.raises(AssertionError, match="X was closed or reopened"):
+            step(world, close, NOW, (), "given")
 
 
 @pytest.mark.parametrize(("x_kind", "names"), [("held", ()), ("undated", ("wait_x",))], ids=["held", "waiting"])
