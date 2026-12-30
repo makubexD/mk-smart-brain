@@ -305,6 +305,23 @@ def test_g6_a_stranger_a_group_or_a_disabled_user_gets_nothing(world, who):
     assert world.items() == []
 
 
+def item_of(world, title):
+    [(item_id,)] = world.rows("SELECT id FROM item WHERE user_id = %s AND title = %s", [world.user, title])
+    return item_id
+
+
+def of_item(keyboard, code, item_id):
+    """The data of the one button of `code` for the item: found by its id, whatever its label says."""
+    found = []
+    for row in keyboard:
+        for each in row:
+            tapped, parts = callbacks.unpack(each.get("callback_data", ""))
+            if tapped == code and callbacks.to_id(parts[0]) == item_id:
+                found.append(each["callback_data"])
+    [data] = found
+    return data
+
+
 def test_g8_every_button_fits_in_64_bytes(world):
     world.write(f"comprar {SECRET} mañana")
     calls = world.write(f"Ana me debe 50 soles de {SECRET} mañana")
@@ -315,8 +332,8 @@ def test_g8_every_button_fits_in_64_bytes(world):
     [(message_id, reminder)] = world.run_at(due)
     shown = keyboard_of(reminder)
     world.tap(button(shown, "Posponer todo"), message_id, shown)
-    world.tap(button(shown, f"⏰ regar {SECRET}"), message_id, shown)
-    _, done = world.tap(button(shown, f"✓ comprar {SECRET}"), message_id, shown)
+    world.tap(of_item(shown, callbacks.MORE, item_of(world, f"regar {SECRET}")), message_id, shown)
+    _, done = world.tap(of_item(shown, callbacks.DONE, item_of(world, f"comprar {SECRET}")), message_id, shown)
     world.tap(button(edited(done), "Deshacer"), message_id)
 
     next_day = due.astimezone(LIMA).date() + timedelta(days=1)
@@ -354,7 +371,7 @@ def test_g8_every_button_of_questions_and_swipes_fits_in_64_bytes(world):
     world.write(f"vender {SECRET} mañana")
     message_id, reminder = world.remind()
     world.tap(button(keyboard_of(reminder), "Posponer todo"), message_id)
-    world.tap(button(keyboard_of(reminder), f"⏰ comprar {SECRET}"), message_id)
+    world.tap(of_item(keyboard_of(reminder), callbacks.MORE, item_of(world, f"comprar {SECRET}")), message_id)
     [asked] = [params for method, params in world.write(f"nota {SECRET}", to=message_id) if method == "sendMessage"]
     replied = {"message_id": 1, "date": int(world.clock.now().timestamp()), "text": f"nota {SECRET}"}
     world.tap(button(keyboard_of(asked), f"comprar {SECRET}"), 2, replied=replied)

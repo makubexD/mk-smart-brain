@@ -11,7 +11,7 @@ import psycopg
 import pytest
 
 import brain
-from brain import availability, bot, callbacks, follow_up_store, schedule, screen_text, settings, week_taps
+from brain import availability, bot, callbacks, follow_up_store, prompts, schedule, screen_text, settings, week_taps
 from brain.clock import FixedClock
 from brain.db.session import as_user
 from brain.schedule import Block
@@ -252,7 +252,7 @@ def test_a_tap_waits_for_a_change_before_it_reads_the_week(database, conn, admin
 
 
 SET_HOURS, SAVE, CANCEL = "Poner hora", "Guardar", "Cancelar"
-ASK_HOURS = "¿De qué hora a qué hora? (p. ej. «23 a 7»)"
+ASK_HOURS = prompts.hinted("¿De qué hora a qué hora? (p. ej. «23 a 7»)")
 NO_AWAKE = "Así no te quedaría ninguna hora despierto"
 
 
@@ -372,7 +372,7 @@ def test_a_save_that_names_nothing_writes_nothing(tap, conn, user, parts) -> Non
 
 DAY_OFF, WORK_DAY = "Día libre", "Trabajo un día…"
 TODAY_OFF, TOMORROW_OFF, OTHER_DAYS = "Hoy", "Mañana", "Otras fechas…"
-ASK_OFF, ASK_WORK = "¿Qué día o fechas no trabajas?", "¿Qué día o fechas trabajas?"
+ASK_OFF, ASK_WORK = prompts.hinted("¿Qué día o fechas no trabajas?"), prompts.hinted("¿Qué día o fechas trabajas?")
 
 
 @pytest.fixture

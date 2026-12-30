@@ -1,7 +1,7 @@
 """What each command and screen button shows (spec-telegram.md section 5)."""
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 
 import psycopg
@@ -22,6 +22,7 @@ from brain import (
     screen_text,
     settings,
     settings_taps,
+    shown_settings,
     view_edit_text,
     views,
     week_taps,
@@ -105,9 +106,10 @@ def _money(conn: psycopg.Connection, user_id: uuid.UUID) -> str:
                 unconfirmed.append((title, offered[item_id], currency))
             else:
                 titles.append(title)
+        held = _held_rows(conn, user_id, money_actions.held_in(conn, user_id))
     # Outside the transaction: each sum reads the words files.
     unconfirmed = [(title, replies.money_text(amount, currency)) for title, amount, currency in unconfirmed]
-    return screen_text.money_screen(summary.sums, titles, unconfirmed)
+    return screen_text.money_screen(summary.sums, titles, unconfirmed, held)
 
 
 _MONEY_SCREENS = {"dinero": _money}
@@ -176,12 +178,25 @@ def _held(conn: psycopg.Connection, user_id: uuid.UUID, requested: int) -> tuple
     with as_user(conn, user_id):
         size = settings.registry.value(conn, user_id, PAGE_SIZE_KEY)
         balances = money_actions.held_in(conn, user_id)
-    page = screen_text.page_of(requested, len(balances), size)
-    rows = [
-        screen_text.Held(row.item_id, row.name, row.currency, None if row.missing else row.outstanding)
-        for row in balances[page.offset : page.offset + size]
-    ]
+        page = screen_text.page_of(requested, len(balances), size)
+        rows = _held_rows(conn, user_id, balances[page.offset : page.offset + size])
     return screen_text.held_screen(rows, page)
+
+
+def _held_rows(conn: psycopg.Connection, user_id: uuid.UUID, balances: Sequence) -> list[screen_text.Held]:
+    """A row per balance; one with no record yet shows the amount offered for it, if there is one."""
+    missing = [row.item_id for row in balances if row.missing]
+    offered = capture_store.offered_amounts_in(conn, user_id, missing)
+    return [
+        screen_text.Held(
+            row.item_id,
+            row.name,
+            row.currency,
+            offered.get(row.item_id) if row.missing else row.outstanding,
+            unconfirmed=row.item_id in offered,
+        )
+        for row in balances
+    ]
 
 
 def _list(
@@ -196,6 +211,7 @@ def _list(
         return _held(conn, user_id, requested)
     with as_user(conn, user_id):
         size = settings.registry.value(conn, user_id, PAGE_SIZE_KEY)
+        title_chars = settings.registry.value(conn, user_id, shown_settings.LIST_TITLE_CHARS_KEY)
         zone = calendar_store.zone_of(conn, user_id)
         shown_filter, narrowed = None, {}
         if filtered:
@@ -218,7 +234,9 @@ def _list(
                 conn, user_id, at, state=state, without_held=True, limit=size, offset=page.offset, **narrowed
             )
     today = at.astimezone(zone).date()
-    return screen_text.list_screen(kind, rows, page, zone=zone, today=today, filtered=shown_filter)
+    return screen_text.list_screen(
+        kind, rows, page, zone=zone, today=today, title_chars=title_chars, filtered=shown_filter
+    )
 
 
 def item_view(

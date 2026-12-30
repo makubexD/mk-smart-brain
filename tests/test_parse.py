@@ -156,6 +156,26 @@ def test_a_message(message, parts, category, left):
     assert found.title == left
 
 
+@pytest.mark.parametrize(
+    ("message", "name"),
+    [
+        ("revisar el proyecto de tesis todos los días", "Tesis"),
+        ("avanzar el proyecto de tesis urgente", "Tesis"),
+        ("el proyecto de tesis insísteme", "Tesis"),
+        ("terminar el proyecto urgente", None),
+        ("el proyecto de la empresa debe salir pronto", "Empresa"),
+        ("el proyecto de este mes", None),
+        ("entregar el proyecto final", None),
+        ("enviar el proyecto terminado", None),
+        ("terminar el proyecto de Ana cada semana", None),
+    ],
+)
+def test_a_new_project_is_named_with_no_word_read_as_something_else(message, name):
+    names = [part.value["name"] for part in reading(message).parts if part.kind == "new_project"]
+
+    assert names == ([name] if name else [])
+
+
 def test_only_a_date_keeps_the_line_as_title():
     assert reading("mañana").title == "mañana"
 

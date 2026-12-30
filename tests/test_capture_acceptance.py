@@ -1,4 +1,4 @@
-"""The acceptance rows of spec-capture.md, P1 to P36: each with every part it gets, and nothing else."""
+"""The acceptance rows of spec-capture.md, P1 to P38: each with every part it gets, and nothing else."""
 
 from datetime import datetime
 
@@ -51,6 +51,7 @@ def told(conn: Connection, result: capture.Captured | capture.Proposed) -> list[
         "deposit": lambda v: f"{v['amount']} {v['currency']}",
         "person": lambda v: f"{'+'.join(called[each] for each in v['people'])} {v['role']}",
         "project": lambda v: called[v["project"]],
+        "new_project": lambda v: v["name"],
         "category": lambda v: called[v["category"]],
         "trip": lambda v: v["day"][5:],
         "timezone": lambda v: v["zone"],
@@ -152,6 +153,8 @@ ROWS = {
         ["turn 7 from 12-21", "person Pia with", "new_person?"],
     ),
     "P36": ("el 24 viajo, recuérdame 5 días antes", ["date on 12-24", "date start 12-19", "trip 12-24?"]),
+    "P37": ("cotizar la ampliación del baño", ["new_project Ampliación del baño?"]),
+    "P38": ("cotizar la remodelación del baño", ["project remodelación", "category casa"]),
 }
 
 # The rows whose words about reminding leave the title.

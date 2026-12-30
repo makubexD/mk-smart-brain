@@ -18,7 +18,7 @@ from test_week_settings import day, labels
 TRIP, NEW, CHANGE, REMOVE, BACK = "Viaje", "Nuevo viaje…", "Cambiar fechas…", "Quitar", "‹ Volver"
 REVIEW, PAUSE, KEEP, NEXT = "Revisar", "Pausar", "No", "Siguiente ›"
 HINT = "Toca uno para cambiarlo."
-ASK = "¿Qué fechas? (p. ej. «del 10 al 15 de marzo»)"
+ASK = prompts.hinted("¿Qué fechas? (p. ej. «del 10 al 15 de marzo»)")
 
 
 def trips(conn, user_id):

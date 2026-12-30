@@ -344,6 +344,21 @@ unknown_after = ["me debe", "me deben", "me diga", "dice que"]
 "abuela" = { name = "Abuela" }
 "abuelo" = { name = "Abuelo" }
 
+# A project that does not exist yet. A name follows one of `leads`, or starts with one of `named`; `joins` link its
+# words, and no word of `not_a_name` is one of them.
+[project]
+leads = ["proyecto"]
+named = ["remodelación", "ampliación", "refacción"]
+joins = ["de la", "de las", "de los", "del", "de"]
+not_a_name = [
+    "para", "con", "a", "al", "en", "por", "antes", "desde", "hasta", "que", "y", "o", "el", "la", "los", "las", "un",
+    "una", "mi", "tu", "su", "me", "te", "se", "lo", "le", "si", "no", "sin", "sobre", "como", "cuando", "cada", "es",
+    "está", "tiene", "va", "ya", "hoy", "mañana", "proyecto", "este", "ese", "esa", "final", "terminado", "pronto",
+    "debe", "quedó",
+]
+# The most words a name takes after its first.
+max_more_words = 4
+
 [numbers]
 un = 1
 una = 1

@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 
-from brain import callbacks, screen_text, settings, words
+from brain import callbacks, prompts, screen_text, settings, words
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import FRIDAY, LIMA, NOW, admin, at, conn, create, no_holidays, user  # noqa: F401  fixtures
@@ -14,7 +14,7 @@ from test_screens import GONE, Send, data_of, edited, handlers, send, tap  # noq
 from test_view_answers import keyboards, texts_of
 
 CHANGE, RESET, BACK = "Cambiar", "Volver al predeterminado", "‹ Volver"
-OTHER, ZONE_QUESTION = "Otra…", "¿En qué ciudad estás? (o «Europe/Paris»)"
+OTHER, ZONE_QUESTION = "Otra…", prompts.hinted("¿En qué ciudad estás? (o «Europe/Paris»)")
 
 
 def number_of(key: str) -> str:
@@ -42,11 +42,23 @@ def test_the_list_numbers_the_zone_and_every_setting(send: Send) -> None:
 
     lines = text.split("\n")
     assert lines[:3] == ["Ajustes", "1. Zona horaria: America/Lima", "2. Elementos por página: 8"]
-    assert lines[-1] == "18. Código de país: 51"
-    assert len(lines) == 19
+    assert lines[-2:] == ["19. Silencio tras guardar (minutos): 60", "20. Largo del título en listas: 40"]
+    assert len(lines) == 21
     assert [[button["text"] for button in row] for row in keyboard] == [
-        ["1", "2", "3", "4", "5"], ["6", "7", "8", "9", "10"], ["11", "12", "13", "14", "15"], ["16", "17", "18"]
+        ["1", "2", "3", "4", "5"], ["6", "7", "8", "9", "10"], ["11", "12", "13", "14", "15"],
+        ["16", "17", "18", "19", "20"],
     ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("key", "lowest", "highest"), [("quiet_after_save_minutes", 1, 10080), ("list_title_chars", 10, 100)]
+)
+def test_the_bounds_of_a_new_setting(key, lowest, highest) -> None:
+    setting = next(each for each in settings.registry.settings() if each.key == key)
+
+    values = (lowest - 1, lowest, highest, highest + 1)
+
+    assert [setting.validate(value) for value in values] == [False, True, True, False]
 
 
 def test_a_yes_or_no_setting_stores_what_its_button_says(opened, tap, admin, user) -> None:
@@ -154,7 +166,7 @@ def test_a_typed_page_size_is_stored_and_pages_the_lists(chat, conn, admin, user
 def test_a_value_out_of_range_is_asked_again(chat, admin, user, bad) -> None:
     chat.write(bad, to=question_of(chat, admin, user, "list_page_size"))
 
-    assert texts_of(chat) == ["No entendí. ¿Nuevo valor de «Elementos por página»?"]
+    assert texts_of(chat) == [prompts.hinted("No entendí. ¿Nuevo valor de «Elementos por página»?")]
     assert stored(admin, user) == []
 
     chat.write("4", to=prompts_of(admin, user)[-1][0])
@@ -165,7 +177,7 @@ def test_a_value_out_of_range_is_asked_again(chat, admin, user, bad) -> None:
 def test_a_currency_is_upper_cased(chat, admin, user) -> None:
     chat.write("soles", to=question_of(chat, admin, user, "default_currency"))
 
-    assert texts_of(chat) == ["No entendí. ¿Nuevo valor de «Moneda»?"]
+    assert texts_of(chat) == [prompts.hinted("No entendí. ¿Nuevo valor de «Moneda»?")]
 
     chat.write("usd", to=prompts_of(admin, user)[-1][0])
 

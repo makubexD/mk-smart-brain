@@ -164,6 +164,7 @@ def test_the_undated_pace_moves_it(conn: psycopg.Connection, database: str) -> N
         ("escalate_every_hours", 2),
         ("snooze_short_minutes", 2),
         ("snooze_limit", 2),
+        ("quiet_after_save_minutes", 2),
         ("morning_check", False),
     ],
 )

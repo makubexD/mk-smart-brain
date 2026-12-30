@@ -97,7 +97,7 @@ def test_held_money_is_not_in_dinero(send: Send, conn: psycopg.Connection, user:
     money_item(conn, user, "Con monto", "held", "100", person_id=person(conn, user, "Ana"))
     money_item(conn, user, "Sin monto aún", "held", person_id=person(conn, user, "Beto"))
 
-    assert send("/dinero")[0] == NO_MONEY
+    assert send("/dinero")[0] == "Dinero\nGuardo de Ana: 100 soles\nGuardo de Beto: sin monto"
 
 
 def test_held_money_has_a_line_per_person_and_currency(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
@@ -131,6 +131,90 @@ def test_a_held_item_with_no_amount_says_so(send: Send, conn: psycopg.Connection
     money_item(conn, user, "Uno", "held", person_id=person(conn, user, "Ana"))
 
     assert send("/guardado")[0] == "Dinero guardado\n1. Ana: sin monto"
+
+
+def captured_amount(conn: psycopg.Connection, user_id: uuid.UUID, message: str, message_id: int) -> uuid.UUID:
+    """Sends the message; the id of the part that offers its amount."""
+    result = capture.capture(conn, user_id, NOW, message, "telegram", message_id)
+    [part] = [each for each in result.parts if each.kind == "amount"]
+    return part.id
+
+
+def test_an_amount_not_confirmed_says_so_until_tapped(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
+    person(conn, user, "Mamá")
+    part_id = captured_amount(conn, user, "guardé 3000 soles de mi mamá", 1)
+
+    assert send("/guardado")[0] == "Dinero guardado\n1. Mamá: 3000 soles, sin confirmar"
+
+    capture.confirm_part(conn, user, part_id, NOW)
+
+    assert send("/guardado")[0] == "Dinero guardado\n1. Mamá: 3000 soles"
+
+
+def test_a_second_deposit_not_tapped_leaves_the_confirmed_sum(
+    send: Send, conn: psycopg.Connection, user: uuid.UUID
+) -> None:
+    person(conn, user, "Mamá")
+    capture.confirm_part(conn, user, captured_amount(conn, user, "guardé 800 soles de mi mamá", 1), NOW)
+    second = capture.capture(conn, user, NOW, "guardé 500 soles de mi mamá", "telegram", 2)
+    assert [part.kind for part in second.parts] == ["deposit"]
+
+    assert send("/guardado")[0] == "Dinero guardado\n1. Mamá: 800 soles"
+
+
+def test_dinero_lists_the_money_kept_under_the_sums(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
+    money_item(conn, user, "Cuota", "owe", "50")
+    money_item(conn, user, "Uno", "held", "800", person_id=person(conn, user, "Mamá"))
+
+    assert send("/dinero")[0] == "Dinero\nDebes: 50 soles\nGuardo de Mamá: 800 soles"
+
+
+def test_dinero_has_a_kept_line_per_person_and_currency(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
+    mama = person(conn, user, "Mamá")
+    money_item(conn, user, "Uno", "held", "800", person_id=mama)
+    money_item(conn, user, "Dos", "held", "100", "USD", person_id=mama)
+    money_item(conn, user, "Tres", "held", "20", person_id=person(conn, user, "Ana"))
+
+    assert send("/dinero")[0] == (
+        "Dinero\nGuardo de Mamá: 800 soles\nGuardo de Mamá: 100 dólares\nGuardo de Ana: 20 soles"
+    )
+
+
+def test_dinero_says_a_kept_amount_is_not_confirmed(send: Send, conn: psycopg.Connection, user: uuid.UUID) -> None:
+    person(conn, user, "Mamá")
+    captured_amount(conn, user, "guardé 3000 soles de mi mamá", 1)
+
+    assert send("/dinero")[0] == "Dinero\nGuardo de Mamá: 3000 soles, sin confirmar"
+
+
+def held_row(amount: Decimal | None, name: str = "Ana") -> screen_text.Held:
+    return screen_text.Held(uuid.uuid4(), name, "PEN", amount)
+
+
+def test_a_kept_amount_of_zero_is_not_in_dinero() -> None:
+    assert screen_text.money_screen({}, [], held=[held_row(Decimal(0))]) == NO_MONEY
+
+
+def test_kept_lines_that_do_not_fit_are_left_out() -> None:
+    text = screen_text.money_screen({}, [], held=[held_row(Decimal(5), "😀" * 100)] * 200)
+
+    assert layout.fits(text) and text.startswith("Dinero\nGuardo de ") and text.endswith("5 soles\n…")
+
+
+def test_the_kept_line_stays_beside_long_titles() -> None:
+    text = screen_text.money_screen({}, ["😀" * 100] * 200, held=[held_row(None)])
+
+    assert layout.fits(text) and text.startswith("Dinero\nSin monto: ")
+    assert text.endswith("…\nGuardo de Ana: sin monto")
+
+
+def test_the_kept_line_stays_beside_many_unconfirmed_titles() -> None:
+    unconfirmed = [("😀" * 100, "900 dólares")] * 200
+
+    text = screen_text.money_screen({}, ["Luz"], unconfirmed, [held_row(Decimal(5))])
+
+    assert layout.fits(text) and text.startswith("Dinero\nSin confirmar: ")
+    assert text.endswith("\nGuardo de Ana: 5 soles")
 
 
 def test_a_held_line_at_zero_shows_zero() -> None:

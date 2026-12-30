@@ -31,6 +31,7 @@ _PACING_KEYS = (
     "ask_again_days",
     "escalate_after_days",
     "escalate_every_hours",
+    "quiet_after_save_minutes",
 )
 
 
@@ -44,6 +45,7 @@ _MAX_VALUES = {
     "escalate_every_hours": 168,
     "snooze_short_minutes": 10080,
     "snooze_limit": 100,
+    "quiet_after_save_minutes": 10080,
 }
 
 

@@ -452,3 +452,39 @@ def test_a_repeating_item_waits_again_only_for_an_item_that_can_be_done_again(cl
 
 def test_a_wait_taken_off_reminds_as_any_undated_item():
     assert when(facts(last_response_at=at(MON, 19)), at(MON, 19)) == at(date(2026, 3, 9), 18)
+
+
+QUIET = Settings(quiet_after_save_minutes=60)
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"dates": {"due": day(MON)}}, at(MON, 20)),
+        ({"dates": {"on": day(MON)}}, at(MON, 20)),
+        ({"dates": {"start": day(MON)}}, at(MON, 20)),
+        ({"dates": {"due": day(WED)}}, at(MON, 20)),
+        ({"dates": {"on": day(TUE)}}, at(TUE, 9)),
+        ({"pace_every": 1, "pace_unit": "hour"}, at(MON, 20)),
+        ({"urgent": True, "dates": {"due": day(MON)}}, at(MON, 19)),
+        ({"dates": {"due": Dated(at=at(MON, 19, 30))}}, at(MON, 19, 30)),
+        ({"dates": {"start": Dated(at=at(MON, 19, 10))}}, at(MON, 19, 10)),
+        ({"dates": {"due": day(MON)}, "created": at(MON, 21, 30)}, at(TUE, 9)),
+    ],
+)
+def test_a_new_item_is_quiet_for_an_hour_unless_urgent_or_a_said_time(fields, expected):
+    item = facts(**{"created": MONDAY_19, "rules": ItemRules("any"), **fields})
+
+    assert next_fire(item, CALENDAR, QUIET, item.created_at).at == expected
+
+
+@pytest.mark.parametrize(
+    ("minutes", "paused_until", "expected"),
+    [(0, None, at(MON, 19)), (120, at(MON, 19, 30), at(MON, 19, 30)), (60, at(MON, 21), at(MON, 21))],
+)
+def test_a_snooze_holds_over_the_quiet(minutes, paused_until, expected):
+    item = facts(MONDAY_19, dates={"due": day(MON)}, rules=ItemRules("any"), paused_until=paused_until)
+
+    found = next_fire(item, CALENDAR, Settings(quiet_after_save_minutes=minutes), MONDAY_19)
+
+    assert found.at == expected

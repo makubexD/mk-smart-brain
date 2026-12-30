@@ -70,6 +70,7 @@ class Settings:
     ask_again_days: int = 7
     escalate_after_days: int = 3
     escalate_every_hours: int = 3
+    quiet_after_save_minutes: int = 60
 
 
 @dataclass(frozen=True)
@@ -147,24 +148,27 @@ class _Pacing:
         self.stage, self.urgent = "paced", facts.urgent
 
     def next(self):
-        begin, clock = self._start()
+        begin, clock, unquieted = self._start()
         repeats = bool(clock and self.facts.repeat and self.facts.repeat.repeat_from == "date")
         window = None
         waiting = _is_waiting(self.facts)
         if waiting:
             # A deadline is not hidden by a wait.
             window = self._wait_window()
-            begin = max(begin, window)
+            begin, unquieted = max(begin, window), max(unquieted, window)
             if clock and clock < window and not repeats:
                 clock = None
         elif self.facts.waits_since:
             # With no date, only the wait held it: the start of an undated item does not count.
             done = self.facts.awaited_done_at
-            begin = max(begin, done) if self.facts.dates else done
+            if self.facts.dates:
+                begin, unquieted = max(begin, done), max(unquieted, done)
+            else:
+                begin = unquieted = done
 
         self.starts_at = begin
         paused = self.facts.paused_until
-        if paused and paused >= begin and not any(a.fired_at >= paused for a in self.facts.attempts):
+        if paused and paused >= unquieted and not any(a.fired_at >= paused for a in self.facts.attempts):
             return self._fire(self._settle(paused))
 
         today = self._local_day(self.now)
@@ -325,11 +329,16 @@ class _Pacing:
         return any(due - lead <= day <= due for due in self._due_days())
 
     def _start(self):
-        """(the instant reminding starts at, the clock time to send a message at), from the dates."""
+        """(the instant reminding starts at, the clock time to send a message at, the start without the quiet).
+
+        A new item is quiet for a while, unless it is urgent. A said time and a snooze do not wait for that.
+        """
         dates, created = self.facts.dates, self.facts.created_at
+        quiet = 0 if self.facts.urgent else self.settings.quiet_after_save_minutes
+        earliest = created + timedelta(minutes=quiet)
         for role in ("start", "on"):
             if role in dates and dates[role].at:
-                return dates[role].at, dates[role].at
+                return dates[role].at, dates[role].at, dates[role].at
         clock = dates["due"].at if "due" in dates else None
         for role in ("start", "on", "due"):
             if role in dates:
@@ -337,10 +346,12 @@ class _Pacing:
                 if role == "due":
                     day -= timedelta(days=self.settings.due_lead_days)
                 # Nothing was due before the item existed.
-                return max(self._midnight(day), created), clock
+                midnight = self._midnight(day)
+                return max(midnight, earliest), clock, max(midnight, created)
         if self.facts.urgent or self.facts.pace_every or self.facts.turn_days:
-            return created, None
-        return self._midnight(self._local_day(created) + timedelta(days=self.settings.undated_every_days)), None
+            return earliest, None, created
+        first = self._midnight(self._local_day(created) + timedelta(days=self.settings.undated_every_days))
+        return max(first, earliest), None, first
 
     def _candidate(self, begin):
         """`_after_last`, but never earlier than an answer given since the last message: it would be called late."""

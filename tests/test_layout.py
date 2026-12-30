@@ -122,7 +122,7 @@ def test_a_turn_line_says_whose_turn():
 def test_lines_follow_one_another():
     text, _ = render(line(), line(OTHER, "Escribir a mamá"))
 
-    assert text == "Arreglar el foco\nEscribir a mamá"
+    assert text == "1. Arreglar el foco\n2. Escribir a mamá"
 
 
 def test_one_live_line():
@@ -137,13 +137,13 @@ def test_one_live_bill_has_its_done():
     assert keyboard == [ONE_LIVE]
 
 
-def test_several_live_lines_have_titled_rows_and_snooze_all():
-    _, keyboard = render(line(title="a" * 21), line(OTHER, "Mamá"), snooze_all=True)
+def test_several_live_lines_have_numbered_rows_and_snooze_all():
+    text, keyboard = render(line(title="A"), line(OTHER, "B"), snooze_all=True)
 
-    cut = "a" * 19 + "…"
+    assert text == "1. A\n2. B"
     assert keyboard == [
-        [done(f"✓ {cut}"), button(f"⏰ {cut}", callbacks.MORE, ITEM)],
-        [button("✓ Mamá", callbacks.DONE, OTHER, 2), button("⏰ Mamá", callbacks.MORE, OTHER)],
+        [done("✓ 1"), button("Más 1", callbacks.MORE, ITEM)],
+        [button("✓ 2", callbacks.DONE, OTHER, 2), button("Más 2", callbacks.MORE, OTHER)],
         [button("Posponer todo", callbacks.SHOW_SNOOZE_ALL)],
     ]
 
@@ -152,9 +152,39 @@ def test_a_bill_among_several_has_its_done():
     _, keyboard = render(line(), line(OTHER, "Luz"), facts=replace(FACTS, repeats=True, bill=True))
 
     assert keyboard == [
-        [done("✓ Arreglar el foco"), button("⏰ Arreglar el foco", callbacks.MORE, ITEM)],
-        [button("✓ Luz", callbacks.DONE, OTHER, 2), button("⏰ Luz", callbacks.MORE, OTHER)],
+        [done("✓ 1"), button("Más 1", callbacks.MORE, ITEM)],
+        [button("✓ 2", callbacks.DONE, OTHER, 2), button("Más 2", callbacks.MORE, OTHER)],
     ]
+
+
+def test_a_done_line_keeps_its_number_and_so_does_the_next():
+    text, keyboard = render(line(title="A", state="done"), line(OTHER, "B"))
+
+    assert text == "1. A\n✓ Hecho\n2. B"
+    assert keyboard == [
+        [button("Deshacer 1", callbacks.UNDO_DONE, ITEM, COMPLETION)],
+        [button("✓ 2", callbacks.DONE, OTHER, 2), button("Más 2", callbacks.MORE, OTHER)],
+    ]
+
+
+def test_a_line_below_keeps_its_number():
+    text, _ = render(line(title="A", state="below"), line(OTHER, "B"))
+
+    assert text == "1. A\n↓ recordado más abajo\n2. B"
+
+
+def test_the_late_note_of_a_numbered_line_has_no_number():
+    late = datetime(2027, 1, 5, 14, 0, tzinfo=UTC)
+
+    text, _ = render(line(title="A"), line(OTHER, "B", late_since=late))
+
+    assert text == "1. A\n2. B\n(atrasado: era para las 09:00)"
+
+
+def test_a_contact_link_among_several_has_the_number():
+    _, keyboard = render(line(), line(OTHER, "B", links=(WHATSAPP,)))
+
+    assert keyboard[2] == [url("Escribirle (WhatsApp) 2", WHATSAPP.url)]
 
 
 def test_an_ask():
@@ -178,12 +208,14 @@ def test_a_turn():
     assert keyboard == [[done(), swap]]
 
 
-def test_a_turn_among_several_names_its_done():
+def test_a_turn_among_several_is_numbered():
     facts = replace(FACTS, turn_anchor=date(2027, 1, 4))
 
-    _, keyboard = render(line(kind="turn"), line(OTHER, "Mamá"), facts=facts)
+    text, keyboard = render(line(title="A"), line(OTHER, "B", kind="turn"), facts=facts)
 
-    assert keyboard[0][0] == done("✓ Arreglar el foco")
+    assert text == "1. A\n2. Te toca: B"
+    swap = button("Cambiar turno 2", callbacks.SWAP_TURN, OTHER, date(2027, 1, 4).toordinal())
+    assert keyboard[1] == [button("✓ 2", callbacks.DONE, OTHER, 2), swap]
 
 
 @pytest.mark.parametrize(
@@ -216,7 +248,7 @@ def test_a_done_without_a_completion_has_no_button():
 def test_an_undo_among_several_names_its_item():
     _, keyboard = render(line(state="done"), line(OTHER, "Mamá", state="below"))
 
-    assert keyboard == [[button("Deshacer: Arreglar el foco", callbacks.UNDO_DONE, ITEM, COMPLETION)]]
+    assert keyboard == [[button("Deshacer 1", callbacks.UNDO_DONE, ITEM, COMPLETION)]]
 
 
 def test_each_live_line_has_a_row_of_contact_links():

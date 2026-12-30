@@ -446,7 +446,7 @@ class Bot:
 
     def _ask(self, conn: psycopg.Connection, user_id: uuid.UUID, chat_id: int, question: prompts.Question) -> None:
         """Send a question and keep it under the id it was sent as, so that a reply to it is known."""
-        params = {"chat_id": chat_id, "text": question.text, "reply_markup": {"force_reply": True}}
+        params = {"chat_id": chat_id, "text": prompts.hinted(question.text), "reply_markup": {"force_reply": True}}
         sent = self._send(Call("sendMessage", params))
         if sent is None:
             return

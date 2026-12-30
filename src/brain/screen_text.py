@@ -18,7 +18,7 @@ from brain.ledger import DIRECTIONS, Balance
 from brain.lists import Entry
 from brain.shown_settings import SETTING_KEYS
 from brain.texts import texts
-from brain.views import Item, View
+from brain.views import Item, View, is_dated_today
 
 TITLE_CHARS = 100
 PAGE_SIZE_KEY = shown_settings.PAGE_SIZE_KEY
@@ -51,7 +51,9 @@ _KEYS = {
     "today": (), "pending": (), "done": (), "today_empty": (), "pending_empty": (), "done_empty": (),
     "page": ("title", "page", "pages"), "next": (), "previous": (), "line": ("number", "marks", "title", "date"),
     "overdue": (), "locked": (), "filtered": ("title", "name"), "done_mark": (), "dropped_mark": (),
-    "closed_date": ("day",), "category": (), "project": (), "person": (), "all": (), "back": (), "no_entries": (),
+    "date_before": ("day",),
+    "group_overdue": (), "group_today": (), "group_other": (),
+    "category": (), "project": (), "person": (), "all": (), "back": (), "no_entries": (),
     "view_owe": ("sum",), "view_owed": ("sum",), "view_held": ("sum",), "view_advance": ("sum",),
     "view_no_amount": ("direction",), "view_bill": ("direction",), "view_total": ("sum",), "role_owe": (),
     "role_owed": (), "role_counterparty": (), "role_from": (), "role_for": (), "role_with": (),
@@ -59,6 +61,7 @@ _KEYS = {
     "links": ("titles",), "mentions": ("titles",), "done_on": ("day",), "dropped_on": ("day",),
     "money": (), "no_money": (), "owe": ("sums",), "owed": ("sums",), "advance": ("sums",), "no_amount": ("titles",),
     "unconfirmed": ("titles",), "unconfirmed_item": ("title", "sum"),
+    "kept_for": ("name", "sum"), "kept_for_no_amount": ("name",),
     "title_money": (), "no_held": (), "held_line": ("number", "name", "sum"), "held_no_amount": ("number", "name"),
     "week": (), "sleep": ("when",), "work": ("when",), "lunch": ("when",), "free": (), "every_day": (),
     "weekdays": ("first", "last"), "hours": ("days", "start", "end"), "days": ("first", "last"),
@@ -93,6 +96,7 @@ class Held:
     name: str = field(repr=False)  # the person's, else the item's title
     currency: str
     amount: Decimal | None = field(repr=False)  # None when it is unknown
+    unconfirmed: bool = False  # the amount still waits for a tap
 
 
 def page_of(requested: int, count: int, size: int) -> Page:
@@ -113,6 +117,7 @@ def list_screen(
     *,
     zone: tzinfo,
     today: date,
+    title_chars: int,
     filtered: Filter | None = None,
 ) -> tuple[str, Keyboard]:
     """One page of the list `kind`, its rows numbered from 1, a button for each number."""
@@ -123,12 +128,21 @@ def list_screen(
     if page.total > 1:
         title = say("page", title=title, page=page.number, pages=page.total)
 
-    def text_with(title_chars: int) -> str:
-        lines = [_row(number, item, title_chars, zone, today) for number, item in enumerate(rows, 1)]
+    # Only «Hoy» is grouped; its rows come already ordered by group.
+    grouped = kind == callbacks.TODAY_LIST
+    groups = [_group(item, zone, today) if grouped else None for item in rows]
+
+    def text_with(chars: int) -> str:
+        lines, last = [], None
+        for number, (item, group) in enumerate(zip(rows, groups, strict=True), 1):
+            if group != last:
+                lines += ([""] if lines else []) + [say(f"group_{group}")]
+                last = group
+            lines.append(_row(number, item, chars, zone, today, group))
         return "\n".join([title, "", *(lines or [say(f"{key}_empty")])])
 
     # Titles are cut shorter until the message fits: a row with a number button is never dropped.
-    text = longest_that_fits(text_with, TITLE_CHARS)
+    text = longest_that_fits(text_with, title_chars)
 
     where = (filtered.kind, filtered.id) if filtered else ("", "")
     keyboard = _numbers([item.id for item in rows], kind, *where, page.number)
@@ -281,12 +295,14 @@ def money_screen(
     sums: Mapping[tuple[str, str], Decimal],
     unknown_titles: Sequence[str],
     unconfirmed: Sequence[tuple[str, str]] = (),
+    held: Sequence[Held] = (),
 ) -> str:
     """What is owed, to the user or by them. `sums` is by direction and currency, with nothing held.
 
-    `unconfirmed` is (title, sum) of the amounts that wait for a tap.
+    `unconfirmed` is (title, sum) of the amounts that wait for a tap. `held` is listed below, never added up.
     """
-    if not sums and not unknown_titles and not unconfirmed:
+    kept = _kept_lines(held)
+    if not sums and not unknown_titles and not unconfirmed and not kept:
         return "\n".join([say("money"), say("no_money")])
     by_direction: dict[str, list[str]] = {}
     for (direction, currency), amount in sorted(sums.items(), key=_money_order):
@@ -294,20 +310,53 @@ def money_screen(
     lines = [say(direction, sums=", ".join(words)) for direction, words in by_direction.items()]
     head = "\n".join([say("money"), *lines])
     if not unknown_titles and not unconfirmed:
-        return head
+        return head + _kept_block(head, kept)
     missing = [" ".join(title.split()) for title in unknown_titles]
     if unconfirmed:
-        return _with_unconfirmed(head, [(" ".join(title.split()), total) for title, total in unconfirmed], missing)
+        waiting = [(" ".join(title.split()), total) for title, total in unconfirmed]
+        return _with_unconfirmed(head, waiting, missing, kept)
     titles = ", ".join(missing)
+    tail = _kept_block("\n".join([head, say("no_amount", titles="…")]), kept)
 
     def text_with(chars: int) -> str:
-        return "\n".join([head, say("no_amount", titles=clip(titles, chars))])
+        return "\n".join([head, say("no_amount", titles=clip(titles, chars))]) + tail
 
     # The line is cut inside itself, so it never disappears.
     return longest_that_fits(text_with, min(len(titles), layout.MAX_TEXT_UTF16_UNITS))
 
 
-def _with_unconfirmed(head: str, unconfirmed: list[tuple[str, str]], missing: list[str]) -> str:
+def _kept_lines(held: Sequence[Held]) -> list[str]:
+    """A line per row of money kept, leaving out an amount of zero."""
+    # Rendered once each: each `say` reads the words file.
+    known = say("kept_for", name="{name}", sum="{sum}")
+    unknown = say("kept_for_no_amount", name="{name}")
+    lines = []
+    for row in held:
+        name = cut_title(row.name, TITLE_CHARS)
+        if row.amount is None:
+            lines.append(unknown.format(name=name))
+        elif row.amount:
+            lines.append(known.format(name=name, sum=_held_sum(row)))
+    return lines
+
+
+def _held_sum(row: Held) -> str:
+    total = replies.money_text(row.amount, row.currency)
+    return replies.say("unconfirmed", line=total) if row.unconfirmed else total
+
+
+def _kept_block(above: str, lines: list[str]) -> str:
+    """The lines that fit under `above`, each after a line break; «…» takes the place of the rest."""
+    if not lines:
+        return ""
+
+    def text_with(count: int) -> str:
+        return "\n".join([above, *lines[:count], *(["…"] if count < len(lines) else [])])
+
+    return longest_that_fits(text_with, len(lines))[len(above) :]
+
+
+def _with_unconfirmed(head: str, unconfirmed: list[tuple[str, str]], missing: list[str], kept: list[str]) -> str:
     """Every title of both lines cut to one length. Entries are left out, whole, only when the shortest do not fit."""
     # Rendered once: each `say` reads the words file.
     entry = say("unconfirmed_item", title="{title}", sum="{sum}")
@@ -319,8 +368,11 @@ def _with_unconfirmed(head: str, unconfirmed: list[tuple[str, str]], missing: li
         for key, shown, every in (("unconfirmed", waiting, unconfirmed), ("no_amount", others, missing)):
             if every:
                 lines.append(say(key, titles=", ".join(shown + ["…"] * (len(shown) < len(every)))))
-        return "\n".join(lines)
+        return "\n".join(lines) + tail
 
+    # Room for the money kept is taken before the titles get any more than the least.
+    tail = ""
+    tail = _kept_block(text_with(1, 1), kept)
     most = max(len(unconfirmed), len(missing))
     if not fits(text_with(1, most)):
         return longest_that_fits(lambda count: text_with(1, count), most)
@@ -338,7 +390,7 @@ def held_screen(rows: Sequence[Held], page: Page) -> tuple[str, Keyboard]:
         name = cut_title(row.name, name_chars)
         if row.amount is None:
             return say("held_no_amount", number=number, name=name)
-        return say("held_line", number=number, name=name, sum=replies.money_text(row.amount, row.currency))
+        return say("held_line", number=number, name=name, sum=_held_sum(row))
 
     def text_with(name_chars: int) -> str:
         lines = [line(number, row, name_chars) for number, row in enumerate(rows, 1)]
@@ -447,16 +499,23 @@ def button(text: str, code: str, *parts: uuid.UUID | int | str) -> Button:
     return {"text": text, "callback_data": pack(code, *parts)}
 
 
-def _row(number: int, item: Item, title_chars: int, zone: tzinfo, today: date) -> str:
+def _group(item: Item, zone: tzinfo, today: date) -> str:
+    if item.overdue:
+        return "overdue"
+    return "today" if is_dated_today(item, zone, today) else "other"
+
+
+def _row(number: int, item: Item, title_chars: int, zone: tzinfo, today: date, group: str | None) -> str:
+    """A row of a list. Under a heading of «Hoy» it has no «overdue» mark, and no date under «today»."""
     if item.state == "open":
-        marks = say("overdue") if item.overdue else ""
-        date_words = _date_words(item, zone, today.year)
+        marks = say("overdue") if item.overdue and group is None else ""
+        date_words = "" if group == "today" else _date_words(item, zone, today.year)
     else:
         marks = say("done_mark" if item.state == "done" else "dropped_mark")
-        date_words = say("closed_date", day=day_text(item.closed_at.astimezone(zone).date(), today.year))
+        date_words = say("date_before", day=day_text(item.closed_at.astimezone(zone).date(), today.year))
     if item.is_private:
         marks += say("locked")
-    return say("line", number=number, marks=marks, title=cut_title(item.title, title_chars), date=date_words)
+    return say("line", number=number, marks=marks, title=cut_words(item.title, title_chars), date=date_words)
 
 
 def longest_that_fits(text_with: Callable[[int], str], most: int) -> str:
@@ -482,6 +541,17 @@ def cut_title(text: str, chars: int) -> str:
     return clip(" ".join(text.split()), chars)
 
 
+def cut_words(text: str, chars: int) -> str:
+    """One line of at most `chars` characters, cut after a whole word when there is one."""
+    line = " ".join(text.split())
+    if len(line) <= chars:
+        return line
+    head = line[: chars - 1]
+    if line[chars - 1] != " " and " " in head:
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip(" ,;:.") + "…"
+
+
 def clip(text: str, chars: int) -> str:
     return text if len(text) <= chars else text[: chars - 1] + "…"
 
@@ -501,5 +571,4 @@ def _date_words(item: Item, zone: tzinfo, this_year: int) -> str:
     role = next((role for role in occurrences.ROLES if role in item.dates), None)
     if role is None:
         return ""
-    word = replies.say(_ROLE_WORDS[role])
-    return say("closed_date", day=f"{word} {_days(item.dates[role], zone, this_year)}")
+    return say("date_before", day=_days(item.dates[role], zone, this_year))

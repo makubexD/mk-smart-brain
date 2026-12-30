@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from brain import callbacks, follow_up, items, ledger, lists, states
+from brain import callbacks, follow_up, items, ledger, lists, prompts, states
 from test_answers import chat, prompts_of  # noqa: F401  fixture
 from test_bot_updates import sender_id  # noqa: F401  fixture
 from test_messages import (  # noqa: F401  `admin` and the like are fixtures
@@ -535,7 +535,7 @@ def state_of(admin, item_id):
 def test_each_entry_is_asked_and_written(chat, conn, admin, user, direction, entry_type, what):
     item_id = money_item(conn, user, direction)
     question = asked_entry(chat, admin, user, item_id, entry_type)
-    assert texts_of(chat) == [f"¿Cuánto? {what} · «Foco»"]
+    assert texts_of(chat) == [prompts.hinted(f"¿Cuánto? {what} · «Foco»")]
 
     chat.write("20 soles", to=question)
 
@@ -582,7 +582,7 @@ def test_an_answer_that_is_no_amount_of_the_record_is_asked_again(chat, conn, ad
 
     chat.write(answer, to=question)
 
-    assert texts_of(chat) == ["No entendí. ¿Cuánto? Pagué · «Foco»"]
+    assert texts_of(chat) == [prompts.hinted("No entendí. ¿Cuánto? Pagué · «Foco»")]
     assert written(admin, item_id) == []
 
 
@@ -815,7 +815,7 @@ def test_a_stale_offer_that_now_fits_asks_the_amount_again(chat, conn, admin, us
 
     chat.tap(buttons[raising(120)])
 
-    assert (toasts(chat), texts_of(chat)) == (["El saldo cambió"], ["¿Cuánto? Pagué · «Foco»"])
+    assert (toasts(chat), texts_of(chat)) == (["El saldo cambió"], [prompts.hinted("¿Cuánto? Pagué · «Foco»")])
     assert amounts_of(admin, item_id) == []
 
 
@@ -834,7 +834,7 @@ def test_more_above_the_balance_in_another_currency_is_asked_again(chat, conn, a
 
     chat.write("200 dólares", to=asked_entry(chat, admin, user, item_id, "repayment"))
 
-    assert texts_of(chat) == ["No entendí. ¿Cuánto? Pagué · «Foco»"]
+    assert texts_of(chat) == [prompts.hinted("No entendí. ¿Cuánto? Pagué · «Foco»")]
 
 
 @pytest.mark.parametrize("cents, action", [("5000", callbacks.PAY_REST), ("9999999999999999999", callbacks.PAY_RAISE)])
@@ -872,7 +872,7 @@ def test_a_field_is_set_and_changed_by_its_answer(chat, conn, admin, user, field
     item_id = field_item(conn, user, field)
     for value in (900, 800):
         question = asked_field(chat, admin, user, item_id, field)
-        assert texts_of(chat) == [f"¿Cuánto? {ASKED_AS[field]} · «Foco»"]
+        assert texts_of(chat) == [prompts.hinted(f"¿Cuánto? {ASKED_AS[field]} · «Foco»")]
 
         chat.write(f"{value} soles", to=question)
 
@@ -891,7 +891,7 @@ def test_an_answer_that_is_no_amount_for_a_field_is_asked_again(chat, conn, admi
 
     chat.write(answer, to=question)
 
-    assert texts_of(chat) == [f"No entendí. ¿Cuánto? {ASKED_AS[field]} · «Foco»"]
+    assert texts_of(chat) == [prompts.hinted(f"No entendí. ¿Cuánto? {ASKED_AS[field]} · «Foco»")]
     assert field_of(admin, item_id, field) is None
 
 
@@ -912,7 +912,7 @@ def test_a_field_the_item_lost_since_the_question_is_gone(chat, conn, admin, use
     assert texts_of(chat) == [GONE]
 
 
-HELD_QUESTION = "¿De quién es el dinero?"
+HELD_QUESTION = prompts.hinted("¿De quién es el dinero?")
 
 
 def held_name_asked(chat, admin, user):

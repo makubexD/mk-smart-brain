@@ -7,6 +7,7 @@ from datetime import datetime
 import psycopg
 from psycopg.rows import class_row
 
+from brain import words
 from brain.texts import texts
 
 # A swipe-reply or a picked item the bot acted on, so that a repeat of its update has one effect.
@@ -20,13 +21,14 @@ _COLUMNS = (
 
 # Every question and every reply to an answer, with its placeholders. Here so that whoever asks has them.
 _KEYS = {
-    "ask.title": ("title",), "ask.again": ("question",), "answer.answered": (), "answer.title": ("title",),
+    "ask.title": ("title",), "ask.again": ("question",),
+    "ask.cancellable": ("question", "word"), "answer.answered": (), "answer.title": ("title",),
     "ask.snooze_date": ("title",), "ask.snooze_all_date": (), "answer.snoozed": ("day",),
     "ask.new_date": ("title",), "answer.moved": ("day", "old"), "answer.moved_new": ("day",),
     "ask.trip": (), "ask.pay_day": (), "ask.amount": ("title",), "ask.money_amount": ("what", "title"),
     "ask.note": ("title",), "ask.date": ("title",), "ask.new_name": (), "ask.held_name": (),
     "answer.noted": ("title", "line"), "answer.note_removed": (), "answer.note_full": (), "answer.which": (),
-    "answer.not_snoozed": ("titles",),
+    "answer.not_snoozed": ("titles",), "answer.cancelled": (), "answer.cancel_words": (),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(_name, *_placeholders)
@@ -67,6 +69,18 @@ class Question:
 
 def say(key: str, /, **values: object) -> str:
     return texts.render(key, **values)
+
+
+def hinted(question: str) -> str:
+    """The question as it is sent, saying how to close it."""
+    word = say("answer.cancel_words").split(",")[0].strip()
+    return say("ask.cancellable", question=question, word=word)
+
+
+def is_cancel(text: str) -> bool:
+    """Whether the text is one of the words that close a question, with no more than its punctuation."""
+    said = {words.fold(word).strip() for word in say("answer.cancel_words").split(",")}
+    return words.fold(text).strip(" .!¡") in said
 
 
 def add_in(

@@ -124,7 +124,11 @@ The words before a date give its role (`spec-items.md` section 3):
   an opener may be a name («a Claro»). A relative may stand before a name («a mi tía Carla»).
 - **Removing a person** unlinks them. One the message added or restored without a tap is also archived when no item has
   them. A counterparty stays once the record has ledger entries.
-- **Category:** the first whose words appear (I2). **Project:** only an existing one named in the text.
+- **Category:** the first whose words appear (I2).
+- **Project:** an existing one named in the text is linked. Otherwise a name after «proyecto», or one that starts with
+  «remodelación», «ampliación» or «refacción», is offered as a new project (`[project]` in `rules/es.toml`), unless a
+  known project's name starts with it or a known person goes by it. Words read as anything else are no part of it. A name has at most four words after its first, none of them in `not_a_name`, and
+  its words stay in the title. A lower-case word right after «proyecto» is a name only where it ends its phrase.
 - **Lock:** a message that starts with «🔒» or «privado» makes a locked item.
 
 ## 6. Messages about what exists
@@ -191,6 +195,8 @@ Each row lists every part; any other part fails the test.
 | P34 | tengo 2 mil soles de mi madre, then «guardé 500 soles de mi madre» | `held` PEN; 2000 offered; Mamá; family; then a deposit offered on the first |
 | P35 | esta semana me toca bañar a Toby, la próxima a Pia | turns of 7 days with Pia, saved; Toby, a pet, is only offered |
 | P36 | el 24 viajo, recuérdame 5 días antes | `start` 19, `on` 24 December; trip offered; the past `start` is marked |
+| P37 | cotizar la ampliación del baño | the project «Ampliación del baño» offered; nothing created |
+| P38 | the same, with a project «remodelación» known | that project linked; no offer |
 
 P1 to P17 follow the roadmap's examples in order.
 

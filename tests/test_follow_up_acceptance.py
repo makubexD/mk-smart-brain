@@ -354,7 +354,7 @@ def test_example_11_a_lamp_hourly_and_never_in_sleep(conn, walk) -> None:
 
     sent = walk(item_id, NOW, at(3, 11))
 
-    awake = [*(at(2, hour) for hour in range(10, 22)), *(at(3, hour) for hour in range(9, 12))]
+    awake = [*(at(2, hour) for hour in range(11, 22)), *(at(3, hour) for hour in range(9, 12))]
     assert sent == reminders(*awake)
 
 
@@ -365,7 +365,7 @@ def test_example_13_work_objectives_daily_on_working_days(conn, walk) -> None:
 
     sent = walk(item_id, NOW, at(9, 19), lambda instant: states.done(conn, USER_A, item_id, str(instant), instant))
 
-    assert sent == reminders(at(2, 10), at(3, 9), at(4, 9), at(5, 9), at(6, 9), at(9, 9))
+    assert sent == reminders(at(2, 11), at(3, 9), at(4, 9), at(5, 9), at(6, 9), at(9, 9))
 
 
 def test_example_14_write_to_a_parent_every_2_or_3_days_from_the_last_time(conn, walk) -> None:

@@ -28,8 +28,8 @@ def item(number, title="Arreglar el foco", *, state="open", dates=None, locked=F
 ONE_PAGE = screen_text.Page(1, 1, 0)
 
 
-def show(rows, kind=callbacks.PENDING_LIST, page=ONE_PAGE, filtered=None):
-    return screen_text.list_screen(kind, rows, page, zone=LIMA, today=TODAY, filtered=filtered)
+def show(rows, kind=callbacks.PENDING_LIST, page=ONE_PAGE, filtered=None, title_chars=40):
+    return screen_text.list_screen(kind, rows, page, zone=LIMA, today=TODAY, title_chars=title_chars, filtered=filtered)
 
 
 def day(month, number, last=None):
@@ -81,11 +81,11 @@ def test_the_rows_of_an_open_list():
 
     assert text == (
         "Pendientes\n\n"
-        "1. ⚠️ Pagar la luz · vence jue 15 ene\n"
+        "1. ⚠️ jue 15 ene · Pagar la luz\n"
         "2. Arreglar el foco\n"
-        "3. 🔒 Comprar el regalo · es el vie 16 ene\n"
-        "4. Viajar · desde sáb 28 mar al jue 2 abr\n"
-        "5. Llamar · vence vie 1 ene 2027"
+        "3. 🔒 vie 16 ene · Comprar el regalo\n"
+        "4. sáb 28 mar al jue 2 abr · Viajar\n"
+        "5. vie 1 ene 2027 · Llamar"
     )
     assert [button["text"] for button in keyboard[0]] == ["1", "2", "3", "4", "5"]
     assert keyboard[0][0]["callback_data"] == pack(callbacks.VIEW, rows[0].id, "p", "", "", 1)
@@ -101,7 +101,37 @@ def test_the_rows_of_the_closed_list():
 
     text, _ = show(rows, callbacks.DONE_LIST)
 
-    assert text == "Hechos\n\n1. ✓ Comprar flores · mar 13 ene\n2. ✗ 🔒 Llamar al banco · mar 13 ene"
+    assert text == "Hechos\n\n1. ✓ mar 13 ene · Comprar flores\n2. ✗ 🔒 mar 13 ene · Llamar al banco"
+
+
+GROUPED = [
+    item(1, "Uno", dates={"due": day(1, 10)}, locked=True, overdue=True),
+    item(2, "Dos", dates={"on": day(1, 14)}),
+    item(3, "Tres"),
+    item(4, "Cuatro", dates={"due": day(1, 16)}),
+]
+
+
+@pytest.mark.parametrize(
+    "rows, page, text",
+    [
+        (
+            GROUPED,
+            ONE_PAGE,
+            "Hoy\n\nVencido\n1. 🔒 sáb 10 ene · Uno\n\nHoy\n2. Dos\n\nTambién\n3. Tres\n4. vie 16 ene · Cuatro",
+        ),
+        ([item(1, "Dos", dates={"on": day(1, 14)})], ONE_PAGE, "Hoy\n\nHoy\n1. Dos"),
+        (GROUPED[:1], screen_text.Page(2, 2, 8), "Hoy (2 de 2)\n\nVencido\n1. 🔒 sáb 10 ene · Uno"),
+        ([], ONE_PAGE, "Hoy\n\nNada para hoy"),
+    ],
+    ids=["three groups", "only today", "a second page", "no rows"],
+)
+def test_hoy_shows_its_groups(rows, page, text):
+    assert show(rows, callbacks.TODAY_LIST, page)[0] == text
+
+
+def test_an_overdue_row_keeps_its_mark_on_pendientes():
+    assert show(GROUPED[:1])[0] == "Pendientes\n\n1. ⚠️ 🔒 sáb 10 ene · Uno"
 
 
 @pytest.mark.parametrize(
@@ -135,16 +165,28 @@ def test_a_filter_whose_entry_is_gone_leaves_the_plain_title():
     assert show([], filtered=filtered)[0] == "Pendientes\n\nNo hay nada pendiente"
 
 
-def test_a_title_is_one_line_and_cut_at_100():
-    text, _ = show([item(1, "uno\n\n  dos\ttres"), item(2, "a" * 100), item(3, "b" * 101)])
+@pytest.mark.parametrize(
+    "text, chars, result",
+    [
+        ("uno\n\n  dos\ttres", 40, "uno dos tres"),
+        ("Llamar a la clínica para pedir la cita de febrero", 40, "Llamar a la clínica para pedir la cita…"),
+        ("a" * 40, 40, "a" * 40),
+        ("a" * 41, 40, "a" * 39 + "…"),
+        ("comprar pan, leche y huevos", 13, "comprar pan…"),
+        ("uno dos tres", 8, "uno dos…"),
+        ("uno dos tres", 9, "uno dos…"),
+    ],
+)
+def test_a_list_title_is_one_line_cut_at_a_whole_word(text, chars, result):
+    shown, _ = show([item(1, text)], title_chars=chars)
 
-    assert text.split("\n")[2:] == ["1. uno dos tres", "2. " + "a" * 100, "3. " + "b" * 99 + "…"]
+    assert shown.split("\n")[2:] == [f"1. {result}"]
 
 
 def test_long_titles_are_cut_shorter_until_the_list_fits():
-    rows = [item(n, "😀" * 100) for n in range(1, 21)]
+    rows = [item(n, "😀" * 500) for n in range(1, 21)]
 
-    text, keyboard = show(rows)
+    text, keyboard = show(rows, title_chars=1000)
 
     assert fits(text)
     lines = text.split("\n")[2:]

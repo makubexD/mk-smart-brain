@@ -103,7 +103,7 @@ def test_hoy_lists_the_items_of_the_day(send, conn, user, command):
 
     text, _ = send(command)
 
-    assert text.startswith("Hoy\n\n1. Foco")
+    assert text.startswith("Hoy\n\nHoy\n1. Foco")
     assert "Más adelante" not in text
 
 
@@ -114,8 +114,8 @@ def test_two_pages_and_back(send, tap, conn, user):
     first, keyboard = send("/pendientes")
     second, keyboard_of_second = edited(tap(data_of(keyboard, "Siguiente ›")))
 
-    assert first.startswith("Pendientes (1 de 2)\n\n1. Uno")
-    assert second.startswith("Pendientes (2 de 2)\n\n1. Dos")
+    assert first.startswith("Pendientes (1 de 2)\n\n1. lun 2 mar · Uno")
+    assert second.startswith("Pendientes (2 de 2)\n\n1. lun 2 mar · Dos")
     assert edited(tap(data_of(keyboard_of_second, "‹ Anterior"))) == (first, keyboard)
 
 
@@ -126,7 +126,7 @@ def test_the_pages_of_hoy(send, tap, conn, user):
     _, keyboard = send("/hoy")
     second, _ = edited(tap(data_of(keyboard, "Siguiente ›")))
 
-    assert second.startswith("Hoy (2 de 2)\n\n1. Dos")
+    assert second.startswith("Hoy (2 de 2)\n\nHoy\n1. Dos")
 
 
 def test_a_page_past_the_end_of_a_shrunk_list_is_the_last(tap, conn, user):
@@ -135,7 +135,7 @@ def test_a_page_past_the_end_of_a_shrunk_list_is_the_last(tap, conn, user):
 
     text, keyboard = edited(tap(callbacks.pack(callbacks.LIST, callbacks.PENDING_LIST, "", "", 2)))
 
-    assert text.startswith("Pendientes\n\n1. Uno")
+    assert text.startswith("Pendientes\n\n1. lun 2 mar · Uno")
     assert labels(keyboard) == ["1", *FILTERS]
 
 
@@ -175,7 +175,7 @@ def test_a_filtered_list_has_the_name_and_only_its_items(tap, conn, user):
 
     text, _ = edited(tap(callbacks.pack(callbacks.LIST, "p", callbacks.BY_CATEGORY, category_id, 1)))
 
-    assert text.startswith("Pendientes · Inventada\n\n1. Dentro")
+    assert text.startswith("Pendientes · Inventada\n\n1. vie 6 mar · Dentro")
     assert "Fuera" not in text
 
 
@@ -232,7 +232,7 @@ def test_each_kind_filters_and_todo_returns_to_the_whole_list(send, tap, conn, u
     filtered, keyboard_of_filtered = edited(tap(data_of(buttons, "Inventada")))
 
     assert choice == label
-    assert filtered.startswith("Pendientes · Inventada\n\n1. Dentro")
+    assert filtered.startswith("Pendientes · Inventada\n\n1. vie 6 mar · Dentro")
     assert "Fuera" not in filtered
     assert labels(keyboard_of_filtered) == ["1", *FILTERS, "Todo"]
     assert edited(tap(data_of(keyboard_of_filtered, "Todo"))) == (whole, keyboard)
@@ -329,8 +329,8 @@ def test_two_pages_of_hechos_latest_first(send, tap, conn, user):
     first, keyboard = send("/hechos")
     second, _ = edited(tap(data_of(keyboard, "Siguiente ›")))
 
-    assert first.startswith("Hechos (1 de 2)\n\n1. ✗ Después · ")
-    assert second.startswith("Hechos (2 de 2)\n\n1. ✓ Antes · ")
+    assert first.startswith("Hechos (1 de 2)\n\n1. ✗ lun 2 mar · Después")
+    assert second.startswith("Hechos (2 de 2)\n\n1. ✓ lun 2 mar · Antes")
 
 
 @pytest.mark.parametrize(

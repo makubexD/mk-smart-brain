@@ -110,7 +110,7 @@ For a key without `can_see_private`, a private item does not exist:
   404 if private. No answer carries its id, a refusal included.
 - People, projects and categories used only by private items are left out, as in the export of `operations`: no list,
   answer or choice offers them, and their id is 404. Creating the same name is refused as taken without saying more,
-  which does show that the name exists; this is accepted.
+  which does show that the name exists; this is accepted. Nor does capture offer to create a project of that name.
 - Two refusals also show that something private exists, without naming it, and are accepted: a wait refused as a
   cycle that goes through a private item, and money kept for a person refused because a private item already holds
   theirs. Capture then keeps the line without recording the money, and the client is told it was not recorded.
@@ -151,7 +151,7 @@ the bot calls them, and its tests do not change. Then the item version and the p
 | Request | Does | Operations |
 |---|---|---|
 | `GET /health` | says it is up; needs no key and tells nothing else | |
-| `GET /today` | what «Hoy» shows | `views.today`, `views.count_today` |
+| `GET /today` | what «Hoy» shows: overdue, then dated today, then the rest, each by date | `views.today`, `views.count_today` |
 | `GET /items` | open, done or dropped; by category, project, person, dates | `views.listing`, `views.count` |
 | `GET /items/{id}` | version, dates, people with contact links, money, links, repeat, next reminder, unpaid dates, snooze choices | `views.get`, `ledger.balance`, `follow_up.next_reminder`, `rhythm`, `owed` |
 | `GET /items/{id}/history` | money entries | `ledger.history` |
@@ -165,7 +165,7 @@ Today, the lists and totals leave out held money, as the bot does.
 | Request | Does |
 |---|---|
 | `POST /capture` | a text in plain Spanish, as if written to the bot; returns what was made, answered or proposed; a person the item needs is saved and comes back as a `person` part (`spec-capture.md` section 5) |
-| `POST /capture/parts/{id}` | answers or removes what capture asked, with its `choice`, `above`, `seen`; a date needs `choice`, and one changed since is 409 `changed`; a `choice` that was not offered is 422, or 409 with the people when several share the name |
+| `POST /capture/parts/{id}` | answers or removes what capture asked, with its `choice`, `above`, `seen`; a date needs `choice`, and one changed since is 409 `changed`; a `choice` that was not offered is 422, or 409 with the people when several share the name; a `new_project` part is confirmed with no `choice` |
 | `POST /items/{id}/done`, `/drop` | with `done_on` for «ayer», and the balance choice for money items |
 | `POST /items/{id}/undo-done`, `/undo-drop` | |
 | `POST /items/{id}/snooze`, `/undo-snooze`, `/keep`, `/reschedule`, `/skip-once`, `/swap-turn` | |

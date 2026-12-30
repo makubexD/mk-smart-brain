@@ -65,6 +65,7 @@ _ID_CHOICES = ("person", "new_person", "payment", "payment_new", "pay_item")
 _KEYS = {
     "saved": ("title",), "removed": (), "unconfirmed": ("line",), "date": ("role", "day"), "range": ("first", "last"),
     "person": ("name",), "who": (), "new_person": ("name",), "category": ("name",), "project": ("name",),
+    "new_project": ("name",), "add_project": ("name",),
     "urgent": (), "lock": (), "repeat": ("words",), "pace": ("words",), "turn": (), "moment": ("words",),
     "money": ("direction",), "amount": ("sum", "direction"), "amount_plain": ("sum",), "sum": ("amount", "currency"),
     "direction_unknown": (), "wait": ("title",), "pay_unknown": (), "trip": ("day",),
@@ -468,6 +469,9 @@ def _line(ctx: _Context, part: Stored) -> str:
         case "new_person":
             key = "new_person" if part.status == capture.OFFERED else "person"
             line = say(key, name=value["name"])
+        case "new_project":
+            key = "new_project" if part.status == capture.OFFERED else "project"
+            line = say(key, name=value["name"])
         case "category" | "project":
             line = say(part.kind, name=_name(ctx, part.kind, value[part.kind]))
         case "urgent" | "lock" | "turn":
@@ -527,6 +531,8 @@ def _confirm_buttons(ctx: _Context, part: Stored) -> list[Button]:
             return [_choose(short(_name(ctx, "person", each)), part, uuid.UUID(each)) for each in part.value["people"]]
         case "new_person":
             return [_choose(say("add_person", name=short(part.value["name"])), part)]
+        case "new_project":
+            return [_choose(say("add_project", name=short(part.value["name"])), part)]
         case "pay_item":
             pay_items = capture_store.known_in(ctx.conn, ctx.user_id).pay_items
             buttons = [_choose(short(_name(ctx, "item", each)), part, each) for each in pay_items]

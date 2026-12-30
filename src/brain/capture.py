@@ -66,7 +66,7 @@ _CHOICE_KINDS = {
     "payment_new": "person",
 }
 # What waits for a tap. An amount is never recorded without one.
-_OFFERED_KINDS = ("person", "new_person", "trip", "amount", "direction")
+_OFFERED_KINDS = ("person", "new_person", "new_project", "trip", "amount", "direction")
 
 
 @dataclass(frozen=True)
@@ -243,24 +243,28 @@ def _without_kinds(reading: Reading, *kinds: str) -> Reading:
     return replace(reading, parts=tuple(part for part in reading.parts if part.kind not in kinds))
 
 
-def _is_hidden(conn: Connection, user_id: uuid.UUID, name: str) -> bool:
-    """Whether the name is taken by people only private items use."""
-    if len(name) > MAX_NAME or lists.named_in(conn, user_id, "person", name, see_private=False):
+def _is_hidden(conn: Connection, user_id: uuid.UUID, kind: str, name: str) -> bool:
+    """Whether the name is taken by entries of the kind that only private items use."""
+    if len(name) > MAX_NAME or lists.named_in(conn, user_id, kind, name, see_private=False):
         return False
-    return bool(lists.named_in(conn, user_id, "person", name))
+    return bool(lists.named_in(conn, user_id, kind, name))
 
 
 def _without_hidden_names(conn: Connection, user_id: uuid.UUID, reading: Reading) -> Reading:
-    """No hidden name is offered as a new person: its words stay in the title."""
-    kept = tuple(
-        part for part in reading.parts if part.kind != "new_person" or not _any_hidden(conn, user_id, part.value)
-    )
+    """No hidden name is offered as a new person or project: its words stay in the title."""
+
+    def hidden(part: Part) -> bool:
+        if part.kind == "new_project":
+            return _is_hidden(conn, user_id, "project", part.value["name"])
+        return part.kind == "new_person" and _any_hidden(conn, user_id, part.value)
+
+    kept = tuple(part for part in reading.parts if not hidden(part))
     return replace(reading, parts=kept)
 
 
 def _any_hidden(conn: Connection, user_id: uuid.UUID, person: dict) -> bool:
     """Whether the new person's name, or a word they would be saved with, is a hidden one."""
-    return any(_is_hidden(conn, user_id, each) for each in (person["name"], *person.get("words", ())))
+    return any(_is_hidden(conn, user_id, "person", each) for each in (person["name"], *person.get("words", ())))
 
 
 def _needed(reading: Reading, text: str) -> list[Part]:
@@ -1129,6 +1133,18 @@ def _confirm_new_person(
         items.add_person_in(conn, user_id, part.item_id, at, person_id, role)
 
 
+def _confirm_new_project(
+    conn: Connection, user_id: uuid.UUID, at: datetime, part: Stored, choice: str | uuid.UUID | None, see_private: bool
+) -> None:
+    """Link the project of that name, adding one only when there is none, to an item that still has no project."""
+    project_id = lists.take_in(conn, user_id, "project", part.value["name"], see_private=see_private)
+    _lock_shown(conn, user_id, part.item_id, see_private)
+    query = "SELECT project_id FROM item WHERE user_id = %s AND id = %s"
+    if conn.execute(query, [user_id, part.item_id]).fetchone()[0]:
+        raise ValueError("the item already has a project")
+    items.edit_in(conn, user_id, part.item_id, at, project_id=project_id)
+
+
 def _confirm_pay_item(
     conn: Connection,
     user_id: uuid.UUID,
@@ -1262,6 +1278,7 @@ _CONFIRM = {
     "trip": _confirm_trip,
     "person": _confirm_person,
     "new_person": _confirm_new_person,
+    "new_project": _confirm_new_project,
     "pay_item": _confirm_pay_item,
     "amount": _confirm_amount,
     "direction": _confirm_direction,
@@ -1269,7 +1286,7 @@ _CONFIRM = {
     "payment": _confirm_payment,
     "payment_new": _confirm_payment_new,
 }
-_NO_CHOICE = ("deposit", "day_off", "week", "timezone")
+_NO_CHOICE = ("new_project", "deposit", "day_off", "week", "timezone")
 
 
 def _retitle(
