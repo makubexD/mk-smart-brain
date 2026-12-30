@@ -136,7 +136,7 @@ ROWS = {
         ["turn 7 from 12-21", "person Ana with"],
     ),
     "P29": ("recordarle a Beto las muestras esta semana", ["date on 12-22..12-27", "person Beto for"]),
-    "P30": ("tengo 3 mil soles de mi tía guardados", ["money held PEN", "amount 3000 PEN?", "new_person?"]),
+    "P30": ("tengo 3 mil soles de mi tía guardados", ["money held PEN", "amount 3000 PEN?", "person Tía counterparty"]),
     "P31": ("el 31 viajo a Chile", ["date on 12-31", "trip 12-31?"]),
 }
 

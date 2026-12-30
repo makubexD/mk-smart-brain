@@ -301,12 +301,14 @@ counterparty_after = ["me debe", "me deben", "que me debe", "que me deben", "me 
 debtor_after = ["que me debe", "que me deben"]
 # May come between those words and the name: «a mi mamá».
 possessive = ["mi"]
+# May stand between a name and «me debe»: «Raúl todavía me debe».
+adverbs = ["todavía", "aún", "ya", "también"]
 # With money, a relative is the counterparty only after these and «mi»: the first when the money is kept.
 kept_from = ["de"]
 paid_to = ["a"]
 # An unknown capitalised name after or before these is offered as a new person.
-unknown_before = ["a", "con", "para"]
-unknown_after = ["me debe", "me deben", "me diga"]
+unknown_before = ["a", "con", "para", "me debe", "me deben"]
+unknown_after = ["me debe", "me deben", "me diga", "dice que"]
 
 # «mi» and one of these words is a person: saved under `name`, and also called `also`.
 [person.kin]

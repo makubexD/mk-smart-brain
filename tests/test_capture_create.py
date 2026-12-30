@@ -245,6 +245,9 @@ def test_a_rule_that_raises_leaves_the_whole_line(
 
 def test_a_refused_turn_leaves_its_words(app: Connection) -> None:
     message = "esta semana me toca el arenero, la próxima a Carla"
+    # A name of two people is not saved, so the turn has no one to go to.
+    for name in ("Carla Paz", "Carla Ruiz"):
+        lists.archive(app, USER_A, "person", lists.add(app, USER_A, "person", name, ["Carla"]), AT)
 
     result = send(app, message)
 
@@ -319,3 +322,85 @@ def test_the_day_is_the_one_in_the_users_zone(app: Connection) -> None:
     result = capture.capture(app, USER_A, late, "pagar la luz mañana", "telegram", 1)
 
     assert stored(app, result.item_id)["dates"] == {"on": f"{date(2026, 12, 23):%m-%d}"}
+
+
+def linked_people(conn: Connection, message: str, message_id: int = 1) -> list[str]:
+    return sorted(
+        f"{name} {role}" for name, role in stored(conn, send(conn, message, message_id).item_id).get("people", [])
+    )
+
+
+def offered_names(conn: Connection, message: str) -> list[str]:
+    return sorted(part.value["name"] for part in send(conn, message).parts if part.kind == "new_person")
+
+
+@pytest.mark.parametrize(
+    ("message", "people"),
+    [
+        ("pagarle 900 dólares a Nora antes del viernes", ["Nora counterparty"]),
+        ("Raul me debe 70 soles", ["Raul counterparty"]),
+        ("Raul todavía me debe 70 soles", ["Raul counterparty"]),
+        ("me debe Raul 70 soles", ["Raul counterparty"]),
+        ("tengo 2 mil soles de mi padre", ["Papá counterparty"]),
+        ("adelanté 200 soles a Nora", ["Nora counterparty"]),
+        ("esta semana me toca la basura, la próxima a Pia Soto", ["Pia Soto with"]),
+        ("esta semana le estoy dando la comida a Michi, la próxima semana le toca a Pia", ["Pia with"]),
+        ("debo 100 soles a Ana, avisar a Nora", ["Ana counterparty"]),
+        ("🔒 Nora me debe 70 soles", ["Nora counterparty"]),
+    ],
+)
+def test_a_person_the_item_needs_is_saved(app: Connection, message: str, people: list[str]) -> None:
+    assert linked_people(app, message) == people
+
+
+@pytest.mark.parametrize(
+    ("message", "offered"),
+    [
+        ("Raul dice que me debe 70 soles", ["Raul"]),
+        ("pagar 120 soles a Movistar, llamar a Nora", ["Movistar", "Nora"]),
+        ("pagar 50 soles de luz, avisar a Nora", ["Nora"]),
+        ("enviar 100 dólares a Lima", ["Lima"]),
+        ("debo 50 soles a Nora y a Raul", ["Nora", "Raul"]),
+        ("ir al banco con Nora", ["Nora"]),
+        ("escribir a Nora", ["Nora"]),
+        ("me debe devolver la maleta Nora", []),
+        ("Nora, 90 dólares", []),
+    ],
+)
+def test_a_person_the_item_can_do_without_is_only_offered(app: Connection, message: str, offered: list[str]) -> None:
+    assert offered_names(app, message) == offered
+    assert count(app, "person") == len(PEOPLE)
+
+
+def test_the_saved_person_has_the_turn(app: Connection) -> None:
+    result = send(app, "esta semana me toca la basura, la próxima a Pia")
+
+    assert {part.kind: part.status for part in result.parts}["turn"] == "applied"
+
+
+def test_two_messages_save_one_person(app: Connection) -> None:
+    send(app, "Nora me debe 70 soles")
+
+    send(app, "debo 20 soles a Nora", 2)
+
+    assert len(lists.match(app, USER_A, "person", "Nora")) == 1
+
+
+def test_what_was_done_is_kept_on_the_part(app: Connection) -> None:
+    nora = lists.add(app, USER_A, "person", "Nora")
+    lists.archive(app, USER_A, "person", nora, AT)
+
+    [restored] = [part for part in send(app, "Nora me debe 70 soles").parts if part.kind == "person"]
+    [made] = [part for part in send(app, "Raul me debe 70 soles", 2).parts if part.kind == "person"]
+
+    assert (restored.value["made"], restored.value["restored"]) == (False, True)
+    assert (made.value["made"], made.value["restored"]) == (True, False)
+
+
+def test_a_name_two_archived_people_have_stays_offered(app: Connection) -> None:
+    for name in ("Nora Paz", "Nora Ruiz"):
+        lists.archive(app, USER_A, "person", lists.add(app, USER_A, "person", name, ["Nora"]), AT)
+
+    result = send(app, "Nora me debe 70 soles")
+
+    assert {part.kind: part.status for part in result.parts}["new_person"] == "offered"

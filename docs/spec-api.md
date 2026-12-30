@@ -104,7 +104,8 @@ For a key without `can_see_private`, a private item does not exist:
 - It is left out of every list, of today, of every count, of money totals, open balances and money held, of each
   item's links, mentions and «waits for», and of what a trip would pause.
 - An answer to a capture question («¿cuánto me debe Ana?») does not count it, and capture never offers a payment or a
-  deposit on it, nor makes another item wait for it.
+  deposit on it, nor makes another item wait for it. It does not save a person it needs under a name, or other word,
+  only private items use.
 - Every item id in a request (path, body, part choice, the item of an entry) is checked in the same transaction:
   404 if private. No answer carries its id, a refusal included.
 - People, projects and categories used only by private items are left out, as in the export of `operations`: no list,
@@ -163,7 +164,7 @@ Today, the lists and totals leave out held money, as the bot does.
 
 | Request | Does |
 |---|---|
-| `POST /capture` | a text in plain Spanish, as if written to the bot; returns what was made, answered or proposed |
+| `POST /capture` | a text in plain Spanish, as if written to the bot; returns what was made, answered or proposed; a person the item needs is saved and comes back as a `person` part (`spec-capture.md` section 5) |
 | `POST /capture/parts/{id}` | answers or removes what capture asked, with its `choice`, `above`, `seen`; a date needs `choice`, and one changed since is 409 `changed`; a `choice` that was not offered is 422, or 409 with the people when several share the name |
 | `POST /items/{id}/done`, `/drop` | with `done_on` for «ayer», and the balance choice for money items |
 | `POST /items/{id}/undo-done`, `/undo-drop` | |

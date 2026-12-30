@@ -117,7 +117,7 @@ def test_a_message_with_nothing_to_read(send):
         ("leer en mi rato libre", "🕒 en tu rato libre", []),
         ("llamar al banco", "🕒 en horario de oficina", []),
         ("comprar el regalo cuando me paguen", "⏳ espera a que te paguen", []),
-        ("Carla me debe 50 soles", "👤 Carla (sin agregar)", ["Agregar Carla"]),
+        ("escribir a Carla", "👤 Carla (sin agregar)", ["Agregar Carla"]),
     ],
 )
 def test_each_kind_has_its_line(send, message, line, offered):

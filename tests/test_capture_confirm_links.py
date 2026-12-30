@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime
 
 import pytest
@@ -211,3 +212,30 @@ def test_a_payment_to_a_relative_offers_the_saved_name(app: Connection) -> None:
 
     assert people_named(app, "padre") == people_named(app, "Papá")
     assert len(people_named(app, "Papá")) == 1
+
+
+@pytest.mark.parametrize("earlier", ["pay", "capture"])
+def test_saving_a_person_and_a_pay_day_tap_both_finish(app: Connection, fresh_database: str, earlier: str) -> None:
+    waiting = send(app, "cuando me paguen comprar zapatos")
+    [part] = [part for part in waiting.parts if part.kind == "pay_item"]
+    message = "cuando me paguen pagarle 900 dólares a Nora"
+
+    def tap(conn: Connection) -> object:
+        return capture.confirm_part_in(conn, USER_A, part.id, AT, 5)
+
+    def owe(conn: Connection) -> object:
+        return capture.capture_in(conn, USER_A, AT, message, "telegram", 2)
+
+    def alone(call: Callable) -> Callable:
+        def run(conn: Connection) -> object:
+            with as_user(conn, USER_A):
+                return call(conn)
+
+        return run
+
+    first, second = (tap, owe) if earlier == "pay" else (owe, tap)
+
+    [outcome] = at_once(app, fresh_database, first, alone(second))
+
+    assert not isinstance(outcome, Exception)
+    assert len(lists.match(app, USER_A, "person", "Nora")) == 1

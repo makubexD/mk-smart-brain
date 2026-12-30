@@ -38,7 +38,7 @@ from brain.calendar_store import load_calendar_in, zone_of
 from brain.capture_store import Stored
 from brain.clock import require_aware
 from brain.db.session import as_user, require_user
-from brain.errors import BalanceChanged, NotFound, PrivateRefused, Refused
+from brain.errors import BalanceChanged, NotFound, PrivateRefused, Refused, SeveralPeople
 from brain.lists import MAX_NAME, check_text
 from brain.pacing import Dated
 from brain.parse import Known, Part, Reading
@@ -179,6 +179,8 @@ def capture_in(
     if unmatched:
         # The payment is the one money offer of the reply.
         reading = _without_kinds(reading, "money", "amount", "direction")
+    # Asked while the money is still among the parts.
+    needed = _needed(reading, text)
     deposit = _deposit(reading, known)
     if deposit and deposit.is_whole_line:
         offered = [(deposit.part, OFFERED)]
@@ -186,6 +188,7 @@ def capture_in(
     if deposit:
         # The line says more than the deposit, so it is kept as an item, which records no money of its own.
         reading = _without_kinds(reading, "money", "amount")
+    reading = _save_needed(conn, user_id, reading, needed, see_private)
     if any(part.kind == "wait" for part in reading.parts):
         follow_up_store.lock_waits(conn, user_id)  # Before any item lock, as `set_wait_in` asks.
     created, kept = _create(conn, user_id, at, key, reading, known, text)
@@ -225,9 +228,115 @@ def _is_hidden(conn: Connection, user_id: uuid.UUID, name: str) -> bool:
 def _without_hidden_names(conn: Connection, user_id: uuid.UUID, reading: Reading) -> Reading:
     """No hidden name is offered as a new person: its words stay in the title."""
     kept = tuple(
-        part for part in reading.parts if part.kind != "new_person" or not _is_hidden(conn, user_id, part.value["name"])
+        part for part in reading.parts if part.kind != "new_person" or not _any_hidden(conn, user_id, part.value)
     )
     return replace(reading, parts=kept)
+
+
+def _any_hidden(conn: Connection, user_id: uuid.UUID, person: dict) -> bool:
+    """Whether the new person's name, or a word they would be saved with, is a hidden one."""
+    return any(_is_hidden(conn, user_id, each) for each in (person["name"], *person.get("words", ())))
+
+
+def _needed(reading: Reading, text: str) -> list[Part]:
+    """The new people the item cannot do without: its turn partner, and the one person its money is with."""
+    found = {part.kind: part for part in reading.parts}
+    people = [part for part in reading.parts if part.kind in ("person", "new_person")]
+    counterparties = sum(part.value["role"] == "counterparty" for part in people)
+    cities = {words.fold(city) for city in words.load()["about"]["cities"]}
+    needed = []
+    for part in people:
+        if part.kind != "new_person":
+            continue
+        role = part.value["role"]
+        if role == "with" and "turn" in found:
+            turn_name = words.fold(found["turn"].value["name"])
+            if any(words.fold(each).split()[0] == turn_name for each in _said_as(part.value)):
+                needed.append(part)
+        elif (
+            role == "counterparty"
+            and "money" in found
+            and counterparties == 1
+            and words.fold(part.value["name"]) not in cities
+            and _tied_to_money(part, reading, text)
+        ):
+            needed.append(part)
+    return needed
+
+
+def _said_as(person: dict) -> list[str]:
+    """The words the message may have called a new person by."""
+    return [person["name"], *person.get("words", ())]
+
+
+def _tied_to_money(person: Part, reading: Reading, text: str) -> bool:
+    """Whether the words around the name say the money is theirs, or goes to them."""
+    spanish = words.load()
+    rules, money_words = spanish["person"], spanish["money"]
+    found = {part.kind: part for part in reading.parts}
+    masked = words.mask(text)
+    folded = words.fold(masked)
+    debt = words.any_of(money_words["owed"])
+    adverb = words.any_of(rules["adverbs"])
+    before = rules["paid_to"] + (rules["kept_from"] if found["money"].value["direction"] == "held" else [])
+    said_before = rf"(?<!\w){words.any_of(before)} (?:{words.any_of(rules['possessive'])} )?$"
+    verbs = [
+        each for key in ("owe", "owe_with_currency", "owed", "held", "held_of", "advance") for each in money_words[key]
+    ]
+    amount = found.get("amount")
+    spans = [span for part in reading.parts for span in part.spans]
+    for match in re.finditer(rf"(?<!\w){words.any_of(_said_as(person.value))}(?!\w)", folded):
+        start, end = match.span()
+        if re.compile(rf"\s+(?:{adverb}\s+)?{debt}(?!\w)").match(folded, end):
+            return True
+        if re.search(rf"(?<!\w){debt}\s+$", folded[:start]):
+            return True
+        if not re.search(said_before, folded[:start]):
+            continue
+        first, last = next(each for each in parse.pieces(masked, spans) if each[0] <= start <= each[1])
+        piece = folded[first:last]
+        if re.search(rf"(?<!\w){words.any_of(verbs)}(?!\w)", piece):
+            return True
+        said = (words.amount_of(each, spanish)[0] for each in re.finditer(words.amount_pattern(spanish), piece))
+        if amount and Decimal(amount.value["amount"]) in said:
+            return True
+    return False
+
+
+def _save_needed(
+    conn: Connection, user_id: uuid.UUID, reading: Reading, needed: list[Part], see_private: bool
+) -> Reading:
+    """The reading with the needed people saved, each now a person the item is made with."""
+    if not needed:
+        return reading
+    # Before the lock of the waits, and held while the names are checked and added.
+    lists.take_turns_adding(conn, user_id)
+    parts = []
+    for part in reading.parts:
+        if part in needed:
+            part = _saved_person(conn, user_id, part, see_private)
+        if part:
+            parts.append(part)
+    return replace(reading, parts=tuple(parts))
+
+
+def _saved_person(conn: Connection, user_id: uuid.UUID, part: Part, see_private: bool) -> Part | None:
+    """The new person as saved. Still offered when the name is several people's; None when it may not be seen."""
+    name = part.value["name"]
+    if len(name) > MAX_NAME:
+        return part
+    # Asked again under the lock: an item made since may have hidden the name.
+    if not see_private and _any_hidden(conn, user_id, part.value):
+        return None
+    known_before = lists.named_in(conn, user_id, "person", name, see_private=see_private)
+    archived = {each.id for each in lists.entries_in(conn, user_id, "person", archived=True) if each.archived_at}
+    try:
+        also = part.value.get("words", ())
+        person_id = lists.take_in(conn, user_id, "person", name, see_private=see_private, words=also)
+    except SeveralPeople:
+        return part
+    done = {"made": not known_before, "restored": person_id in archived}
+    return Part("person", {"people": [str(person_id)], "role": part.value["role"], **done}, part.spans)
 
 
 def _saved_as(name: str) -> tuple[str, list[str]]:

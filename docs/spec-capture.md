@@ -104,6 +104,12 @@ The words before a date give its role (`spec-items.md` section 3):
   «madre» and «mamá»), only where the words around it give a role. With money it is the counterparty only as «de mi …»
   when the money is kept, and as «a mi …» or «mi … me debe» otherwise. A capitalised name right after it is the person
   instead. «le pagué 200 a mi madre» offers «Mamá» too.
+- **Saved without a tap:** a new person the item cannot do without. A turn partner; or, with a direction of money, the
+  only counterparty of the message when the words tie them to it: before «me debe» (or with «todavía», «aún», «ya»,
+  «también» between), right after it, or after «a» («de» when the money is kept) in the piece with the money verb or
+  amount. Never a city. They are saved before the item is made, with their other words, restoring an archived one. A
+  name of several people stays offered, and a name only private items use is not saved. Removing the part unlinks them.
+  A country is no city, so «enviar 100 dólares a Colombia» saves it; «Deshacer» takes it off.
 - **Category:** the first whose words appear (I2). **Project:** only an existing one named in the text.
 - **Lock:** a message that starts with «🔒» or «privado» makes a locked item.
 
@@ -164,7 +170,7 @@ Each row lists every part; any other part fails the test.
 | P27 | escribir a mamá al menos cada 2 días o 3 | slack repeat 2 to 3; `for`; family |
 | P28 | esta semana le estoy regando las plantas, la próxima semana le toca a Ana | turns of 7 days from 21 December; `with` |
 | P29 | recordarle a Beto las muestras esta semana | `on` 22 to 27 December; Beto `for` |
-| P30 | tengo 3 mil soles de mi tía guardados | `held` PEN; 3000 offered; Tía offered |
+| P30 | tengo 3 mil soles de mi tía guardados | `held` PEN; 3000 offered; Tía saved |
 | P31 | el 31 viajo a Chile | `on` 31 December; trip offered |
 
 P1 to P17 follow the roadmap's examples in order.
@@ -174,4 +180,4 @@ read wrong is added as a new case, with names and amounts invented.
 
 - **Always:** keep the original message; show what was understood.
 - **Ask first:** a new library; reading two items from one message.
-- **Never:** record money without a tap; create a person or project without a tap; call AI.
+- **Never:** record money without a tap; create a project without a tap, or a person the item does not need (section 5); call AI.

@@ -129,13 +129,14 @@ class _Roles:
         return "counterparty" if self.has_money and claims(start, end) else None
 
 
-def _unknown(
-    text: str, folded: str, person: dict, places_after: list[str], taken: list[tuple[int, int]]
-) -> list[tuple[str, int, int]]:
+def _unknown(text: str, folded: str, spanish: dict, taken: list[tuple[int, int]]) -> list[tuple[str, int, int]]:
     """(name, start, end) of the capitalised names the words around them say are people.
 
     One right after `places_after` is where a trip goes.
     """
+    person, places_after = spanish["person"], spanish["trip"]["destination_before"]
+    # «me debe S/ 50»: a currency symbol is no name.
+    amount = re.compile(words.amount_pattern(spanish))
     before = words.any_of(person["unknown_before"])
     after = words.any_of(person["unknown_after"])
     # The dates are spaces by now, so «viajo el 31 a» is found too.
@@ -150,7 +151,7 @@ def _unknown(
     ):
         for match in re.finditer(pattern, folded):
             start, end = match.span("name")
-            if place.search(folded, max(0, start - _REACH), start):
+            if place.search(folded, max(0, start - _REACH), start) or amount.match(folded, start):
                 continue
             capitals = []
             for word in text[start:end].split():
@@ -232,9 +233,8 @@ def read(text, people, projects, categories, has_money, held: bool = False):
             if role:
                 value = {"people": people_ids, "role": role}
                 found.append(Found("person", value, match.start(), match.start()))
-    places_after = spanish["trip"]["destination_before"]
     after_kin = re.compile(rf"{_mine(spanish['person'])}{words.any_of(kin)} $")
-    for name, start, end in _unknown(text, folded, spanish["person"], places_after, taken):
+    for name, start, end in _unknown(text, folded, spanish, taken):
         for role in roles.all_of(start, end):
             # «el perro de mi tía Carla» is about the dog.
             if not role and after_kin.search(folded, 0, start):

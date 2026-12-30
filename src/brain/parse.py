@@ -107,7 +107,7 @@ def _in_sentence(part: Part, folded: str, spanish: dict, date_starts: set[int]) 
     return part.kind == "moment" and part.value["moment"] == "free" and bool(follows("free_before", end))
 
 
-def _pieces(masked: str, spans: list) -> list[tuple[int, int]]:
+def pieces(masked: str, spans: list) -> list[tuple[int, int]]:
     """Where each piece starts and ends. A mark among a part's words ends none: «8 p.m.»."""
     pieces, start = [], 0
     for mark in _PIECE_END.finditer(masked):
@@ -120,7 +120,7 @@ def _pieces(masked: str, spans: list) -> list[tuple[int, int]]:
 def _sleep_note(hidden: str, masked: str, spans: list, lists: dict) -> tuple:
     """Where each note not to be told anything while asleep is, and never the rest of its piece."""
     notes = []
-    for start, end in _pieces(masked, spans):
+    for start, end in pieces(masked, spans):
         piece = hidden[start:end]
         said = [
             [match.span() for match in re.finditer(rf"(?<!\w){words.any_of(lists[name])}(?!\w)", piece)]
@@ -182,7 +182,7 @@ def _requests(parts: list, message: str, masked: str, spanish: dict, gone: list)
     folded, hidden = words.fold(message), words.fold(masked)
     spans = [span for part in parts for span in part.spans] + gone
     found: dict[int, Part] = {}
-    for start, end in _pieces(masked, spans):
+    for start, end in pieces(masked, spans):
         asked = request.match(hidden, start, end)
         if not asked:
             continue
