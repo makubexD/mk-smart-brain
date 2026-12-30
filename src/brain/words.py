@@ -19,6 +19,7 @@ _SPACED = r"(?<!\bel )(?<!\bdel )(?<!\bal )(?<!\blas )\d{1,3}(?:[ '’]\d{3})+(?
 _NUMBER = rf"(?:{_SPACED}|\d{{1,3}}(?:[.,]\d{{3}})+(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d{{1,2}})?)"
 # «2 soles 50» and «2 soles con 50»: cents said apart. They are not read, rather than read as 2.
 _CENTS_APART = r"(?! (?:con )?\d{2}(?![\w.,:/%-]| (?:de|dias|semanas|meses|am|pm)(?!\w)))"
+INFINITIVE = r"\w*(?:ar|er|ir)(?:me|te|se|le|les|lo|la|los|las)?(?!\w)"
 
 
 @dataclass(frozen=True)
@@ -64,9 +65,22 @@ def any_of(phrases):
     return "(?:" + "|".join(map(re.escape, folded)) + ")"
 
 
+def remind_verbs(spanish):
+    """A pattern for a verb that asks to be reminded, with its ending if it has one."""
+    lists = spanish["title"]
+    return rf"{any_of(lists['remind'])}(?:{any_of(lists['remind_endings'])})?"
+
+
 def folded_keys(table):
     """The table with its words folded like the text."""
     return {fold(word): value for word, value in table.items()}
+
+
+def called(names: list[str]) -> list[str]:
+    """The names with, for one that is a relative's word, their other words: «mamá» is «madre» too."""
+    kin = folded_keys(load()["person"]["kin"])
+    others = [word for name in names for word in kin.get(fold(name), {}).get("also", [])]
+    return list(dict.fromkeys([*names, *others]))
 
 
 def mask(text):

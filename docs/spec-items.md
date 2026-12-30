@@ -119,7 +119,8 @@ Each is reachable by command, button, API and tool.
 - **No duplicates.** `source_key` is built from the channel, the message and the item's position in it. The same update
   or a second tap returns the item already made. The same text in a new message is a new item.
 - **Linking a person.** Only when the text matches one known name or `also_called` word. Two matches: ask. No match:
-  the word stays in the title, and no person is created without a tap.
+  the word stays in the title, and no person is created without a tap, except by capture for a person the item needs
+  (`spec-capture.md` section 5).
 - **Removing a category** leaves its items uncategorised. People and projects are archived, not removed.
 - **Unlinked mentions.** An item's view also lists open items whose title or note names it. Computed, not stored.
 

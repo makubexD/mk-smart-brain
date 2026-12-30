@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from psycopg import Connection
 
-from brain import capture, follow_up, items, ledger, states
+from brain import capture, follow_up, items, ledger, lists, states
 from brain.db.session import as_user
 from brain.errors import NotFound
 from conftest import USER_A, USER_B
@@ -272,3 +272,100 @@ def test_a_removal_that_changes_the_title_marks_the_message(app: Connection, fre
     remove(app, result, "date")
 
     assert marked() == {result.item_id}
+
+
+def people_named(conn: Connection, name: str) -> list[bool]:
+    """Whether each entry of that name is archived."""
+    with as_user(conn, USER_A):
+        query = "SELECT archived_at IS NOT NULL FROM person WHERE user_id = %s AND name = %s"
+        return [row[0] for row in conn.execute(query, [USER_A, name])]
+
+
+@pytest.mark.parametrize("message", ["Nora me debe 70 soles", "debo 70 soles a Nora"])
+def test_undoing_a_saved_person_archives_them(app: Connection, message: str) -> None:
+    result = send(app, message)
+
+    assert remove(app, result, "person") == "removed"
+
+    assert "people" not in stored(app, result.item_id)
+    assert people_named(app, "Nora") == [True]
+    assert statuses(app, result)["amount"] == "offered"
+
+
+def test_a_person_known_before_is_not_archived(app: Connection) -> None:
+    result = send(app, "Ana me debe 70 soles")
+
+    assert remove(app, result, "person") == "removed"
+
+    assert "people" not in stored(app, result.item_id)
+    assert people_named(app, "Ana") == [False]
+
+
+def test_a_person_restored_by_the_message_is_archived_again(app: Connection) -> None:
+    lists.archive(app, USER_A, "person", lists.add(app, USER_A, "person", "Nora"), AT)
+    result = send(app, "Nora me debe 70 soles")
+    assert people_named(app, "Nora") == [False]
+
+    assert remove(app, result, "person") == "removed"
+
+    assert people_named(app, "Nora") == [True]
+
+
+def test_a_person_another_item_has_is_not_archived(app: Connection) -> None:
+    result = send(app, "Nora me debe 70 soles")
+    other = send(app, "debo 20 soles a Nora", 2)
+
+    assert remove(app, result, "person") == "removed"
+
+    assert people_named(app, "Nora") == [False]
+    assert stored(app, other.item_id)["people"] == [("Nora", "counterparty")]
+
+
+def test_undoing_a_saved_turn_partner_ends_the_turn(app: Connection) -> None:
+    result = send(app, "esta semana me toca la basura, la próxima a Pia")
+
+    assert remove(app, result, "person") == "removed"
+
+    assert statuses(app, result)["turn"] == "removed"
+    assert not {"turn", "people"} & set(stored(app, result.item_id))
+    assert people_named(app, "Pia") == [True]
+
+
+def test_the_money_and_then_the_person_are_both_undone(app: Connection) -> None:
+    result = send(app, "Nora me debe 70 soles")
+
+    assert remove(app, result, "money") == "removed"
+    assert remove(app, result, "person") == "removed"
+
+    assert money(app, result.item_id) is None
+    assert people_named(app, "Nora") == [True]
+
+
+@pytest.mark.parametrize("name", ["Nora", "Ana"])
+def test_a_counterparty_of_a_record_with_entries_stays(app: Connection, name: str) -> None:
+    result = send(app, f"{name} me debe 70 soles")
+    capture.confirm_part(app, USER_A, part_of(result, "amount"), AT)
+
+    assert remove(app, result, "person") == "applied"
+
+    assert stored(app, result.item_id)["people"] == [(name, "counterparty")]
+    assert people_named(app, name) == [False]
+
+
+def test_a_second_tap_on_a_saved_person_changes_nothing(app: Connection) -> None:
+    result = send(app, "Nora me debe 70 soles")
+    remove(app, result, "person")
+    [entry] = lists.match(app, USER_A, "person", "Nora", archived=True)
+    lists.restore(app, USER_A, "person", entry)
+
+    assert remove(app, result, "person") == "removed"
+
+    assert people_named(app, "Nora") == [False]
+
+
+def test_the_next_message_restores_an_undone_person(app: Connection) -> None:
+    remove(app, send(app, "Nora me debe 70 soles"), "person")
+
+    send(app, "debo 20 soles a Nora", 2)
+
+    assert people_named(app, "Nora") == [False]

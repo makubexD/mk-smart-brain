@@ -13,6 +13,11 @@ from brain.read_money import Money
 from brain.read_money import read as read_money
 from brain.words import Found
 
+# Where a piece of a message ends: a line break, or a mark with a space or nothing after it.
+_PIECE_END = re.compile(r"\n|[,;.](?=\s|$)")
+# A request leaves the title only with one of these: it says when to remind.
+_WHEN_KINDS = ("date", "repeat", "pace", "wait", "moment")
+
 
 @dataclass(frozen=True)
 class Known:
@@ -102,10 +107,119 @@ def _in_sentence(part: Part, folded: str, spanish: dict, date_starts: set[int]) 
     return part.kind == "moment" and part.value["moment"] == "free" and bool(follows("free_before", end))
 
 
+# The most characters of fillers looked at before a sleep note.
+_LEADS_REACH = 60
+
+
+def pieces(masked: str, spans: list) -> list[tuple[int, int]]:
+    """Where each piece starts and ends. A mark among a part's words ends none: «8 p.m.»."""
+    pieces, start = [], 0
+    for mark in _PIECE_END.finditer(masked):
+        if not any(first <= mark.start() < last for first, last in spans):
+            pieces.append((start, mark.start()))
+            start = mark.end()
+    return [*pieces, (start, len(masked))]
+
+
+def _sleep_note(hidden: str, masked: str, spans: list, lists: dict) -> tuple:
+    """Where each note not to be told anything while asleep is, and never the rest of its piece."""
+    notes = []
+    for start, end in pieces(masked, spans):
+        piece = hidden[start:end]
+        said = [
+            [match.span() for match in re.finditer(rf"(?<!\w){words.any_of(lists[name])}(?!\w)", piece)]
+            for name in ("sleep", "no_notice")
+        ]
+        if all(said):
+            (first, inner), (outer, last) = sorted([said[0][0], said[1][0]])
+            # «cuando duermo para no molestar a Bruno» is something to do, not a note to the app.
+            between = rf"(?:(?<!\w){words.any_of(lists['sleep_leads'] + lists['fillers'])}(?!\w)|[^\w])*"
+            if not re.fullmatch(between, piece[inner:outer]):
+                continue
+            # Looked for close by: a long run of fillers would be read again from every one of them.
+            reach = max(0, first - _LEADS_REACH)
+            lead = re.compile(rf"(?:(?<!\w){words.any_of(lists['sleep_leads'])}\s+)*$").search(piece[reach:first])
+            notes.append((start + reach + lead.start(), start + last))
+    return tuple(notes)
+
+
+def _hanging(parts: list, message: str, masked: str, spanish: dict) -> dict[int, tuple]:
+    """{index: spans} of the words that would be left hanging without a part's: they leave with it."""
+    lists = spanish["title"]
+    folded, hidden = words.fold(message), words.fold(masked)
+    found: dict[int, tuple] = {}
+    for index, part in enumerate(parts):
+        if part.kind == "wait" and part.spans and not folded[: part.spans[0][0]].strip():
+            also = rf"\s+(?P<word>{words.any_of(lists['wait_also'])})(?!\w)"
+            if match := re.compile(also).match(hidden, part.spans[0][1]):
+                found[index] = (match.span("word"),)
+        elif part.kind == "turn" and part.spans:
+            lead = rf"(?<!\w){words.any_of(lists['turn_leads'])}\s+$"
+            if match := re.search(lead, hidden[: part.spans[0][0]]):
+                found[index] = (match.span(),)
+    paced = [index for index, part in enumerate(parts) if part.kind in ("pace", "repeat") and part.spans]
+    spans = [span for part in parts for span in part.spans]
+    if paced and (note := _sleep_note(hidden, masked, spans, lists)):
+        found[min(paced, key=lambda index: parts[index].spans[0])] = note
+    return found
+
+
+def _only_asks(left: str, said: str, start: int, spans: list, spanish: dict) -> bool:
+    """Whether what no part took, `left` from `start` on, is fillers and at most an explanation."""
+    lists = spanish["title"]
+    explained = re.search(rf"(?<!\w){words.any_of(lists['explanations'])}(?!\w)", left)
+    if explained:
+        if any(first >= start + explained.start() for first, _ in spans):
+            return False
+        # Something to do, or someone named: the explanation is part of what is asked.
+        rest = said[explained.start() :]
+        if re.search(rf"(?<!\w){words.INFINITIVE}", left[explained.start() :]) or any(map(str.isupper, rest)):
+            return False
+        left = left[: explained.start()]
+    left = re.sub(rf"(?<!\w){words.any_of(lists['fillers'])}(?!\w)", " ", left)
+    return not any(character.isalnum() for character in left)
+
+
+def _requests(parts: list, message: str, masked: str, spanish: dict, gone: list) -> dict[int, Part]:
+    """{index: part} of the parts in a piece that only asks to be reminded, which leaves the title.
+
+    The first of them also takes the words no part took, so that each still brings back its own when removed.
+    `gone` are the spans of the words that leave anyway.
+    """
+    lists = spanish["title"]
+    send = rf"{words.any_of(lists['send'])}(?: {words.any_of(lists['send_article'])})?"
+    asks = rf"(?:{words.remind_verbs(spanish)}|{send} {words.any_of(lists['send_nouns'])})(?!\w)"
+    request = re.compile(rf"\s*(?P<request>{asks})")
+    folded, hidden = words.fold(message), words.fold(masked)
+    spans = [span for part in parts for span in part.spans] + gone
+    found: dict[int, Part] = {}
+    for start, end in pieces(masked, spans):
+        asked = request.match(hidden, start, end)
+        if not asked:
+            continue
+        inside = [
+            (min(first for first, _ in part.spans), index)
+            for index, part in enumerate(parts)
+            if any(start <= first < end for first, _ in part.spans)
+        ]
+        if not any(parts[index].kind in _WHEN_KINDS for _, index in inside):
+            continue
+        left = _blank(folded, [asked.span("request"), *spans])[start:end]
+        if not _only_asks(left, message[start:end], start, spans, spanish):
+            continue
+        found.update((index, parts[index]) for _, index in inside)
+        _, leader = min(inside)
+        # With the mark that ends the piece, so that two do not meet: «regar;. ordenar».
+        rest = _blank(folded[: end + 1], [(0, start), *spans])
+        taken = tuple(word.span() for word in re.finditer(r"\S+", rest))
+        found[leader] = replace(parts[leader], spans=parts[leader].spans + taken)
+    return found
+
+
 def _owner_unclear(links: list, masked: str, money: Money, spanish: dict) -> bool:
     """Whether money kept names «de mi tía» and also someone else: then it is nobody's, rather than the wrong one's."""
     person = spanish["person"]
-    mine = rf"{words.any_of(person['possessive'])}\s+(?P<who>{words.any_of(person['relatives'])})(?!\w)"
+    mine = rf"{words.any_of(person['possessive'])}\s+(?P<who>{words.any_of(person['kin'])})(?!\w)"
     folded = words.fold(masked)
     relatives = list(re.finditer(rf"(?<!\w)de\s+{mine}", folded))
     if not relatives:
@@ -115,6 +229,9 @@ def _owner_unclear(links: list, masked: str, money: Money, spanish: dict) -> boo
     # «300 soles de Carla …»: the amount says whose it is, and it is not the relative, read as a person or not.
     kept = words.any_of(spanish["money"]["deposit_words"])
     if re.compile(rf"\s+(?:{kept}\s+)?(?:del?)\s+(?!{mine})").match(folded, money.end):
+        return True
+    another = rf"(?<!\w){words.any_of(spanish['money']['another_owner'])}\s+"
+    if any(masked[match.end() : match.end() + 1].isupper() for match in re.finditer(another, folded)):
         return True
 
     def is_the_relative(start: int) -> bool:
@@ -194,8 +311,9 @@ def read(message, now, zone, known, asleep):
     # Words read as a date are no person's name.
     undated = _blank(masked, [span for part in parts if part.kind == "date" for span in part.spans])
     spanish = words.load()
-    links = read_links(undated, known.people, known.projects, known.categories, money is not None)
-    if money and money.direction == "held" and _owner_unclear(links, masked, money, spanish):
+    held = bool(money) and money.direction == "held"
+    links = read_links(undated, known.people, known.projects, known.categories, money is not None, held)
+    if held and _owner_unclear(links, masked, money, spanish):
         links = [found for found in links if not _is_counterparty(found)]
     for found in links:
         value = {}
@@ -209,7 +327,14 @@ def read(message, now, zone, known, asleep):
     # Only the title keeps those words: the readers above have them hidden all the same.
     folded = words.fold(message)
     date_starts = {start for part in parts if part.kind == "date" for start, _ in part.spans}
-    kept = tuple(
-        replace(part, spans=()) if _in_sentence(part, folded, spanish, date_starts) else part for part in parts
-    )
-    return Reading(kept, title(message, kept), title(message, parts))
+    hanging = _hanging(parts, message, masked, spanish)
+    asking = _requests(parts, message, masked, spanish, [span for spans in hanging.values() for span in spans])
+    bare, kept = [], []
+    for index, part in enumerate(parts):
+        taken = asking.get(index, part)
+        # A part of a request keeps its words whatever the sentence around it needs: the whole piece leaves.
+        stays = index not in asking and _in_sentence(part, folded, spanish, date_starts)
+        more = replace(taken, spans=taken.spans + hanging.get(index, ()))
+        bare.append(more)
+        kept.append(replace(part, spans=()) if stays else more)
+    return Reading(tuple(kept), title(message, kept), title(message, bare))

@@ -41,8 +41,6 @@ this_week_not_after = ["que viene", "santa", "no", "ya no"]
 this_week_not_before = ["no"]
 # Removed from the title with an `on` date.
 on = ["para"]
-# May come before the role words; removed from the title with them.
-remind = ["recuérdame", "recordarme", "avísame"]
 # «5 días antes», «3 días antes de».
 before = ["antes", "antes de"]
 
@@ -79,11 +77,35 @@ diciembre = 12
 any_after = ["que", "que es"]
 # «los 900 dólares que …».
 amount_after = ["los", "las"]
-amount_before = ["que", "desde", "de mi"]
+amount_before = ["que", "desde", "de mi", "del", "de la"]
 # «el 5 de enero que es cuando cobro».
 date_before = ["que es"]
 # «en las noches que pueda».
 free_before = ["que"]
+# A request to be reminded. These verbs ask alone, also with an ending: «recuérdamelo». Before a date's role words,
+# they leave the title with them.
+remind = ["recuérdame", "recordarme", "avísame", "avisarme"]
+remind_endings = ["lo", "la", "los", "las"]
+# These ask only with «recordatorio» or «aviso» after them: «ponme un aviso».
+send = ["mandar", "mandarme", "enviarme", "ponme"]
+send_article = ["un"]
+send_nouns = ["recordatorio", "recordatorios", "aviso", "avisos"]
+# A piece that starts with a request leaves the title when, besides its dates, it holds only these words …
+fillers = ["también", "sobre todo", "y", "o", "desde", "a", "por favor"]
+# … or one of these and what follows it, unless that has an infinitive or a capitalised name.
+explanations = ["que es cuando", "que estoy", "que pueda"]
+# Words that would be left hanging leave with their part. Right after a wait that starts the message:
+wait_also = ["también", "además"]
+# Right before the «esta semana me toca» of a turn:
+turn_leads = ["recordar que", "avisar que", "recordarme que", "avisarme que", "recuérdame que", "avísame que"]
+# With a pace or a repeat, a note about sleep: one of `sleep` and one of `no_notice` in one piece. It leaves from the
+# first of the two, with any `sleep_leads` before it, to the end of the last.
+sleep = ["duermo", "durmiendo"]
+no_notice = [
+    "no mandar notificaciones", "no mandar avisos", "no enviar notificaciones", "no enviar avisos",
+    "no quiero notificaciones", "no quiero avisos", "no avisar", "no avisarme", "no molestar", "no molestarme",
+]
+sleep_leads = ["ojo que", "y", "considera que", "a la hora que", "mientras", "cuando", "estoy", "por favor"]
 
 # Clock times (spec section 3).
 [clock]
@@ -227,10 +249,17 @@ USD = ["dólar", "dólares"]
 
 # Money (spec section 5). The names of the currencies are in [currencies].
 [money]
-owe = ["debo", "pagarle", "enviar", "mandar"]
+owe = ["debo", "pagarle", "pagarles", "enviar", "mandar"]
+# Words for money itself, after a money verb: «enviar la plata a Nora» has the name against them.
+noun_articles = ["el", "la"]
+nouns = ["dinero", "plata"]
 # `owe` only when the amount says its currency.
 owe_with_currency = ["pagar"]
 owed = ["me debe", "me deben"]
+# Of `owed`, these say more than one owes, so a single name read with them is not saved without a tap.
+owed_by_several = ["me deben"]
+# Between a name and `owe` when the name comes first: «a Nora le debo».
+before_owe = ["le"]
 held = ["guardé", "guardar"]
 # `held` when followed by «de» and a person.
 held_of = ["tengo"]
@@ -248,6 +277,8 @@ settled = [
 ]
 # A line of these words and the name only, besides the amount, adds to what is kept for the person.
 deposit_words = ["guardé", "guardar", "tengo", "de", "mi", "guardado", "guardados"]
+# Before a capitalised name, money kept has a second owner: «de mi tía y de Carla».
+another_owner = ["y de"]
 # Something else is owed, not money.
 no_money = ["me debe devolver", "me deben devolver"]
 # What may follow a bare amount, besides the end, punctuation or a person: the start of a date.
@@ -274,13 +305,44 @@ counterparty_before = ["a", "de"]
 counterparty_after = ["me debe", "me deben", "que me debe", "que me deben", "me pagó", "me devolvió"]
 # Whoever is named before these is the counterparty, whatever else their role is.
 debtor_after = ["que me debe", "que me deben"]
+# Capitalised at the start of a sentence, or a title before a name: none of these is a name.
+not_names = [
+    "yo", "tú", "él", "ella", "ellos", "ellas", "nosotros", "usted", "ustedes", "alguien", "nadie", "quien", "todos",
+    "este", "esta", "ese", "esa", "además", "ahora", "hoy", "ayer", "dr", "dra", "sr", "sra",
+]
+# Adverbs and connectors that open a sentence, where any word is capitalised: no name before «me debe» and the like.
+# After «a», «con» or «para» one may be a name: «pagar 50 soles a Claro».
+sentence_openers = [
+    "siempre", "nunca", "jamás", "solo", "sólo", "solamente", "únicamente", "luego", "entonces", "después", "antes",
+    "pero", "aunque", "porque", "pues", "así", "casi", "igual", "tal", "quizá", "quizás", "seguro", "claro",
+    "bueno", "bien", "mira", "oye", "ojo", "nota", "apunta", "anota", "recuerda", "falta", "aparte", "encima",
+    "incluso", "mientras", "cuando", "donde", "como", "desde", "hasta", "sobre", "según", "tampoco", "apenas",
+    "finalmente", "realmente", "actualmente", "nuevamente", "normalmente", "seguramente", "obviamente",
+    "lamentablemente", "igualmente", "supuestamente", "aparentemente",
+]
 # May come between those words and the name: «a mi mamá».
 possessive = ["mi"]
-# «mi tía» is a person where an amount or money kept asks for one. No person is made for it.
-relatives = ["madre", "padre", "mamá", "papá", "hermano", "hermana", "tía", "tío", "abuela", "abuelo"]
+# May stand between a name and «me debe»: «Raúl todavía me debe».
+adverbs = ["todavía", "aún", "ya", "también"]
+# With money, a relative is the counterparty only after these and «mi»: the first when the money is kept.
+kept_from = ["de"]
+paid_to = ["a"]
 # An unknown capitalised name after or before these is offered as a new person.
-unknown_before = ["a", "con", "para"]
-unknown_after = ["me debe", "me deben", "me diga"]
+unknown_before = ["a", "con", "para", "me debe", "me deben"]
+unknown_after = ["me debe", "me deben", "me diga", "dice que"]
+
+# «mi» and one of these words is a person: saved under `name`, and also called `also`.
+[person.kin]
+"madre" = { name = "Mamá", also = ["madre", "mamá"] }
+"mamá" = { name = "Mamá", also = ["madre", "mamá"] }
+"padre" = { name = "Papá", also = ["padre", "papá"] }
+"papá" = { name = "Papá", also = ["padre", "papá"] }
+"hermano" = { name = "Hermano" }
+"hermana" = { name = "Hermana" }
+"tía" = { name = "Tía" }
+"tío" = { name = "Tío" }
+"abuela" = { name = "Abuela" }
+"abuelo" = { name = "Abuelo" }
 
 [numbers]
 un = 1

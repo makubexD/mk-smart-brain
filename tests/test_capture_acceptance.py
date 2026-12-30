@@ -1,4 +1,4 @@
-"""The acceptance rows of spec-capture.md, P1 to P31: each with every part it gets, and nothing else."""
+"""The acceptance rows of spec-capture.md, P1 to P36: each with every part it gets, and nothing else."""
 
 from datetime import datetime
 
@@ -136,9 +136,26 @@ ROWS = {
         ["turn 7 from 12-21", "person Ana with"],
     ),
     "P29": ("recordarle a Beto las muestras esta semana", ["date on 12-22..12-27", "person Beto for"]),
-    "P30": ("tengo 3 mil soles de mi tía guardados", ["money held PEN", "amount 3000 PEN?"]),
+    "P30": ("tengo 3 mil soles de mi tía guardados", ["money held PEN", "amount 3000 PEN?", "person Tía counterparty"]),
     "P31": ("el 31 viajo a Chile", ["date on 12-31", "trip 12-31?"]),
+    "P32": (
+        "pagar la luz antes del 9 de enero, mandar aviso desde el 6 de enero que es cuando cobro",
+        ["date due 01-09", "date start 01-06", "category dinero"],
+    ),
+    "P33": ("revisar el caño cada hora, ojo que cuando duermo no quiero avisos", ["pace 1 hour"]),
+    "P34": (
+        "tengo 2 mil soles de mi madre",
+        ["money held PEN", "amount 2000 PEN?", "person mamá counterparty", "category familia"],
+    ),
+    "P35": (
+        "esta semana me toca bañar a Toby, la próxima a Pia",
+        ["turn 7 from 12-21", "person Pia with", "new_person?"],
+    ),
+    "P36": ("el 24 viajo, recuérdame 5 días antes", ["date on 12-24", "date start 12-19", "trip 12-24?"]),
 }
+
+# The rows whose words about reminding leave the title.
+TITLES = {"P32": "pagar la luz", "P33": "revisar el caño", "P36": "viajo"}
 
 
 @pytest.mark.parametrize(("message", "expected"), ROWS.values(), ids=ROWS)
@@ -147,6 +164,32 @@ def test_a_message_gets_these_parts(known: Connection, message: str, expected: l
 
     assert isinstance(result, capture.Captured) and result.new
     assert told(known, result) == sorted(expected)
+
+
+@pytest.mark.parametrize("row", TITLES)
+def test_the_reminding_words_leave_the_title(known: Connection, row: str) -> None:
+    result = send(known, ROWS[row][0])
+
+    assert stored(known, result.item_id)["title"] == TITLES[row]
+
+
+def test_p34_a_second_deposit_of_a_relative_is_offered_on_the_first(known: Connection) -> None:
+    first = send(known, ROWS["P34"][0])
+    [amount] = [part for part in first.parts if part.kind == "amount"]
+    capture.confirm_part(known, USER_A, amount.id, AT)
+
+    result = send(known, "guardé 500 soles de mi madre", 2)
+
+    assert isinstance(result, capture.Proposed)
+    assert told(known, result) == ["deposit 500 PEN?"]
+    assert [part.item_id for part in result.parts] == [first.item_id]
+
+
+def test_p36_the_past_reminder_day_is_marked(known: Connection) -> None:
+    result = send(known, ROWS["P36"][0])
+
+    [start] = [part for part in result.parts if part.kind == "date" and part.value["role"] == "start"]
+    assert start.value["past"]
 
 
 def test_p20_the_same_update_twice_is_one_item(known: Connection) -> None:

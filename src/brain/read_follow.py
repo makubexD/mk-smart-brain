@@ -11,7 +11,7 @@ _MOST_UNITS = 1000
 _TURN_DAYS = 7
 
 
-def _turn(folded, spanish, today):
+def _turn(text, folded, spanish, today):
     """The turn of «esta semana me toca …, la próxima a Ana», which needs both phrases."""
     turn = spanish["turn"]
     first = re.search(rf"(?<!\w){words.any_of(turn['now'] + turn['now_kept'])}(?!\w)", folded)
@@ -22,8 +22,13 @@ def _turn(folded, spanish, today):
     second = re.compile(following).search(folded, first.end())
     if not second or second["name"] in map(words.fold, turn["not_names"]):
         return None
+    name, span = second.span("name"), second.span()
+    # «a mi hermano Luis»: the turn is Luis's.
+    named = re.compile(r" (\w+)").match(folded, second.end())
+    if second["name"] in words.folded_keys(spanish["person"]["kin"]) and named and text[named.start(1)].isupper():
+        name, span = named.span(1), (second.start(), named.end())
     value = {"days": _TURN_DAYS, "anchor": today - timedelta(days=today.weekday())}
-    return Found("turn", value, *first.span(), also=(second.span(),), name=second.span("name"))
+    return Found("turn", value, *first.span(), also=(span,), name=name)
 
 
 def _moment(folded, moment, work_words):
@@ -49,7 +54,7 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
     weekdays = [words.fold(name) for name in spanish["date"]["weekdays"]]
     folded = words.fold(text)
 
-    remind = rf"(?:{words.any_of(spanish['date']['remind'])} )?"
+    remind = rf"(?:{words.remind_verbs(spanish)} )?"
     collect = words.fold(spanish["wait"]["collect"])
     said_hours = words.any_of([*spanish["numbers"], *spanish["wait"]["more_hours"]])
     hour = rf"{words.any_of(spanish['wait']['before_an_hour'])} (?:\d|{said_hours}(?!\w))"
@@ -143,7 +148,7 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
                     found[kind] = Found(kind, value, start, end, on)
             elif reading is not no_repeat and refused is not None:
                 refused.append(start)
-    if turn := _turn(folded, spanish, today):
+    if turn := _turn(text, folded, spanish, today):
         found["turn"] = turn
     if "moment" not in found and (moment := _moment(folded, spanish["moment"], work_words)):
         found["moment"] = moment

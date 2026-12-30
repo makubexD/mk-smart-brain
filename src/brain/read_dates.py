@@ -350,7 +350,7 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refus
     folded = words.fold(text)
     today = now.astimezone(zone).date()
 
-    remind = rf"(?:{words.any_of(date_words['remind'])}\s+)?"
+    remind = rf"(?:{words.remind_verbs(spanish)}\s+)?"
     offset = (
         rf"(?<!\w){remind}(?P<count>\d{{1,9}}|{words.any_of(numbers)}) (?P<unit>{words.any_of(units)}) "
         rf"{words.any_of(date_words['before'])}(?!\w)"
@@ -359,7 +359,7 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refus
     before = {
         role: re.compile(rf"(?<!\w){remind}{words.any_of(date_words[role])}\s+$") for role in ("due", "start", "on")
     }
-    remind_before = re.compile(rf"(?<!\w){words.any_of(date_words['remind'])}\s+$")
+    remind_before = re.compile(rf"(?<!\w){words.remind_verbs(spanish)}\s+$")
 
     def reach(start):
         return max(0, start - _ROLE_REACH)
@@ -445,7 +445,7 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refus
     spoils = _spoils(date_words)
     not_after = re.compile(rf"\s+{words.any_of(date_words['this_week_not_after'])}(?!\w)")
     not_before = re.compile(rf"(?<!\w){words.any_of(date_words['this_week_not_before'])}\s+$")
-    infinitive = re.compile(r"\s+\w*(?:ar|er|ir)(?:me|te|se|le|les|lo|la|los|las)?(?!\w)")
+    infinitive = re.compile(rf"\s+{words.INFINITIVE}")
     for match in this_week.finditer(folded):
         after = not_after.match(folded, match.end())
         # «esta semana no olvidar …» says what not to do this week, not that it is another one.

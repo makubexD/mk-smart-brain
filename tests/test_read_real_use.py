@@ -6,8 +6,8 @@ from datetime import date
 import pytest
 
 from brain import lists, read_answers
-from brain.parse import Known, read
-from test_parse import LIMA, NOW, reading, shown
+from brain.parse import Known, read, title
+from test_parse import KNOWN, LIMA, NOW, reading, shown
 
 
 @pytest.mark.parametrize(
@@ -132,18 +132,18 @@ def test_this_week_answers_a_date_question() -> None:
 
 
 @pytest.mark.parametrize(
-    ("message", "money"),
+    ("message", "money", "people"),
     [
-        ("tengo 2 mil soles de mi tía que debo guardar", ["money held PEN", "amount 2000 PEN"]),
-        ("guardé 500 de mi padre", ["money held PEN", "amount 500 PEN"]),
-        ("tengo 200 soles de mi cuenta", ["direction PEN", "amount 200 PEN"]),
+        ("tengo 2 mil soles de mi tía que debo guardar", ["money held PEN", "amount 2000 PEN"], ["Tía"]),
+        ("guardé 500 de mi padre", ["money held PEN", "amount 500 PEN"], ["Papá"]),
+        ("tengo 200 soles de mi cuenta", ["direction PEN", "amount 200 PEN"], []),
     ],
 )
-def test_money_kept_for_a_relative(message: str, money: list[str]) -> None:
+def test_money_kept_for_a_relative(message: str, money: list[str], people: list[str]) -> None:
     read_parts = [shown(part) for part in reading(message).parts]
 
     assert [part for part in read_parts if part.split()[0] in ("money", "amount", "direction")] == money
-    assert "new_person" not in read_parts
+    assert [part.value["name"] for part in reading(message).parts if part.kind == "new_person"] == people
 
 
 @pytest.mark.parametrize(
@@ -314,3 +314,154 @@ def test_the_same_relative_said_twice_is_one_owner() -> None:
 )
 def test_a_time_said_in_words_still_waits(time: str) -> None:
     assert "wait" in [part.kind for part in reading(f"después de cobrar {time} ir al banco").parts]
+
+
+@pytest.mark.parametrize(
+    ("message", "left"),
+    [
+        ("regar, mandar recordatorio todos los días", "regar"),
+        ("ordenar la cochera, avisarme en las noches", "ordenar la cochera"),
+        (
+            "pagar la luz antes del 9 de enero, mandar aviso desde el 6 de enero que es cuando cobro",
+            "pagar la luz",
+        ),
+        ("repasar inglés, ponme un aviso en las noches que pueda", "repasar inglés"),
+        ("regar, recuérdamelo el viernes", "regar"),
+        ("regar, recordármelo el viernes", "regar"),
+        ("regar, avísamelo mañana", "regar"),
+        ("regar, recordarme mañana", "regar"),
+        ("regar, mandar un recordatorio mañana", "regar"),
+        ("regar; enviarme avisos el viernes. ordenar", "regar; ordenar"),
+        ("regar\nrecuérdame el viernes", "regar"),
+        ("mirar la puerta, avísame a diario cada hora hasta que lo haga", "mirar la puerta"),
+        ("llamar a Nora, avísame el viernes a las 8 p.m.", "llamar a Nora"),
+        ("regar, avísame mañana y también en las noches", "regar"),
+    ],
+)
+def test_a_request_to_be_reminded_leaves_the_title(message: str, left: str) -> None:
+    assert reading(message).title == left
+
+
+@pytest.mark.parametrize(
+    ("message", "left"),
+    [
+        ("comprar pan, recuérdame el lunes que estoy libre para llamar a Ana", "llamar a Ana"),
+        ("comprar pan, recuérdame el lunes que estoy libre y llamar a Ana", "llamar a Ana"),
+        ("enviar 90 dólares a Nora, el viernes", "enviar"),
+        ("regar, avísame el viernes con la manguera", "con la manguera"),
+    ],
+)
+def test_a_piece_with_something_to_do_stays(message: str, left: str) -> None:
+    assert left in reading(message).title
+
+
+@pytest.mark.parametrize(
+    ("message", "left"),
+    [
+        ("mandar recordatorio a Bruno que revisemos el plano", None),
+        ("avisarme de pagar la luz el viernes", "avisarme de pagar la luz"),
+        ("mandar aviso todos los días", None),
+        ('regar, "avísame el viernes"', None),
+    ],
+)
+def test_a_request_that_is_the_item_itself_stays(message: str, left: str | None) -> None:
+    assert reading(message).title == (left or message)
+
+
+@pytest.mark.parametrize(
+    ("message", "removed", "left"),
+    [
+        ("regar, mandar recordatorio todos los días", "repeat", "regar, mandar recordatorio todos los días"),
+        (
+            "mirar la puerta, avísame a diario cada hora hasta que lo haga",
+            "on_ignore",
+            "mirar la puerta, hasta que lo haga",
+        ),
+    ],
+)
+def test_removing_a_part_of_a_request_brings_its_words_back(message: str, removed: str, left: str) -> None:
+    parts = reading(message).parts
+
+    assert removed in [part.kind for part in parts]
+    assert title(message, [part for part in parts if part.kind != removed]) == left
+
+
+@pytest.mark.parametrize(
+    ("message", "left"),
+    [
+        ("luego de que me paguen también comprar una silla", "comprar una silla"),
+        ("después de cobrar además comprar una silla", "comprar una silla"),
+        ("comprar también una silla", None),
+        ("comprar una silla luego de cobrar también un banco", "comprar una silla también un banco"),
+        ("avisar que esta semana me toca la basura, la próxima a Pia", "la basura"),
+        ("recordar que esta semana me toca la basura, la próxima a Pia", "la basura"),
+        ("recuérdame que esta semana me toca la basura, la próxima a Pia", "la basura"),
+        ("revisar el caño cada hora, ojo que cuando duermo no quiero avisos", "revisar el caño"),
+        ("comprar pan, revisar el caño cada hora y no avisar cuando duermo", "comprar pan, revisar el caño"),
+        ("revisar el caño cada 2 días, a la hora que estoy durmiendo no molestar", "revisar el caño"),
+        (
+            "revisar el caño, mandar recordatorio cada hora y no mandar notificaciones cuando duermo",
+            "revisar el caño",
+        ),
+        ("revisar el caño cada hora, no avisar cuando duermo y llevar llave", "revisar el caño, y llevar llave"),
+        ("comprar tapones porque duermo mal", None),
+        ("comprar tapones cada mes porque duermo mal", "comprar tapones porque duermo mal"),
+        ("revisar que no avisar cuando duermo sea opción", None),
+        ("adelanté a Tito 2 mil soles del arreglo", None),
+        ("adelanté a Tito 2 mil soles de la mudanza", None),
+        ("pagar 100 soles del 5 de enero", "pagar"),
+        ("pagarle 900 dólares a Ana", "pagarle a Ana"),
+    ],
+)
+def test_words_left_hanging_go_with_their_part(message: str, left: str | None) -> None:
+    assert reading(message).title == (left or message)
+
+
+def _people(message: str, known: Known = KNOWN) -> list[str]:
+    parts = read(message, NOW, LIMA, known, lambda instant: False).parts
+    return [
+        shown(part) if part.kind == "person" else f"{part.value['name']} {part.value['role']}"
+        for part in parts
+        if part.kind in ("person", "new_person")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("message", "people"),
+    [
+        ("tengo 2 mil soles de mi madre", ["mum counterparty"]),
+        ("guardé 300 soles de mi papá", ["Papá counterparty"]),
+        ("escribir a mi abuela el viernes", ["Abuela for"]),
+        ("tengo 2 mil soles de mi tía Carla", ["Carla counterparty"]),
+        ("escribir a mi tía Carla", ["Carla for"]),
+        ("pagarle 100 soles a mi hermano", ["Hermano counterparty"]),
+        ("mi hermana me debe 50 soles", ["Hermana counterparty"]),
+        ("tengo 300 soles de mi tía y de Carla", []),
+        ("debo 200 soles de la torta de mi hermana", []),
+        ("Raul me debe 70 soles del regalo de mi abuela", ["Raul counterparty"]),
+        ("cuidar al perro de mi hermano", []),
+        ("cuidar al perro de mi tía Carla", []),
+        ("ordenar mi cuarto", []),
+    ],
+)
+def test_a_relative_is_a_person(message: str, people: list[str]) -> None:
+    assert _people(message) == people
+
+
+@pytest.mark.parametrize(
+    ("message", "names", "people"),
+    [
+        ("tengo 2 mil soles de mi tía Rosa", [("aunt", ["Tía"]), ("rosa", ["Rosa"])], ["rosa counterparty"]),
+        ("escribir a mi madre", [("mum", ["Mamá", "madre"])], ["mum for"]),
+        ("escribir a mi tía Rosa", [("aunt", ["Tía"])], ["Rosa for"]),
+    ],
+)
+def test_a_relative_beside_known_names(message: str, names: list, people: list[str]) -> None:
+    assert _people(message, Known(people=names)) == people
+
+
+def test_a_relative_carries_the_other_words_to_save() -> None:
+    parts = read("escribir a mi madre", NOW, LIMA, Known(), lambda _: False).parts
+    [part] = [part for part in parts if part.kind == "new_person"]
+
+    assert part.value["words"] == ["madre", "mamá"]

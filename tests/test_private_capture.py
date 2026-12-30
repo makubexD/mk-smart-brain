@@ -240,3 +240,22 @@ def test_a_private_part_is_not_found_before_its_choice_is_looked_at(app: Connect
 
     with pytest.raises(NotFound), as_user(app, USER_A):
         capture.confirm_part_in(app, USER_A, part.id, AT, see_private=False, toggles=False)
+
+
+@pytest.mark.parametrize("hidden", ["Mamá", "madre"])
+def test_a_relative_under_a_hidden_word_is_not_saved(app: Connection, hidden: str) -> None:
+    someone = person(app, hidden, public=False)
+    items.create(app, USER_A, AT, "Secreto", is_private=True, people=[(someone, "with")])
+
+    result = send(app, "guardé 200 soles de mi mamá")
+
+    assert not kinds(result) & {"person", "new_person"}
+    assert [each.name for each in lists.entries(app, USER_A, "person")] == [hidden]
+
+
+def test_a_payment_offers_no_relative_a_private_item_already_names(app: Connection) -> None:
+    money(app, person(app, "Madre", public=False), "owe", "80", is_private=True)
+
+    result = send(app, "le pagué 200 soles a mi madre", see_private=False)
+
+    assert "payment_new" not in [part.kind for part in result.parts]

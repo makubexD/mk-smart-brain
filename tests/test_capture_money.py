@@ -245,17 +245,18 @@ def test_money_kept_for_a_relative_is_shown_by_its_title(app: Connection) -> Non
 
     with as_user(app, USER_A):
         [kept] = money_actions.held_in(app, USER_A)
-    assert (kept.name, kept.outstanding) == (title(app, result.item_id), 2000)
-    assert rows(app, "SELECT 1 FROM item_person") == []
+    assert (kept.name, kept.outstanding) == ("Tía", 2000)
+    assert len(rows(app, "SELECT 1 FROM item_person")) == 1
 
 
-def test_without_a_person_saved_a_second_deposit_is_a_second_item(app: Connection) -> None:
+def test_a_relative_saved_takes_the_second_deposit_on_the_first(app: Connection) -> None:
     send(app, "guardé 500 de mi padre")
 
     second = send(app, "guardé 500 de mi padre", 2)
 
-    assert isinstance(second, capture.Captured)
-    assert len(rows(app, "SELECT 1 FROM item")) == 2
+    assert isinstance(second, capture.Proposed)
+    assert statuses(second) == {"deposit": "offered"}
+    assert len(rows(app, "SELECT 1 FROM item")) == 1
 
 
 def test_a_relatives_money_is_no_deposit_on_someone_elses(app: Connection) -> None:

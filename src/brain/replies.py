@@ -44,6 +44,11 @@ _REMOVABLE = (
     "date", "person", "category", "project", "urgent", "lock", "repeat", "pace", "on_ignore", "turn", "moment",
     "money", "amount", "wait", "day_off", "payment_new",
 )  # fmt: skip
+# The name said of each kind that can be refused when set. An amount goes with its money.
+_REFUSED_AS = {
+    "repeat": "repeat", "pace": "pace", "on_ignore": "on_ignore", "turn": "turn", "moment": "moment",
+    "money": "money", "amount": "money", "wait": "wait",
+}  # fmt: skip
 _CONFIRMS_PER_ROW, _REMOVES_PER_ROW = 2, 3
 # The choice of «Cambiar moneda»: it asks which one, and no currency code looks like it.
 _ASK_CURRENCY = "?"
@@ -67,7 +72,8 @@ _KEYS = {
     "timezone": ("zone",), "missing_amount": ("title",), "no_one": (), "nothing": (),
     "hourly_one": (), "hourly_many": ("n",),
     "confirm_amount": (), "change_currency": (), "confirm": (), "add_person": ("name",), "was": ("time",),
-    "remove_date_role": ("role",), "remove_named": ("name",),
+    "remove_date_role": ("role",), "remove_named": ("name",), "undo_person": ("name",),
+    "not_applied": ("parts",), "past": ("line",),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(f"reply.{_name}", *_placeholders)
@@ -94,6 +100,8 @@ for _choice in _ON_IGNORE:
     texts.declare(f"reply.on_ignore_{_choice}")
 for _kind in _REMOVABLE:
     texts.declare(f"reply.remove_{_kind}")
+for _refused in set(_REFUSED_AS.values()):
+    texts.declare(f"reply.refused_{_refused}")
 
 
 @dataclass(frozen=True)
@@ -135,6 +143,10 @@ def reply(
                 confirms += _rows(buttons, _CONFIRMS_PER_ROW)
             if removal := _remove_button(ctx, part, of_kind[part.kind] > 1):
                 removes.append(removal)
+    # Only the first reply knows what was refused: a redraw after a tap says nothing of it.
+    if isinstance(result, capture.Captured) and result.not_recorded:
+        names = dict.fromkeys(say(f"refused_{_REFUSED_AS[kind]}") for kind in result.not_recorded)
+        lines.append(say("not_applied", parts=", ".join(names)))
     text = _fitted(head + lines) or say("removed")
     last_rows = _rows(removes, _REMOVES_PER_ROW)
     if isinstance(result, capture.Captured):
@@ -449,6 +461,8 @@ def _line(ctx: _Context, part: Stored) -> str:
     match part.kind:
         case "date":
             line = _date_line(ctx, part)
+            if value.get("past"):
+                line = say("past", line=line)
         case "person":
             line = _person_line(ctx, part)
         case "new_person":
@@ -565,8 +579,10 @@ def _remove_button(ctx: _Context, part: Stored, several: bool) -> Button | None:
         return None
     if several and part.kind == "date":
         label = say("remove_date_role", role=_role(ctx, part))
-    elif several and part.kind == "person":
-        label = say("remove_named", name=short(_name(ctx, "person", part.value["people"][0])))
+    elif part.kind == "person" and (several or "made" in part.value):
+        # "made" is on a person saved without a tap: the button takes the saving back.
+        key = "undo_person" if "made" in part.value else "remove_named"
+        label = say(key, name=short(_name(ctx, "person", part.value["people"][0])))
     else:
         label = say(f"remove_{part.kind}")
     return _button(label, callbacks.REMOVE_PART, part.id)

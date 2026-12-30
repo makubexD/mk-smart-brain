@@ -49,23 +49,38 @@ def mask_names(text, people):
     return text
 
 
-def _runs_on(text, end, date_words, spellings):
-    """Whether a further capitalised word makes the name another one: «Ana María» is not Ana."""
+def _next_name(text: str, end: int, date_words: dict) -> str | None:
+    """The capitalised word right after `end`, folded, unless it names a day or month."""
     match = re.compile(r" (\w+)").match(text, end)
     if not match or not (len(match[1]) > 1 and match[1].istitle()):
-        return False
+        return None
     word = words.fold(match[1])
     listed = [*date_words["weekdays"], *date_words["months"], *date_words["relative"], *date_words["articles"]]
-    return word not in {words.fold(each) for each in listed} and word not in spellings
+    return word if word not in {words.fold(each) for each in listed} else None
+
+
+def _runs_on(text, end, date_words, spellings):
+    """Whether a further capitalised word makes the name another one: «Ana María» is not Ana."""
+    word = _next_name(text, end, date_words)
+    return bool(word) and word not in spellings
+
+
+def _mine(person: dict) -> str:
+    """A pattern for «mi» and the space after it, before a relative."""
+    return rf"(?<!\w){words.any_of(person['possessive'])} "
 
 
 class _Roles:
-    def __init__(self, text, folded, spanish, has_money):
+    def __init__(self, text: str, folded: str, spanish: dict, has_money: bool, held: bool) -> None:
         self.text = text
         self.folded = folded
         self.has_money = has_money
         person = spanish["person"]
-        possessive = rf"(?:{words.any_of(person['possessive'])} )?"
+        # «escribir a mi tía Carla»: a relative may stand between the role words and the name.
+        possessive = rf"(?:{words.any_of(person['possessive'])} (?:{words.any_of(person['kin'])} )?)?"
+        self.held = held
+        said_before = person["kept_from" if held else "paid_to"]
+        self.kin_before = re.compile(rf"(?<!\w){words.any_of(said_before)} {_mine(person)}$")
         self.before = {
             role: re.compile(rf"(?<!\w){words.any_of(phrases)} {possessive}$")
             for role, phrases in (
@@ -80,9 +95,9 @@ class _Roles:
         self.counterparty_after = re.compile(rf"\s+{words.any_of(person['counterparty_after'])}(?!\w)")
         self.debtor_after = re.compile(rf"\s+{words.any_of(person['debtor_after'])}(?!\w)")
 
-    def all_of(self, start, end):
+    def all_of(self, start, end, kin=False):
         """Every role of a name: who is reminded of their debt is also its counterparty."""
-        role = self.of(start, end)
+        role = self.of(start, end, kin)
         if self.has_money and role != "counterparty" and self.debtor_after.match(self.folded, end):
             return [role, "counterparty"]
         return [role]
@@ -95,36 +110,63 @@ class _Roles:
             or bool(self.counterparty_after.match(self.folded, end))
         )
 
-    def of(self, start, end):
-        """The role the words around a name give; none: the counterparty of money, else no role."""
+    def _is_kins_money(self, start: int, end: int) -> bool:
+        """Whether the money is the relative's: «la torta de mi hermana» says nothing about who is owed."""
+        if self.kin_before.search(self.folded, max(0, start - _REACH), start):
+            return True
+        return not self.held and bool(self.counterparty_after.match(self.folded, end))
+
+    def of(self, start, end, kin=False):
+        """The role the words around a name give; none: the counterparty of money, else no role. `kin` says the
+        name is a relative's word, which money claims only where the words say whose it is or to whom it goes.
+        """
         if self.after.match(self.folded, end):
             return "from"
         for role, pattern in self.before.items():
             if pattern.search(self.folded, max(0, start - _REACH), start):
                 return role
-        return "counterparty" if self.has_money and self._is_counterparty(start, end) else None
+        claims = self._is_kins_money if kin else self._is_counterparty
+        return "counterparty" if self.has_money and claims(start, end) else None
 
 
 def _unknown(
-    text: str, folded: str, person: dict, places_after: list[str], taken: list[tuple[int, int]]
+    text: str, folded: str, spanish: dict, taken: list[tuple[int, int]], held: bool
 ) -> list[tuple[str, int, int]]:
     """(name, start, end) of the capitalised names the words around them say are people.
 
     One right after `places_after` is where a trip goes.
     """
+    person, places_after = spanish["person"], spanish["trip"]["destination_before"]
+    # «me debe S/ 50»: a currency symbol is no name.
+    amount = re.compile(words.amount_pattern(spanish))
     before = words.any_of(person["unknown_before"])
     after = words.any_of(person["unknown_after"])
     # The dates are spaces by now, so «viajo el 31 a» is found too.
     places = words.any_of(places_after).replace("\\ ", r"\s+")
     place = re.compile(rf"(?<!\w){places}\s+$")
+    no_names = {words.fold(each) for key in ("not_names", "adverbs", "possessive") for each in person[key]}
     found = {}
+    kept_of = [rf"(?<!\w){words.any_of(person['kept_from'])} (?=(?P<name>{_NAME}))"] if held else []
+    openers = {words.fold(each) for each in person["sentence_openers"]}
+    opens = rf"(?<!\w)(?=(?P<name>{_NAME}) {after}(?!\w))"
     for pattern in (
+        # «2 mil soles de Nora»: only money kept says «de» before whose it is.
+        *kept_of,
+        # «mi tía Carla»: the name right after a relative is the person.
+        rf"{_mine(person)}{words.any_of(person['kin'])} (?=(?P<name>{_NAME}))",
         rf"(?<!\w){before} (?=(?P<name>{_NAME}))",
-        rf"(?<!\w)(?=(?P<name>{_NAME}) {after}(?!\w))",
+        opens,
     ):
+        skipped = no_names | openers if pattern == opens else no_names
         for match in re.finditer(pattern, folded):
             start, end = match.span("name")
-            if place.search(folded, max(0, start - _REACH), start):
+            # «Todavía me debe»: the capital is the sentence's. «Ya Nora»: the name starts after it.
+            while start < end and folded[start:end].split()[0] in skipped:
+                after_it = folded.find(" ", start, end)
+                start = end if after_it < 0 else after_it + 1
+            if start == end:
+                continue
+            if place.search(folded, max(0, start - _REACH), start) or amount.match(folded, start):
                 continue
             capitals = []
             for word in text[start:end].split():
@@ -135,7 +177,12 @@ def _unknown(
             end = start + len(name)
             if name and not any(start < other_end and other_start < end for other_start, other_end in taken):
                 found[start] = (name, start, end)
-    return [found[start] for start in sorted(found)]
+    # «Nora Ruiz me debe»: the surname alone is found too, and is no second person.
+    kept: list[tuple[str, int, int]] = []
+    for start in sorted(found):
+        if not kept or start >= kept[-1][2]:
+            kept.append(found[start])
+    return kept
 
 
 def _lock_word(spanish):
@@ -159,10 +206,35 @@ def names_lock(text):
     return bool(re.search(rf"(?<!\w){_lock_word(spanish)}", words.fold(text)))
 
 
-def read(text, people, projects, categories, has_money):
+def _relatives(text: str, folded: str, spanish: dict, roles: _Roles, spellings: dict, taken: list) -> list[Found]:
+    """«mi» and a relative whose word no known name is, where the words around it give a role. A known person with
+    another of the relative's words is them: «mi madre» is who was saved as «mamá».
+    """
+    person = spanish["person"]
+    kin = words.folded_keys(person["kin"])
+    found = []
+    for match in re.finditer(rf"{_mine(person)}(?P<kin>{words.any_of(kin)})(?!\w)", folded):
+        start, end = match.span("kin")
+        if _next_name(text, end, spanish["date"]) or any(start < last and first < end for first, last in taken):
+            continue
+        saved = kin[match["kin"]]
+        also = saved.get("also", [])
+        others = [words.fold(each) for each in (saved["name"], *also)]
+        people_ids = tuple(dict.fromkeys(each for other in others for each in spellings.get(other, ())))
+        kind, who = "new_person", {"name": saved["name"], "words": also}
+        if people_ids:
+            kind, who = "person", {"people": people_ids}
+        for role in roles.all_of(start, end, kin=True):
+            if role:
+                found.append(Found(kind, {**who, "role": role}, start, start))
+    return found
+
+
+def read(text, people, projects, categories, has_money, held: bool = False):
     """The lock, people, project and category of a message.
 
-    `people` are (id, names), `projects` (id, name) and `categories` (id, words). Names stay in the title.
+    `people` are (id, names), `projects` (id, name) and `categories` (id, words). Names stay in the title. `held`
+    says the money is kept for someone.
     """
     spanish = words.load()
     folded = words.fold(text)
@@ -171,10 +243,15 @@ def read(text, people, projects, categories, has_money):
     if match := _lock(folded, spanish):
         found.append(Found("lock", True, *match.span()))
 
-    roles = _Roles(text, folded, spanish, has_money)
+    roles = _Roles(text, folded, spanish, has_money, held)
     spellings = _spellings(people)
     taken = []
+    kin = words.folded_keys(spanish["person"]["kin"])
+    mine = re.compile(rf"{_mine(spanish['person'])}$")
     for match in _named(folded, spellings):
+        # «mi tía Rosa» is Rosa, though someone is saved as «Tía».
+        if match[0] in kin and mine.search(folded, 0, match.start()) and _next_name(text, match.end(), spanish["date"]):
+            continue
         if _runs_on(text, match.end(), spanish["date"], spellings):
             continue
         taken.append(match.span())
@@ -183,10 +260,15 @@ def read(text, people, projects, categories, has_money):
             if role:
                 value = {"people": people_ids, "role": role}
                 found.append(Found("person", value, match.start(), match.start()))
-    places_after = spanish["trip"]["destination_before"]
-    for name, start, end in _unknown(text, folded, spanish["person"], places_after, taken):
+    after_kin = re.compile(rf"{_mine(spanish['person'])}{words.any_of(kin)} $")
+    for name, start, end in _unknown(text, folded, spanish, taken, held):
         for role in roles.all_of(start, end):
+            # «el perro de mi tía Carla» is about the dog.
+            if not role and after_kin.search(folded, 0, start):
+                continue
             found.append(Found("new_person", {"name": name, "role": role}, start, start))
+
+    found += _relatives(text, folded, spanish, roles, spellings, taken)
 
     named = [
         (match.start(), project_id)

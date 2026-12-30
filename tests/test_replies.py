@@ -1,11 +1,11 @@
 """What a captured message gets back: its lines and its buttons."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from brain import callbacks, capture, follow_up, items, lists, replies
+from brain import callbacks, capture, follow_up, items, ledger, lists, replies
 from brain.db.session import as_user
 from brain.errors import NotFound
 from test_delivery_due import admin, conn, user  # noqa: F401  fixtures
@@ -117,7 +117,7 @@ def test_a_message_with_nothing_to_read(send):
         ("leer en mi rato libre", "🕒 en tu rato libre", []),
         ("llamar al banco", "🕒 en horario de oficina", []),
         ("comprar el regalo cuando me paguen", "⏳ espera a que te paguen", []),
-        ("Carla me debe 50 soles", "👤 Carla (sin agregar)", ["Agregar Carla"]),
+        ("escribir a Carla", "👤 Carla (sin agregar)", ["Agregar Carla"]),
     ],
 )
 def test_each_kind_has_its_line(send, message, line, offered):
@@ -136,6 +136,18 @@ def test_the_lines_of_a_turn(conn, user, send):
     assert "🔄 por turnos" in text
     assert "👤 Ana" in text
     assert "✕ Turnos" in all_labels(keyboard)
+
+
+@pytest.mark.parametrize(
+    "message, label",
+    [("Nora me debe 70 soles", "Deshacer: Nora"), ("Ana me debe 70 soles", "✕ Persona")],
+)
+def test_the_button_of_a_saved_person_says_undo(conn, user, send, message, label):
+    add_person(conn, user, "Ana")
+
+    _, (_, keyboard), _ = send(message)
+
+    assert label in all_labels(keyboard)
 
 
 def test_a_person_a_project_and_a_category(conn, user, send):
@@ -276,3 +288,71 @@ def test_every_button_fits_in_the_limit_of_telegram(conn, user, send):
     for row in keyboard:
         for button in row:
             assert len(button["callback_data"].encode()) <= callbacks.MAX_DATA_BYTES
+
+
+def refused_lines(text):
+    return [line for line in text.split("\n") if line.startswith("No pude")]
+
+
+def refuse(*args, **kwargs):
+    raise ValueError("refused")
+
+
+def test_a_turn_with_several_partners_is_said(conn, user, send):
+    add_person(conn, user, "Ana")
+    lists.add(conn, user, "person", "Ana María", ["Ana"])
+
+    _, (text, _), key = send("esta semana me toca la basura, la próxima a Ana")
+
+    assert refused_lines(text) == ["No pude aplicar: turnos"]
+    assert "👤 ¿Quién es?" in text
+    with as_user(conn, user):
+        assert not refused_lines(replies.of_source(conn, user, key)[0])
+
+
+def test_a_refused_repeat_is_named(send, monkeypatch):
+    monkeypatch.setattr(follow_up, "set_repeat_in", refuse)
+
+    _, (text, _), _ = send("regar las plantas cada 3 días")
+
+    assert refused_lines(text) == ["No pude aplicar: repetir"]
+
+
+def test_refused_money_is_named_once_and_no_amount_is_offered(send, monkeypatch):
+    monkeypatch.setattr(ledger, "set_money_in", refuse)
+
+    _, (text, keyboard), _ = send(EXAMPLE)
+
+    assert refused_lines(text) == ["No pude aplicar: dinero"]
+    assert "Confirmar monto" not in all_labels(keyboard)
+
+
+def test_nothing_refused_says_nothing(send):
+    _, (text, _), _ = send(EXAMPLE)
+
+    assert not refused_lines(text)
+
+
+TUESDAY = datetime(2026, 12, 22, 12, 0, tzinfo=ZoneInfo("America/Lima"))
+LATE = TUESDAY.replace(hour=23, minute=55)
+
+
+@pytest.mark.parametrize(
+    "message, at, said_at, past",
+    [
+        ("el 24 viajo, recuérdame 5 días antes", TUESDAY, None, True),
+        ("el 31 viajo, recuérdame 5 días antes", TUESDAY, None, False),
+        ("viajo el 24, recuérdame 2 días antes", TUESDAY, None, False),
+        ("viajo el 24, recuérdame 2 días antes", LATE + timedelta(minutes=10), LATE, False),
+        ("viajo el 24, recuérdame 2 días antes", LATE + timedelta(minutes=10), None, True),
+    ],
+    ids=["past", "ahead", "today", "handled after midnight", "said after midnight"],
+)
+def test_a_reminder_day_already_past_is_said(conn, user, message, at, said_at, past):
+    result = capture.capture(conn, user, at, message, "telegram", 1, said_at=said_at)
+    with as_user(conn, user):
+        text, _ = replies.reply(conn, user, result)
+        redrawn, _ = replies.of_source(conn, user, items.source_key("telegram", 1, 0))
+
+    assert [line.endswith("(ya pasó)") for line in text.split("\n") if "dic" in line].count(True) == past
+    assert redrawn == text
