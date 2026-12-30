@@ -203,6 +203,8 @@ noted = "Anotado en «{title}»: {line}"
 note_removed = "Quitado de la nota"
 note_full = "La nota está llena; no lo guardé"
 which = "¿Para cuál?"
+cancelled = "Cancelado"
+cancel_words = "cancelar"
 not_snoozed = "No pude posponer: {titles}"
 
 [screen]

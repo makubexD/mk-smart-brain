@@ -7,6 +7,7 @@ from datetime import datetime
 import psycopg
 from psycopg.rows import class_row
 
+from brain import words
 from brain.texts import texts
 
 # A swipe-reply or a picked item the bot acted on, so that a repeat of its update has one effect.
@@ -26,7 +27,7 @@ _KEYS = {
     "ask.trip": (), "ask.pay_day": (), "ask.amount": ("title",), "ask.money_amount": ("what", "title"),
     "ask.note": ("title",), "ask.date": ("title",), "ask.new_name": (), "ask.held_name": (),
     "answer.noted": ("title", "line"), "answer.note_removed": (), "answer.note_full": (), "answer.which": (),
-    "answer.not_snoozed": ("titles",),
+    "answer.not_snoozed": ("titles",), "answer.cancelled": (), "answer.cancel_words": (),
 }  # fmt: skip
 for _name, _placeholders in _KEYS.items():
     texts.declare(_name, *_placeholders)
@@ -67,6 +68,12 @@ class Question:
 
 def say(key: str, /, **values: object) -> str:
     return texts.render(key, **values)
+
+
+def is_cancel(text: str) -> bool:
+    """Whether the text is one of the words that close a question, with no more than its punctuation."""
+    said = {words.fold(word).strip() for word in say("answer.cancel_words").split(",")}
+    return words.fold(text).strip(" .!¡") in said
 
 
 def add_in(

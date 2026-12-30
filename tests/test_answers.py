@@ -245,3 +245,82 @@ def test_a_refused_answer_keeps_the_subject_of_its_question(chat, conn, admin, u
 
     query = "SELECT subject FROM bot_prompt WHERE user_id = %s ORDER BY created_at"
     assert admin.execute(query, [user]).fetchall() == [("view",), ("view",)]
+
+
+CANCELLED = "Cancelado"
+
+
+def written_state(admin, user):
+    """The rows an answer could change."""
+    tables = ("item", "follow_up", "item_date", "user_setting", "ledger_entry")
+    query = "SELECT * FROM {} WHERE user_id = %s"
+    return {table: sorted(map(repr, admin.execute(query.format(table), [user]))) for table in tables}
+
+
+def ask(chat, conn, admin, user, question):
+    chat.listener._ask(conn, user, chat.sender_id, question)
+    return prompts_of(admin, user)[-1][0]
+
+
+@pytest.mark.parametrize("kind", list(answers._KINDS))
+def test_cancelar_closes_a_question_of_any_kind(chat, conn, admin, user, kind):
+    item_id = create(conn, user)
+    question = ask(chat, conn, admin, user, prompts.Question(kind, "?", item_id=item_id))
+    before = written_state(admin, user)
+
+    chat.write("cancelar", to=question)
+
+    assert chat.said() == [CANCELLED]
+    assert prompts_of(admin, user) == [(question, True)]
+    assert written_state(admin, user) == before
+
+
+@pytest.mark.parametrize("word", ["cancelar", "Cancelar.", " ¡CANCELAR! "])
+def test_a_cancelled_question_stays_used(chat, admin, user, asked, word):
+    _, question = asked
+
+    chat.write(word, to=question)
+    chat.again()
+    assert chat.said() == [CANCELLED]
+    assert prompts_of(admin, user) == [(question, True)]
+
+    chat.write("Foco nuevo", to=question)
+    assert chat.said() == [ANSWERED]
+    chat.write("cancelar", to=question)
+    assert chat.said() == [ANSWERED]
+    assert titles(admin, user) == ["Foco"]
+
+
+def test_a_longer_text_that_starts_with_cancelar_is_the_answer(chat, admin, user, asked):
+    chat.write("cancelar la suscripción", to=asked[1])
+
+    assert titles(admin, user) == ["cancelar la suscripción"]
+
+
+def test_cancelar_that_is_no_reply_is_an_item(chat, admin, user, asked):
+    chat.write("cancelar")
+
+    assert titles(admin, user) == ["Foco", "cancelar"]
+
+
+def test_cancelar_to_the_date_for_every_line_snoozes_nothing(chat, conn, admin, user):
+    create(conn, user)
+    question = ask(chat, conn, admin, user, prompts.Question("snooze", "?"))
+    before = written_state(admin, user)
+
+    chat.write("cancelar", to=question)
+
+    assert chat.said() == [CANCELLED]
+    assert written_state(admin, user) == before
+
+
+def test_cancelar_to_a_new_date_gives_the_reminder_its_buttons_back(chat, conn, admin, user, queue):
+    item_id = create(conn, user)
+    queue.send(queue.row(item_id))
+    question = ask(chat, conn, admin, user, prompts.Question("reschedule", "?", item_id=item_id, seen=0))
+
+    chat.write("cancelar", to=question)
+
+    assert chat.said() == [CANCELLED]
+    [edit] = [params for method, params in chat.fake.calls if method == "editMessageText"]
+    assert edit["reply_markup"]["inline_keyboard"]

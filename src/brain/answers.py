@@ -86,6 +86,8 @@ def reply(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message: d
             datetime.fromtimestamp(message["date"], UTC),
             prompt,
         )
+        if prompts.is_cancel(answer.text):
+            return _cancel(answer)
         every_line = prompt.kind == "snooze" and prompt.item_id is None
         apply, rebuild = (_snooze_all_apply, _snooze_all_said) if every_line else _KINDS[prompt.kind]
         if prompt.used_at:
@@ -97,6 +99,23 @@ def reply(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message: d
             return _once(answer, apply)
     # It opens a transaction for each line.
     return apply(answer)
+
+
+def _cancel(answer: _Answer) -> Outgoing:
+    """Closes the question and writes nothing else.
+
+    Asking «Otra fecha» from a reminder removed its buttons, so that reminder is drawn again.
+    """
+    prompt = answer.prompt
+    if not prompt.used_at:
+        _use(answer)
+    elif prompt.answer_message_id != answer.message_id:
+        return _said(answer, prompts.say("answer.answered"))
+    said = _said(answer, prompts.say("answer.cancelled"))
+    if prompt.kind != "reschedule" or prompt.subject == prompts.VIEW_SUBJECT:
+        return said
+    outbox_store.mark_stale(answer.conn, answer.user_id, [prompt.item_id], answer.at)
+    return replace(said, redraw=True)
 
 
 def ask_held() -> Outgoing:
