@@ -192,3 +192,22 @@ def test_a_swapped_time_can_be_removed(app: Connection, message: str) -> None:
 
     assert removed.status == "removed"
     assert "on" not in stored(app, result.item_id).get("dates", {})
+
+
+def test_a_relative_is_saved_with_the_other_words(app: Connection) -> None:
+    result = send(app, "escribir a mi padre")
+
+    assert confirm(app, part_of(result, "new_person")) == "confirmed"
+
+    [father] = [each for each in lists.entries(app, USER_A, "person") if each.name == "Papá"]
+    assert father.also_called == ["padre", "papá"]
+    assert linked(app, result.item_id) == [("Papá", "for")]
+
+
+def test_a_payment_to_a_relative_offers_the_saved_name(app: Connection) -> None:
+    result = send(app, "le pagué 200 soles a mi padre")
+
+    assert confirm(app, part_of(result, "payment_new")) == "confirmed"
+
+    assert people_named(app, "padre") == people_named(app, "Papá")
+    assert len(people_named(app, "Papá")) == 1

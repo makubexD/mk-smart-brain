@@ -30,7 +30,7 @@ class _Message:
         self.text = text
         self.folded = words.fold(text)
         names = words.any_of(names) if names else r"(?!)"
-        relative = rf"{words.any_of(person['possessive'])} {words.any_of(person['relatives'])}"
+        relative = rf"{words.any_of(person['possessive'])} {words.any_of(person['kin'])}"
         self.people = rf"(?:{names}|{relative})"
         self.money = money
 

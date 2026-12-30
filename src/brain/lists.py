@@ -236,10 +236,11 @@ def take_in(
     choice: str | uuid.UUID | None = None,
     *,
     see_private: bool = True,
+    words: list[str] | tuple[str, ...] = (),
 ) -> uuid.UUID:
-    """The entry of that name, restored if archived, adding one only when there is none. A name of several people
-    raises `SeveralPeople` unless `choice` says which. Without `see_private`, a name that only hidden entries have is
-    refused as taken.
+    """The entry of that name, restored if archived, adding one, with `words`, only when there is none. A name of
+    several people raises `SeveralPeople` unless `choice` says which. Without `see_private`, a name that only hidden
+    entries have is refused as taken.
     """
     take_turns_adding(conn, user_id)
     found = named_in(conn, user_id, kind, name, see_private=see_private)
@@ -251,7 +252,7 @@ def take_in(
             raise SeveralPeople(found)
         found = chosen
     if not found:
-        return add_in(conn, user_id, kind, name)
+        return add_in(conn, user_id, kind, name, words)
     [entry_id] = found
     if kind in _ARCHIVABLE:
         restore_in(conn, user_id, kind, entry_id)

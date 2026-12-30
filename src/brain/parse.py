@@ -208,7 +208,7 @@ def _requests(parts: list, message: str, masked: str, spanish: dict, gone: list)
 def _owner_unclear(links: list, masked: str, money: Money, spanish: dict) -> bool:
     """Whether money kept names «de mi tía» and also someone else: then it is nobody's, rather than the wrong one's."""
     person = spanish["person"]
-    mine = rf"{words.any_of(person['possessive'])}\s+(?P<who>{words.any_of(person['relatives'])})(?!\w)"
+    mine = rf"{words.any_of(person['possessive'])}\s+(?P<who>{words.any_of(person['kin'])})(?!\w)"
     folded = words.fold(masked)
     relatives = list(re.finditer(rf"(?<!\w)de\s+{mine}", folded))
     if not relatives:
@@ -218,6 +218,9 @@ def _owner_unclear(links: list, masked: str, money: Money, spanish: dict) -> boo
     # «300 soles de Carla …»: the amount says whose it is, and it is not the relative, read as a person or not.
     kept = words.any_of(spanish["money"]["deposit_words"])
     if re.compile(rf"\s+(?:{kept}\s+)?(?:del?)\s+(?!{mine})").match(folded, money.end):
+        return True
+    another = rf"(?<!\w){words.any_of(spanish['money']['another_owner'])}\s+"
+    if any(masked[match.end() : match.end() + 1].isupper() for match in re.finditer(another, folded)):
         return True
 
     def is_the_relative(start: int) -> bool:
@@ -297,8 +300,9 @@ def read(message, now, zone, known, asleep):
     # Words read as a date are no person's name.
     undated = _blank(masked, [span for part in parts if part.kind == "date" for span in part.spans])
     spanish = words.load()
-    links = read_links(undated, known.people, known.projects, known.categories, money is not None)
-    if money and money.direction == "held" and _owner_unclear(links, masked, money, spanish):
+    held = bool(money) and money.direction == "held"
+    links = read_links(undated, known.people, known.projects, known.categories, money is not None, held)
+    if held and _owner_unclear(links, masked, money, spanish):
         links = [found for found in links if not _is_counterparty(found)]
     for found in links:
         value = {}

@@ -203,7 +203,7 @@ def capture_in(
         offered = [(deposit.part, OFFERED)]
         saved += capture_store.add_in(conn, user_id, at, key, deposit.item_id, offered, len(saved))
     # Its confirming would take the name, which a hidden one refuses.
-    if unmatched and (see_private or not _is_hidden(conn, user_id, about.name)):
+    if unmatched and (see_private or not _is_hidden(conn, user_id, _saved_as(about.name)[0])):
         offered = [(_new_payment(conn, user_id, about), OFFERED)]
         saved += capture_store.add_in(conn, user_id, at, key, created.item_id, offered, len(saved))
     recorded = {part.kind for part, _ in followed}
@@ -230,11 +230,18 @@ def _without_hidden_names(conn: Connection, user_id: uuid.UUID, reading: Reading
     return replace(reading, parts=kept)
 
 
+def _saved_as(name: str) -> tuple[str, list[str]]:
+    """The name a person said is saved under, and their other words: «madre» is «Mamá»."""
+    saved = words.folded_keys(words.load()["person"]["kin"]).get(words.fold(name))
+    return (saved["name"], saved.get("also", [])) if saved else (name, [])
+
+
 def _new_payment(conn: Connection, user_id: uuid.UUID, payment: read_about.Payment) -> Part:
     # The currency is settled now, so that a tap writes the one that was shown.
     currency = payment.currency or settings.registry.value(conn, user_id, "default_currency")
-    value = {"amount": str(payment.amount), "direction": payment.direction, "currency": currency, "name": payment.name}
-    return Part("payment_new", value)
+    name, also = _saved_as(payment.name)
+    value = {"amount": str(payment.amount), "direction": payment.direction, "currency": currency, "name": name}
+    return Part("payment_new", {**value, "words": also} if also else value)
 
 
 def _earlier(conn: Connection, user_id: uuid.UUID, key: str, see_private: bool) -> Captured | Proposed | None:
@@ -827,7 +834,8 @@ def _confirm_payment_new(
     """Record a debt to the person named and its payment, which closes the item. Several people: `choice` says which."""
     value, item_id = part.value, part.item_id
     # It takes the lock for adding, which comes before any item lock.
-    person_id = lists.take_in(conn, user_id, "person", value["name"], choice, see_private=see_private)
+    also = value.get("words", ())
+    person_id = lists.take_in(conn, user_id, "person", value["name"], choice, see_private=see_private, words=also)
     _lock_shown(conn, user_id, item_id, see_private)
     if _row(conn, user_id, item_id, "item", "state") != ("open",):
         raise ValueError("the item is not open")
@@ -902,7 +910,8 @@ def _confirm_new_person(
 ) -> None:
     """Link the person of that name, adding one only when there is none. Several: `choice` says which."""
     name, role = part.value["name"], part.value["role"]
-    person_id = lists.take_in(conn, user_id, "person", name, choice, see_private=see_private)
+    also = part.value.get("words", ())
+    person_id = lists.take_in(conn, user_id, "person", name, choice, see_private=see_private, words=also)
     _lock_shown(conn, user_id, part.item_id, see_private)
     if role:  # A name with no role words is only added.
         items.add_person_in(conn, user_id, part.item_id, at, person_id, role)

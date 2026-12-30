@@ -271,6 +271,8 @@ settled = [
 ]
 # A line of these words and the name only, besides the amount, adds to what is kept for the person.
 deposit_words = ["guardé", "guardar", "tengo", "de", "mi", "guardado", "guardados"]
+# Before a capitalised name, money kept has a second owner: «de mi tía y de Carla».
+another_owner = ["y de"]
 # Something else is owed, not money.
 no_money = ["me debe devolver", "me deben devolver"]
 # What may follow a bare amount, besides the end, punctuation or a person: the start of a date.
@@ -299,11 +301,25 @@ counterparty_after = ["me debe", "me deben", "que me debe", "que me deben", "me 
 debtor_after = ["que me debe", "que me deben"]
 # May come between those words and the name: «a mi mamá».
 possessive = ["mi"]
-# «mi tía» is a person where an amount or money kept asks for one. No person is made for it.
-relatives = ["madre", "padre", "mamá", "papá", "hermano", "hermana", "tía", "tío", "abuela", "abuelo"]
+# With money, a relative is the counterparty only after these and «mi»: the first when the money is kept.
+kept_from = ["de"]
+paid_to = ["a"]
 # An unknown capitalised name after or before these is offered as a new person.
 unknown_before = ["a", "con", "para"]
 unknown_after = ["me debe", "me deben", "me diga"]
+
+# «mi» and one of these words is a person: saved under `name`, and also called `also`.
+[person.kin]
+"madre" = { name = "Mamá", also = ["madre", "mamá"] }
+"mamá" = { name = "Mamá", also = ["madre", "mamá"] }
+"padre" = { name = "Papá", also = ["padre", "papá"] }
+"papá" = { name = "Papá", also = ["padre", "papá"] }
+"hermano" = { name = "Hermano" }
+"hermana" = { name = "Hermana" }
+"tía" = { name = "Tía" }
+"tío" = { name = "Tío" }
+"abuela" = { name = "Abuela" }
+"abuelo" = { name = "Abuelo" }
 
 [numbers]
 un = 1

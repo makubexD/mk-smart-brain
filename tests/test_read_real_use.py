@@ -7,7 +7,7 @@ import pytest
 
 from brain import lists, read_answers
 from brain.parse import Known, read, title
-from test_parse import LIMA, NOW, reading, shown
+from test_parse import KNOWN, LIMA, NOW, reading, shown
 
 
 @pytest.mark.parametrize(
@@ -132,18 +132,18 @@ def test_this_week_answers_a_date_question() -> None:
 
 
 @pytest.mark.parametrize(
-    ("message", "money"),
+    ("message", "money", "people"),
     [
-        ("tengo 2 mil soles de mi tía que debo guardar", ["money held PEN", "amount 2000 PEN"]),
-        ("guardé 500 de mi padre", ["money held PEN", "amount 500 PEN"]),
-        ("tengo 200 soles de mi cuenta", ["direction PEN", "amount 200 PEN"]),
+        ("tengo 2 mil soles de mi tía que debo guardar", ["money held PEN", "amount 2000 PEN"], ["Tía"]),
+        ("guardé 500 de mi padre", ["money held PEN", "amount 500 PEN"], ["Papá"]),
+        ("tengo 200 soles de mi cuenta", ["direction PEN", "amount 200 PEN"], []),
     ],
 )
-def test_money_kept_for_a_relative(message: str, money: list[str]) -> None:
+def test_money_kept_for_a_relative(message: str, money: list[str], people: list[str]) -> None:
     read_parts = [shown(part) for part in reading(message).parts]
 
     assert [part for part in read_parts if part.split()[0] in ("money", "amount", "direction")] == money
-    assert "new_person" not in read_parts
+    assert [part.value["name"] for part in reading(message).parts if part.kind == "new_person"] == people
 
 
 @pytest.mark.parametrize(
@@ -415,3 +415,52 @@ def test_removing_a_part_of_a_request_brings_its_words_back(message: str, remove
 )
 def test_words_left_hanging_go_with_their_part(message: str, left: str | None) -> None:
     assert reading(message).title == (left or message)
+
+
+def _people(message: str, known: Known = KNOWN) -> list[str]:
+    parts = read(message, NOW, LIMA, known, lambda instant: False).parts
+    return [
+        shown(part) if part.kind == "person" else f"{part.value['name']} {part.value['role']}"
+        for part in parts
+        if part.kind in ("person", "new_person")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("message", "people"),
+    [
+        ("tengo 2 mil soles de mi madre", ["Mamá counterparty"]),
+        ("guardé 300 soles de mi papá", ["Papá counterparty"]),
+        ("escribir a mi abuela el viernes", ["Abuela for"]),
+        ("tengo 2 mil soles de mi tía Carla", ["Carla counterparty"]),
+        ("escribir a mi tía Carla", ["Carla for"]),
+        ("pagarle 100 soles a mi hermano", ["Hermano counterparty"]),
+        ("mi hermana me debe 50 soles", ["Hermana counterparty"]),
+        ("tengo 300 soles de mi tía y de Carla", []),
+        ("debo 200 soles de la torta de mi hermana", []),
+        ("Raul me debe 70 soles del regalo de mi abuela", ["Raul counterparty"]),
+        ("cuidar al perro de mi hermano", []),
+        ("cuidar al perro de mi tía Carla", []),
+        ("ordenar mi cuarto", []),
+    ],
+)
+def test_a_relative_is_a_person(message: str, people: list[str]) -> None:
+    assert _people(message) == people
+
+
+@pytest.mark.parametrize(
+    ("message", "names", "people"),
+    [
+        ("tengo 2 mil soles de mi tía Rosa", [("aunt", ["Tía"]), ("rosa", ["Rosa"])], ["rosa counterparty"]),
+        ("escribir a mi madre", [("mum", ["Mamá", "madre"])], ["mum for"]),
+        ("escribir a mi tía Rosa", [("aunt", ["Tía"])], ["Rosa for"]),
+    ],
+)
+def test_a_relative_beside_known_names(message: str, names: list, people: list[str]) -> None:
+    assert _people(message, Known(people=names)) == people
+
+
+def test_a_relative_carries_the_other_words_to_save() -> None:
+    [part] = [part for part in reading("escribir a mi madre").parts if part.kind == "new_person"]
+
+    assert part.value["words"] == ["madre", "mamá"]

@@ -89,8 +89,7 @@ The words before a date give its role (`spec-items.md` section 3):
 - **Amount:** a number with a currency («soles», «S/», «dólares», «$»). A bare number is an amount only after «debo»,
   «pagarle» or «me debe» when followed by the end, punctuation, «a» or «de» and a person, or a date; or after «guardé»
   or «guardar» when followed by «de» and a person. A person may be an unknown capitalised name. It is never one before
-  another noun. «mi» and a relative («mi tía», «mi padre») counts as a person here and for `held`; no person is made
-  or offered for it, so without one saved each deposit is a new item. The payment phrases of section 6 read their own bare number. «3 mil» is 3000. No currency said:
+  another noun. «mi» and a relative («mi tía», «mi padre») counts as a person here and for `held`. The payment phrases of section 6 read their own bare number. «3 mil» is 3000. No currency said:
   `default_currency`. The amount is recorded only after a tap (`spec-ledger.md`).
 - **No amount:** no money record, whatever the verb: «debo llamar al médico» is a to-do.
 - **Direction:** «debo», «pagarle», «enviar», «mandar» → `owe`; «pagar» → `owe` when the amount has its currency
@@ -101,6 +100,10 @@ The words before a date give its role (`spec-items.md` section 3):
   comes from the verb: money → `counterparty`, «me debe devolver», «me diga», «preguntar a» → `from`, «escribir a», «recordarle a», «para» → `for`,
   «con», turns → `with`. A capitalised name right after «viajo a», «viajo para», «viajar a» or «vuelo a» is a place
   and is not offered.
+- **Relative:** «mi» and a relative that matches no one saved is offered as a new person («mi madre» → «Mamá», also
+  «madre» and «mamá»), only where the words around it give a role. With money it is the counterparty only as «de mi …»
+  when the money is kept, and as «a mi …» or «mi … me debe» otherwise. A capitalised name right after it is the person
+  instead. «le pagué 200 a mi madre» offers «Mamá» too.
 - **Category:** the first whose words appear (I2). **Project:** only an existing one named in the text.
 - **Lock:** a message that starts with «🔒» or «privado» makes a locked item.
 
@@ -161,7 +164,7 @@ Each row lists every part; any other part fails the test.
 | P27 | escribir a mamá al menos cada 2 días o 3 | slack repeat 2 to 3; `for`; family |
 | P28 | esta semana le estoy regando las plantas, la próxima semana le toca a Ana | turns of 7 days from 21 December; `with` |
 | P29 | recordarle a Beto las muestras esta semana | `on` 22 to 27 December; Beto `for` |
-| P30 | tengo 3 mil soles de mi tía guardados | `held` PEN; 3000 offered |
+| P30 | tengo 3 mil soles de mi tía guardados | `held` PEN; 3000 offered; Tía offered |
 | P31 | el 31 viajo a Chile | `on` 31 December; trip offered |
 
 P1 to P17 follow the roadmap's examples in order.
