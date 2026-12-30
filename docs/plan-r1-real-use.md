@@ -7,6 +7,7 @@
 | 1     | Capture: people, turns, titles, hints  | done 2026-12-30                                 |
 | 2     | No open item gets stuck (test)         | done 2026-12-30                                 |
 | 3     | Telegram: reminders, lists and screens | `plan-r1-real-use-telegram.md`, done 2026-12-30 |
+| 4     | Leftovers from the live tests          | `plan-r1-real-use-leftovers.md`                 |
 
 Phase 1 is merged, deployed and tried (the same messages sent again to an empty database) before phase 2 is planned.
 
