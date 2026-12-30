@@ -42,11 +42,23 @@ def test_the_list_numbers_the_zone_and_every_setting(send: Send) -> None:
 
     lines = text.split("\n")
     assert lines[:3] == ["Ajustes", "1. Zona horaria: America/Lima", "2. Elementos por página: 8"]
-    assert lines[-1] == "18. Código de país: 51"
-    assert len(lines) == 19
+    assert lines[-2:] == ["19. Silencio tras guardar (minutos): 60", "20. Largo del título en listas: 40"]
+    assert len(lines) == 21
     assert [[button["text"] for button in row] for row in keyboard] == [
-        ["1", "2", "3", "4", "5"], ["6", "7", "8", "9", "10"], ["11", "12", "13", "14", "15"], ["16", "17", "18"]
+        ["1", "2", "3", "4", "5"], ["6", "7", "8", "9", "10"], ["11", "12", "13", "14", "15"],
+        ["16", "17", "18", "19", "20"],
     ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("key", "lowest", "highest"), [("quiet_after_save_minutes", 1, 10080), ("list_title_chars", 10, 100)]
+)
+def test_the_bounds_of_a_new_setting(key, lowest, highest) -> None:
+    setting = next(each for each in settings.registry.settings() if each.key == key)
+
+    values = (lowest - 1, lowest, highest, highest + 1)
+
+    assert [setting.validate(value) for value in values] == [False, True, True, False]
 
 
 def test_a_yes_or_no_setting_stores_what_its_button_says(opened, tap, admin, user) -> None:
