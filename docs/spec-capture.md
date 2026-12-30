@@ -195,7 +195,7 @@ Each row lists every part; any other part fails the test.
 | P34 | tengo 2 mil soles de mi madre, then «guardé 500 soles de mi madre» | `held` PEN; 2000 offered; Mamá; family; then a deposit offered on the first |
 | P35 | esta semana me toca bañar a Toby, la próxima a Pia | turns of 7 days with Pia, saved; Toby, a pet, is only offered |
 | P36 | el 24 viajo, recuérdame 5 días antes | `start` 19, `on` 24 December; trip offered; the past `start` is marked |
-| P37 | cotizar la remodelación del baño | the project «Remodelación del baño» offered; nothing created |
+| P37 | cotizar la ampliación del baño | the project «Ampliación del baño» offered; nothing created |
 | P38 | the same, with a project «remodelación» known | that project linked; no offer |
 
 P1 to P17 follow the roadmap's examples in order.
