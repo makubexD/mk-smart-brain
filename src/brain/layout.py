@@ -33,6 +33,7 @@ _KEYS = {
     "pay_day": (), "saved": (), "done_n": ("number",), "more_n": ("number",), "undo_n": ("number",),
     "swap_n": ("number",), "numbered": ("number", "text"), "link_n": ("label", "number"), "late": ("time",),
     "late_many": ("time", "count"), "below": (), "state_done": (), "state_dropped": (), "state_snoozed": (),
+    "state_snoozed_until": ("day", "time"),
     "state_skipped": (), "owed": ("dates",), "ask": (), "check_top": (), "check_bottom": (), "turn": ("title",),
     "already": (), "gone": (), "money_left": ("amount", "currency"), "paid": (), "forgiven": (), "keep_money": (),
     "recorded": ("amount", "currency"), "not_saved": (), "no_files": (), "help": (),
@@ -150,6 +151,9 @@ def _line_text(line: Line, zone: tzinfo) -> str:
         rows.append(say("owed", dates=", ".join(day_text(day, this_year) for day in line.owed)))
     if line.state == "below":
         rows.append(say("below"))
+    elif line.again_at:
+        day, time = day_text(line.again_at.date(), line.again_year), line.again_at.strftime("%H:%M")
+        rows.append(say("state_snoozed_until", day=day, time=time))
     elif line.state != "live":
         rows.append(say(f"state_{line.state}"))
     elif line.kind == "ask":

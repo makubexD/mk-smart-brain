@@ -109,7 +109,8 @@ stands and ids and code are logged. A button left behind acts on the item as it 
 
 **Edits.** The transaction that changes an item only sets `stale_at` on the latest sent row of the item; the sender
 edits after that commit, up to one poll later, so the bot and the API need no channel. The text of each line is derived
-then: `below`, `dropped`, `done`, `skipped`, `snoozed` or `live`. Messages go first, then edits. A rejected edit clears
+then: `below`, `dropped`, `done`, `skipped`, `snoozed` or `live`. A snoozed line says when it comes back, by day and
+time and never «hoy» or «mañana» («⏰ Pospuesto · aviso mié 30 dic 18:00»); with no next reminder, «⏰ Pospuesto». Messages go first, then edits. A rejected edit clears
 the mark. Any other failure keeps it and ends that user's edits of the pass; after 24 h the mark is cleared and logged.
 
 **Voiding.** Done, snooze and drop set the item's pending rows to `void` in their own transaction, and messages already

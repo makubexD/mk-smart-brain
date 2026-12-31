@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 import psycopg
 from psycopg.rows import namedtuple_row
 
-from brain import contact_links, follow_up_store, occurrences, settings
+from brain import contact_links, follow_up, follow_up_store, occurrences, settings
 from brain.calendar_store import zone_of
 from brain.channel import Line, Link, Message
 from brain.clock import require_aware
@@ -118,6 +118,7 @@ def _line(
         title = title[: limit - 1] + "…"
     oldest = min(each.scheduled_for for each in rows)
     late_after = timedelta(minutes=settings.registry.value(conn, user_id, "late_after_minutes"))
+    again_at, again_year = _again(conn, user_id, item_id, now) if state == "snoozed" else (None, 0)
     return Line(
         item_id,
         row.id,
@@ -128,7 +129,20 @@ def _line(
         len(rows) + sum(each.skipped for each in rows),
         occurrences.unpaid_dates(conn, user_id, item_id, now),
         _links(conn, user_id, item_id, title, private),
+        again_at,
+        again_year,
     )
+
+
+def _again(
+    conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, now: datetime
+) -> tuple[datetime | None, int]:
+    """The next reminder of the item, after work hours and sleep, and the year it is for the user."""
+    again_at = follow_up.next_reminder_in(conn, user_id, item_id)
+    if not again_at:
+        return None, 0
+    zone = zone_of(conn, user_id)
+    return again_at.astimezone(zone), now.astimezone(zone).year
 
 
 def contacts_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> list[Contact]:

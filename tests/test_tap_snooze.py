@@ -1,5 +1,6 @@
 """Snooze, its undo and «Posponer todo», tapped on a reminder."""
 
+import re
 import uuid
 from datetime import timedelta
 
@@ -21,6 +22,7 @@ from test_messages import (  # noqa: F401  `admin` and the like are fixtures
 from test_tap_done import GONE, press  # noqa: F401  fixture
 
 SNOOZED = "⏰ Pospuesto"
+UNTIL = f"{SNOOZED} · aviso "
 
 
 def tap(conn, user_id, code, *parts, when=LATER, message_id=""):
@@ -45,7 +47,7 @@ def test_one_tap_snoozes_and_the_line_offers_the_undo(press, conn, admin, user, 
 
     assert follow(admin, item_id)[0] is not None
     assert [method for method, _ in calls] == ["answerCallbackQuery", "editMessageText"]
-    assert calls[1][1]["text"].endswith(SNOOZED)
+    assert re.search(rf"{UNTIL}\w+ \d+ \w+ \d\d:\d\d$", calls[1][1]["text"])
     [[undo]] = calls[1][1]["reply_markup"]["inline_keyboard"]
     assert undo["text"] == "Deshacer"
 
