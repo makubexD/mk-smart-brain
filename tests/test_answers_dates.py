@@ -429,6 +429,14 @@ def snoozed_again(conn, admin, user, item_id):
     follow_up.snooze(conn, user, item_id, LATER, "tomorrow", 3)
 
 
+def kept_meanwhile(conn, admin, user, item_id):
+    follow_up.keep(conn, user, item_id, LATER)
+
+
+def moved_meanwhile(conn, admin, user, item_id):
+    follow_up.reschedule(conn, user, item_id, LATER, LATER.date() + timedelta(days=3))
+
+
 @pytest.mark.parametrize(
     ("make", "meanwhile", "asked"),
     [
@@ -438,6 +446,8 @@ def snoozed_again(conn, admin, user, item_id):
         (repeating, skipped_over, False),
         (repeating, reminded_again, False),
         (create, snoozed_again, False),
+        (create, kept_meanwhile, False),
+        (create, moved_meanwhile, False),
     ],
 )
 def test_cancel_asks_keep_or_drop_again_only_while_it_holds(chat, conn, admin, user, make, meanwhile, asked):

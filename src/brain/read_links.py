@@ -301,8 +301,13 @@ def _new_project(
     text: str, folded: str, spanish: dict, projects: list[tuple[object, str]], spellings: dict
 ) -> Found | None:
     """The first candidate that is not too long nor taken."""
-    for start, end in _ProjectName(text, folded, spanish["project"]).spans():
+    finder = _ProjectName(text, folded, spanish["project"])
+    listed = finder.no_words | finder.describes
+    for start, end in finder.spans():
         name = text[start].upper() + text[start + 1 : end]
+        # «Proyecto Final» typed as a title names nothing.
+        if all(word in listed for word in words.fold(name).split()):
+            continue
         if len(name) <= MAX_NAME and not _is_taken(name, projects, spellings):
             return Found("new_project", {"name": name}, start, start)
     return None

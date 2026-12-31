@@ -148,21 +148,34 @@ def _sleep_note(hidden: str, masked: str, spans: list, lists: dict) -> tuple:
     return tuple(notes)
 
 
+def _after_wait(span: tuple[int, int], folded: str, hidden: str, spanish: dict) -> tuple:
+    """The spans after a wait that leave with it: the pay's own words, and «también» after one that opens."""
+    start, end = span
+    found = []
+    pay = rf"\s+(?P<word>{words.any_of(spanish['wait']['pay_named'])})(?!\w)"
+    if match := re.compile(pay).match(hidden, end):
+        found.append(match.span("word"))
+        end = match.end()
+    also = rf"\s+(?P<word>{words.any_of(spanish['title']['wait_also'])})(?!\w)"
+    if not folded[:start].strip() and (match := re.compile(also).match(hidden, end)):
+        found.append(match.span("word"))
+    return tuple(found)
+
+
 def _hanging(parts: list, message: str, masked: str, spanish: dict) -> dict[int, tuple]:
     """{index: spans} of the words that would be left hanging without a part's: they leave with it."""
     lists = spanish["title"]
     folded, hidden = words.fold(message), words.fold(masked)
     found: dict[int, tuple] = {}
     for index, part in enumerate(parts):
-        if part.kind == "wait" and part.spans and not folded[: part.spans[0][0]].strip():
-            also = rf"\s+(?P<word>{words.any_of(lists['wait_also'])})(?!\w)"
-            if match := re.compile(also).match(hidden, part.spans[0][1]):
-                found[index] = (match.span("word"),)
+        if part.kind == "wait" and part.spans:
+            if left := _after_wait(part.spans[0], folded, hidden, spanish):
+                found[index] = left
         elif part.kind == "turn" and part.spans:
             lead = rf"(?<!\w){words.any_of(lists['turn_leads'])}\s+$"
             if match := re.search(lead, hidden[: part.spans[0][0]]):
                 found[index] = (match.span(),)
-    for index, span in _after_requests(parts, hidden, spanish):
+    for index, span in _after_requests(parts, message, hidden, spanish):
         found[index] = (*found.get(index, ()), span)
     paced = [index for index, part in enumerate(parts) if part.kind in ("pace", "repeat") and part.spans]
     spans = [span for part in parts for span in part.spans]
@@ -171,7 +184,7 @@ def _hanging(parts: list, message: str, masked: str, spanish: dict) -> dict[int,
     return found
 
 
-def _after_requests(parts: list, hidden: str, spanish: dict) -> Iterator[tuple[int, tuple[int, int]]]:
+def _after_requests(parts: list, message: str, hidden: str, spanish: dict) -> Iterator[tuple[int, tuple[int, int]]]:
     """(index, span) of the «que» after a part that asks to be reminded: «recuérdame mañana que …»."""
     lists = spanish["title"]
     asks = re.compile(rf"{words.remind_verbs(spanish)}(?!\w)")
@@ -185,7 +198,10 @@ def _after_requests(parts: list, hidden: str, spanish: dict) -> Iterator[tuple[i
         # A date with a time has two spans: the word is looked for after the last one.
         end = max(last for _, last in part.spans)
         start = min(first for first, _ in part.spans)
-        if asks.match(hidden, start) and not said.match(hidden, end) and (match := hanging.match(hidden, end)):
+        if not asks.match(hidden, start) or said.match(hidden, end) or not (match := hanging.match(hidden, end)):
+            continue
+        # As written: «qué» asks, and stays.
+        if message[match.start("word") : match.end("word")].lower() in lists["request_hanging"]:
             yield index, match.span("word")
 
 
@@ -250,8 +266,8 @@ def _owner_unclear(links: list, masked: str, money: Money, spanish: dict) -> boo
     if not relatives:
         return False
     # «tía Carla» and «tía Rosa», or «tía Carla» and «tía»: the words that may be a name tell two relatives apart.
-    joined = words.any_of(spanish["repeat"]["and"])
-    named = re.compile(rf"(?: (?!{joined}(?!\w))\w+){{0,2}}")
+    stops = words.any_of(spanish["repeat"]["and"] + spanish["money"]["after_relative"])
+    named = re.compile(rf"(?: (?!{stops}(?!\w))\w+){{0,2}}")
     if len({(match["who"], named.match(folded, match.end())[0]) for match in relatives}) > 1:
         return True
     # «300 soles de Carla …»: the amount says whose it is, and it is not the relative, read as a person or not.
@@ -314,7 +330,7 @@ def read(message, now, zone, known, asleep):
     text = _blank(masked, [(money.start, money.end)]) if money else masked
 
     refused: list[int] = []
-    follow = read_follow(text, today, known.work_words, refused, masked)
+    follow = read_follow(text, today, known.work_words, refused, masked, names)
     text = _blank(text, [span for found in follow for span in _spans((found.start, found.end), *found.also)])
     weekday = next((found.on for found in follow if found.on), None)
     repeats = any(found.kind in ("repeat", "pace") for found in follow)

@@ -81,7 +81,7 @@ The words before a date give its role (`spec-items.md` section 3):
 | «lo antes posible», «cuanto antes», «urgente» | `urgent`; after «muy», «es», «está» and the like (`urgent_after`) the word stays in the title. Not after «no», «no es», «no está» and the like, with «muy», «tan» or «lo más» between |
 | «esta semana me toca …, la próxima a Ana» | turns of 7 days with that person, counted from Monday of this week |
 | «esta semana le estoy …, la próxima semana le toca a Ana» | the same turns; both phrases stay in the title |
-| «cuando me paguen», «cuando cobre», «después de cobrar», «apenas me paguen», «cuando me depositen», «cuando voy a cobrar» and the like (`[wait] pay`), only before the end, punctuation, an infinitive, a time, «mi sueldo», «también» or «me», «te», «le», «se», «nos»; not when asked («cuándo», «no sé cuando») or after «que es» | waits for the pay item (F8); none yet: offers to create it |
+| «cuando me paguen», «cuando cobre», «después de cobrar», «apenas me paguen», «cuando me depositen», «cuando voy a cobrar» and the like (`[wait] pay`), only before the end, punctuation, an infinitive (also after «y»), «mi sueldo», «por favor», «también» or «me», «te», «le», «se», «nos», with any times before them; not when asked («cuándo», «no sé cuando», «preguntar a Ana cuando») or after «que es» | waits for the pay item (F8); none yet: offers to create it |
 | «en mi rato libre», «en las noches», «los fines de semana» | moment `free` |
 | work words (the category «trabajo») | moment `work` |
 | «llamar a» + a business word («clínica», «banco», «central»), listed in the words file | moment `office` |
@@ -118,7 +118,7 @@ The words before a date give its role (`spec-items.md` section 3):
   saves it; «Deshacer» takes it off.
 - **Shared money:** nobody is saved when another name is joined to the name («Nora, Raul», «a Nora y a Raul», «y mi
   hermana» in the same sentence), or when «me deben» reads one name only. «&», «/», «+», «más» and «junto con» join
-  too, and the second person may be a relative, «mi …», «su …», or a name after an article or a title («y a don
+  too, and right beside the name «o», «con», «junto a» and «además de», and the second person may be a relative, «mi …», «su …», «sus …», «un amigo», or a name after an article or a title («y a don
   Paco»). A weekday after an article is a day («el Lunes»).
   An opener or a date said alone before the name in its sentence is no second person («Ayer, Nora»); a month is
   («Julio, Nora»).

@@ -1050,7 +1050,8 @@ def test_picking_the_other_person_of_the_name_opens_their_money(chat, conn, admi
     chat.tap(picks[first])
     chat.tap(picks[second])
 
-    assert [given for _, given, _ in held_of(admin, user)] == [first, second]
+    # Saved at the same instant under one title, so their order is not fixed.
+    assert sorted(given for _, given, _ in held_of(admin, user)) == sorted([first, second])
 
 
 def test_an_old_pick_does_not_show_money_closed_since(chat, conn, admin, user):

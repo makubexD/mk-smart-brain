@@ -339,6 +339,8 @@ def test_one_thing_a_day_is_a_daily_repeat(message):
         ("pintar la sala, es el proyecto nuevo", []),
         ("avanzar el proyecto pendiente", []),
         ("el proyecto NUEVO de la semana", []),
+        ("Terminar Proyecto Final", []),
+        ("avanzar el proyecto principal", []),
         ("comprar pintura, proyecto Casa Final", ["Casa Final"]),
         ("cotizar el proyecto Nueva Era", ["Nueva Era"]),
         ("terminar el proyecto final", []),
@@ -360,6 +362,7 @@ def test_the_name_offered_for_a_new_project(message, offered):
     ("message", "owners"),
     [
         ("guardar 300 soles de mi tía Carla y de mi tía Rosa", []),
+        ("guardar 300 soles de mi tía Rosa hasta el lunes, de mi tía Rosa", ["rosa counterparty"]),
         ("guardar 300 soles de mi tía Rosa y de mi tía Carla", []),
         ("guardar 300 soles de mi tía rosa y de mi tía carla", []),
         ("guardar 300 soles de mi tía carla y de mi tía rosa", []),
@@ -391,6 +394,8 @@ def test_money_kept_for_two_relatives_is_nobodys(message, owners):
         ("pagar la luz, no es tan urgente", False, "pagar la luz, no es tan urgente"),
         ("pagar la luz, no está urgente", False, "pagar la luz, no está urgente"),
         ("pagar la luz, no es lo más urgente", False, "pagar la luz, no es lo más urgente"),
+        ("pagar la luz, no es más urgente", False, "pagar la luz, no es más urgente"),
+        ("pagar la luz, tampoco es urgente", False, "pagar la luz, tampoco es urgente"),
     ],
 )
 def test_an_urgent_word_the_sentence_needs_stays_in_the_title(message, urgent, left):
@@ -408,6 +413,7 @@ def test_an_urgent_word_the_sentence_needs_stays_in_the_title(message, urgent, l
         ("las facturas vencen el viernes", ["due 12-25"]),
         ("Ana me debe 80 vencen el viernes", ["due 12-25", "money owed PEN", "amount 80 PEN", "ana counterparty"]),
         ("llamar al banco, esta semana, no", []),
+        ("llamar al banco, esta semana, no\nllamar a Ana", []),
         ("llamar al banco esta semana, ya no", []),
         ("llamar al banco esta semana, que viene Ana", ["on 12-22..12-27"]),
         ("llamar al banco esta semana, no la próxima", ["on 12-22..12-27"]),
@@ -475,10 +481,65 @@ def test_the_que_after_a_request_leaves_with_it(message, left):
         ("cuando cobre lo de Ana ir al banco", False),
         ("avisar a Beto a las 5 cuando me depositen la garantía", False),
         ("cuando cobre compro pan", False),
+        ("cuando cobre el 50% del alquiler pagar el gas", False),
+        ("cuando me depositen el 10% de la garantía avisar a Beto", False),
+        ("cuando cobre el viernes el alquiler, pagar el gas", False),
+        ("cuando cobre mañana el alquiler ir al banco", False),
+        ("cuando cobre a las 5 la deuda de Ana ir al banco", False),
+        ("cuando cobre hoy a Beto los 50 soles, ir al banco", False),
+        ("cuando cobre alquiler pagar el gas", False),
+        ("cuando cobre omar devolverle el libro", False),
+        ("cuando cobre JAVIER devolverle el libro", False),
+        ("cuando cobre $50 de Beto pagar el gas", False),
+        ("preguntar a Ana cuando me depositen", False),
+        ("preguntar al jefe cuando voy a cobrar", False),
+        ("no se cuando voy a cobrar, llamar al contador", False),
+        ("no sé todavía cuando voy a cobrar", False),
+        ("pregúntale a Ana cuando me depositen", False),
+        ("llamar al contador para ver cuando me depositen", False),
+        ("İ preguntar cuando me paguen", False),
+        ("comprar zapatos cuando me paguen por favor", True),
+        ("comprar zapatos cuando me paguen y pagar el gas", True),
+        ("comprar zapatos cuando me paguen esta semana", True),
+        ("comprar zapatos cuando me paguen la quincena", True),
+        ("comprar zapatos cuando me paguen - urgente", True),
+        ("comprar zapatos cuando cobre el viernes que viene", True),
+        ("comprar zapatos cuando cobre el 5 de enero", True),
+        ("comprar zapatos cuando cobre a las 5:30 de la tarde", True),
     ],
 )
 def test_only_the_users_own_pay_is_waited_for(message, waits):
     assert ("wait" in [part.kind for part in reading(message).parts]) == waits
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["pagar el gas cuando cobre mi sueldo", "cuando cobre mi sueldo pagar el gas"],
+)
+def test_the_pays_own_words_leave_with_the_wait(message):
+    assert reading(message).title == "pagar el gas"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "recuérdame el lunes qué le debo a Ana",
+        "recuérdame mañana qué falta comprar",
+        "avísame el viernes qué traer",
+    ],
+)
+def test_a_question_word_after_a_request_stays(message):
+    assert "qué" in reading(message).title
+
+
+@pytest.mark.parametrize("repeated", ["cuando cobre xx ", "luego de cobrar xx "])
+def test_many_pay_phrases_are_read_in_time(repeated):
+    message = (repeated * 800)[:10_000]
+
+    started = time.perf_counter()
+    reading(message)
+
+    assert time.perf_counter() - started < 1
 
 
 def test_a_time_is_kept_when_what_is_collected_is_no_pay():

@@ -42,8 +42,8 @@ answer typed plain, it is captured as a new item, which the capture reply lets y
 
 Every question ends with «(o escribe «cancelar»)». The answer «cancelar» closes it: the bot says «Cancelado» and
 nothing changes. A reminder whose buttons went when its date was asked gets them back. After the bot's own
-keep-or-drop message the question is sent again, unless the item was closed, skipped, snoozed again or, repeating,
-reminded again since. «cancelar» that is not a reply
+keep-or-drop message the question is sent again, unless the item was closed, skipped, kept, moved, snoozed again or,
+repeating, reminded again since. «cancelar» that is not a reply
 is captured as usual.
 
 ## 3. Buttons

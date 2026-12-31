@@ -205,6 +205,8 @@ A date with a time has two spans: «que» is looked for after the last one.
 
 The part keeps its own words, so removing it brings back the request and «que» together.
 
+An existing expected title changes with this: «viajo, que Ana me debe …» is now «viajo, Ana me debe …».
+
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_parse.py tests/test_read_real_use.py tests/test_read_meaning.py
 tests/test_capture_remove.py tests/test_examples_replay.py`
 

@@ -48,7 +48,7 @@ from brain import (
 from brain.calendar_store import zone_of
 from brain.channel import Line
 from brain.db.session import as_user
-from brain.errors import AboveBalance, HeldOpen, NotFound, NotOpen, SeveralPeople
+from brain.errors import AboveBalance, HeldOpen, NotFound, SeveralPeople
 from brain.outgoing import Outgoing, say
 
 
@@ -126,11 +126,9 @@ def _asked_again(answer: _Answer, said: Outgoing) -> Outgoing:
     """
     conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
     states.lock_item(conn, user_id, item_id)
-    try:
-        states.require_open(conn, user_id, item_id)
-    except NotOpen:
-        return said
-    if follow_up.revision_in(conn, user_id, item_id) != answer.prompt.seen or _outdated(answer):
+    # None once the item is closed, or kept or moved since.
+    standing = follow_up.standing_snooze_in(conn, user_id, item_id, answer.at)
+    if not standing or not standing.ask or standing.revision != answer.prompt.seen or _outdated(answer):
         return said
     question = say(answer.chat_id, *item_taps.keep_or_drop(conn, user_id, item_id, answer.prompt.seen))
     return replace(said, calls=(*said.calls, question))

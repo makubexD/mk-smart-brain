@@ -363,17 +363,26 @@ def _shares(spanish: dict, dates: dict, masked: str, folded: str, start: int, en
     owner = rf"{words.any_of(spanish['possessive'] + spanish['their'])} "
     relative = rf"{words.any_of(spanish['kin'])}(?!\w)"
     article = words.any_of(spanish["articles"])
-    lead_up = rf"(?:{words.any_of(spanish['joined_to'])} )?(?:{article} )?(?:{words.any_of(spanish['titles'])} )?"
-    # A symbol needs no spaces around it («Nora/Paco»), a word does.
-    joiner = "|".join(
-        rf"(?<!\w){words.any_of([each])}(?!\w)" if each[0].isalnum() else re.escape(each) for each in spanish["joiners"]
+    lead_up = (
+        rf"(?:{words.any_of(spanish['adverbs'])} )?(?:{words.any_of(spanish['joined_to'])} )?(?:{article} )?"
+        rf"(?:(?P<title>{words.any_of(spanish['titles'])}) )?"
     )
+    unnamed = rf"{words.any_of(spanish['unnamed'])}(?!\w)"
+
+    def any_joiner(listed: list[str]) -> str:
+        # A symbol needs no spaces around it («Nora/Paco»), a word does.
+        return "|".join(
+            rf"(?<!\w){words.any_of([each])}(?!\w)" if each[0].isalnum() else re.escape(each) for each in listed
+        )
+
+    joiner = any_joiner(spanish["joiners"])
+    adjacent = any_joiner(spanish["joiners"] + spanish["beside"])
     low, high = max(0, start - _REACH), min(len(folded), end + _REACH)
     weekdays = {words.fold(each) for each in dates["weekdays"]}
     date_words = {word for each in (*dates["relative"], *dates["articles"]) for word in words.fold(each).split()}
 
     def is_someone(at: int) -> bool:
-        if re.compile(rf"{owner}|{relative}").match(folded, at):
+        if re.compile(rf"{owner}|{relative}|{unnamed}").match(folded, at):
             return True
         if not masked[at : at + 1].isupper():
             return False
@@ -394,10 +403,10 @@ def _shares(spanish: dict, dates: dict, masked: str, folded: str, start: int, en
         said = re.findall(r"\w+", folded[max([low, *marks]) : at])
         return all(word in opening for word in said)
 
-    after = re.compile(rf"\s*(?:,|(?<!\w)[ye](?!\w)|{joiner})\s*{lead_up}").match(folded, end)
-    if after and is_someone(after.end()):
+    after = re.compile(rf"\s*(?:,|(?<!\w)[ye](?!\w)|{adjacent})\s*{lead_up}").match(folded, end)
+    if after and (after["title"] or is_someone(after.end())):
         return True
-    joined = rf"(?<!\w)(?P<other>(?:{owner})?\w+)\s*(?:,|\s[ye]\s|{joiner})\s*{lead_up}(?:{owner})?$"
+    joined = rf"(?<!\w)(?P<other>(?:{owner})?\w+)\s*(?:,|\s[ye]\s|{adjacent})\s*{lead_up}(?:{owner})?$"
     before = re.compile(joined).search(folded, low, start)
     if before and is_someone(before.start("other")) and not only_opens(before.end("other")):
         return True
@@ -406,7 +415,7 @@ def _shares(spanish: dict, dates: dict, masked: str, folded: str, start: int, en
     stop = re.compile(r"[.!?;\n]").search(folded, end, high)
     sentence_end = stop.start() if stop else high
     further = re.compile(rf"(?:(?<!\w)[ye] |(?:{joiner})\s*){lead_up}")
-    return any(is_someone(each.end()) for each in further.finditer(folded, first, sentence_end))
+    return any(each["title"] or is_someone(each.end()) for each in further.finditer(folded, first, sentence_end))
 
 
 def _save_needed(

@@ -446,7 +446,7 @@ def dates(text, now, zone, asleep, default_day=None, repeats=False, repeat_refus
     not_after = re.compile(rf"\s+{words.any_of(date_words['this_week_not_after'])}(?!\w)")
     not_before = re.compile(rf"(?<!\w){words.any_of(date_words['this_week_not_before'])}\s+$")
     denied_after_comma = re.compile(
-        rf"\s*,\s*{words.any_of(date_words['this_week_denied_after_comma'])}(?=\s*(?:$|[^\w\s?]))"
+        rf"\s*,\s*{words.any_of(date_words['this_week_denied_after_comma'])}(?=[^\S\n]*(?:$|[^\w \t?]))"
     )
     infinitive = re.compile(rf"\s+{words.INFINITIVE}")
     for match in this_week.finditer(folded):
