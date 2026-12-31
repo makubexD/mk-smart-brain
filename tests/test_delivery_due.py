@@ -328,3 +328,28 @@ def test_an_item_with_a_row_locked_elsewhere_is_left(conn, admin, database, user
 
 def test_nothing_queued_gives_nothing(queue):
     assert queue.next() == []
+
+
+def one_hour(admin, item_id, until):
+    follow_up_set(admin, item_id, paused_until=until, paused_exact=True)
+
+
+@pytest.mark.parametrize(("late", "sent"), [(0, True), (120, False)], ids=["on time", "two hours late"])
+def test_one_hour_is_sent_in_sleep_only_on_time(conn, admin, user, queue, late, sent):
+    until = at(0, 5, TUE)
+    item_id = create(conn, user)
+    one_hour(admin, item_id, until)
+    row = queue.row(item_id, until)
+
+    assert queue.next(until + timedelta(minutes=late)) == ([[row]] if sent else [])
+    assert queue.stored(row) == ("pending", None if sent else at(18, day=TUE))
+
+
+def test_one_hour_is_sent_in_the_other_persons_turn(conn, admin, user, queue):
+    item_id = create(conn, user)
+    off_turn(conn, admin, user, item_id)
+    follow_up_set(admin, item_id, repeat_every=1, repeat_unit="day", repeat_from="date", repeat_anchor=FRIDAY)
+    one_hour(admin, item_id, EVENING)
+    row = queue.row(item_id)
+
+    assert queue.next() == [[row]]

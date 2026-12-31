@@ -304,3 +304,78 @@ def test_a_repeating_item_waits_again_for_a_repeating_item(conn: psycopg.Connect
 
     assert next_reminder(conn, waiter) is None
     assert follow_up.rhythm(conn, USER_A, waiter).awaited_id == awaited
+
+
+def tap(
+    conn: psycopg.Connection, database: str, item_id: uuid.UUID, when: datetime, choice: str = "hour"
+) -> follow_up.Snoozed:
+    revision = stored(database, item_id, "snooze_revision")[0]
+    return follow_up.snooze(conn, USER_A, item_id, when, choice, revision)
+
+
+@pytest.mark.parametrize(
+    ("tapped", "urgent", "expected"),
+    [(at(MON, 23, 5), False, at(TUE, 0, 5)), (NOW, False, LATER), (at(MON, 23, 5), True, at(TUE, 0, 5))],
+    ids=["into sleep", "into work", "urgent"],
+)
+def test_one_hour_is_sent_in_one_hour(
+    conn: psycopg.Connection, database: str, tapped: datetime, urgent: bool, expected: datetime
+) -> None:
+    item_id = items.create(conn, USER_A, NOW, "x", dates={"on": items.Day(MON, MON)}, urgent=urgent).item_id
+
+    tap(conn, database, item_id, tapped)
+
+    assert next_reminder(conn, item_id) == expected
+
+
+def test_undoing_one_hour_puts_the_earlier_pause_back_as_it_was(conn: psycopg.Connection, database: str) -> None:
+    item_id = create(conn, on=MON)
+    tap(conn, database, item_id, at(MON, 22, 30))
+    second = tap(conn, database, item_id, at(MON, 23, 5))
+
+    assert follow_up.undo_snooze(conn, USER_A, item_id, at(MON, 23, 6), second)
+
+    assert stored(database, item_id, "paused_until, paused_exact") == (at(MON, 23, 30), True)
+    assert next_reminder(conn, item_id) == at(MON, 23, 30)
+
+
+def test_tomorrow_after_one_hour_waits_for_an_allowed_instant(conn: psycopg.Connection, database: str) -> None:
+    item_id = create(conn, on=MON)
+    tap(conn, database, item_id, at(MON, 23, 5))
+
+    tap(conn, database, item_id, at(MON, 23, 6), "tomorrow")
+
+    assert stored(database, item_id, "paused_exact") == (False,)
+    assert next_reminder(conn, item_id) == at(TUE, 18)
+
+
+def test_one_hour_does_not_bring_back_a_waiting_item(conn: psycopg.Connection, database: str) -> None:
+    waiter = create(conn, on=None)
+    follow_up.set_wait(conn, USER_A, waiter, NOW, create(conn, on=None))
+
+    tap(conn, database, waiter, NOW)
+
+    assert next_reminder(conn, waiter) is None
+
+
+def test_a_trip_that_pauses_the_item_holds_one_hour_back(conn: psycopg.Connection, database: str) -> None:
+    item_id = create(conn, on=MON)
+    availability.add_trip(conn, USER_A, NOW, TUE, TUE)
+    availability.set_needs_home(conn, USER_A, NOW, item_id, True)
+
+    tap(conn, database, item_id, at(MON, 23, 5))
+
+    assert next_reminder(conn, item_id) == at(date(2026, 3, 4), 18)
+
+
+def test_after_the_exact_message_the_next_follows_the_normal_rules(conn: psycopg.Connection, database: str) -> None:
+    item_id = create(conn, on=MON)
+    tap(conn, database, item_id, at(MON, 23, 5))
+
+    with connect(database, "ticker") as ticking:
+        ticker.tick(ticking, FixedClock(at(TUE, 0, 5)), {})
+
+    with psycopg.connect(database) as admin:
+        queued = admin.execute("SELECT scheduled_for FROM outbox WHERE item_id = %s", [item_id]).fetchall()
+    assert queued == [(at(TUE, 0, 5),)]
+    assert next_reminder(conn, item_id) == at(date(2026, 3, 4), 18)

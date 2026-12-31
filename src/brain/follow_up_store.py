@@ -331,6 +331,7 @@ def facts_in(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -
         pace_unit=row.pace_unit,
         on_ignore=row.on_ignore,
         paused_until=row.paused_until,
+        paused_exact=row.paused_exact,
         last_response_at=row.last_response_at,
         repeat=repeat,
         turn_days=row.turn_days,
@@ -435,7 +436,10 @@ def closing_in(
 
 def clear_pause(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> None:
     """End a snooze. The caller holds the row's lock."""
-    conn.execute("UPDATE follow_up SET paused_until = NULL WHERE user_id = %s AND item_id = %s", [user_id, item_id])
+    conn.execute(
+        "UPDATE follow_up SET paused_until = NULL, paused_exact = false WHERE user_id = %s AND item_id = %s",
+        [user_id, item_id],
+    )
 
 
 def _done_at(conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID) -> datetime | None:
