@@ -116,7 +116,9 @@ The words before a date give its role (`spec-items.md` section 3):
   offered, and a name only private items use is not saved. A country is no city, so «enviar 100 dólares a Colombia»
   saves it; «Deshacer» takes it off.
 - **Shared money:** nobody is saved when another name is joined to the name («Nora, Raul», «a Nora y a Raul», «y mi
-  hermana» in the same sentence), or when «me deben» reads one name only.
+  hermana» in the same sentence), or when «me deben» reads one name only. «&», «/», «+», «más» and «junto con» join
+  too, and the second person may be a relative, «mi …», «su …», or a name after an article or a title («y a don
+  Paco»). A weekday after an article is a day («el Lunes»).
   An opener or a date said alone before the name in its sentence is no second person («Ayer, Nora»); a month is
   («Julio, Nora»).
 - **Two relatives:** money kept that says «de mi» twice with another relative, or other words after it («de mi tía
