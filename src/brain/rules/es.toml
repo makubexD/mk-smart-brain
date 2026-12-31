@@ -24,7 +24,7 @@ of_year = ["de", "del"]
 month_end = ["fin de mes"]
 year_end = ["fin de año"]
 # Spec section 3: the words that give a date its role; any other date is `on`.
-due = ["antes", "antes de", "para antes", "para antes de", "a más tardar", "hasta", "vence"]
+due = ["antes", "antes de", "para antes", "para antes de", "a más tardar", "hasta", "vence", "vencen", "caduca", "caducan"]
 # With a repeat or a pace these end the series, so the date is no due date.
 until = ["hasta"]
 # After a day these change which day it is, so none is read. «pasado mañana» is still read.
@@ -39,6 +39,8 @@ this_week = ["esta semana"]
 # With one of these right after or before «esta semana», it gives no date.
 this_week_not_after = ["que viene", "santa", "no", "ya no"]
 this_week_not_before = ["no"]
+# After a comma only these deny it, and only where the piece ends there: «esta semana, no», not «, no?».
+this_week_denied_after_comma = ["no", "ya no"]
 # Removed from the title with an `on` date.
 on = ["para"]
 # «5 días antes», «3 días antes de».
@@ -287,7 +289,7 @@ another_owner = ["y de"]
 no_money = ["me debe devolver", "me deben devolver"]
 # What may follow a bare amount, besides the end, punctuation or a person: the start of a date.
 before_date = [
-    "el", "antes", "hasta", "desde", "para", "vence", "hoy", "mañana", "pasado mañana",
+    "el", "antes", "hasta", "desde", "para", "vence", "vencen", "caduca", "caducan", "hoy", "mañana", "pasado mañana",
     "a más tardar", "a partir", "a fin", "a fines", "a finales", "a mediados", "a principios",
 ]
 # Written before the number.

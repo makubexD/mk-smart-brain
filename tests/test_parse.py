@@ -398,3 +398,29 @@ def test_an_urgent_word_the_sentence_needs_stays_in_the_title(message, urgent, l
 
     assert ("urgent" in [part.kind for part in found.parts]) == urgent
     assert found.title == left
+
+
+@pytest.mark.parametrize(
+    ("message", "parts"),
+    [
+        ("pagar las cuotas que vencen el viernes", ["due 12-25"]),
+        ("los recibos que caducan mañana", ["due 12-23"]),
+        ("las facturas vencen el viernes", ["due 12-25"]),
+        ("Ana me debe 80 vencen el viernes", ["due 12-25", "money owed PEN", "amount 80 PEN", "ana counterparty"]),
+        ("llamar al banco, esta semana, no", []),
+        ("llamar al banco esta semana, ya no", []),
+        ("llamar al banco esta semana, que viene Ana", ["on 12-22..12-27"]),
+        ("llamar al banco esta semana, no la próxima", ["on 12-22..12-27"]),
+        ("llamar al banco esta semana, no puedo el lunes", ["on 12-28"]),
+        ("llamar al banco esta semana, no?", ["on 12-22..12-27"]),
+    ],
+)
+def test_more_ways_to_fall_due_and_to_deny_this_week(message, parts):
+    kinds = ("date", "money", "amount", "person")
+
+    assert [shown(part) for part in reading(message).parts if part.kind in kinds] == parts
+
+
+@pytest.mark.parametrize("message", ["pagar las cuotas que vencen el viernes", "los recibos que caducan mañana"])
+def test_a_due_day_after_que_keeps_the_title_whole(message):
+    assert reading(message).title == message

@@ -48,7 +48,7 @@ weekday name alone is the next one after today.
 | «mediados de» | days 12 to 18 |
 | «fines de», «finales de» | day 25 to the last |
 | «fin de mes», «fin de año» | the last day |
-| «esta semana» | today to Sunday; only with no other date, time, repeat or turn, and its words stay in the title |
+| «esta semana» | today to Sunday; only with no other date, time, repeat or turn, and its words stay in the title; none when denied, as by «, no» or «, ya no» where the piece ends |
 | a month alone | the whole month |
 | «a las 7», «6 pm», «al mediodía», «8 de la mañana», «de la tarde», «de la noche» | a clock time (`at`) |
 
@@ -56,7 +56,7 @@ The words before a date give its role (`spec-items.md` section 3):
 
 | Before the date | Role |
 |---|---|
-| «antes de», «para antes de», «a más tardar», «hasta», «vence» | `due` |
+| «antes de», «para antes de», «a más tardar», «hasta», «vence», «vencen», «caduca», «caducan» | `due` |
 | «desde», «a partir de» | `start` |
 | anything else | `on` |
 
