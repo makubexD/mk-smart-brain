@@ -195,7 +195,8 @@ def tap(
                 ):
                     return Result(layout.say("gone"), keyboard=[])
                 asked = prompts.say("ask.new_date", title=item_title(conn, user_id, item_id))
-                question = prompts.Question("reschedule", asked, item_id=item_id, seen=values[1])
+                subject = None if sent_id_of(conn, user_id, message_id) else prompts.KEEP_OR_DROP_SUBJECT
+                question = prompts.Question("reschedule", asked, item_id=item_id, seen=values[1], subject=subject)
                 return Result(asks=(question,), keyboard=[])
             case callbacks.MORE:
                 return _more(conn, user_id, item_id, at, message_id)
@@ -659,7 +660,7 @@ def _snooze(
         if not snoozed:
             return Result(layout.say("gone"))
         toast = layout.say("state_snoozed")
-    asked = (_question(conn, user_id, item_id, snoozed.revision),) if snoozed.ask else ()
+    asked = (keep_or_drop(conn, user_id, item_id, snoozed.revision),) if snoozed.ask else ()
     return Result(toast, follow_ups=asked)
 
 
@@ -696,7 +697,7 @@ def _snooze_all(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, choi
     return Result(redraw=done[0].redraw, follow_ups=tuple(each for result in done for each in result.follow_ups))
 
 
-def _question(
+def keep_or_drop(
     conn: psycopg.Connection, user_id: uuid.UUID, item_id: uuid.UUID, revision: int
 ) -> tuple[str, layout.Keyboard]:
     """Keep or drop, as the line of a question reads."""

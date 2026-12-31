@@ -14,6 +14,8 @@ from brain.texts import texts
 HANDLED = "handled"
 # The subject of a question asked from an item's view: its answer shows the view.
 VIEW_SUBJECT = "view"
+# The subject of a date asked from the bot's own keep-or-drop message: cancelling it asks that again.
+KEEP_OR_DROP_SUBJECT = "keep_or_drop"
 _COLUMNS = (
     "id, kind, item_id, part_id, sent_message_id, outbox_id, seen, subject, trip_id, created_at, used_at,"
     " answer_message_id"
