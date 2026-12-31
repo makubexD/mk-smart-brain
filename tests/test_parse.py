@@ -375,3 +375,26 @@ def test_money_kept_for_two_relatives_is_nobodys(message, owners):
 
     assert [shown(part) for part in parts if part.kind == "person"] == owners
     assert not [part for part in parts if part.kind == "new_person" and part.value["role"] == "counterparty"]
+
+
+@pytest.mark.parametrize(
+    ("message", "urgent", "left"),
+    [
+        ("pagar la luz que es muy urgente", True, "pagar la luz que es muy urgente"),
+        ("pagar la luz, es demasiado urgente", True, "pagar la luz, es demasiado urgente"),
+        ("pagar la luz, es tan urgente", True, "pagar la luz, es tan urgente"),
+        ("pagar lo más urgente", True, "pagar lo más urgente"),
+        ("llamar a Ana, muy urgente", True, "llamar a Ana, muy urgente"),
+        ("pagar la luz, urgente", True, "pagar la luz"),
+        ("pagar la luz lo antes posible", True, "pagar la luz"),
+        ("pagar la luz, no es muy urgente", False, "pagar la luz, no es muy urgente"),
+        ("pagar la luz, no es tan urgente", False, "pagar la luz, no es tan urgente"),
+        ("pagar la luz, no está urgente", False, "pagar la luz, no está urgente"),
+        ("pagar la luz, no es lo más urgente", False, "pagar la luz, no es lo más urgente"),
+    ],
+)
+def test_an_urgent_word_the_sentence_needs_stays_in_the_title(message, urgent, left):
+    found = reading(message)
+
+    assert ("urgent" in [part.kind for part in found.parts]) == urgent
+    assert found.title == left

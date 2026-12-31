@@ -124,7 +124,11 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
         (daily, lambda _: ("repeat", {"every": 1, "unit": "day", "repeat_from": "date", "up_to": None}, None)),
         (words.any_of(repeat["escalate"]), lambda _: ("on_ignore", "escalate", None)),
         (words.any_of(repeat["never"]), lambda _: ("on_ignore", "never", None)),
-        (f"{words.any_of(repeat['not_urgent'])} {words.any_of(repeat['urgent'])}", no_repeat),
+        (
+            rf"{words.any_of(repeat['not_urgent'])} (?:{words.any_of(repeat['intensifiers'])} )?"
+            rf"{words.any_of(repeat['urgent'])}",
+            no_repeat,
+        ),
         (words.any_of(repeat["urgent"]), lambda _: ("urgent", True, None)),
         (words.any_of(spanish["moment"]["free"]), lambda _: ("moment", "free", None)),
         # «luego de cobrar a Ana» is collecting from someone, not getting paid.

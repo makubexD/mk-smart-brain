@@ -77,7 +77,7 @@ The words before a date give its role (`spec-items.md` section 3):
 | «cada hora», «a diario cada hora» | pace hourly; «a diario» next to a pace is part of it, not a repeat |
 | «insísteme» | `escalate` |
 | «hasta que lo haga» | `never` (F10) |
-| «lo antes posible», «cuanto antes», «urgente» | `urgent` |
+| «lo antes posible», «cuanto antes», «urgente» | `urgent`; after «muy», «es», «está» and the like (`urgent_after`) the word stays in the title. Not after «no», «no es», «no está» and the like, with «muy», «tan» or «lo más» between |
 | «esta semana me toca …, la próxima a Ana» | turns of 7 days with that person, counted from Monday of this week |
 | «esta semana le estoy …, la próxima semana le toca a Ana» | the same turns; both phrases stay in the title |
 | «cuando me paguen», «después de cobrar», «luego de que me paguen», «después de que me paguen», «luego de cobrar» | waits for the pay item (F8); none yet: offers to create it |

@@ -82,6 +82,8 @@ amount_before = ["que", "desde", "de mi", "del", "de la"]
 date_before = ["que es"]
 # «en las noches que pueda».
 free_before = ["que"]
+# An urgent word right after one of these is read, and stays in the title: «es muy urgente».
+urgent_after = ["muy", "súper", "demasiado", "tan", "más", "lo", "bien", "es", "está"]
 # A request to be reminded. These verbs ask alone, also with an ending: «recuérdamelo». Before a date's role words,
 # they leave the title with them.
 remind = ["recuérdame", "recordarme", "avísame", "avisarme"]
@@ -143,7 +145,9 @@ escalate = ["insísteme"]
 never = ["hasta que lo haga"]
 urgent = ["lo antes posible", "cuanto antes", "urgente"]
 # Before an urgent word, these say it is not.
-not_urgent = ["no es", "no", "nada", "sin ser"]
+not_urgent = ["no es", "no está", "no", "nada", "sin ser"]
+# One of these may stand between those words and the urgent one: «no es muy urgente».
+intensifiers = ["muy", "súper", "tan", "demasiado", "lo más"]
 # Between the weekdays of «cada lunes y jueves», which is no repeat.
 and = ["y", "e"]
 

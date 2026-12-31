@@ -94,6 +94,8 @@ def _in_sentence(part: Part, folded: str, spanish: dict, date_starts: set[int]) 
     # «que vence el viernes», «que es urgente»: without them «que» would be left hanging.
     if precedes("any_after"):
         return True
+    if part.kind == "urgent":
+        return precedes("urgent_after")
     if part.kind == "amount":
         found = follows("amount_before", end)
         # «100 soles desde el 5»: a start date takes its own words.
