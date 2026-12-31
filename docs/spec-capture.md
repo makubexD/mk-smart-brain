@@ -81,7 +81,7 @@ The words before a date give its role (`spec-items.md` section 3):
 | «lo antes posible», «cuanto antes», «urgente» | `urgent`; after «muy», «es», «está» and the like (`urgent_after`) the word stays in the title. Not after «no», «no es», «no está» and the like, with «muy», «tan» or «lo más» between |
 | «esta semana me toca …, la próxima a Ana» | turns of 7 days with that person, counted from Monday of this week |
 | «esta semana le estoy …, la próxima semana le toca a Ana» | the same turns; both phrases stay in the title |
-| «cuando me paguen», «cuando cobre», «después de cobrar», «apenas me paguen», «cuando me depositen», «cuando voy a cobrar» and the like (`[wait] pay`), only before the end, punctuation, an infinitive (also after «y»), «mi sueldo», «por favor», «también» or «me», «te», «le», «se», «nos», with any times before them; not when asked («cuándo», «no sé cuando», «preguntar a Ana cuando») or after «que es» | waits for the pay item (F8); none yet: offers to create it |
+| «cuando me paguen», «cuando cobre», «después de cobrar», «apenas me paguen», «cuando me depositen», «cuando voy a cobrar» and the like (`[wait] pay`), only before the end, punctuation, an infinitive (also after «y»), «mi sueldo», «por favor», «también» or «me», «te», «le», «se», «nos», with any times before them; not when asked («cuándo», «no sé cuando», «confirmar con Ana cuando»), in a message with «preguntar», «averiguar» or «consultar» anywhere, or after «que es» | waits for the pay item (F8); none yet: offers to create it |
 | «en mi rato libre», «en las noches», «los fines de semana» | moment `free` |
 | work words (the category «trabajo») | moment `work` |
 | «llamar a» + a business word («clínica», «banco», «central»), listed in the words file | moment `office` |

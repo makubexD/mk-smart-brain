@@ -27,7 +27,8 @@ class _PayPhrases:
         self.written = "".join(character.lower()[0] for character in said)
         self.question = wait["question"]
         self.asked = _asking(spanish)
-        self.asked_earlier = _asking_earlier(spanish)
+        # Looked for once: the message may hold many pay phrases.
+        self.asks_anywhere = bool(_asking_anywhere(spanish).search(self.written))
         self.explains = re.compile(rf"(?<!\w){words.any_of(spanish['title']['date_before'])}\s+$")
         self.times = _times(spanish)
         other = words.any_of(wait["pay_named"] + wait["pronouns"] + wait["also_after"] + spanish["title"]["wait_also"])
@@ -60,13 +61,10 @@ class _PayPhrases:
 
     def _asks_when(self, start: int, end: int) -> bool:
         """Whether the words ask when the pay comes, or explain a date with it."""
-        if any(word in self.written[start:end] for word in self.question):
+        if self.asks_anywhere or any(word in self.written[start:end] for word in self.question):
             return True
         reach = max(0, start - _ASKING_REACH)
-        asks = (self.asked, self.asked_earlier)
-        if any(pattern.search(self.written, reach, start) for pattern in asks):
-            return True
-        return bool(self.explains.search(self.folded, reach, start))
+        return bool(self.asked.search(self.written, reach, start) or self.explains.search(self.folded, reach, start))
 
 
 def _asking(spanish: dict) -> re.Pattern[str]:
@@ -87,11 +85,11 @@ def _asking(spanish: dict) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w){said}\s+$")
 
 
-def _asking_earlier(spanish: dict) -> re.Pattern[str]:
-    """The words that ask when from anywhere earlier in the sentence: «consultar con Ana cuando …»."""
+def _asking_anywhere(spanish: dict) -> re.Pattern[str]:
+    """The verbs that ask wherever they are said: «preguntar a Ana, la contadora, cuando …»."""
     wait = spanish["wait"]
     asking, endings = ("|".join(map(re.escape, wait[key])) for key in ("asking_anywhere", "asking_endings"))
-    return re.compile(rf"(?<!\w)(?:{asking})(?:{endings})?(?!\w)[^.,;:!?()\n]*$")
+    return re.compile(rf"(?<!\w)(?:{asking})(?:{endings})?(?!\w)")
 
 
 def _times(spanish: dict) -> re.Pattern[str]:
