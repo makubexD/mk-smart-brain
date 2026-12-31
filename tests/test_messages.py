@@ -297,3 +297,15 @@ def test_a_check_lists_what_was_left_open_the_day_before(conn, admin, user, queu
     assert [(line.item_id, line.outbox_id, line.kind, line.state) for line in message.lines] == [
         (left, row, "check", "live")
     ]
+
+
+def test_a_snoozed_line_has_its_next_reminder(conn, admin, user, queue):
+    item_id = create(conn, user)
+    message_id = queue.send(queue.row(item_id))
+    snoozed(conn, admin, user, item_id)
+
+    (line,) = queue.rebuilt(message_id).lines
+
+    query = "SELECT next_fire_at FROM follow_up WHERE item_id = %s"
+    assert line.again_at == admin.execute(query, [item_id]).fetchone()[0]
+    assert (line.again_at.tzinfo, line.again_year) == (LIMA, 2026)

@@ -27,10 +27,11 @@ break, or at `,` `;` `.` followed by a space or the end. It leaves the title whe
 repeat, pace, wait or moment) and holds nothing else but a few filler words, or an explanation («que es cuando cobro»,
 «que pueda») with nothing to do in it. This wins over the words a sentence needs.
 
-**Words left hanging** leave with their part: «también» or «además» after a wait that starts the message; «recordar
-que» and the like before a turn; and, with a pace or a repeat, a note not to be told anything while asleep («ojo que
-cuando duermo no quiero avisos»), never the rest of its piece. An amount also keeps its words before «del» and
-«de la».
+**Words left hanging** leave with their part: «que» after a date, repeat, pace or wait said with a request
+(«recuérdame mañana que …»), unless an explanation, «que es» or «que viene» starts there; «también» or «además» after a wait that starts the message;
+«recordar que» and the like before a turn; and, with a pace or a repeat, a note not to be told anything while asleep
+(«ojo que cuando duermo no quiero avisos»), never the rest of its piece. An amount also keeps its words before «del»
+and «de la».
 
 One message makes one item. A message where nothing is understood is still an item. A part that fails to parse is left
 in the title, never guessed. If reading the parts raises an error, the item is still created, with the whole line as
@@ -48,7 +49,7 @@ weekday name alone is the next one after today.
 | «mediados de» | days 12 to 18 |
 | «fines de», «finales de» | day 25 to the last |
 | «fin de mes», «fin de año» | the last day |
-| «esta semana» | today to Sunday; only with no other date, time, repeat or turn, and its words stay in the title |
+| «esta semana» | today to Sunday; only with no other date, time, repeat or turn, and its words stay in the title; none when denied, as by «, no» or «, ya no» where the piece ends |
 | a month alone | the whole month |
 | «a las 7», «6 pm», «al mediodía», «8 de la mañana», «de la tarde», «de la noche» | a clock time (`at`) |
 
@@ -56,7 +57,7 @@ The words before a date give its role (`spec-items.md` section 3):
 
 | Before the date | Role |
 |---|---|
-| «antes de», «para antes de», «a más tardar», «hasta», «vence» | `due` |
+| «antes de», «para antes de», «a más tardar», «hasta», «vence», «vencen», «caduca», «caducan» | `due` |
 | «desde», «a partir de» | `start` |
 | anything else | `on` |
 
@@ -77,10 +78,10 @@ The words before a date give its role (`spec-items.md` section 3):
 | «cada hora», «a diario cada hora» | pace hourly; «a diario» next to a pace is part of it, not a repeat |
 | «insísteme» | `escalate` |
 | «hasta que lo haga» | `never` (F10) |
-| «lo antes posible», «cuanto antes», «urgente» | `urgent` |
+| «lo antes posible», «cuanto antes», «urgente» | `urgent`; after «muy», «es», «está» and the like (`urgent_after`) the word stays in the title. Not after «no», «no es», «no está» and the like, with «muy», «tan» or «lo más» between |
 | «esta semana me toca …, la próxima a Ana» | turns of 7 days with that person, counted from Monday of this week |
 | «esta semana le estoy …, la próxima semana le toca a Ana» | the same turns; both phrases stay in the title |
-| «cuando me paguen», «después de cobrar», «luego de que me paguen», «después de que me paguen», «luego de cobrar» | waits for the pay item (F8); none yet: offers to create it |
+| «cuando me paguen», «cuando cobre», «después de cobrar», «apenas me paguen», «cuando me depositen», «cuando voy a cobrar» and the like (`[wait] pay`), only before the end, punctuation, an infinitive (also after «y»), «mi sueldo», «por favor», «también» or «me», «te», «le», «se», «nos», with any times before them; not when asked («cuándo», «no sé cuando», «confirmar con Ana cuando»), in a message with «preguntar», «averiguar», «consultar», «dime», «no me acuerdo» or «no recuerdo» anywhere, after «consulta» or «revisar», or after «que es» | waits for the pay item (F8); none yet: offers to create it |
 | «en mi rato libre», «en las noches», «los fines de semana» | moment `free` |
 | work words (the category «trabajo») | moment `work` |
 | «llamar a» + a business word («clínica», «banco», «central»), listed in the words file | moment `office` |
@@ -116,9 +117,13 @@ The words before a date give its role (`spec-items.md` section 3):
   offered, and a name only private items use is not saved. A country is no city, so «enviar 100 dólares a Colombia»
   saves it; «Deshacer» takes it off.
 - **Shared money:** nobody is saved when another name is joined to the name («Nora, Raul», «a Nora y a Raul», «y mi
-  hermana» in the same sentence), or when «me deben» reads one name only.
+  hermana» in the same sentence), or when «me deben» reads one name only. «&», «/», «+», «más» and «junto con» join
+  too, and right beside the name «o», «con», «junto a» and «además de», and the second person may be a relative, «mi …», «su …», «sus …», «un amigo», or a name after an article or a title («y a don
+  Paco»). A weekday after an article is a day («el Lunes»).
   An opener or a date said alone before the name in its sentence is no second person («Ayer, Nora»); a month is
   («Julio, Nora»).
+- **Two relatives:** money kept that says «de mi» twice with another relative, or other words after it («de mi tía
+  Carla y de mi tía Rosa», «de mi tía Carla y de mi tía»), has no counterparty.
 - **Never a name:** pronouns and titles («Dr.»), and before «me debe» and the like the adverbs and connectors listed in
   `rules/es.toml` as sentence openers («Siempre me debe»). One not listed is read as a name. After «a», «con» or «para»
   an opener may be a name («a Claro»). A relative may stand before a name («a mi tía Carla»).
@@ -127,8 +132,11 @@ The words before a date give its role (`spec-items.md` section 3):
 - **Category:** the first whose words appear (I2).
 - **Project:** an existing one named in the text is linked. Otherwise a name after «proyecto», or one that starts with
   «remodelación», «ampliación» or «refacción», is offered as a new project (`[project]` in `rules/es.toml`), unless a
-  known project's name starts with it or a known person goes by it. Words read as anything else are no part of it. A name has at most four words after its first, none of them in `not_a_name`, and
-  its words stay in the title. A lower-case word right after «proyecto» is a name only where it ends its phrase.
+  known project's name starts with it or a known person goes by it; then the next candidate is offered. Words read as
+  anything else are no part of it. A name has at most four words after its first, none of them in `not_a_name`, and its
+  words stay in the title. A lower-case word right after «proyecto» is a name only where it ends its phrase, and never
+  one of `describes` («el proyecto nuevo»; «la casa nueva» still names it). A title-case word right after «proyecto»,
+  or after the name's first word, is part of the name though listed («Casa Final»), unless the message is all capitals.
 - **Lock:** a message that starts with «🔒» or «privado» makes a locked item.
 
 ## 6. Messages about what exists

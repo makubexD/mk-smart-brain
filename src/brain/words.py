@@ -19,7 +19,9 @@ _SPACED = r"(?<!\bel )(?<!\bdel )(?<!\bal )(?<!\blas )\d{1,3}(?:[ '’]\d{3})+(?
 _NUMBER = rf"(?:{_SPACED}|\d{{1,3}}(?:[.,]\d{{3}})+(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d{{1,2}})?)"
 # «2 soles 50» and «2 soles con 50»: cents said apart. They are not read, rather than read as 2.
 _CENTS_APART = r"(?! (?:con )?\d{2}(?![\w.,:/%-]| (?:de|dias|semanas|meses|am|pm)(?!\w)))"
-INFINITIVE = r"\w*(?:ar|er|ir)(?:me|te|se|le|les|lo|la|los|las)?(?!\w)"
+# With no ending: «parte» and «Carlos» would read as one.
+BARE_INFINITIVE = r"\w*(?:ar|er|ir)"
+INFINITIVE = rf"{BARE_INFINITIVE}(?:me|te|se|le|les|lo|la|los|las)?(?!\w)"
 
 
 @dataclass(frozen=True)

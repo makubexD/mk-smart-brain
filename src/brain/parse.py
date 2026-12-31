@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
 from brain import words
@@ -17,6 +18,8 @@ from brain.words import Found
 _PIECE_END = re.compile(r"\n|[,;.](?=\s|$)")
 # A request leaves the title only with one of these: it says when to remind.
 _WHEN_KINDS = ("date", "repeat", "pace", "wait", "moment")
+# The word after a request leaves only with one of these: «en las noches que pueda» needs it.
+_HANGING_KINDS = ("date", "repeat", "pace", "wait")
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,8 @@ def _in_sentence(part: Part, folded: str, spanish: dict, date_starts: set[int]) 
     # «que vence el viernes», «que es urgente»: without them «que» would be left hanging.
     if precedes("any_after"):
         return True
+    if part.kind == "urgent":
+        return precedes("urgent_after")
     if part.kind == "amount":
         found = follows("amount_before", end)
         # «100 soles desde el 5»: a start date takes its own words.
@@ -143,25 +148,61 @@ def _sleep_note(hidden: str, masked: str, spans: list, lists: dict) -> tuple:
     return tuple(notes)
 
 
+def _after_wait(span: tuple[int, int], folded: str, hidden: str, spanish: dict) -> tuple:
+    """The spans after a wait that leave with it: the pay's own words, and «también» after one that opens."""
+    start, end = span
+    found = []
+    pay = rf"\s+(?P<word>{words.any_of(spanish['wait']['pay_named'])})(?!\w)"
+    if match := re.compile(pay).match(hidden, end):
+        found.append(match.span("word"))
+        end = match.end()
+    also = rf"\s+(?P<word>{words.any_of(spanish['title']['wait_also'])})(?!\w)"
+    if not folded[:start].strip() and (match := re.compile(also).match(hidden, end)):
+        found.append(match.span("word"))
+    return tuple(found)
+
+
 def _hanging(parts: list, message: str, masked: str, spanish: dict) -> dict[int, tuple]:
     """{index: spans} of the words that would be left hanging without a part's: they leave with it."""
     lists = spanish["title"]
     folded, hidden = words.fold(message), words.fold(masked)
     found: dict[int, tuple] = {}
     for index, part in enumerate(parts):
-        if part.kind == "wait" and part.spans and not folded[: part.spans[0][0]].strip():
-            also = rf"\s+(?P<word>{words.any_of(lists['wait_also'])})(?!\w)"
-            if match := re.compile(also).match(hidden, part.spans[0][1]):
-                found[index] = (match.span("word"),)
+        if part.kind == "wait" and part.spans:
+            if left := _after_wait(part.spans[0], folded, hidden, spanish):
+                found[index] = left
         elif part.kind == "turn" and part.spans:
             lead = rf"(?<!\w){words.any_of(lists['turn_leads'])}\s+$"
             if match := re.search(lead, hidden[: part.spans[0][0]]):
                 found[index] = (match.span(),)
+    for index, span in _after_requests(parts, message, hidden, spanish):
+        found[index] = (*found.get(index, ()), span)
     paced = [index for index, part in enumerate(parts) if part.kind in ("pace", "repeat") and part.spans]
     spans = [span for part in parts for span in part.spans]
     if paced and (note := _sleep_note(hidden, masked, spans, lists)):
         found[min(paced, key=lambda index: parts[index].spans[0])] = note
     return found
+
+
+def _after_requests(parts: list, message: str, hidden: str, spanish: dict) -> Iterator[tuple[int, tuple[int, int]]]:
+    """(index, span) of the «que» after a part that asks to be reminded: «recuérdame mañana que …»."""
+    lists = spanish["title"]
+    asks = re.compile(rf"{words.remind_verbs(spanish)}(?!\w)")
+    hanging = re.compile(rf"\s+(?P<word>{words.any_of(lists['request_hanging'])})(?!\w)")
+    # There the word opens something that is said: «que estoy en casa», «que es cumple», «que viene».
+    opens = [*lists["explanations"], *lists["date_before"], *spanish["date"]["this_week_not_after"]]
+    said = re.compile(rf"\s+{words.any_of(opens)}(?!\w)")
+    for index, part in enumerate(parts):
+        if part.kind not in _HANGING_KINDS or not part.spans:
+            continue
+        # A date with a time has two spans: the word is looked for after the last one.
+        end = max(last for _, last in part.spans)
+        start = min(first for first, _ in part.spans)
+        if not asks.match(hidden, start) or said.match(hidden, end) or not (match := hanging.match(hidden, end)):
+            continue
+        # As written: «qué» asks, and stays.
+        if message[match.start("word") : match.end("word")].lower() in lists["request_hanging"]:
+            yield index, match.span("word")
 
 
 def _only_asks(left: str, said: str, start: int, spans: list, spanish: dict) -> bool:
@@ -224,7 +265,10 @@ def _owner_unclear(links: list, masked: str, money: Money, spanish: dict) -> boo
     relatives = list(re.finditer(rf"(?<!\w)de\s+{mine}", folded))
     if not relatives:
         return False
-    if len({match["who"] for match in relatives}) > 1:
+    # «tía Carla» and «tía Rosa», or «tía Carla» and «tía»: the words that may be a name tell two relatives apart.
+    stops = words.any_of(spanish["repeat"]["and"] + spanish["money"]["after_relative"])
+    named = re.compile(rf"(?: (?!{stops}(?!\w))\w+){{0,2}}")
+    if len({(match["who"], named.match(folded, match.end())[0]) for match in relatives}) > 1:
         return True
     # «300 soles de Carla …»: the amount says whose it is, and it is not the relative, read as a person or not.
     kept = words.any_of(spanish["money"]["deposit_words"])
@@ -286,7 +330,7 @@ def read(message, now, zone, known, asleep):
     text = _blank(masked, [(money.start, money.end)]) if money else masked
 
     refused: list[int] = []
-    follow = read_follow(text, today, known.work_words, refused)
+    follow = read_follow(text, today, known.work_words, refused, message, names)
     text = _blank(text, [span for found in follow for span in _spans((found.start, found.end), *found.also)])
     weekday = next((found.on for found in follow if found.on), None)
     repeats = any(found.kind in ("repeat", "pace") for found in follow)

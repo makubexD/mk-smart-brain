@@ -23,6 +23,8 @@ class Line:
     count: int
     owed: tuple[date, ...]  # the unpaid dates of a repeating bill
     links: tuple[Link, ...] = field(repr=False)
+    again_at: datetime | None = None  # when a snoozed line comes back, in the user's zone
+    again_year: int = 0  # the user's year now, when `again_at` is set
 
 
 @dataclass(frozen=True)

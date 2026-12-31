@@ -107,6 +107,21 @@ def test_a_line_says_its_state(state, words):
     assert text == f"Arreglar el foco\n{words}"
 
 
+@pytest.mark.parametrize(
+    ("again_at", "words"),
+    [
+        (datetime(2027, 1, 15, 18, 0, tzinfo=LIMA), "⏰ Pospuesto · aviso vie 15 ene 18:00"),
+        (datetime(2028, 1, 14, 9, 5, tzinfo=LIMA), "⏰ Pospuesto · aviso vie 14 ene 2028 09:05"),
+    ],
+)
+def test_a_snoozed_line_says_when_it_comes_back(again_at, words):
+    snoozed = replace(line(state="snoozed"), again_at=again_at, again_year=2027)
+
+    text, _ = render(snoozed, line(OTHER, "Escribir a mamá"))
+
+    assert text == f"1. Arreglar el foco\n{words}\n2. Escribir a mamá"
+
+
 def test_an_ask_line_asks():
     text, _ = render(line(kind="ask"), kind="ask")
 

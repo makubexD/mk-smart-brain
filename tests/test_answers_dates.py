@@ -13,6 +13,7 @@ from test_messages import (  # noqa: F401  `admin` and the like are fixtures
     LATER,
     MON,
     NOW,
+    Queue,
     admin,
     conn,
     create,
@@ -27,6 +28,7 @@ GONE, ALREADY, UNDONE = "Eso ya no aplica", "Ya estaba hecho", "Deshecho"
 ASKED, ASKED_ALL = prompts.hinted("¿Para qué día? Foco"), prompts.hinted("¿Para qué día las pospongo?")
 SNOOZED = "Pospuesto para mié 4 mar"
 ASK = "Foco\nSigue pendiente, ¿qué hago?"
+CANCELLED = "Cancelado"
 WEDNESDAY = MON + timedelta(days=2)
 
 
@@ -393,3 +395,70 @@ def test_a_line_with_no_allowed_instant_does_not_break_the_reply(chat, conn, adm
 
     assert chat.said() == [SNOOZED]
     assert prompts_of(admin, user) == [(question, True)]
+
+
+def ask_from_keep_or_drop(chat, admin, user, item_id):
+    """Snooze up to the limit, tap «Otra fecha» on the bot's own question, and give back the id of the date one."""
+    chat.tap(callbacks.pack(callbacks.ASK_NEW_DATE, item_id, 3))
+    return prompts_of(admin, user)[-1][0]
+
+
+def snoozed_to_the_limit(conn, user, item_id):
+    for revision in range(3):
+        follow_up.snooze(conn, user, item_id, LATER, "hour", revision)
+
+
+def nothing(conn, admin, user, item_id):
+    pass
+
+
+def finished(conn, admin, user, item_id):
+    states.done(conn, user, item_id, "k", LATER + timedelta(minutes=2))
+
+
+def skipped_over(conn, admin, user, item_id):
+    admin.execute("UPDATE follow_up SET skipped_at = %s WHERE item_id = %s", [LATER + timedelta(days=1), item_id])
+
+
+def reminded_again(conn, admin, user, item_id):
+    queue = Queue(admin, conn, user)
+    queue.send(queue.row(item_id), delivered_at=LATER + timedelta(days=1))
+
+
+def snoozed_again(conn, admin, user, item_id):
+    follow_up.snooze(conn, user, item_id, LATER, "tomorrow", 3)
+
+
+def kept_meanwhile(conn, admin, user, item_id):
+    follow_up.keep(conn, user, item_id, LATER)
+
+
+def moved_meanwhile(conn, admin, user, item_id):
+    follow_up.reschedule(conn, user, item_id, LATER, LATER.date() + timedelta(days=3))
+
+
+@pytest.mark.parametrize(
+    ("make", "meanwhile", "asked"),
+    [
+        (create, nothing, True),
+        (create, finished, False),
+        (repeating, finished, False),
+        (repeating, skipped_over, False),
+        (repeating, reminded_again, False),
+        (create, snoozed_again, False),
+        (create, kept_meanwhile, False),
+        (create, moved_meanwhile, False),
+    ],
+)
+def test_cancel_asks_keep_or_drop_again_only_while_it_holds(chat, conn, admin, user, make, meanwhile, asked):
+    item_id = make(conn, user)
+    snoozed_to_the_limit(conn, user, item_id)
+    question = ask_from_keep_or_drop(chat, admin, user, item_id)
+    meanwhile(conn, admin, user, item_id)
+    expected = [CANCELLED, ASK] if asked else [CANCELLED]
+
+    chat.write("cancelar", to=question)
+
+    assert chat.said() == expected
+    chat.again()
+    assert chat.said() == expected

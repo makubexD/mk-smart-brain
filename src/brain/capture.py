@@ -359,13 +359,41 @@ def _money_anchors(folded: str, amount: Part | None) -> set[int]:
 
 
 def _shares(spanish: dict, dates: dict, masked: str, folded: str, start: int, end: int) -> bool:
-    """Whether someone else is joined to the name: «Nora, Raul», «a Nora y a Raul», «y mi hermana» in its sentence."""
-    mine = words.any_of(spanish["possessive"])
-    paid_to = words.any_of(spanish["paid_to"])
+    """Whether someone else is joined to the name: «Nora, Raul», «a Nora y a su hermana», «Nora/Paco»."""
+    owner = rf"{words.any_of(spanish['possessive'] + spanish['their'])} "
+    relative = rf"{words.any_of(spanish['kin'])}(?!\w)"
+    article = words.any_of(spanish["articles"])
+    lead_up = (
+        rf"(?:{words.any_of(spanish['adverbs'])} )?(?:{words.any_of(spanish['joined_to'])} )?(?:{article} )?"
+        rf"(?:(?P<title>{words.any_of(spanish['titles'])}) )?"
+    )
+    unnamed = rf"{words.any_of(spanish['unnamed'])}(?!\w)"
+
+    def any_joiner(listed: list[str]) -> str:
+        # A symbol needs no spaces around it («Nora/Paco»), a word does.
+        return "|".join(
+            rf"(?<!\w){words.any_of([each])}(?!\w)" if each[0].isalnum() else re.escape(each) for each in listed
+        )
+
+    joiner = any_joiner(spanish["joiners"])
+    adjacent = any_joiner(spanish["joiners"] + spanish["beside"])
     low, high = max(0, start - _REACH), min(len(folded), end + _REACH)
+    weekdays = {words.fold(each) for each in dates["weekdays"]}
+    date_words = {word for each in (*dates["relative"], *dates["articles"]) for word in words.fold(each).split()}
+
+    paying = rf"(?:{owner})?{words.any_of(spanish['paid_with'])}(?!\w)"
 
     def is_someone(at: int) -> bool:
-        return masked[at : at + 1].isupper() or bool(re.compile(rf"{mine} ").match(folded, at))
+        if re.compile(paying).match(folded, at):
+            return False
+        if re.compile(rf"{owner}|{relative}|{unnamed}").match(folded, at):
+            return True
+        if not masked[at : at + 1].isupper():
+            return False
+        word = re.compile(r"\w*").match(folded, at)[0]
+        # «el Lunes» is a day; «y Domingo» may be who else is owed.
+        is_day = word in weekdays and re.compile(rf"(?<!\w){article} $").search(folded, low, at)
+        return word not in date_words and not is_day
 
     def only_opens(at: int) -> bool:
         """Whether nothing but an opener or a date is said from the sentence's start to `at`: «Ayer», «El lunes»."""
@@ -379,19 +407,19 @@ def _shares(spanish: dict, dates: dict, masked: str, folded: str, start: int, en
         said = re.findall(r"\w+", folded[max([low, *marks]) : at])
         return all(word in opening for word in said)
 
-    after = re.compile(rf"\s*(?:,|(?<!\w)[ye](?!\w))\s*(?:{paid_to} )?").match(folded, end)
-    if after and is_someone(after.end()):
+    after = re.compile(rf"\s*(?:,|(?<!\w)[ye](?!\w)|{adjacent})\s*{lead_up}").match(folded, end)
+    if after and (after["title"] or is_someone(after.end())):
         return True
-    joined = rf"(?<!\w)(?P<other>(?:{mine} )?\w+)\s*(?:,|\s[ye]\s)\s*(?:{paid_to} )?(?:{mine} )?$"
+    joined = rf"(?<!\w)(?P<other>(?:{owner})?\w+)\s*(?:,|\s[ye]\s|{adjacent})\s*{lead_up}(?:{owner})?$"
     before = re.compile(joined).search(folded, low, start)
     if before and is_someone(before.start("other")) and not only_opens(before.end("other")):
         return True
-    # Further off in the sentence: «me debe Nora 70 soles y Raul 30 soles».
+    # Further off in the sentence: «me debe Nora 70 soles y Raul 30 soles». Not the comma: «Ayer, Nora».
     first = max([low, *(mark.end() for mark in re.compile(r"[.!?;\n]").finditer(folded, low, start))])
     stop = re.compile(r"[.!?;\n]").search(folded, end, high)
     sentence_end = stop.start() if stop else high
-    further = re.compile(rf"(?<!\w)[ye] (?:{paid_to} )?").finditer(folded, first, sentence_end)
-    return any(is_someone(each.end()) for each in further)
+    further = re.compile(rf"(?:(?<!\w)[ye] |(?:{joiner})\s*){lead_up}")
+    return any(each["title"] or is_someone(each.end()) for each in further.finditer(folded, first, sentence_end))
 
 
 def _save_needed(

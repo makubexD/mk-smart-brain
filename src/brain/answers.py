@@ -104,7 +104,7 @@ def reply(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime, message: d
 def _cancel(answer: _Answer) -> Outgoing:
     """Closes the question and writes nothing else.
 
-    Asking «Otra fecha» from a reminder removed its buttons, so that reminder is drawn again.
+    Asking «Otra fecha» removed the buttons of its message: a reminder is drawn again, keep or drop is asked again.
     """
     prompt = answer.prompt
     if not prompt.used_at:
@@ -112,12 +112,26 @@ def _cancel(answer: _Answer) -> Outgoing:
     elif prompt.answer_message_id != answer.message_id:
         return _said(answer, prompts.say("answer.answered"))
     said = _said(answer, prompts.say("answer.cancelled"))
-    # shortcut: the bot's own keep-or-drop question does not get its buttons back; only the reminder is drawn again.
-    # The snooze stands, so nothing is lost.
     if prompt.kind != "reschedule" or prompt.subject == prompts.VIEW_SUBJECT:
         return said
+    if prompt.subject == prompts.KEEP_OR_DROP_SUBJECT:
+        return _asked_again(answer, said)
     outbox_store.mark_stale(answer.conn, answer.user_id, [prompt.item_id], answer.at)
     return replace(said, redraw=True)
+
+
+def _asked_again(answer: _Answer, said: Outgoing) -> Outgoing:
+    """`said` and keep or drop, if it is still about the same occurrence and snooze: else its date would move a
+    later one.
+    """
+    conn, user_id, item_id = answer.conn, answer.user_id, answer.prompt.item_id
+    states.lock_item(conn, user_id, item_id)
+    # None once the item is closed, or kept or moved since.
+    standing = follow_up.standing_snooze_in(conn, user_id, item_id, answer.at)
+    if not standing or not standing.ask or standing.revision != answer.prompt.seen or _outdated(answer):
+        return said
+    question = say(answer.chat_id, *item_taps.keep_or_drop(conn, user_id, item_id, answer.prompt.seen))
+    return replace(said, calls=(*said.calls, question))
 
 
 def ask_held() -> Outgoing:
@@ -468,7 +482,7 @@ def snoozed_lines(
     lines = [(_snoozed_text(day, today), [[{"text": layout.say("undo"), "callback_data": data}]])]
     standing = follow_up.standing_snooze_in(conn, user_id, item_id, at)
     if standing and standing.ask and standing.revision == revision:
-        lines.append(item_taps._question(conn, user_id, item_id, revision))
+        lines.append(item_taps.keep_or_drop(conn, user_id, item_id, revision))
     return lines
 
 
@@ -772,7 +786,7 @@ def _snooze_all_said(answer: _Answer) -> Outgoing:
     if missed:
         calls.append(say(answer.chat_id, prompts.say("answer.not_snoozed", titles=", ".join(missed))))
     calls += [
-        say(answer.chat_id, *item_taps._question(conn, user_id, item_id, standing.revision))
+        say(answer.chat_id, *item_taps.keep_or_drop(conn, user_id, item_id, standing.revision))
         for item_id, standing in held
         if standing.ask
     ]

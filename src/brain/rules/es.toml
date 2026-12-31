@@ -24,7 +24,7 @@ of_year = ["de", "del"]
 month_end = ["fin de mes"]
 year_end = ["fin de año"]
 # Spec section 3: the words that give a date its role; any other date is `on`.
-due = ["antes", "antes de", "para antes", "para antes de", "a más tardar", "hasta", "vence"]
+due = ["antes", "antes de", "para antes", "para antes de", "a más tardar", "hasta", "vence", "vencen", "caduca", "caducan"]
 # With a repeat or a pace these end the series, so the date is no due date.
 until = ["hasta"]
 # After a day these change which day it is, so none is read. «pasado mañana» is still read.
@@ -39,6 +39,8 @@ this_week = ["esta semana"]
 # With one of these right after or before «esta semana», it gives no date.
 this_week_not_after = ["que viene", "santa", "no", "ya no"]
 this_week_not_before = ["no"]
+# After a comma only these deny it, and only where the piece ends there: «esta semana, no», not «, no?».
+this_week_denied_after_comma = ["no", "ya no"]
 # Removed from the title with an `on` date.
 on = ["para"]
 # «5 días antes», «3 días antes de».
@@ -82,6 +84,10 @@ amount_before = ["que", "desde", "de mi", "del", "de la"]
 date_before = ["que es"]
 # «en las noches que pueda».
 free_before = ["que"]
+# An urgent word right after one of these is read, and stays in the title: «es muy urgente».
+urgent_after = ["muy", "súper", "demasiado", "tan", "más", "lo", "bien", "es", "está"]
+# Right after a request and its date, repeat or wait, these leave with it: «recuérdame mañana que hay que …».
+request_hanging = ["que"]
 # A request to be reminded. These verbs ask alone, also with an ending: «recuérdamelo». Before a date's role words,
 # they leave the title with them.
 remind = ["recuérdame", "recordarme", "avísame", "avisarme"]
@@ -143,7 +149,9 @@ escalate = ["insísteme"]
 never = ["hasta que lo haga"]
 urgent = ["lo antes posible", "cuanto antes", "urgente"]
 # Before an urgent word, these say it is not.
-not_urgent = ["no es", "no", "nada", "sin ser"]
+not_urgent = ["no es", "no está", "no", "tampoco es", "no parece", "poco", "menos", "nada", "sin ser"]
+# One of these may stand between those words and the urgent one: «no es muy urgente».
+intensifiers = ["muy", "súper", "tan", "demasiado", "lo más", "más"]
 # Between the weekdays of «cada lunes y jueves», which is no repeat.
 and = ["y", "e"]
 
@@ -178,9 +186,28 @@ next = ["la próxima a", "la próxima semana a", "la próxima le toca a", "la pr
 [wait]
 pay = [
     "cuando me paguen", "después de cobrar", "luego de que me paguen", "después de que me paguen", "luego de cobrar",
+    "cuando cobre", "apenas cobre", "en cuanto cobre", "apenas me paguen", "en cuanto me paguen",
+    "cuando me depositen", "cuando voy a cobrar", "cuando vaya a cobrar",
 ]
-# A phrase ending in this with «a» after it collects from someone, unless a time follows.
-collect = "cobrar"
+# A pay phrase is a wait only before the end, punctuation, an infinitive, a time, the pay («mi sueldo»), a word of
+# [title] `wait_also` or one of these. Anything else is something collected («el alquiler»), or unknown.
+pronouns = ["me", "te", "le", "les", "se", "nos"]
+pay_named = ["mi sueldo", "el sueldo"]
+# Before «cuando», these ask when the pay comes, so nothing waits: also with an ending («preguntarle»).
+asking = ["saber", "confirmar", "ver", "me diga"]
+# These ask from anywhere before the pay phrase: «pagar la consulta» after it is a thing to pay.
+asking_before = ["consulta", "revisar", "revisa"]
+# These ask wherever they are in the message.
+asking_anywhere = [
+    "preguntar", "pregunta", "preguntale", "pregúntale", "pregúntales", "pregúntalo", "averiguar", "averigua",
+    "averíguame", "consultar", "consultale", "consúltale", "dime", "no me acuerdo", "no recuerdo",
+]
+asking_endings = ["me", "te", "le", "les", "lo", "la"]
+# Written with their accents: «se olvide» asks nothing, «cuando» alone is no question.
+not_known = ["sé", "no se"]
+# «preguntar a Ana cuando …»: these may open the few words between.
+asking_between = ["en", "a", "al", "con"]
+question = ["cuándo"]
 times_after_a = [
     "fin", "fines", "finales", "mediados", "principios", "inicios", "comienzos",
     "la quincena", "la salida", "la medianoche",
@@ -189,6 +216,15 @@ times_after_a = [
 more_hours = ["once", "doce"]
 # These are a time only before an hour: «a las 5», not «a la señora».
 before_an_hour = ["la", "las"]
+# Times that may follow a pay phrase besides dates and hours, and what may go on after one.
+time_words = ["esta semana", "este mes", "la quincena", "en la quincena"]
+time_tails = ["de mes", "de este mes", "del mes", "de año", "que viene"]
+also_after = ["por favor"]
+# These end like an infinitive and are none: «cuando cobre alquiler».
+not_infinitives = [
+    "alquiler", "ayer", "lugar", "taller", "celular", "hogar", "bar", "mar", "par", "dólar", "primer", "tercer", "haber", "cualquier", "particular", "familiar", "ejemplar", "mujer",
+    "omar", "javier", "pilar", "óscar", "césar", "edgar", "walter", "vladimir", "amir", "jennifer", "esther",
+]
 # A repeating item with one of these in its title is the pay.
 item = ["sueldo"]
 # The title of the pay item when the user has none and gives its day.
@@ -277,13 +313,15 @@ settled = [
 ]
 # A line of these words and the name only, besides the amount, adds to what is kept for the person.
 deposit_words = ["guardé", "guardar", "tengo", "de", "mi", "guardado", "guardados"]
+# After «de mi tía», these are no part of a name: «de mi mamá para el cumple».
+after_relative = ["para", "hasta", "el", "la", "son", "de", "del", "en", "por", "antes", "desde", "que", "a"]
 # Before a capitalised name, money kept has a second owner: «de mi tía y de Carla».
 another_owner = ["y de"]
 # Something else is owed, not money.
 no_money = ["me debe devolver", "me deben devolver"]
 # What may follow a bare amount, besides the end, punctuation or a person: the start of a date.
 before_date = [
-    "el", "antes", "hasta", "desde", "para", "vence", "hoy", "mañana", "pasado mañana",
+    "el", "antes", "hasta", "desde", "para", "vence", "vencen", "caduca", "caducan", "hoy", "mañana", "pasado mañana",
     "a más tardar", "a partir", "a fin", "a fines", "a finales", "a mediados", "a principios",
 ]
 # Written before the number.
@@ -327,6 +365,20 @@ adverbs = ["todavía", "aún", "ya", "también"]
 # With money, a relative is the counterparty only after these and «mi»: the first when the money is kept.
 kept_from = ["de"]
 paid_to = ["a"]
+# Besides «,», «y» and «e», these join a second person to a name, so nobody is saved.
+joiners = ["&", "/", "+", "más", "junto con"]
+# These join only right beside the name: «a Nora o a Paco».
+beside = ["o", "con", "junto a", "además de"]
+# How one pays, and no second person: «a Nora con Yape», «con mi tarjeta».
+paid_with = ["yape", "plin", "tarjeta", "efectivo", "transferencia", "cuenta"]
+# Someone not named: «y a un amigo».
+unnamed = ["un amigo", "una amiga", "un vecino", "una vecina"]
+# Each may come between a joiner and the second person, in this order: «y a la señora Carla».
+joined_to = ["a", "al"]
+articles = ["la", "el"]
+titles = ["don", "doña", "señor", "señora"]
+# «su hermana», «su Paco»: someone else's person, a second one as «mi» is.
+their = ["su", "sus", "mis", "nuestro", "nuestra", "nuestros", "nuestras"]
 # An unknown capitalised name after or before these is offered as a new person.
 unknown_before = ["a", "con", "para", "me debe", "me deben"]
 unknown_after = ["me debe", "me deben", "me diga", "dice que"]
@@ -345,7 +397,8 @@ unknown_after = ["me debe", "me deben", "me diga", "dice que"]
 "abuelo" = { name = "Abuelo" }
 
 # A project that does not exist yet. A name follows one of `leads`, or starts with one of `named`; `joins` link its
-# words, and no word of `not_a_name` is one of them.
+# words, and no word of `not_a_name` is one of them. A title-case word after the lead, or after the name's first word,
+# is one of them though listed, unless it is a join.
 [project]
 leads = ["proyecto"]
 named = ["remodelación", "ampliación", "refacción"]
@@ -355,6 +408,11 @@ not_a_name = [
     "una", "mi", "tu", "su", "me", "te", "se", "lo", "le", "si", "no", "sin", "sobre", "como", "cuando", "cada", "es",
     "está", "tiene", "va", "ya", "hoy", "mañana", "proyecto", "este", "ese", "esa", "final", "terminado", "pronto",
     "debe", "quedó",
+]
+# Right after a lead with no join, these describe the project and do not name it: «el proyecto nuevo».
+describes = [
+    "nuevo", "nueva", "pendiente", "grande", "pequeño", "chico", "actual", "anterior", "otro", "otra", "mismo",
+    "próximo", "pasado", "personal", "pequeña", "chica", "siguiente", "principal", "importante",
 ]
 # The most words a name takes after its first.
 max_more_words = 4

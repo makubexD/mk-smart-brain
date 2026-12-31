@@ -1,6 +1,7 @@
 """How a message asks to be followed up: when, how often and with whom (spec section 4)."""
 
 import re
+from collections.abc import Sequence
 from datetime import timedelta
 
 from brain import words
@@ -9,6 +10,119 @@ from brain.words import Found
 # The longest repeat or pace `follow-up` takes.
 _MOST_UNITS = 1000
 _TURN_DAYS = 7
+# The most characters before a pay phrase looked at for a question.
+_ASKING_REACH = 60
+# A reading of words that say nothing: unlike None, their start is not refused.
+_NOTHING = ("nothing", None, None)
+
+
+class _PayPhrases:
+    """Tells whether a pay phrase of a message waits for the pay. A wrong wait would silence the reminder."""
+
+    def __init__(self, said: str, spanish: dict, names: Sequence[str]) -> None:
+        wait = spanish["wait"]
+        self.said = said
+        self.folded = words.fold(said)
+        # Letter by letter, so a position still points into it: «İ» lowers to two characters.
+        self.written = "".join(character.lower()[0] for character in said)
+        self.question = wait["question"]
+        self.asked = _asking(spanish)
+        # Looked for once: the message may hold many pay phrases.
+        self.asks_anywhere = bool(_verbs(spanish, "asking_anywhere").search(self.written))
+        earlier = _verbs(spanish, "asking_before").search(self.written)
+        self.first_ask = earlier.start() if earlier else len(said)
+        self.explains = re.compile(rf"(?<!\w){words.any_of(spanish['title']['date_before'])}\s+$")
+        self.times = _times(spanish)
+        other = words.any_of(wait["pay_named"] + wait["pronouns"] + wait["also_after"] + spanish["title"]["wait_also"])
+        # The end or a mark that closes: a quote, a bracket or a sign opens what is collected.
+        self.follows = re.compile(rf"\s*(?:$|[.,;:!?)…\n]|[-–—](?=\s))|\s+{other}(?!\w)")
+        joined = words.any_of(spanish["repeat"]["and"])
+        self.infinitive = re.compile(rf"\s+(?:{joined} )?(?P<word>{words.BARE_INFINITIVE})(?!\w)")
+        known = [word for name in names for word in words.fold(name).split()]
+        self.not_infinitives = {*map(words.fold, wait["not_infinitives"]), *known}
+        self.request = re.compile(words.remind_verbs(spanish))
+        self.hanging = re.compile(rf"\s+{words.any_of(spanish['title']['request_hanging'])}(?!\w)")
+
+    def waits(self, start: int, end: int) -> bool:
+        if self._asks_when(start, end):
+            return False
+        # «cuando cobre el viernes el alquiler»: what follows a time is looked at too.
+        after = self.times.match(self.folded, end).end()
+        if self.follows.match(self.folded, after) or self._infinitive_at(after):
+            return True
+        # «recuérdame cuando me paguen que …»: the «que» belongs to the request.
+        return bool(self.request.match(self.folded, start) and self.hanging.match(self.folded, end))
+
+    def _infinitive_at(self, at: int) -> bool:
+        match = self.infinitive.match(self.folded, at)
+        if not match or match["word"] in self.not_infinitives:
+            return False
+        # A name ends like an infinitive too («Javier»), so it is not one when written as a name.
+        written = self.said[match.start("word") : match.end("word")]
+        return not (written[0].isupper() and not self.said.isupper())
+
+    def _asks_when(self, start: int, end: int) -> bool:
+        """Whether the words ask when the pay comes, or explain a date with it."""
+        asked_already = self.asks_anywhere or self.first_ask < start
+        if asked_already or any(word in self.written[start:end] for word in self.question):
+            return True
+        reach = max(0, start - _ASKING_REACH)
+        return bool(self.asked.search(self.written, reach, start) or self.explains.search(self.folded, reach, start))
+
+
+def _asking(spanish: dict) -> re.Pattern[str]:
+    """The words that, right before «cuando», ask when. Matched with their accents."""
+    wait = spanish["wait"]
+    asking, endings, not_known, between, adverbs = (
+        "|".join(map(re.escape, listed))
+        for listed in (
+            wait["asking"],
+            wait["asking_endings"],
+            wait["not_known"],
+            wait["asking_between"],
+            spanish["person"]["adverbs"],
+        )
+    )
+    # «preguntar en la oficina cuando …», «preguntar al jefe cuando …»: a few words may say where or whom.
+    said = rf"(?:(?:{asking})(?:{endings})?|{not_known})(?: (?:{between})(?: \w+){{1,3}}| (?:{adverbs}))?"
+    return re.compile(rf"(?<!\w){said}\s+$")
+
+
+def _verbs(spanish: dict, listed: str) -> re.Pattern[str]:
+    """The verbs of a `[wait]` list that ask with other words between: «preguntar a Ana, la contadora, cuando …»."""
+    wait = spanish["wait"]
+    asking, endings = ("|".join(map(re.escape, wait[key])) for key in (listed, "asking_endings"))
+    return re.compile(rf"(?<!\w)(?:{asking})(?:{endings})?(?!\w)")
+
+
+def _times(spanish: dict) -> re.Pattern[str]:
+    """The times said after a pay phrase, any number of them."""
+    wait, date, clock = spanish["wait"], spanish["date"], spanish["clock"]
+    said_hours = words.any_of([*spanish["numbers"], *wait["more_hours"]])
+    # A day or an hour, whole: «el 50%» and «el 50.5%» are neither.
+    whole = r"(?!\d| ?%|[.,:/-]\d)"
+    number = rf"(?:\d{{1,2}}(?:[/-]\d{{1,2}}(?:[/-]\d{{2,4}})?|[.:]\d\d){whole}|\d+{whole})"
+    hour = rf"{words.any_of(wait['before_an_hour'])} (?:{number}|{said_hours})"
+    times = rf"(?:{words.any_of(wait['times_after_a'])}|{hour})"
+    weekdays = words.any_of(date["weekdays"])
+    months = words.any_of(date["months"])
+    days = (
+        rf"{weekdays}|{words.any_of(date['relative'])}|{words.any_of(date['month_end'] + date['year_end'])}"
+        rf"|a {times}|{words.any_of(date['articles'])} (?:{number}|{weekdays}|{times})"
+        rf"|{words.any_of(date['in'])} (?:{number}|{said_hours}|{months})"
+    )
+    periods = [each for listed in clock["periods"].values() for each in listed]
+    # What may go on after a day or an hour: «el 5 de enero», «a las 5 y media».
+    tails = words.any_of(
+        wait["time_words"]
+        + wait["time_tails"]
+        + periods
+        + [f"y {each}" for each in clock["past"]]
+        + list(date["units"])
+    )
+    leads = words.any_of(date["due"] + date["start"])
+    one = rf"(?:(?:{leads} )?(?:{days})|{tails}|de {months})(?!\w)"
+    return re.compile(rf"(?:\s+{one})*")
 
 
 def _turn(text, folded, spanish, today):
@@ -41,11 +155,12 @@ def _moment(folded, moment, work_words):
     return Found("moment", value, match.start(), match.start()) if match else None
 
 
-def read(text, today, work_words=(), refused: list[int] | None = None):
+def read(text, today, work_words=(), refused: list[int] | None = None, said: str | None = None, names=()):
     """What the message says about follow-up, in its order; the first of a kind takes it.
 
     `work_words` are those of the user's category «trabajo». `refused`, a list, takes the start of each
-    repeat that is recognised and not read.
+    repeat that is recognised and not read. `said` is the message as written, where what follows a pay
+    phrase is read. `names` are the known people's: none of them is an infinitive there.
     """
     spanish = words.load()
     repeat = spanish["repeat"]
@@ -55,10 +170,6 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
     folded = words.fold(text)
 
     remind = rf"(?:{words.remind_verbs(spanish)} )?"
-    collect = words.fold(spanish["wait"]["collect"])
-    said_hours = words.any_of([*spanish["numbers"], *spanish["wait"]["more_hours"]])
-    hour = rf"{words.any_of(spanish['wait']['before_an_hour'])} (?:\d|{said_hours}(?!\w))"
-    times = rf"(?:{words.any_of(spanish['wait']['times_after_a'])}(?!\w)|{hour})"
     every = words.any_of(repeat["every"])
     every_one = words.any_of(repeat["all"])
     daily = words.any_of(repeat["daily"])
@@ -102,8 +213,14 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
         rf"{more_days}(?: de {every_or_weekly} \w+)?"
     )
 
-    def no_repeat(match: re.Match[str]) -> None:
-        return None
+    def no_repeat(match: re.Match[str]) -> tuple:
+        return _NOTHING
+
+    pay_phrases = _PayPhrases(said or text, spanish, names)
+
+    def pay_wait(match: re.Match[str]) -> tuple:
+        waits = pay_phrases.waits(match.start(), match.end())
+        return ("wait", "pay", None) if waits else _NOTHING
 
     # (pattern, reading) in order of precedence; a reading gives (kind, value, first day), or None.
     rules = [
@@ -124,15 +241,14 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
         (daily, lambda _: ("repeat", {"every": 1, "unit": "day", "repeat_from": "date", "up_to": None}, None)),
         (words.any_of(repeat["escalate"]), lambda _: ("on_ignore", "escalate", None)),
         (words.any_of(repeat["never"]), lambda _: ("on_ignore", "never", None)),
-        (f"{words.any_of(repeat['not_urgent'])} {words.any_of(repeat['urgent'])}", no_repeat),
+        (
+            rf"{words.any_of(repeat['not_urgent'])} (?:{words.any_of(repeat['intensifiers'])} )?"
+            rf"{words.any_of(repeat['urgent'])}",
+            no_repeat,
+        ),
         (words.any_of(repeat["urgent"]), lambda _: ("urgent", True, None)),
         (words.any_of(spanish["moment"]["free"]), lambda _: ("moment", "free", None)),
-        # «luego de cobrar a Ana» is collecting from someone, not getting paid.
-        (
-            rf"{words.any_of(spanish['wait']['pay'])}"
-            rf"(?!(?<={collect}) a (?!{times}))",
-            lambda _: ("wait", "pay", None),
-        ),
+        (words.any_of(spanish["wait"]["pay"]), pay_wait),
     ]
 
     taken, found = [], {}
@@ -142,12 +258,14 @@ def read(text, today, work_words=(), refused: list[int] | None = None):
             if any(start < other_end and other_start < end for other_start, other_end in taken):
                 continue
             taken.append((start, end))
-            if read_as := reading(match):
+            read_as = reading(match)
+            if read_as is None:
+                if refused is not None:
+                    refused.append(start)
+            elif read_as is not _NOTHING:
                 kind, value, on = read_as
                 if kind not in found or start < found[kind].start:
                     found[kind] = Found(kind, value, start, end, on)
-            elif reading is not no_repeat and refused is not None:
-                refused.append(start)
     if turn := _turn(text, folded, spanish, today):
         found["turn"] = turn
     if "moment" not in found and (moment := _moment(folded, spanish["moment"], work_words)):

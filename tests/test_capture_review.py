@@ -241,3 +241,55 @@ def test_a_long_message_is_read_quickly(app: Connection, message: str) -> None:
     send(app, message[: lists.MAX_TEXT])
 
     assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "le debo 50 soles a Nora y al Paco",
+        "le debo 50 soles a Nora y a sus hermanos",
+        "le debo 50 soles a Nora y a mis tíos",
+        "le debo 50 soles a Nora y a nuestra tía",
+        "le debo 50 soles a Nora y también a Paco",
+        "le debo 50 soles a Nora o a Paco",
+        "le debo 50 soles a Nora con Paco",
+        "le debo 50 soles a Nora junto a Paco",
+        "le debo 50 soles a Nora además de Paco",
+        "le debo 50 soles a Nora y a un amigo",
+        "le debo 50 soles a Nora y al señor de la tienda",
+        "le debo 20 soles a Nora + Paco",
+        "le debo 50 soles a Nora y a su hermana",
+        "le debo 50 soles a Nora y su mamá",
+        "le debo 50 soles a Nora y a la Carla",
+        "le debo 50 soles a Nora y a don Paco",
+        "le debo 30 soles a Nora junto con Paco",
+        "le debo 20 soles a Nora / Paco",
+        "le debo 20 soles a Nora/Paco",
+        "le debo 20 soles a Nora&Paco",
+        "Nora y su Paco me debe 40 soles",
+        "le debo 50 soles a Nora y a la señora Carla",
+        "le debo 50 soles a Nora y a mamá",
+        "le debo 50 soles a Nora y a la tía Carla",
+        "le debo 50 soles a Nora y a su esposo",
+    ],
+)
+def test_nobody_is_saved_when_a_second_person_is_joined(app: Connection, message: str) -> None:
+    # «mamá» is saved already, so she is linked: that saves no one.
+    assert people(app, message)[0] in ([], ["mamá counterparty"])
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "le debo 50 soles a Nora más tarde",
+        "le debo 50 soles a Nora con Yape",
+        "le debo 50 soles a Nora con mi tarjeta",
+        "le debo 50 soles a Nora y a la vuelta comprar",
+        "le debo 50 soles a Nora, más el pasaje",
+        "le debo 50 soles a Nora, el Lunes le pago",
+        "a Nora le debo 50 soles, el Lunes le pago",
+        "Ayer, Nora me debe 70 soles",
+    ],
+)
+def test_a_joiner_that_leads_to_no_person_leaves_the_name_saved(app: Connection, message: str) -> None:
+    assert people(app, message)[0] == ["Nora counterparty"]
