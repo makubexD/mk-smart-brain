@@ -205,6 +205,7 @@ Each row lists every part; any other part fails the test.
 | P36 | el 24 viajo, recuérdame 5 días antes | `start` 19, `on` 24 December; trip offered; the past `start` is marked |
 | P37 | cotizar la ampliación del baño | the project «Ampliación del baño» offered; nothing created |
 | P38 | the same, with a project «remodelación» known | that project linked; no offer |
+| P39 | comprar pan y que Ana debe traer leche, no one known | Ana offered with no role; nobody saved without a tap |
 
 P1 to P17 follow the roadmap's examples in order.
 

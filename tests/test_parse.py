@@ -336,6 +336,25 @@ def test_one_thing_a_day_is_a_daily_repeat(message):
 @pytest.mark.parametrize(
     ("message", "offered"),
     [
+        ("comprar pan y que Nora debe traer leche", ["Nora"]),
+        ("la maleta que Nora tiene que darme", ["Nora"]),
+        ("la maleta que Nora me tiene que dar", ["Nora"]),
+        ("pagar el recibo que Luz debe revisar, 50 soles", ["Luz"]),
+        ("recordar que debo llamar", []),
+        ("creo que Mañana debe llover", []),
+        ("el informe que Siempre debe salir", []),
+        ("dile que nora debe venir", []),
+    ],
+)
+def test_a_name_that_must_do_something_is_offered_with_no_role(message, offered):
+    people = [part.value for part in reading(message).parts if part.kind in ("new_person", "person")]
+
+    assert people == [{"name": name, "role": None} for name in offered]
+
+
+@pytest.mark.parametrize(
+    ("message", "offered"),
+    [
         ("pintar la sala, es el proyecto nuevo", []),
         ("avanzar el proyecto pendiente", []),
         ("el proyecto NUEVO de la semana", []),
