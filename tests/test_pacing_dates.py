@@ -241,6 +241,20 @@ def test_snoozed_into_the_other_persons_turn_waits_for_the_users():
     assert fire(item, at(MON, 19)) == (at(NEXT_TURN, 18), "turn")
 
 
+@pytest.mark.parametrize(
+    ("paused_until", "attempts", "kind"),
+    [
+        (at(date(2026, 3, 10), 0, 5), (sent(at(MON, 18), kind="turn"),), "reminder"),
+        (at(NEXT_TURN, 0, 5), (sent(at(MON, 18), kind="turn"),), "turn"),
+    ],
+    ids=["the other person's turn", "the first day of the user's own"],
+)
+def test_an_exact_pause_is_labelled_by_whose_turn_it_is(paused_until, attempts, kind):
+    item = weekly_turn(paused_until=paused_until, paused_exact=True, attempts=attempts)
+
+    assert fire(item, at(MON, 19)) == (paused_until, kind)
+
+
 def test_the_instant_is_in_utc():
     assert when(facts(dates={"on": day(TUE)})).tzinfo == UTC
 

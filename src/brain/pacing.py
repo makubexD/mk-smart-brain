@@ -173,7 +173,9 @@ class _Pacing:
             # Only a trip holds an exact pause back; then it waits for an allowed time and turn like any other.
             exact = self.facts.paused_exact and self.calendar.is_allowed(self.facts.rules, paused, self.urgent, paused)
             if exact:
-                return self._fire(self._settle(paused, paused), "reminder")
+                at = self._settle(paused, paused)
+                # In the other person's turn it is no «turn» message; in the user's own it may be the first one.
+                return self._fire(at, "reminder" if at and not self._is_mine(self._local_day(at)) else None)
             return self._fire(self._settle(paused))
 
         today = self._local_day(self.now)

@@ -344,6 +344,7 @@ def test_one_thing_a_day_is_a_daily_repeat(message):
         ("creo que Mañana debe llover", []),
         ("el informe que Siempre debe salir", []),
         ("dile que nora debe venir", []),
+        ("LO QUE SE DEBE PAGAR HOY", []),
     ],
 )
 def test_a_name_that_must_do_something_is_offered_with_no_role(message, offered):

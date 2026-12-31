@@ -99,8 +99,8 @@ The word «insísteme» sets `escalate`. The words «hasta que lo haga» set `ne
 
 - `next_fire_at` becomes `next_allowed(item, paused_until)`. Due dates do not change.
 - «1 hora» is sent at its instant: sleep, work and another person's turn do not move it. A trip that pauses the item
-  does. A message more than `late_after_minutes` late follows the normal rules. Undo puts the earlier pause back
-  as it was.
+  does. A message more than `late_after_minutes` late follows the normal rules. The undo button leaves the item not
+  snoozed.
 - After `snooze_limit` snoozes of one item it asks keep, another date or drop. «Mantener» or done resets the count.
   Items with `never` are not asked.
 - Every snooze has an undo button.

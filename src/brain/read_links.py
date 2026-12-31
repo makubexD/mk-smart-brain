@@ -155,6 +155,8 @@ def _unknown(
     opens = rf"(?<!\w)(?=(?P<name>{_NAME}) {after}(?!\w))"
     clause, obliged = words.any_of(person["clause_before"]), words.any_of(person["obliged_after"])
     obliges = rf"(?<!\w){clause} (?=(?P<name>{_NAME}) {obliged}(?!\w))"
+    # All in capitals, a capital says nothing: «LO QUE SE DEBE PAGAR» names no one.
+    clauses = [] if text.isupper() else [obliges]
     for pattern in (
         # «2 mil soles de Nora»: only money kept says «de» before whose it is.
         *kept_of,
@@ -162,7 +164,7 @@ def _unknown(
         rf"{_mine(person)}{words.any_of(person['kin'])} (?=(?P<name>{_NAME}))",
         rf"(?<!\w){before} (?=(?P<name>{_NAME}))",
         opens,
-        obliges,
+        *clauses,
     ):
         skipped = no_names | openers if pattern in (opens, obliges) else no_names
         for match in re.finditer(pattern, folded):
