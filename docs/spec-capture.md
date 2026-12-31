@@ -27,10 +27,11 @@ break, or at `,` `;` `.` followed by a space or the end. It leaves the title whe
 repeat, pace, wait or moment) and holds nothing else but a few filler words, or an explanation («que es cuando cobro»,
 «que pueda») with nothing to do in it. This wins over the words a sentence needs.
 
-**Words left hanging** leave with their part: «también» or «además» after a wait that starts the message; «recordar
-que» and the like before a turn; and, with a pace or a repeat, a note not to be told anything while asleep («ojo que
-cuando duermo no quiero avisos»), never the rest of its piece. An amount also keeps its words before «del» and
-«de la».
+**Words left hanging** leave with their part: «que» after a date, repeat, pace or wait said with a request
+(«recuérdame mañana que …»), unless an explanation, «que es» or «que viene» starts there; «también» or «además» after a wait that starts the message;
+«recordar que» and the like before a turn; and, with a pace or a repeat, a note not to be told anything while asleep
+(«ojo que cuando duermo no quiero avisos»), never the rest of its piece. An amount also keeps its words before «del»
+and «de la».
 
 One message makes one item. A message where nothing is understood is still an item. A part that fails to parse is left
 in the title, never guessed. If reading the parts raises an error, the item is still created, with the whole line as

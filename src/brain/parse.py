@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
 from brain import words
@@ -17,6 +18,8 @@ from brain.words import Found
 _PIECE_END = re.compile(r"\n|[,;.](?=\s|$)")
 # A request leaves the title only with one of these: it says when to remind.
 _WHEN_KINDS = ("date", "repeat", "pace", "wait", "moment")
+# The word after a request leaves only with one of these: «en las noches que pueda» needs it.
+_HANGING_KINDS = ("date", "repeat", "pace", "wait")
 
 
 @dataclass(frozen=True)
@@ -159,11 +162,31 @@ def _hanging(parts: list, message: str, masked: str, spanish: dict) -> dict[int,
             lead = rf"(?<!\w){words.any_of(lists['turn_leads'])}\s+$"
             if match := re.search(lead, hidden[: part.spans[0][0]]):
                 found[index] = (match.span(),)
+    for index, span in _after_requests(parts, hidden, spanish):
+        found[index] = (*found.get(index, ()), span)
     paced = [index for index, part in enumerate(parts) if part.kind in ("pace", "repeat") and part.spans]
     spans = [span for part in parts for span in part.spans]
     if paced and (note := _sleep_note(hidden, masked, spans, lists)):
         found[min(paced, key=lambda index: parts[index].spans[0])] = note
     return found
+
+
+def _after_requests(parts: list, hidden: str, spanish: dict) -> Iterator[tuple[int, tuple[int, int]]]:
+    """(index, span) of the «que» after a part that asks to be reminded: «recuérdame mañana que …»."""
+    lists = spanish["title"]
+    asks = re.compile(rf"{words.remind_verbs(spanish)}(?!\w)")
+    hanging = re.compile(rf"\s+(?P<word>{words.any_of(lists['request_hanging'])})(?!\w)")
+    # There the word opens something that is said: «que estoy en casa», «que es cumple», «que viene».
+    opens = [*lists["explanations"], *lists["date_before"], *spanish["date"]["this_week_not_after"]]
+    said = re.compile(rf"\s+{words.any_of(opens)}(?!\w)")
+    for index, part in enumerate(parts):
+        if part.kind not in _HANGING_KINDS or not part.spans:
+            continue
+        # A date with a time has two spans: the word is looked for after the last one.
+        end = max(last for _, last in part.spans)
+        start = min(first for first, _ in part.spans)
+        if asks.match(hidden, start) and not said.match(hidden, end) and (match := hanging.match(hidden, end)):
+            yield index, match.span("word")
 
 
 def _only_asks(left: str, said: str, start: int, spans: list, spanish: dict) -> bool:

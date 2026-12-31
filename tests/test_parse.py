@@ -80,7 +80,7 @@ def shown(part):
             "el 31 viajo, recuérdame 5 días antes que Ana me debe devolver la maleta",
             ["start 12-26", "on 12-31", "ana from", "trip"],
             None,
-            "viajo, que Ana me debe devolver la maleta",
+            "viajo, Ana me debe devolver la maleta",
         ),
         (
             "tengo 2 mil soles de mamá guardados",
@@ -424,3 +424,21 @@ def test_more_ways_to_fall_due_and_to_deny_this_week(message, parts):
 @pytest.mark.parametrize("message", ["pagar las cuotas que vencen el viernes", "los recibos que caducan mañana"])
 def test_a_due_day_after_que_keeps_the_title_whole(message):
     assert reading(message).title == message
+
+
+@pytest.mark.parametrize(
+    ("message", "left"),
+    [
+        ("el 30 tengo feria, recuérdame 3 días antes que debo comprar toldo", "tengo feria, debo comprar toldo"),
+        ("recuérdame mañana que hay que sacar la basura", "hay que sacar la basura"),
+        ("recuérdame cada día que debo tomar agua", "debo tomar agua"),
+        ("recuérdame cuando me paguen que debo pagar el gas", "debo pagar el gas"),
+        ("comprar pan, recuérdame el lunes que estoy en casa", "comprar pan"),
+        ("avísame el viernes que viene", "que viene"),
+        ("avísame que debo llevar sillas", "avísame que debo llevar sillas"),
+        ("recuérdame mañana que es cumple de Ana", "recuérdame mañana que es cumple de Ana"),
+        ("recuérdame el lunes a las 8 que debo llevar sillas", "debo llevar sillas"),
+    ],
+)
+def test_the_que_after_a_request_leaves_with_it(message, left):
+    assert reading(message).title == left

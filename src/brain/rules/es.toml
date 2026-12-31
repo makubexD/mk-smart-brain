@@ -86,6 +86,8 @@ date_before = ["que es"]
 free_before = ["que"]
 # An urgent word right after one of these is read, and stays in the title: «es muy urgente».
 urgent_after = ["muy", "súper", "demasiado", "tan", "más", "lo", "bien", "es", "está"]
+# Right after a request and its date, repeat or wait, these leave with it: «recuérdame mañana que hay que …».
+request_hanging = ["que"]
 # A request to be reminded. These verbs ask alone, also with an ending: «recuérdamelo». Before a date's role words,
 # they leave the title with them.
 remind = ["recuérdame", "recordarme", "avísame", "avisarme"]
