@@ -1,7 +1,7 @@
 """The people, project, category and lock a message names (spec section 5). The words are in rules/es.toml."""
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from brain import words
 from brain.lists import MAX_NAME
@@ -241,7 +241,10 @@ class _ProjectName:
         self.text = text
         self.folded = folded
         self.most_more_words = rules["max_more_words"]
-        self.no_words = {words.fold(each) for each in (*rules["not_a_name"], *rules["joins"])}
+        self.joins = {words.fold(each) for each in rules["joins"]}
+        self.no_words = {words.fold(each) for each in rules["not_a_name"]} | self.joins
+        self.describes = {words.fold(each) for each in rules["describes"]}
+        self.all_capitals = text.isupper()
         self.leads = re.compile(rf"(?<!\w){words.any_of(rules['leads'])}(?!\w)")
         self.named = re.compile(rf"(?<!\w){words.any_of(rules['named'])}(?!\w)")
         self.word = re.compile(rf" ({_LETTERS})(?!\w)")
@@ -249,9 +252,16 @@ class _ProjectName:
         # Punctuation, the end, or the spaces where a date was.
         self.phrase_end = re.compile(r" *(?:$|[^\w ])|  ")
 
-    def _next(self, pattern: re.Pattern[str], end: int) -> re.Match[str] | None:
+    def _is_title(self, word: re.Match[str]) -> bool:
+        """Whether the word is written as part of a name, though listed. A message all in capitals says nothing."""
+        written = self.text[word.start(1) : word.end(1)]
+        return not self.all_capitals and written.istitle() and word[1] not in self.joins
+
+    def _next(self, pattern: re.Pattern[str], end: int, title_counts: bool = True) -> re.Match[str] | None:
         match = pattern.match(self.folded, end)
-        return match if match and match[1] not in self.no_words else None
+        if not match or (match[1] in self.no_words and not (title_counts and self._is_title(match))):
+            return None
+        return match
 
     def _is_capital(self, word: re.Match[str]) -> bool:
         return self.text[word.start(1)].isupper()
@@ -269,31 +279,33 @@ class _ProjectName:
         return end
 
     def _after_lead(self, end: int) -> tuple[int, int] | None:
-        if first := self._next(self.joined, end):
+        if first := self._next(self.joined, end, title_counts=False):
             return first.start(1), self._extended(first.end(), lambda _: True, joins=True)
         first = self._next(self.word, end)
-        if not first:
+        if not first or (first[1] in self.describes and not self._is_title(first)):
             return None
         if self._is_capital(first):
             return first.start(1), self._extended(first.end(), self._is_capital, joins=False)
         return (first.start(1), first.end()) if self.phrase_end.match(self.folded, first.end()) else None
 
-    def span(self) -> tuple[int, int] | None:
+    def spans(self) -> Iterator[tuple[int, int]]:
+        """Every candidate: those after a lead first, then those that start with a word of `named`."""
         for lead in self.leads.finditer(self.folded):
             if span := self._after_lead(lead.end()):
-                return span
-        if named := self.named.search(self.folded):
-            return named.start(), self._extended(named.end(), self._is_capital, joins=True)
-        return None
+                yield span
+        for named in self.named.finditer(self.folded):
+            yield named.start(), self._extended(named.end(), self._is_capital, joins=True)
 
 
-def _new_project(text: str, folded: str, spanish: dict) -> Found | None:
-    span = _ProjectName(text, folded, spanish["project"]).span()
-    if not span:
-        return None
-    start, end = span
-    name = text[start].upper() + text[start + 1 : end]
-    return Found("new_project", {"name": name}, start, start) if len(name) <= MAX_NAME else None
+def _new_project(
+    text: str, folded: str, spanish: dict, projects: list[tuple[object, str]], spellings: dict
+) -> Found | None:
+    """The first candidate that is not too long nor taken."""
+    for start, end in _ProjectName(text, folded, spanish["project"]).spans():
+        name = text[start].upper() + text[start + 1 : end]
+        if len(name) <= MAX_NAME and not _is_taken(name, projects, spellings):
+            return Found("new_project", {"name": name}, start, start)
+    return None
 
 
 def _is_taken(name: str, projects: list[tuple[object, str]], spellings: dict) -> bool:
@@ -356,8 +368,7 @@ def read(text, people, projects, categories, has_money, held: bool = False, unre
         found.append(Found("project", {"project": project_id}, start, start))
     else:
         rest = text if unread is None else unread
-        new = _new_project(rest, words.fold(rest), spanish)
-        if new and not _is_taken(new.value["name"], projects, spellings):
+        if new := _new_project(rest, words.fold(rest), spanish, projects, spellings):
             found.append(new)
 
     worded = [

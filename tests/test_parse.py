@@ -331,3 +331,26 @@ def test_days_of_the_month_give_no_date(message):
 )
 def test_one_thing_a_day_is_a_daily_repeat(message):
     assert {shown(part) for part in reading(message).parts} >= {"repeat date 1 day", "on 12-22T20:00"}
+
+
+@pytest.mark.parametrize(
+    ("message", "offered"),
+    [
+        ("pintar la sala, es el proyecto nuevo", []),
+        ("avanzar el proyecto pendiente", []),
+        ("el proyecto NUEVO de la semana", []),
+        ("comprar pintura, proyecto Casa Final", ["Casa Final"]),
+        ("cotizar el proyecto Nueva Era", ["Nueva Era"]),
+        ("terminar el proyecto final", []),
+        ("PROYECTO PARA MAÑANA", []),
+        ("PROYECTO A LAS 5", []),
+        ("proyecto Feria para Ana", ["Feria"]),
+        ("proyecto de Ana y también el proyecto Terraza", ["Terraza"]),
+        ("avanzar el proyecto de la casa nueva", ["Casa nueva"]),
+        ("el proyecto de la casa grande", ["Casa grande"]),
+        ("el proyecto de otra tienda", ["Otra tienda"]),
+        ("comprar tablas, proyecto terraza", ["Terraza"]),
+    ],
+)
+def test_the_name_offered_for_a_new_project(message, offered):
+    assert [part.value["name"] for part in reading(message).parts if part.kind == "new_project"] == offered

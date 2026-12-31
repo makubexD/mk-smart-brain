@@ -345,7 +345,8 @@ unknown_after = ["me debe", "me deben", "me diga", "dice que"]
 "abuelo" = { name = "Abuelo" }
 
 # A project that does not exist yet. A name follows one of `leads`, or starts with one of `named`; `joins` link its
-# words, and no word of `not_a_name` is one of them.
+# words, and no word of `not_a_name` is one of them. A title-case word after the lead, or after the name's first word,
+# is one of them though listed, unless it is a join.
 [project]
 leads = ["proyecto"]
 named = ["remodelación", "ampliación", "refacción"]
@@ -355,6 +356,11 @@ not_a_name = [
     "una", "mi", "tu", "su", "me", "te", "se", "lo", "le", "si", "no", "sin", "sobre", "como", "cuando", "cada", "es",
     "está", "tiene", "va", "ya", "hoy", "mañana", "proyecto", "este", "ese", "esa", "final", "terminado", "pronto",
     "debe", "quedó",
+]
+# Right after a lead with no join, these describe the project and do not name it: «el proyecto nuevo».
+describes = [
+    "nuevo", "nueva", "pendiente", "grande", "pequeño", "chico", "actual", "anterior", "otro", "otra", "mismo",
+    "próximo", "pasado", "personal",
 ]
 # The most words a name takes after its first.
 max_more_words = 4
