@@ -194,15 +194,17 @@ pay = [
 pronouns = ["me", "te", "le", "les", "se", "nos"]
 pay_named = ["mi sueldo", "el sueldo"]
 # Before «cuando», these ask when the pay comes, so nothing waits: also with an ending («preguntarle»).
-asking = ["saber", "confirmar", "ver", "consulta", "revisar", "revisa", "dime", "me diga"]
+asking = ["saber", "confirmar", "ver", "me diga"]
+# These ask from anywhere before the pay phrase: «pagar la consulta» after it is a thing to pay.
+asking_before = ["consulta", "revisar", "revisa"]
 # These ask wherever they are in the message.
 asking_anywhere = [
     "preguntar", "pregunta", "preguntale", "pregúntale", "pregúntales", "pregúntalo", "averiguar", "averigua",
-    "averíguame", "consultar", "consúltale",
+    "averíguame", "consultar", "consultale", "consúltale", "dime", "no me acuerdo", "no recuerdo",
 ]
 asking_endings = ["me", "te", "le", "les", "lo", "la"]
 # Written with their accents: «se olvide» asks nothing, «cuando» alone is no question.
-not_known = ["sé", "no se", "no me acuerdo", "no recuerdo"]
+not_known = ["sé", "no se"]
 # «preguntar a Ana cuando …»: these may open the few words between.
 asking_between = ["en", "a", "al", "con"]
 question = ["cuándo"]

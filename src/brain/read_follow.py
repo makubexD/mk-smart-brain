@@ -28,7 +28,9 @@ class _PayPhrases:
         self.question = wait["question"]
         self.asked = _asking(spanish)
         # Looked for once: the message may hold many pay phrases.
-        self.asks_anywhere = bool(_asking_anywhere(spanish).search(self.written))
+        self.asks_anywhere = bool(_verbs(spanish, "asking_anywhere").search(self.written))
+        earlier = _verbs(spanish, "asking_before").search(self.written)
+        self.first_ask = earlier.start() if earlier else len(said)
         self.explains = re.compile(rf"(?<!\w){words.any_of(spanish['title']['date_before'])}\s+$")
         self.times = _times(spanish)
         other = words.any_of(wait["pay_named"] + wait["pronouns"] + wait["also_after"] + spanish["title"]["wait_also"])
@@ -61,7 +63,8 @@ class _PayPhrases:
 
     def _asks_when(self, start: int, end: int) -> bool:
         """Whether the words ask when the pay comes, or explain a date with it."""
-        if self.asks_anywhere or any(word in self.written[start:end] for word in self.question):
+        asked_already = self.asks_anywhere or self.first_ask < start
+        if asked_already or any(word in self.written[start:end] for word in self.question):
             return True
         reach = max(0, start - _ASKING_REACH)
         return bool(self.asked.search(self.written, reach, start) or self.explains.search(self.folded, reach, start))
@@ -85,10 +88,10 @@ def _asking(spanish: dict) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w){said}\s+$")
 
 
-def _asking_anywhere(spanish: dict) -> re.Pattern[str]:
-    """The verbs that ask wherever they are said: «preguntar a Ana, la contadora, cuando …»."""
+def _verbs(spanish: dict, listed: str) -> re.Pattern[str]:
+    """The verbs of a `[wait]` list that ask with other words between: «preguntar a Ana, la contadora, cuando …»."""
     wait = spanish["wait"]
-    asking, endings = ("|".join(map(re.escape, wait[key])) for key in ("asking_anywhere", "asking_endings"))
+    asking, endings = ("|".join(map(re.escape, wait[key])) for key in (listed, "asking_endings"))
     return re.compile(rf"(?<!\w)(?:{asking})(?:{endings})?(?!\w)")
 
 
