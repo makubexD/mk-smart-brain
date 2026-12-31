@@ -50,6 +50,8 @@ Files: `read_links.py`, `rules/es.toml`, `tests/test_parse.py`, `docs/spec-captu
 - `_ProjectName` yields every candidate in order; `_new_project` takes the first that is not too long (`MAX_NAME`) and
   that `_is_taken` does not refuse.
 
+«A `describes` word» above means one that is not title-case: «NUEVO» is refused too.
+
 | Message                                                   | Offered     |
 | --------------------------------------------------------- | ----------- |
 | pintar la sala, es el proyecto nuevo                      | none        |
@@ -72,8 +74,8 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_parse.py tests/test_read_l
 
 Files: `parse.py`, `tests/test_parse.py`, `docs/spec-capture.md`.
 
-In `_owner_unclear`, compare each «de mi <relative>» with the whole name after it: a known name in any case, or one or
-two capitalised words. Two differ when the relative or that name differs; a name and no name differ.
+In `_owner_unclear`, two «de mi <relative>» differ when the relative or the next two words after it differ, in any
+case. So a name and no name differ, and so do two names that nobody saved.
 
 | Message (Rosa known)                                  | Counterparty |
 | ----------------------------------------------------- | ------------ |
@@ -85,6 +87,7 @@ two capitalised words. Two differ when the relative or that name differs; a name
 | guardar 300 soles de mi tía Carla y de mi tía         | none         |
 | guardar 300 soles de mi tía Rosa                      | Rosa         |
 | guardar 100 soles de mi tía Rosa y 50 de mi tía Rosa  | as today     |
+| guardar 300 soles de mi tía carla y de mi tía lucía   | none         |
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_parse.py tests/test_capture_money.py tests/test_read_real_use.py`
 
@@ -92,13 +95,15 @@ Test: `bash scripts/pg.sh uv run pytest -q tests/test_parse.py tests/test_captur
 
 Files: `capture.py`, `rules/es.toml`, `tests/test_capture_review.py`, `docs/spec-capture.md`.
 
-In all three looks of `_shares` (after the name, before it, further off):
+In `_shares`:
 
-- `[person] joiners = ["&", "/", "+", "más", "junto con"]`, beside «,», «y», «e». The symbols need no spaces
-  («Nora/Paco»), so no word boundary is asked of them.
-- After any joiner may come «a» or «al», then «la», «el», «don», «doña», «señor» or «señora» (a list in rules), then «mi»
-  or «su».
-- The other side counts as someone with a capitalised name, «mi …», or «su» and a `[person.kin]` word.
+- `[person] joiners = ["&", "/", "+", "más", "junto con"]`. The first two looks (after the name, before it) take them
+  beside «,», «y», «e». The third (further off) takes them beside «y», «e» only, never the comma, or «Ayer, Nora me
+  debe 70 soles» would stop saving Nora. The symbols need no spaces («Nora/Paco»), so no word boundary is asked of them.
+- After a joiner may come «a» or «al», then an article («la», «el»), then a title («don», «doña», «señor», «señora»),
+  each optional (lists in rules), then «mi» or «su».
+- The other side counts as someone with a capitalised name that is no weekday or date word, a `[person.kin]` word with
+  or without «mi», «mi …», or «su …» whatever follows. An offer instead of a save is the only cost.
 
 | Message                                       | Saved without a tap |
 | --------------------------------------------- | ------------------- |
@@ -115,6 +120,12 @@ In all three looks of `_shares` (after the name, before it, further off):
 | le debo 50 soles a Nora más tarde             | Nora (as today)     |
 | le debo 50 soles a Nora y a la vuelta comprar | Nora (as today)     |
 | le debo 50 soles a Nora, más el pasaje        | as today            |
+| le debo 50 soles a Nora y a la señora Carla   | nobody              |
+| le debo 50 soles a Nora y a mamá              | nobody              |
+| le debo 50 soles a Nora y a la tía Carla      | nobody              |
+| le debo 50 soles a Nora y a su esposo         | nobody              |
+| a Nora le debo 50 soles, el Lunes le pago     | Nora (as today)     |
+| Ayer, Nora me debe 70 soles                   | Nora (as today)     |
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_capture_*.py`
 
@@ -140,6 +151,7 @@ Files: `parse.py`, `read_follow.py`, `rules/es.toml`, `tests/test_parse.py`, `do
 | pagar la luz, no es muy urgente    | no     | unchanged    |
 | pagar la luz, no es tan urgente    | no     | unchanged    |
 | pagar la luz, no está urgente      | no     | unchanged    |
+| pagar la luz, no es lo más urgente | no     | unchanged    |
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_parse.py tests/test_read_moments.py tests/test_read_meaning.py
 tests/test_read_real_use.py`
@@ -150,7 +162,7 @@ Files: `rules/es.toml`, `read_dates.py`, `tests/test_parse.py`, `tests/test_read
 
 - `[date] due` and the `[money]` list `before_date` both add «vencen», «caduca», «caducan»: without the second, «Ana me
   debe 80 vencen el viernes» loses the amount and Ana. Not the past («vencieron»): the date would be a week ahead.
-- After a comma, only «no» or «ya no» denies «esta semana», and only where the piece ends there (end or punctuation).
+- After a comma, only «no» or «ya no» denies «esta semana», and only where the piece ends there (end or punctuation, not «?»).
 
 | Message                                        | Read                         |
 | ---------------------------------------------- | ---------------------------- |
@@ -163,6 +175,7 @@ Files: `rules/es.toml`, `read_dates.py`, `tests/test_parse.py`, `tests/test_read
 | llamar al banco esta semana, que viene Ana     | `on` this week               |
 | llamar al banco esta semana, no la próxima     | `on` this week               |
 | llamar al banco esta semana, no puedo el lunes | keeps what is read today     |
+| llamar al banco esta semana, no?               | `on` this week               |
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_parse.py tests/test_read_money.py tests/test_read_meaning.py
 tests/test_read_real_use.py tests/test_capture_*.py`
@@ -176,6 +189,8 @@ In `_hanging`: when a `date`, `repeat`, `pace` or `wait` part's words start with
 viene»: read the lists, do not repeat them. These words reach `_requests` as `gone`, so check there that a request
 piece that leaves whole today still does.
 
+A date with a time has two spans: «que» is looked for after the last one.
+
 | Message                                                           | Title                           |
 | ----------------------------------------------------------------- | ------------------------------- |
 | el 30 tengo feria, recuérdame 3 días antes que debo comprar toldo | tengo feria, debo comprar toldo |
@@ -186,6 +201,7 @@ piece that leaves whole today still does.
 | avísame el viernes que viene                                      | as today                        |
 | avísame que debo llevar sillas                                    | unchanged                       |
 | recuérdame mañana que es cumple de Ana                            | as today                        |
+| recuérdame el lunes a las 8 que debo llevar sillas                | debo llevar sillas              |
 
 The part keeps its own words, so removing it brings back the request and «que» together.
 
@@ -194,41 +210,52 @@ tests/test_capture_remove.py tests/test_examples_replay.py`
 
 ## Step 7: More ways to say «when I get paid» `[inline: a wrong wait silences a reminder]`
 
-Files: `read_follow.py`, `rules/es.toml`, `tests/test_parse.py`, `docs/spec-capture.md`.
+Files: `read_follow.py`, `parse.py`, `rules/es.toml`, `tests/test_parse.py`, `docs/spec-capture.md`.
 
 - `[wait] pay` adds «cuando cobre», «apenas cobre», «en cuanto cobre», «apenas me paguen», «en cuanto me paguen»,
   «cuando me depositen», «cuando voy a cobrar», «cuando vaya a cobrar».
 - `collect` becomes a list, ["cobrar", "cobre"], with one lookbehind per word (a lookbehind of two widths does not
   compile, and `_read` would then read nothing in any message).
-- No wait when:
-  - the original text says «cuándo» (folding hides the accent),
-  - a verb of asking comes before it in its piece (`[wait] asking = ["preguntar", "averiguar", "saber", "ver",
-"confirmar"]`, with endings),
-  - after «cobrar», «cobre» or «depositen» comes what is collected: an article, possessive or amount, or a capitalised
-    or known name. Not so for the pay item's words («mi sueldo») and `times_after_a`,
-  - it follows «que es» (D4). Block it in the pattern, not with a `None` reading, which would mark the text refused.
+- A pay phrase, old or new («paguen» and «depositen» too), is a wait only when what follows it is one of: the end,
+  punctuation, an infinitive, the pay («mi sueldo»), a time (a date, weekday, «hoy», «mañana», «a» and one of
+  `times_after_a`) or a word of `wait_also`. Anything else is something collected («el alquiler», «lo de Ana», «50
+  soles», a name) or unknown: no wait, and the item reminds as usual. The lists go in `[wait]`.
+- What follows is read from the message before the amount was blanked: `parse.py` passes it to `read_follow`.
+- No wait either when the original text says «cuándo», when «preguntar», «averiguar», «saber» (with endings) or «sé»
+  (with its accent, so «se olvide» does not count) comes right before «cuando», at most a short «en …» between, or
+  after «que es» (D4).
+- Every «no wait» is in the pattern or returns through `no_repeat`, never a `None` reading: that marks the text refused
+  and drops a lone time.
+- Changed behaviour, on purpose: «cuando me paguen el alquiler …» no longer waits. An existing case that stops
+  waiting for another reason is a finding.
 
-| Message                                        | Wait for pay |
-| ---------------------------------------------- | ------------ |
-| pagar el gas cuando cobre                      | yes          |
-| cuando cobre pagar el gas                      | yes          |
-| cuando cobre mi sueldo pagar el gas            | yes          |
-| pagar el gas apenas me paguen                  | yes          |
-| pagar el gas cuando me depositen               | yes          |
-| pagar el gas cuando voy a cobrar               | yes          |
-| comprar pan cuando cobre a fin de mes          | yes          |
-| avisarme cuando cobre a la señora Nora         | no           |
-| preguntar en la oficina cuándo voy a cobrar    | no           |
-| averiguar cuándo me depositen el bono          | no           |
-| no sé cuando voy a cobrar, llamar al contador  | no           |
-| cuando cobre el alquiler pagar el gas          | no           |
-| cuando cobre la deuda de Ana ir al banco       | no           |
-| avisar a Beto cuando me depositen la garantía  | no           |
-| cuando cobre Ana pedirle los 50 soles          | no           |
-| pagar el gas el 30, que es cuando voy a cobrar | no           |
-| avisar el 5 de enero que es cuando me paguen   | no           |
-
-«no sé cuando …» needs «sé» or «no sé» in `asking`.
+| Message                                               | Wait for pay      |
+| ----------------------------------------------------- | ----------------- |
+| pagar el gas cuando cobre                             | yes               |
+| cuando cobre pagar el gas                             | yes               |
+| cuando cobre mi sueldo pagar el gas                   | yes               |
+| pagar el gas apenas me paguen                         | yes               |
+| pagar el gas cuando me depositen                      | yes               |
+| pagar el gas cuando voy a cobrar                      | yes               |
+| comprar pan cuando cobre a fin de mes                 | yes               |
+| avisarme cuando cobre a la señora Nora                | no                |
+| preguntar en la oficina cuándo voy a cobrar           | no                |
+| averiguar cuándo me depositen el bono                 | no                |
+| no sé cuando voy a cobrar, llamar al contador         | no                |
+| cuando cobre el alquiler pagar el gas                 | no                |
+| cuando cobre la deuda de Ana ir al banco              | no                |
+| avisar a Beto cuando me depositen la garantía         | no                |
+| cuando cobre Ana pedirle los 50 soles                 | no                |
+| pagar el gas el 30, que es cuando voy a cobrar        | no                |
+| avisar el 5 de enero que es cuando me paguen          | no                |
+| apenas me paguen el alquiler, pagar el gas            | no                |
+| en cuanto me paguen los 50 soles, ir al banco         | no                |
+| cuando cobre 50 soles de Beto pagar el gas            | no                |
+| cuando cobre ana pedirle el recibo                    | no                |
+| cuando cobre lo de Ana ir al banco                    | no                |
+| que no se olvide pagar el gas cuando cobre            | yes               |
+| confirmar la cita cuando me paguen                    | yes               |
+| avisar a Beto a las 5 cuando me depositen la garantía | no, the time kept |
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_parse.py tests/test_read_moments.py tests/test_read_real_use.py
 tests/test_read_meaning.py tests/test_capture_schedule.py tests/test_examples_replay.py`
@@ -236,6 +263,7 @@ tests/test_read_meaning.py tests/test_capture_schedule.py tests/test_examples_re
 ## Step 8: A snoozed line says when it comes back `[inline: user-facing text, more than 3 files]`
 
 Files: `channel.py`, `messages.py`, `layout.py`, `text/es.toml`, `tests/test_tap_snooze.py`, `tests/test_layout.py`,
+`tests/test_messages.py`,
 `docs/spec-delivery.md`.
 
 - `Line` gets `again_at: datetime | None = None` and `again_year: int = 0` (the user's year now), filled by
@@ -254,7 +282,7 @@ Files: `channel.py`, `messages.py`, `layout.py`, `text/es.toml`, `tests/test_tap
 | silent item (held money, no date) | ⏰ Pospuesto                      |
 | grouped message                   | said on that item's line only     |
 
-Test: `bash scripts/pg.sh uv run pytest -q tests/test_tap_snooze.py tests/test_layout.py tests/test_delivery_*.py
+Test: `bash scripts/pg.sh uv run pytest -q tests/test_tap_snooze.py tests/test_layout.py tests/test_messages.py tests/test_delivery_*.py
 tests/test_swipes.py tests/test_telegram_acceptance.py`
 
 ## Step 9: «cancelar» gives the keep-or-drop question back `[inline: guards on moving a date, more than 3 files]`
@@ -273,7 +301,7 @@ Files: `item_taps.py`, `answers.py`, `prompts.py`, `tests/test_answers_dates.py`
 | the same, one-off item done meanwhile   | said cancelled only       |
 | the same, repeating item done meanwhile | said cancelled only       |
 | the same, skipped meanwhile             | said cancelled only       |
-| the same, reminded again meanwhile      | said cancelled only       |
+| the same, repeating item reminded again | said cancelled only       |
 | the same, snoozed again meanwhile       | said cancelled only       |
 | a reminder, also one whose line asks    | the reminder redrawn      |
 | the item view                           | said cancelled only       |
