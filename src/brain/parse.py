@@ -224,7 +224,10 @@ def _owner_unclear(links: list, masked: str, money: Money, spanish: dict) -> boo
     relatives = list(re.finditer(rf"(?<!\w)de\s+{mine}", folded))
     if not relatives:
         return False
-    if len({match["who"] for match in relatives}) > 1:
+    # «tía Carla» and «tía Rosa», or «tía Carla» and «tía»: the words that may be a name tell two relatives apart.
+    joined = words.any_of(spanish["repeat"]["and"])
+    named = re.compile(rf"(?: (?!{joined}(?!\w))\w+){{0,2}}")
+    if len({(match["who"], named.match(folded, match.end())[0]) for match in relatives}) > 1:
         return True
     # «300 soles de Carla …»: the amount says whose it is, and it is not the relative, read as a person or not.
     kept = words.any_of(spanish["money"]["deposit_words"])

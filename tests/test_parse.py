@@ -354,3 +354,24 @@ def test_one_thing_a_day_is_a_daily_repeat(message):
 )
 def test_the_name_offered_for_a_new_project(message, offered):
     assert [part.value["name"] for part in reading(message).parts if part.kind == "new_project"] == offered
+
+
+@pytest.mark.parametrize(
+    ("message", "owners"),
+    [
+        ("guardar 300 soles de mi tía Carla y de mi tía Rosa", []),
+        ("guardar 300 soles de mi tía Rosa y de mi tía Carla", []),
+        ("guardar 300 soles de mi tía rosa y de mi tía carla", []),
+        ("guardar 300 soles de mi tía carla y de mi tía rosa", []),
+        ("guardar 300 soles de mi tía Rosa Paz y de mi tía Rosa", []),
+        ("guardar 300 soles de mi tía Carla y de mi tía", []),
+        ("guardar 300 soles de mi tía carla y de mi tía lucía", []),
+        ("guardar 300 soles de mi tía Rosa", ["rosa counterparty"]),
+        ("guardar 100 soles de mi tía Rosa y 50 de mi tía Rosa", ["rosa counterparty"]),
+    ],
+)
+def test_money_kept_for_two_relatives_is_nobodys(message, owners):
+    parts = reading(message).parts
+
+    assert [shown(part) for part in parts if part.kind == "person"] == owners
+    assert not [part for part in parts if part.kind == "new_person" and part.value["role"] == "counterparty"]

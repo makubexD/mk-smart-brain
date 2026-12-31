@@ -119,6 +119,8 @@ The words before a date give its role (`spec-items.md` section 3):
   hermana» in the same sentence), or when «me deben» reads one name only.
   An opener or a date said alone before the name in its sentence is no second person («Ayer, Nora»); a month is
   («Julio, Nora»).
+- **Two relatives:** money kept that says «de mi» twice with another relative, or other words after it («de mi tía
+  Carla y de mi tía Rosa», «de mi tía Carla y de mi tía»), has no counterparty.
 - **Never a name:** pronouns and titles («Dr.»), and before «me debe» and the like the adverbs and connectors listed in
   `rules/es.toml` as sentence openers («Siempre me debe»). One not listed is read as a name. After «a», «con» or «para»
   an opener may be a name («a Claro»). A relative may stand before a name («a mi tía Carla»).
