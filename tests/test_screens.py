@@ -103,7 +103,7 @@ def test_hoy_lists_the_items_of_the_day(send, conn, user, command):
 
     text, _ = send(command)
 
-    assert text.startswith("Hoy\n\nHoy\n1. Foco")
+    assert text.startswith("Hoy\n\n1. Foco")
     assert "Más adelante" not in text
 
 
@@ -126,7 +126,7 @@ def test_the_pages_of_hoy(send, tap, conn, user):
     _, keyboard = send("/hoy")
     second, _ = edited(tap(data_of(keyboard, "Siguiente ›")))
 
-    assert second.startswith("Hoy (2 de 2)\n\nHoy\n1. Dos")
+    assert second.startswith("Hoy (2 de 2)\n\n1. Dos")
 
 
 def test_a_page_past_the_end_of_a_shrunk_list_is_the_last(tap, conn, user):

@@ -160,7 +160,7 @@ when it reminds, pauses on a trip, what ignoring does, turns and what it waits f
 not answered since. Money `held` is in neither «Hoy» nor «Pendientes»: it is under `/guardado`.
 
 «Hoy» is shown in groups: «Vencido» (overdue), «Hoy» (dated today) and «También» (the rest). An empty group is not
-shown, and the numbers run on. It has no «⚠️», and no date under «Hoy».
+shown, and the numbers run on. The «Hoy» group has no heading when the page starts with it, as the title says it. It has no «⚠️», and no date under «Hoy».
 
 Lists only show. `/ajustes` and `/horario` also change what they show:
 

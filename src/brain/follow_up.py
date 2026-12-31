@@ -36,6 +36,7 @@ class Snoozed:
     previous_count: int
     revision: int
     ask: bool  # keep, another date or drop must be asked now
+    previous_paused_exact: bool = False
 
 
 def yesterday_open(conn: psycopg.Connection, user_id: uuid.UUID, at: datetime) -> tuple[uuid.UUID, ...]:
@@ -215,20 +216,20 @@ def snooze_in(
     require_user(conn, user_id)
     states.lock_item(conn, user_id, item_id)
     query = (
-        "SELECT f.paused_until, f.snooze_count, f.snooze_revision, f.on_ignore, i.state, i.urgent"
+        "SELECT f.paused_until, f.paused_exact, f.snooze_count, f.snooze_revision, f.on_ignore, i.state, i.urgent"
         " FROM follow_up AS f JOIN item AS i ON i.user_id = f.user_id AND i.id = f.item_id"
         " WHERE f.user_id = %s AND f.item_id = %s"
     )
     row = conn.execute(query, [user_id, item_id]).fetchone()
     if not row:
         return None
-    previous, count, revision, on_ignore, state, urgent = row
+    previous, previous_exact, count, revision, on_ignore, state, urgent = row
     if state != "open" or revision != seen_revision:
         return None
     with _changing(conn, user_id, at, item_id):
         until = _snoozed_until(conn, user_id, item_id, at, choice, day, urgent)
-        _save_snooze(conn, user_id, item_id, until, count + 1, revision + 1)
-    return Snoozed(previous, count, revision + 1, _asks(conn, user_id, on_ignore, count + 1))
+        _save_snooze(conn, user_id, item_id, until, choice == "hour", count + 1, revision + 1)
+    return Snoozed(previous, count, revision + 1, _asks(conn, user_id, on_ignore, count + 1), previous_exact)
 
 
 def standing_snooze_in(
@@ -281,7 +282,13 @@ def undo_snooze_in(
         return None
     with _changing(conn, user_id, at, item_id):
         _save_snooze(
-            conn, user_id, item_id, snoozed.previous_paused_until, snoozed.previous_count, snoozed.revision + 1
+            conn,
+            user_id,
+            item_id,
+            snoozed.previous_paused_until,
+            snoozed.previous_paused_exact,
+            snoozed.previous_count,
+            snoozed.revision + 1,
         )
     outbox_store.mark_stale(conn, user_id, [item_id], at)
     return True
@@ -626,13 +633,14 @@ def _save_snooze(
     user_id: uuid.UUID,
     item_id: uuid.UUID,
     paused_until: datetime | None,
+    paused_exact: bool,
     count: int,
     revision: int,
 ) -> None:
     conn.execute(
-        "UPDATE follow_up SET paused_until = %s, snooze_count = %s, snooze_revision = %s"
+        "UPDATE follow_up SET paused_until = %s, paused_exact = %s, snooze_count = %s, snooze_revision = %s"
         " WHERE user_id = %s AND item_id = %s",
-        [paused_until, count, revision, user_id, item_id],
+        [paused_until, paused_exact, count, revision, user_id, item_id],
     )
 
 

@@ -49,6 +49,7 @@ class Facts:
     pace_unit: str | None = None  # hour or day
     on_ignore: str = "ask"
     paused_until: datetime | None = None
+    paused_exact: bool = False  # «1 hora»: the pause is a clock time
     last_response_at: datetime | None = None
     repeat: Repeat | None = None
     turn_days: int | None = None
@@ -169,6 +170,12 @@ class _Pacing:
         self.starts_at = begin
         paused = self.facts.paused_until
         if paused and paused >= unquieted and not any(a.fired_at >= paused for a in self.facts.attempts):
+            # Only a trip holds an exact pause back; then it waits for an allowed time and turn like any other.
+            exact = self.facts.paused_exact and self.calendar.is_allowed(self.facts.rules, paused, self.urgent, paused)
+            if exact:
+                at = self._settle(paused, paused)
+                # In the other person's turn it is no «turn» message; in the user's own it may be the first one.
+                return self._fire(at, "reminder" if at and not self._is_mine(self._local_day(at)) else None)
             return self._fire(self._settle(paused))
 
         today = self._local_day(self.now)

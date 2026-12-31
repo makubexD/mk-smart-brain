@@ -69,6 +69,8 @@ row locks until the commit.
   line is checked for the instant.
 - A clock time is a `scheduled_for` with the local time of an `at` date of the item. A one-off's clock time is the
   user's own: it goes outside the user's turn too.
+- A «1 hora» row (spec-follow-up.md section 5) no more than `late_after_minutes` late goes at its instant, also
+  outside the user's turn and for a repeating item.
 - A morning check is held only by sleep, and is void after its day.
 - A channel says whether a message fits; a group that does not is cut shorter. A morning check is not cut.
 

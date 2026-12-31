@@ -135,10 +135,10 @@ class _Roles:
 
 def _unknown(
     text: str, folded: str, spanish: dict, taken: list[tuple[int, int]], held: bool
-) -> list[tuple[str, int, int]]:
-    """(name, start, end) of the capitalised names the words around them say are people.
+) -> list[tuple[str, int, int, bool]]:
+    """(name, start, end, offer_only) of the capitalised names the words around them say are people.
 
-    One right after `places_after` is where a trip goes.
+    One right after `places_after` is where a trip goes. `offer_only` names get no role.
     """
     person, places_after = spanish["person"], spanish["trip"]["destination_before"]
     # «me debe S/ 50»: a currency symbol is no name.
@@ -153,6 +153,10 @@ def _unknown(
     kept_of = [rf"(?<!\w){words.any_of(person['kept_from'])} (?=(?P<name>{_NAME}))"] if held else []
     openers = {words.fold(each) for each in person["sentence_openers"]}
     opens = rf"(?<!\w)(?=(?P<name>{_NAME}) {after}(?!\w))"
+    clause, obliged = words.any_of(person["clause_before"]), words.any_of(person["obliged_after"])
+    obliges = rf"(?<!\w){clause} (?=(?P<name>{_NAME}) {obliged}(?!\w))"
+    # All in capitals, a capital says nothing: «LO QUE SE DEBE PAGAR» names no one.
+    clauses = [] if text.isupper() else [obliges]
     for pattern in (
         # «2 mil soles de Nora»: only money kept says «de» before whose it is.
         *kept_of,
@@ -160,8 +164,9 @@ def _unknown(
         rf"{_mine(person)}{words.any_of(person['kin'])} (?=(?P<name>{_NAME}))",
         rf"(?<!\w){before} (?=(?P<name>{_NAME}))",
         opens,
+        *clauses,
     ):
-        skipped = no_names | openers if pattern == opens else no_names
+        skipped = no_names | openers if pattern in (opens, obliges) else no_names
         for match in re.finditer(pattern, folded):
             start, end = match.span("name")
             # «Todavía me debe»: the capital is the sentence's. «Ya Nora»: the name starts after it.
@@ -179,10 +184,13 @@ def _unknown(
                 capitals.append(word)
             name = " ".join(capitals)
             end = start + len(name)
-            if name and not any(start < other_end and other_start < end for other_start, other_end in taken):
-                found[start] = (name, start, end)
+            if not name or any(start < other_end and other_start < end for other_start, other_end in taken):
+                continue
+            # A name that other words also give keeps the role those give it.
+            if pattern != obliges or start not in found:
+                found[start] = (name, start, end, pattern == obliges)
     # «Nora Ruiz me debe»: the surname alone is found too, and is no second person.
-    kept: list[tuple[str, int, int]] = []
+    kept: list[tuple[str, int, int, bool]] = []
     for start in sorted(found):
         if not kept or start >= kept[-1][2]:
             kept.append(found[start])
@@ -354,8 +362,8 @@ def read(text, people, projects, categories, has_money, held: bool = False, unre
                 value = {"people": people_ids, "role": role}
                 found.append(Found("person", value, match.start(), match.start()))
     after_kin = re.compile(rf"{_mine(spanish['person'])}{words.any_of(kin)} $")
-    for name, start, end in _unknown(text, folded, spanish, taken, held):
-        for role in roles.all_of(start, end):
+    for name, start, end, offer_only in _unknown(text, folded, spanish, taken, held):
+        for role in [None] if offer_only else roles.all_of(start, end):
             # «el perro de mi tía Carla» is about the dog.
             if not role and after_kin.search(folded, 0, start):
                 continue

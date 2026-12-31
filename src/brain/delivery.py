@@ -491,7 +491,14 @@ def _sendable(
     if pacing.is_silent(facts) or paused or pacing.is_wait_far_off(facts, calendar, rules, at):
         _void(conn, user_id, rows)
         return []
-    clock_rows = {row.id for row in rows if _is_clock_row(facts, row, calendar)}
+    late_after = timedelta(minutes=settings.registry.value(conn, user_id, "late_after_minutes"))
+    # «1 hora» sent on time: the user asked for that instant, also in another person's turn.
+    exact_rows = {
+        row.id
+        for row in rows
+        if facts.paused_exact and row.scheduled_for == facts.paused_until and at - row.scheduled_for <= late_after
+    }
+    clock_rows = exact_rows | {row.id for row in rows if _is_clock_row(facts, row, calendar)}
     my_turn = pacing.is_mine(facts, at.astimezone(calendar.zone).date())
     gone = [
         row
@@ -499,14 +506,13 @@ def _sendable(
         # «Mantener» or an edit after the question was queued answers it.
         if (row.kind == "ask" and facts.last_response_at and row.scheduled_for < facts.last_response_at)
         # A one-off's clock time is the user's own, whoever has the turn.
-        or not (my_turn or (row.id in clock_rows and not facts.repeat))
+        or not (my_turn or row.id in exact_rows or (row.id in clock_rows and not facts.repeat))
     ]
     _void(conn, user_id, gone)
     rows = [row for row in rows if row not in gone]
     if not rows:
         return []
     winner = messages.winner(rows)
-    late_after = timedelta(minutes=settings.registry.value(conn, user_id, "late_after_minutes"))
     if winner.id in clock_rows and at - winner.scheduled_for <= late_after:
         return rows
     urgent = pacing.is_urgent(facts, calendar, rules, at)
