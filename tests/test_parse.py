@@ -442,3 +442,46 @@ def test_a_due_day_after_que_keeps_the_title_whole(message):
 )
 def test_the_que_after_a_request_leaves_with_it(message, left):
     assert reading(message).title == left
+
+
+@pytest.mark.parametrize(
+    ("message", "waits"),
+    [
+        ("pagar el gas cuando cobre", True),
+        ("cuando cobre pagar el gas", True),
+        ("cuando cobre mi sueldo pagar el gas", True),
+        ("pagar el gas apenas me paguen", True),
+        ("pagar el gas cuando me depositen", True),
+        ("pagar el gas cuando voy a cobrar", True),
+        ("comprar pan cuando cobre a fin de mes", True),
+        ("que no se olvide pagar el gas cuando cobre", True),
+        ("confirmar la cita cuando me paguen", True),
+        ("cuando cobre le devuelvo a Ana", True),
+        ("cuando me paguen me compro zapatos", True),
+        ("avisarme cuando cobre a la señora Nora", False),
+        ("preguntar en la oficina cuándo voy a cobrar", False),
+        ("averiguar cuándo me depositen el bono", False),
+        ("no sé cuando voy a cobrar, llamar al contador", False),
+        ("cuando cobre el alquiler pagar el gas", False),
+        ("cuando cobre la deuda de Ana ir al banco", False),
+        ("avisar a Beto cuando me depositen la garantía", False),
+        ("cuando cobre Ana pedirle los 50 soles", False),
+        ("pagar el gas el 30, que es cuando voy a cobrar", False),
+        ("avisar el 5 de enero que es cuando me paguen", False),
+        ("apenas me paguen el alquiler, pagar el gas", False),
+        ("en cuanto me paguen los 50 soles, ir al banco", False),
+        ("cuando cobre 50 soles de Beto pagar el gas", False),
+        ("cuando cobre ana pedirle el recibo", False),
+        ("cuando cobre lo de Ana ir al banco", False),
+        ("avisar a Beto a las 5 cuando me depositen la garantía", False),
+        ("cuando cobre compro pan", False),
+    ],
+)
+def test_only_the_users_own_pay_is_waited_for(message, waits):
+    assert ("wait" in [part.kind for part in reading(message).parts]) == waits
+
+
+def test_a_time_is_kept_when_what_is_collected_is_no_pay():
+    parts = reading("avisar a Beto a las 5 cuando me depositen la garantía").parts
+
+    assert [part.kind for part in parts if part.kind == "date"] == ["date"]

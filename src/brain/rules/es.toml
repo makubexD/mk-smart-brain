@@ -186,9 +186,19 @@ next = ["la próxima a", "la próxima semana a", "la próxima le toca a", "la pr
 [wait]
 pay = [
     "cuando me paguen", "después de cobrar", "luego de que me paguen", "después de que me paguen", "luego de cobrar",
+    "cuando cobre", "apenas cobre", "en cuanto cobre", "apenas me paguen", "en cuanto me paguen",
+    "cuando me depositen", "cuando voy a cobrar", "cuando vaya a cobrar",
 ]
-# A phrase ending in this with «a» after it collects from someone, unless a time follows.
-collect = "cobrar"
+# A pay phrase is a wait only before the end, punctuation, an infinitive, a time, the pay («mi sueldo»), a word of
+# [title] `wait_also` or one of these. Anything else is something collected («el alquiler»), or unknown.
+pronouns = ["me", "te", "le", "les", "se", "nos"]
+pay_named = ["mi sueldo", "el sueldo"]
+# Before «cuando», these ask when the pay comes, so nothing waits: also with an ending («preguntarle»).
+asking = ["preguntar", "averiguar", "saber"]
+asking_endings = ["me", "te", "le", "les", "lo", "la"]
+# Written with their accents: «se olvide» asks nothing, «cuando» alone is no question.
+not_known = ["sé"]
+question = ["cuándo"]
 times_after_a = [
     "fin", "fines", "finales", "mediados", "principios", "inicios", "comienzos",
     "la quincena", "la salida", "la medianoche",
