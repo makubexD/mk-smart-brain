@@ -120,11 +120,13 @@ GROUPED = [
             ONE_PAGE,
             "Hoy\n\nVencido\n1. 🔒 sáb 10 ene · Uno\n\nHoy\n2. Dos\n\nTambién\n3. Tres\n4. vie 16 ene · Cuatro",
         ),
-        ([item(1, "Dos", dates={"on": day(1, 14)})], ONE_PAGE, "Hoy\n\nHoy\n1. Dos"),
+        ([item(1, "Dos", dates={"on": day(1, 14)})], ONE_PAGE, "Hoy\n\n1. Dos"),
         (GROUPED[:1], screen_text.Page(2, 2, 8), "Hoy (2 de 2)\n\nVencido\n1. 🔒 sáb 10 ene · Uno"),
+        (GROUPED[1:3], ONE_PAGE, "Hoy\n\n1. Dos\n\nTambién\n2. Tres"),
+        (GROUPED[1:2], screen_text.Page(2, 2, 8), "Hoy (2 de 2)\n\n1. Dos"),
         ([], ONE_PAGE, "Hoy\n\nNada para hoy"),
     ],
-    ids=["three groups", "only today", "a second page", "no rows"],
+    ids=["three groups", "only today", "a second page", "today then other", "a page starting in today", "no rows"],
 )
 def test_hoy_shows_its_groups(rows, page, text):
     assert show(rows, callbacks.TODAY_LIST, page)[0] == text

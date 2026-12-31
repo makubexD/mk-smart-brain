@@ -136,7 +136,9 @@ def list_screen(
         lines, last = [], None
         for number, (item, group) in enumerate(zip(rows, groups, strict=True), 1):
             if group != last:
-                lines += ([""] if lines else []) + [say(f"group_{group}")]
+                # The title already says «Hoy»: its group needs a heading only under another one.
+                if lines or group != "today":
+                    lines += ([""] if lines else []) + [say(f"group_{group}")]
                 last = group
             lines.append(_row(number, item, chars, zone, today, group))
         return "\n".join([title, "", *(lines or [say(f"{key}_empty")])])
