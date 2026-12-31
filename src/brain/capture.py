@@ -381,7 +381,11 @@ def _shares(spanish: dict, dates: dict, masked: str, folded: str, start: int, en
     weekdays = {words.fold(each) for each in dates["weekdays"]}
     date_words = {word for each in (*dates["relative"], *dates["articles"]) for word in words.fold(each).split()}
 
+    paying = rf"(?:{owner})?{words.any_of(spanish['paid_with'])}(?!\w)"
+
     def is_someone(at: int) -> bool:
+        if re.compile(paying).match(folded, at):
+            return False
         if re.compile(rf"{owner}|{relative}|{unnamed}").match(folded, at):
             return True
         if not masked[at : at + 1].isupper():

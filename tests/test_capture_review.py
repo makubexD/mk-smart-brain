@@ -282,6 +282,8 @@ def test_nobody_is_saved_when_a_second_person_is_joined(app: Connection, message
     "message",
     [
         "le debo 50 soles a Nora más tarde",
+        "le debo 50 soles a Nora con Yape",
+        "le debo 50 soles a Nora con mi tarjeta",
         "le debo 50 soles a Nora y a la vuelta comprar",
         "le debo 50 soles a Nora, más el pasaje",
         "le debo 50 soles a Nora, el Lunes le pago",

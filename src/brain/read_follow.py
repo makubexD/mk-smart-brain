@@ -27,13 +27,14 @@ class _PayPhrases:
         self.written = "".join(character.lower()[0] for character in said)
         self.question = wait["question"]
         self.asked = _asking(spanish)
+        self.asked_earlier = _asking_earlier(spanish)
         self.explains = re.compile(rf"(?<!\w){words.any_of(spanish['title']['date_before'])}\s+$")
         self.times = _times(spanish)
         other = words.any_of(wait["pay_named"] + wait["pronouns"] + wait["also_after"] + spanish["title"]["wait_also"])
-        # The end or a mark, but not one that starts an amount.
-        self.follows = re.compile(rf"\s*(?:$|\n|[^\w\s$€#%])|\s+{other}(?!\w)")
+        # The end or a mark that closes: a quote, a bracket or a sign opens what is collected.
+        self.follows = re.compile(rf"\s*(?:$|[.,;:!?)…\n]|[-–—](?=\s))|\s+{other}(?!\w)")
         joined = words.any_of(spanish["repeat"]["and"])
-        self.infinitive = re.compile(rf"\s+(?:{joined} )?(?P<word>{words.INFINITIVE})")
+        self.infinitive = re.compile(rf"\s+(?:{joined} )?(?P<word>{words.BARE_INFINITIVE})(?!\w)")
         known = [word for name in names for word in words.fold(name).split()]
         self.not_infinitives = {*map(words.fold, wait["not_infinitives"]), *known}
         self.request = re.compile(words.remind_verbs(spanish))
@@ -62,7 +63,10 @@ class _PayPhrases:
         if any(word in self.written[start:end] for word in self.question):
             return True
         reach = max(0, start - _ASKING_REACH)
-        return bool(self.asked.search(self.written, reach, start) or self.explains.search(self.folded, reach, start))
+        asks = (self.asked, self.asked_earlier)
+        if any(pattern.search(self.written, reach, start) for pattern in asks):
+            return True
+        return bool(self.explains.search(self.folded, reach, start))
 
 
 def _asking(spanish: dict) -> re.Pattern[str]:
@@ -83,12 +87,20 @@ def _asking(spanish: dict) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w){said}\s+$")
 
 
+def _asking_earlier(spanish: dict) -> re.Pattern[str]:
+    """The words that ask when from anywhere earlier in the sentence: «consultar con Ana cuando …»."""
+    wait = spanish["wait"]
+    asking, endings = ("|".join(map(re.escape, wait[key])) for key in ("asking_anywhere", "asking_endings"))
+    return re.compile(rf"(?<!\w)(?:{asking})(?:{endings})?(?!\w)[^.,;:!?()\n]*$")
+
+
 def _times(spanish: dict) -> re.Pattern[str]:
     """The times said after a pay phrase, any number of them."""
     wait, date, clock = spanish["wait"], spanish["date"], spanish["clock"]
     said_hours = words.any_of([*spanish["numbers"], *wait["more_hours"]])
-    # «el 50%» is no day.
-    number = r"\d+(?!\d| ?%)"
+    # A day or an hour, whole: «el 50%» and «el 50.5%» are neither.
+    whole = r"(?!\d| ?%|[.,:/-]\d)"
+    number = rf"(?:\d{{1,2}}(?:[/-]\d{{1,2}}(?:[/-]\d{{2,4}})?|[.:]\d\d){whole}|\d+{whole})"
     hour = rf"{words.any_of(wait['before_an_hour'])} (?:{number}|{said_hours})"
     times = rf"(?:{words.any_of(wait['times_after_a'])}|{hour})"
     weekdays = words.any_of(date["weekdays"])
@@ -109,7 +121,7 @@ def _times(spanish: dict) -> re.Pattern[str]:
     )
     leads = words.any_of(date["due"] + date["start"])
     one = rf"(?:(?:{leads} )?(?:{days})|{tails}|de {months})(?!\w)"
-    return re.compile(rf"(?:\s+{one}|:\d\d(?!\d))*")
+    return re.compile(rf"(?:\s+{one})*")
 
 
 def _turn(text, folded, spanish, today):
@@ -146,8 +158,8 @@ def read(text, today, work_words=(), refused: list[int] | None = None, said: str
     """What the message says about follow-up, in its order; the first of a kind takes it.
 
     `work_words` are those of the user's category «trabajo». `refused`, a list, takes the start of each
-    repeat that is recognised and not read. `said` is the text before anything was blanked, where what follows a
-    pay phrase is read. `names` are the known people's: none of them is an infinitive there.
+    repeat that is recognised and not read. `said` is the message as written, where what follows a pay
+    phrase is read. `names` are the known people's: none of them is an infinitive there.
     """
     spanish = words.load()
     repeat = spanish["repeat"]

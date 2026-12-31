@@ -194,8 +194,11 @@ pay = [
 pronouns = ["me", "te", "le", "les", "se", "nos"]
 pay_named = ["mi sueldo", "el sueldo"]
 # Before «cuando», these ask when the pay comes, so nothing waits: also with an ending («preguntarle»).
-asking = [
-    "preguntar", "pregunta", "pregúntale", "pregúntalo", "averiguar", "averigua", "saber", "confirmar", "consultar", "ver",
+asking = ["saber", "confirmar", "ver"]
+# These ask from anywhere earlier in the sentence.
+asking_anywhere = [
+    "preguntar", "pregunta", "preguntale", "pregúntale", "pregúntalo", "averiguar", "averigua", "consultar", "consulta",
+    "revisar", "dime", "no me acuerdo",
 ]
 asking_endings = ["me", "te", "le", "les", "lo", "la"]
 # Written with their accents: «se olvide» asks nothing, «cuando» alone is no question.
@@ -217,7 +220,7 @@ time_tails = ["de mes", "de este mes", "del mes", "de año", "que viene"]
 also_after = ["por favor"]
 # These end like an infinitive and are none: «cuando cobre alquiler».
 not_infinitives = [
-    "alquiler", "ayer", "lugar", "taller", "celular", "hogar", "bar", "mar", "par", "dólar", "ejemplar", "mujer",
+    "alquiler", "ayer", "lugar", "taller", "celular", "hogar", "bar", "mar", "par", "dólar", "primer", "tercer", "haber", "ejemplar", "mujer",
     "omar", "javier", "pilar", "óscar", "césar", "edgar", "walter", "vladimir", "amir", "jennifer", "esther",
 ]
 # A repeating item with one of these in its title is the pay.
@@ -364,6 +367,8 @@ paid_to = ["a"]
 joiners = ["&", "/", "+", "más", "junto con"]
 # These join only right beside the name: «a Nora o a Paco».
 beside = ["o", "con", "junto a", "además de"]
+# How one pays, and no second person: «a Nora con Yape», «con mi tarjeta».
+paid_with = ["yape", "plin", "tarjeta", "efectivo", "transferencia", "cuenta"]
 # Someone not named: «y a un amigo».
 unnamed = ["un amigo", "una amiga", "un vecino", "una vecina"]
 # Each may come between a joiner and the second person, in this order: «y a la señora Carla».
