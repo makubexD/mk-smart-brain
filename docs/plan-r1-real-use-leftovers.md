@@ -218,7 +218,8 @@ Files: `read_follow.py`, `parse.py`, `rules/es.toml`, `tests/test_parse.py`, `do
   compile, and `_read` would then read nothing in any message).
 - A pay phrase, old or new («paguen» and «depositen» too), is a wait only when what follows it is one of: the end,
   punctuation, an infinitive, the pay («mi sueldo»), a time (a date, weekday, «hoy», «mañana», «a» and one of
-  `times_after_a`) or a word of `wait_also`. Anything else is something collected («el alquiler», «lo de Ana», «50
+  `times_after_a`, an hour as «a las 5»), a word of `wait_also`, or «me», «te», «le», «les», «se», «nos» (never «la»,
+  «lo», «los», «las», which open a thing). Anything else is something collected («el alquiler», «lo de Ana», «50
   soles», a name) or unknown: no wait, and the item reminds as usual. The lists go in `[wait]`.
 - What follows is read from the message before the amount was blanked: `parse.py` passes it to `read_follow`.
 - No wait either when the original text says «cuándo», when «preguntar», «averiguar», «saber» (with endings) or «sé»
@@ -226,7 +227,8 @@ Files: `read_follow.py`, `parse.py`, `rules/es.toml`, `tests/test_parse.py`, `do
   after «que es» (D4).
 - Every «no wait» is in the pattern or returns through `no_repeat`, never a `None` reading: that marks the text refused
   and drops a lone time.
-- Changed behaviour, on purpose: «cuando me paguen el alquiler …» no longer waits. An existing case that stops
+- Changed behaviour, on purpose: «cuando me paguen el alquiler …» no longer waits. So does a conjugated verb with no pronoun
+  before it («cuando cobre compro pan»): it reminds early rather than going silent. An existing case that stops
   waiting for another reason is a finding.
 
 | Message                                               | Wait for pay      |
@@ -256,6 +258,9 @@ Files: `read_follow.py`, `parse.py`, `rules/es.toml`, `tests/test_parse.py`, `do
 | que no se olvide pagar el gas cuando cobre            | yes               |
 | confirmar la cita cuando me paguen                    | yes               |
 | avisar a Beto a las 5 cuando me depositen la garantía | no, the time kept |
+| cuando cobre le devuelvo a Ana                        | yes               |
+| cuando me paguen me compro zapatos                    | yes               |
+| cuando cobre compro pan                               | no                |
 
 Test: `bash scripts/pg.sh uv run pytest -q tests/test_parse.py tests/test_read_moments.py tests/test_read_real_use.py
 tests/test_read_meaning.py tests/test_capture_schedule.py tests/test_examples_replay.py`
